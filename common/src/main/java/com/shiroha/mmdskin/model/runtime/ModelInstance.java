@@ -37,6 +37,12 @@ public interface ModelInstance {
 
     default void setFootTerrain(float[] offsets) { }
 
+    default boolean startPlayerRagdoll(float yaw, float scale, float vx, float vy, float vz, float[] boxes, int count) {
+        return false;
+    }
+
+    default void stopPlayerRagdoll() { }
+
     default float modelSpaceScale() { return 1.0f; }
 
     void resetPhysics();

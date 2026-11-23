@@ -39,6 +39,8 @@ public interface NativeRenderBackendPort extends NativeModelPort, NativeModelLoa
     void setLocomotion(long modelHandle, float phase, float speed);
     int getFootIkPositions(long modelHandle, float[] positions);
     void setFootTerrain(long modelHandle, float[] offsets);
+    boolean startPlayerRagdoll(long modelHandle, float yaw, float scale, float vx, float vy, float vz, float[] boxes, int count);
+    void stopPlayerRagdoll(long modelHandle);
 
     void copyNativeDataToBuffer(ByteBuffer targetBuffer, long sourceAddress, int size);
 

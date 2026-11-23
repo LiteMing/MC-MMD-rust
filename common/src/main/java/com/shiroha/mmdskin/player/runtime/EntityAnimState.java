@@ -59,6 +59,7 @@ public class EntityAnimState {
     public boolean[] actionMasks = new boolean[4];
     public boolean actionMasksInitialized;
     public boolean airborne;
+    public boolean ragdollAttempted;
     public int lastSwingTime = -1;
     public int gaitTick = Integer.MIN_VALUE;
     public double gaitSide;

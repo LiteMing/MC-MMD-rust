@@ -59,6 +59,7 @@ final class PlayerModelRenderCoordinator {
         consumePendingSignals(player, modelData, selection.isLocalPlayer());
 
         MutableRenderPose params = PlayerRenderHelper.calculateMutableRenderPose(player, modelData, tickDelta);
+        PlayerRagdollRender.apply(player, modelData, params, size[0], tickDelta, !isVr && !isFirstPerson);
         if (isVr || isFirstPerson) {
             PlayerRenderHelper.clearFootTerrain(modelData);
         } else {

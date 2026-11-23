@@ -134,6 +134,16 @@ public abstract class BaseModelInstance implements ModelInstance {
     }
 
     @Override
+    public boolean startPlayerRagdoll(float yaw, float scale, float vx, float vy, float vz, float[] boxes, int count) {
+        return model != 0 && backendPort().startPlayerRagdoll(model, yaw, scale, vx, vy, vz, boxes, count);
+    }
+
+    @Override
+    public void stopPlayerRagdoll() {
+        if (model != 0) backendPort().stopPlayerRagdoll(model);
+    }
+
+    @Override
     public float modelSpaceScale() {
         return getModelScale();
     }

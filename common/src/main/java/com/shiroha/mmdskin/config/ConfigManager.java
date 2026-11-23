@@ -131,6 +131,10 @@ public class ConfigManager {
         return provider != null ? provider.isPhysicsEnabled() : true;
     }
 
+    public static boolean isPlayerRagdollEnabled() {
+        return provider != null && provider.isPhysicsEnabled() && provider.isPlayerRagdollEnabled();
+    }
+
     public static float getPhysicsGravityY() {
         return provider != null ? provider.getPhysicsGravityY() : -98.0f;
     }

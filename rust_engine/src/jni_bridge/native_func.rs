@@ -675,6 +675,32 @@ pub extern "system" fn Java_com_shiroha_mmdskin_NativeFunc_SetFootTerrain(
     }
 }
 
+#[no_mangle]
+pub extern "system" fn Java_com_shiroha_mmdskin_NativeFunc_StartPlayerRagdoll(
+    env: JNIEnv, _class: JClass, model: jlong, yaw: jfloat, scale: jfloat,
+    vx: jfloat, vy: jfloat, vz: jfloat, scene: JFloatArray, count: jint,
+) -> jboolean {
+    use crate::physics::player_ragdoll::MAX_SCENE_BOXES;
+    if count < 0 || count as usize > MAX_SCENE_BOXES { return 0; }
+    let mut bounds = [0.0; MAX_SCENE_BOXES * 6];
+    let boxes = &mut bounds[..count as usize * 6];
+    if env.get_float_array_region(&scene, 0, boxes).is_err() { return 0; }
+    let models = MODELS.read().unwrap();
+    models.get(&model).is_some_and(|model| {
+        model.lock().unwrap().start_player_ragdoll(yaw, scale, glam::Vec3::new(vx, vy, vz), boxes)
+    }) as jboolean
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_shiroha_mmdskin_NativeFunc_StopPlayerRagdoll(
+    _env: JNIEnv, _class: JClass, model: jlong,
+) {
+    let models = MODELS.read().unwrap();
+    if let Some(model) = models.get(&model) {
+        model.lock().unwrap().stop_player_ragdoll();
+    }
+}
+
 /// 获取 Sphere 纹理乘法因子
 #[no_mangle]
 pub extern "system" fn Java_com_shiroha_mmdskin_NativeFunc_GetMaterialSpTextureMulFactor(

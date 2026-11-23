@@ -56,6 +56,10 @@ public class NativeFunc {
 
     public native void SetFootTerrain(long model, float[] offsets);
 
+    public native boolean StartPlayerRagdoll(long model, float yaw, float scale, float vx, float vy, float vz, float[] boxes, int count);
+
+    public native void StopPlayerRagdoll(long model);
+
     public native long GetIndexElementSize(long model);
 
     public native long GetIndexCount(long model);

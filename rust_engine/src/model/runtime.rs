@@ -3,6 +3,7 @@
 use crate::animation::{AnimationLayerManager, VmdAnimation};
 use crate::morph::MorphManager;
 use crate::physics::MMDPhysics;
+use crate::physics::player_ragdoll::PlayerRagdoll;
 use crate::skeleton::BoneManager;
 use crate::vr::{VrDebugState, VrIkSolver, VrTrackingFrame};
 use crate::vrm_runtime::{
@@ -82,6 +83,7 @@ pub struct MmdModel {
     pub update_uvs_raw: Vec<f32>,
     pub sphere_uvs: Vec<f32>,
     pub foot_terrain_targets: [Vec3; 2],
+    player_ragdoll: Option<PlayerRagdoll>,
     foot_terrain_offsets: [Vec3; 2],
     foot_terrain_applied: [Vec3; 2],
     foot_lift: [f32; 2],
@@ -250,6 +252,7 @@ impl MmdModel {
             update_uvs_raw: Vec::new(),
             sphere_uvs: Vec::new(),
             foot_terrain_targets: [Vec3::ZERO; 2],
+            player_ragdoll: None,
             foot_terrain_offsets: [Vec3::ZERO; 2],
             foot_terrain_applied: [Vec3::ZERO; 2],
             foot_lift: [0.0; 2],
@@ -2324,7 +2327,12 @@ impl MmdModel {
         });
 
         let physics_enabled = !self.is_vrm && self.physics_enabled && self.physics.is_some();
-        if physics_enabled {
+        if self.player_ragdoll.is_some() {
+            self.update_node_animation(true);
+            if let Some(ragdoll) = &self.player_ragdoll {
+                ragdoll.step(elapsed, &mut self.bone_manager);
+            }
+        } else if physics_enabled {
             self.update_physics(elapsed);
             self.update_node_animation(true);
             self.end_physics_update();
@@ -2364,6 +2372,25 @@ impl MmdModel {
                 let position = foot.local_to_world.w_axis.truncate() - self.foot_terrain_applied[side];
                 [position.x, position.z, self.foot_lift[side]]
             })
+    }
+
+    pub(crate) fn start_player_ragdoll(&mut self, yaw: f32, scale: f32, velocity: Vec3, boxes: &[f32]) -> bool {
+        if self.is_vrm || self.vr_enabled {
+            return false;
+        }
+        self.player_ragdoll = PlayerRagdoll::new(&self.bone_manager, yaw, scale, velocity, boxes);
+        if self.player_ragdoll.is_some() {
+            self.foot_terrain_targets = [Vec3::ZERO; 2];
+            self.transition_matrices.clear();
+            self.is_transitioning = false;
+        }
+        self.player_ragdoll.is_some()
+    }
+
+    pub(crate) fn stop_player_ragdoll(&mut self) {
+        if self.player_ragdoll.take().is_some() {
+            self.reset_physics();
+        }
     }
 
     fn foot_ik_index(&self, side: usize) -> Option<usize> {

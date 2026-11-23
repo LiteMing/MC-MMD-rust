@@ -288,6 +288,12 @@ public class ModConfigScreen {
             .build());
 
         physicsCategory.addEntry(entryBuilder
+            .startBooleanToggle(Component.translatable("gui.mmdskin.mod_settings.player_ragdoll"), data.playerRagdollEnabled)
+            .setDefaultValue(false)
+            .setSaveConsumer(value -> data.playerRagdollEnabled = value)
+            .build());
+
+        physicsCategory.addEntry(entryBuilder
             .startIntSlider(
                 Component.translatable("gui.mmdskin.mod_settings.physics_gravity"),
                 (int) (data.physicsGravityY * -1), 10, 200)

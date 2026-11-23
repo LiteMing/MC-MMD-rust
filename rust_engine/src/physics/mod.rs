@@ -7,6 +7,7 @@ pub mod config;
 mod mmd_joint;
 mod mmd_physics;
 mod mmd_rigid_body;
+pub(crate) mod player_ragdoll;
 
 /// Z 轴翻转变换（左手 ↔ 右手坐标系转换，与 saba InvZ 一致）
 ///

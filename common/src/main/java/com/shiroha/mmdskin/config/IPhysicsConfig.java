@@ -7,6 +7,7 @@ package com.shiroha.mmdskin.config;
 public interface IPhysicsConfig {
 
     default boolean isPhysicsEnabled() { return true; }
+    default boolean isPlayerRagdollEnabled() { return false; }
 
     default float getPhysicsGravityY() { return -98.0f; }
 

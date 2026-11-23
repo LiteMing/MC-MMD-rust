@@ -53,6 +53,7 @@ public class ConfigData {
     public float toonOutlineB = 0.12f;
 
     public boolean physicsEnabled = true;
+    public boolean playerRagdollEnabled = false;
     public float physicsGravityY = -98.0f;
     public float physicsFps = 60.0f;
     public int physicsMaxSubstepCount = 5;

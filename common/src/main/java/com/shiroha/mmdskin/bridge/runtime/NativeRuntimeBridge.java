@@ -287,6 +287,16 @@ public final class NativeRuntimeBridge implements
     }
 
     @Override
+    public boolean startPlayerRagdoll(long modelHandle, float yaw, float scale, float vx, float vy, float vz, float[] boxes, int count) {
+        return nativeFunc().StartPlayerRagdoll(modelHandle, yaw, scale, vx, vy, vz, boxes, count);
+    }
+
+    @Override
+    public void stopPlayerRagdoll(long modelHandle) {
+        nativeFunc().StopPlayerRagdoll(modelHandle);
+    }
+
+    @Override
     public void copyNativeDataToBuffer(ByteBuffer targetBuffer, long sourceAddress, int size) {
         nativeFunc().CopyDataToByteBuffer(targetBuffer, sourceAddress, size);
     }
