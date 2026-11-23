@@ -1,5 +1,6 @@
 package com.shiroha.mmdskin.player.runtime;
 
+import com.shiroha.mmdskin.api.ModelStateApi;
 import com.shiroha.mmdskin.bridge.runtime.NativeMatrixPort;
 import java.nio.ByteBuffer;
 
@@ -46,6 +47,8 @@ public class EntityAnimState {
 
     public boolean playCustomAnim;
     public boolean playStageAnim;
+    public ModelStateApi.State scriptedModelState;
+    public boolean scriptedAnimationPlaying;
     public long rightHandMat;
     public long leftHandMat;
     public State[] stateLayers;

@@ -3,6 +3,7 @@ package com.shiroha.mmdskin.render.entity;
 import com.shiroha.mmdskin.asset.catalog.ModelCatalogEntry;
 import com.shiroha.mmdskin.config.ConfigManager;
 import com.shiroha.mmdskin.config.UIConstants;
+import com.shiroha.mmdskin.model.runtime.ScriptedModelStateClient;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.entity.EntityType;
@@ -17,9 +18,12 @@ public final class MobReplacementService {
     }
 
     public static String getReplacementModelName(LivingEntity entity) {
-        if (entity == null || !MobReplacementTargets.isSupported(entity.getType()) || isPlayerLike(entity) || isMaidEntity(entity)) {
+        if (entity == null || isPlayerLike(entity) || isMaidEntity(entity)) {
             return null;
         }
+        String scriptedModel = ScriptedModelStateClient.modelId(entity.getUUID());
+        if (scriptedModel != null) return scriptedModel;
+        if (!MobReplacementTargets.isSupported(entity.getType())) return null;
 
         ResourceLocation entityTypeId = BuiltInRegistries.ENTITY_TYPE.getKey(entity.getType());
         if (entityTypeId == null) {

@@ -7,6 +7,7 @@ import com.shiroha.mmdskin.config.ModelConfigManager;
 import com.shiroha.mmdskin.config.RuntimeConfigPortHolder;
 import com.shiroha.mmdskin.config.ModelConfigData;
 import com.shiroha.mmdskin.model.runtime.ManagedModel;
+import com.shiroha.mmdskin.model.runtime.ScriptedModelStateClient;
 import com.shiroha.mmdskin.player.animation.AnimationStateManager;
 import com.shiroha.mmdskin.player.animation.PendingAnimSignalCache;
 import com.shiroha.mmdskin.player.port.VrRuntimePort;
@@ -53,7 +54,8 @@ final class PlayerModelRenderCoordinator {
         }
         boolean isFirstPerson = !isVr && selection.isLocalPlayer() && FirstPersonManager.isActive();
 
-        if (!isVr) {
+        boolean scripted = ScriptedModelStateClient.updateAnimation(player, modelData, !isVr && !player.isSleeping());
+        if (!isVr && !scripted) {
             AnimationStateManager.updateAnimationState(player, modelData);
         }
         consumePendingSignals(player, modelData, selection.isLocalPlayer());
@@ -103,7 +105,8 @@ final class PlayerModelRenderCoordinator {
     private static PlayerRenderAction renderInventory(AbstractClientPlayer player, float tickDelta, PoseStack stack,
                                                        MultiBufferSource buffers, int packedLight, ManagedModel managed) {
         ModelInstance model = managed.modelInstance();
-        if (managed.entityState().stateLayers[0] == null && !managed.entityState().playCustomAnim) {
+        if (!ScriptedModelStateClient.updateAnimation(player, managed, !player.isSleeping())
+                && managed.entityState().stateLayers[0] == null && !managed.entityState().playCustomAnim) {
             AnimationStateManager.updateAnimationState(player, managed);
         }
         float scale = managed.renderProperties().inventoryScale();

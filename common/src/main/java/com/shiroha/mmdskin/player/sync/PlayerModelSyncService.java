@@ -1,5 +1,6 @@
 package com.shiroha.mmdskin.player.sync;
 
+import com.shiroha.mmdskin.model.runtime.ScriptedModelStateClient;
 import com.shiroha.mmdskin.ui.config.ModelSelectorConfig;
 import java.util.Map;
 import java.util.UUID;
@@ -39,6 +40,8 @@ public final class PlayerModelSyncService {
     }
 
     public static String getPlayerModel(UUID playerUUID, String playerName, boolean localPlayer) {
+        String scriptedModel = ScriptedModelStateClient.modelId(playerUUID);
+        if (scriptedModel != null) return scriptedModel;
         if (localPlayer) {
             return ModelSelectorConfig.getInstance().getPlayerModel(playerName);
         }
@@ -58,6 +61,7 @@ public final class PlayerModelSyncService {
 
     public static void onDisconnect() {
         REMOTE_PLAYER_MODELS.clear();
+        ScriptedModelStateClient.clear();
     }
 
     public static Map<UUID, String> getAllRemotePlayerModels() {

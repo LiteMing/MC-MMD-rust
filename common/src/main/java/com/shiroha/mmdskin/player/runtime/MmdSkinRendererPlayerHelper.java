@@ -46,7 +46,7 @@ public final class MmdSkinRendererPlayerHelper {
         if (resolved == null) return false;
 
         ManagedModel managedModel = resolved.model();
-        if (managedModel.entityState().playStageAnim) return false;
+        if (managedModel.entityState().playStageAnim || managedModel.entityState().scriptedAnimationPlaying) return false;
         long animation = managedModel.animationLibrary().animation(id);
         if (animation == 0) return false;
         ModelInstance model = managedModel.modelInstance();
@@ -82,6 +82,8 @@ public final class MmdSkinRendererPlayerHelper {
         ModelInstance model = modelData.modelInstance();
         modelData.entityState().playCustomAnim = false;
         modelData.entityState().playStageAnim = false;
+        modelData.entityState().scriptedModelState = null;
+        modelData.entityState().scriptedAnimationPlaying = false;
         model.setLayerLoop(0, true);
         model.changeAnim(modelData.animationLibrary().animation("idle"), 0);
         clearOverlayLayers(model);
@@ -99,6 +101,8 @@ public final class MmdSkinRendererPlayerHelper {
         ModelInstance model = modelData.modelInstance();
         modelData.entityState().playCustomAnim = false;
         modelData.entityState().playStageAnim = false;
+        modelData.entityState().scriptedModelState = null;
+        modelData.entityState().scriptedAnimationPlaying = false;
         model.changeAnim(0, 0);
         clearOverlayLayers(model);
         model.resetPhysics();

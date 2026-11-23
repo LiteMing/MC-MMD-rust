@@ -1,0 +1,84 @@
+package com.shiroha.mmdskin.model.runtime;
+
+import com.shiroha.mmdskin.api.ModelStateApi.State;
+import com.shiroha.mmdskin.asset.catalog.ModelCatalogEntry;
+import com.shiroha.mmdskin.stage.client.camera.MMDCameraController;
+import java.util.HashMap;
+import java.util.Map;
+import java.util.UUID;
+import net.minecraft.client.Minecraft;
+import net.minecraft.world.entity.LivingEntity;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
+
+/** Client-thread state received before or after the model instance is available. */
+public final class ScriptedModelStateClient {
+    private static final Map<UUID, State> STATES = new HashMap<>();
+    private static final Logger LOGGER = LogManager.getLogger();
+
+    private ScriptedModelStateClient() {}
+
+    public static void receive(UUID entity, State state) {
+        if (state == null || ModelCatalogEntry.findByFolderName(state.modelId()) == null) {
+            STATES.remove(entity);
+        } else if (!state.equals(STATES.get(entity))) {
+            STATES.put(entity, state);
+        }
+    }
+
+    public static void clear() {
+        STATES.clear();
+    }
+
+    public static String modelId(UUID entityId) {
+        State state = STATES.get(entityId);
+        if (state == null) return null;
+        var local = Minecraft.getInstance().player;
+        if (local != null && local.getUUID().equals(entityId) && MMDCameraController.getInstance().isInStageMode()) {
+            return null;
+        }
+        return state.modelId();
+    }
+
+    public static boolean updateAnimation(LivingEntity entity, ManagedModel managed, boolean allowPlayback) {
+        var data = managed.entityState();
+        if (data.playStageAnim) {
+            data.scriptedModelState = null;
+            data.scriptedAnimationPlaying = false;
+            return false;
+        }
+
+        State request = allowPlayback && entity.isAlive() ? STATES.get(entity.getUUID()) : null;
+        if (request != null && (!request.modelId().equals(managed.modelName()) || request.animationId().isEmpty())) {
+            request = null;
+        }
+        if (data.scriptedModelState == request) return data.scriptedAnimationPlaying;
+
+        var model = managed.modelInstance();
+        if (data.scriptedAnimationPlaying) {
+            model.setLayerLoop(0, true);
+            model.changeAnim(0, 0);
+            data.invalidateStateLayers();
+            LOGGER.debug("Cleared scripted animation for {}", entity.getUUID());
+        }
+        data.scriptedModelState = request;
+        data.scriptedAnimationPlaying = false;
+        if (request == null) return false;
+
+        long animation = managed.animationLibrary().animation(request.animationId());
+        if (animation == 0) return false;
+
+        data.playCustomAnim = false;
+        data.invalidateStateLayers();
+        model.setLocomotion(-1.0f, 1.0f);
+        model.setLayerLoop(0, request.loop());
+        for (int layer = 1; layer < data.stateLayers.length; layer++) {
+            model.changeAnim(0, layer);
+        }
+        model.setFootTerrain(null);
+        model.transitionAnim(animation, 0, 0.18f);
+        data.scriptedAnimationPlaying = true;
+        LOGGER.debug("Applied scripted animation {} to {} ({})", request.animationId(), request.modelId(), entity.getUUID());
+        return true;
+    }
+}

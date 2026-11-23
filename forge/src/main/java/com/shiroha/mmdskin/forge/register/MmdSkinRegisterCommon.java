@@ -1,6 +1,7 @@
 package com.shiroha.mmdskin.forge.register;
 
 import com.shiroha.mmdskin.forge.network.MmdSkinNetworkPack;
+import com.shiroha.mmdskin.forge.network.ModelStateNetwork;
 import com.shiroha.mmdskin.forge.stage.ForgeStageSessionRegistry;
 import com.shiroha.mmdskin.player.sync.ServerModelRegistry;
 
@@ -27,6 +28,9 @@ public class MmdSkinRegisterCommon {
 
         channel.registerMessage(0, MmdSkinNetworkPack.class,
                 MmdSkinNetworkPack::pack, MmdSkinNetworkPack::new, MmdSkinNetworkPack::handle);
+
+        ModelStateNetwork.register();
+        MinecraftForge.EVENT_BUS.addListener(ModelStateCommands::register);
 
         MinecraftForge.EVENT_BUS.addListener((PlayerEvent.PlayerLoggedOutEvent event) -> {
             ServerModelRegistry.onPlayerLeave(event.getEntity().getUUID());

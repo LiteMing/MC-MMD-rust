@@ -1,6 +1,7 @@
 package com.shiroha.mmdskin.render.entity;
 
 import com.shiroha.mmdskin.model.runtime.ManagedModel;
+import com.shiroha.mmdskin.model.runtime.ScriptedModelStateClient;
 import com.shiroha.mmdskin.player.runtime.EntityAnimState;
 import com.shiroha.mmdskin.render.scene.MutableRenderPose;
 import net.minecraft.util.Mth;
@@ -28,6 +29,7 @@ public final class EntityAnimationResolver {
         params.translation.zero();
 
         if (entity instanceof LivingEntity living) {
+            if (ScriptedModelStateClient.updateAnimation(living, model, !living.isSleeping())) return;
             if (living.getHealth() <= 0.0f) {
                 changeAnimOnce(model, EntityAnimState.State.Die, 0);
                 return;
