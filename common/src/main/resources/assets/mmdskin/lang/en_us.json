@@ -1,4 +1,8 @@
 {
+  "gui.mmdskin.camera.title": "Third-person Camera",
+  "gui.mmdskin.camera.distance": "Distance %s",
+  "gui.mmdskin.camera.yaw": "Yaw %s°",
+  "gui.mmdskin.camera.pitch": "Pitch %s°",
   "gui.mmdskin.mod_settings.player_ragdoll": "Player Death Ragdoll",
   "gui.mmdskin.mod_settings.surface_rain": "Surface Rain",
   "gui.mmdskin.mod_settings.surface_rain.tooltip": "Simulates rain on nearby models in Toon mode",

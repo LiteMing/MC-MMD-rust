@@ -5,6 +5,8 @@ import com.shiroha.mmdskin.MmdSkin;
 import com.shiroha.mmdskin.forge.config.ModConfigScreen;
 import com.shiroha.mmdskin.render.entity.EntityRenderFactory;
 import com.shiroha.mmdskin.ui.wheel.ConfigWheelScreen;
+import com.shiroha.mmdskin.ui.wheel.ThirdPersonCameraScreen;
+import com.shiroha.mmdskin.forge.config.MmdSkinConfig;
 import com.shiroha.mmdskin.util.KeyMappingUtil;
 import java.io.File;
 import net.minecraft.client.KeyMapping;
@@ -80,6 +82,7 @@ public class MmdSkinRegisterClient {
         KeyMappingUtil.setBoundKeyGetter(k -> k.getKey());
         MinecraftForge.EVENT_BUS.register(ForgeEventHandler.class);
         ConfigWheelScreen.setModSettingsScreenFactory(() -> ModConfigScreen.create(null));
+        ConfigWheelScreen.setCameraScreenFactory(() -> new ThirdPersonCameraScreen(MmdSkinConfig.getData(), MmdSkinConfig::save));
         NETWORK_BINDINGS.register();
     }
 

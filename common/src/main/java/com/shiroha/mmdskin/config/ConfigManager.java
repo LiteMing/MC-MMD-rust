@@ -1,5 +1,6 @@
 package com.shiroha.mmdskin.config;
 
+import com.shiroha.mmdskin.player.render.ThirdPersonCamera;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
@@ -13,6 +14,10 @@ public class ConfigManager {
 
     public static void init(IConfigProvider configProvider) {
         provider = configProvider;
+    }
+
+    public static ThirdPersonCamera.Settings getThirdPersonCameraSettings() {
+        return provider == null ? new ThirdPersonCamera.Settings(4f, 0f, 0f) : provider.getThirdPersonCameraSettings();
     }
 
     public static boolean isOpenGLLightingEnabled() {

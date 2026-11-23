@@ -24,6 +24,7 @@ public class ConfigWheelScreen extends AbstractWheelScreen {
     private final List<ConfigSlot> configSlots;
     private final KeyMapping monitoredKey;
     private static Supplier<Screen> modSettingsScreenFactory;
+    private static Supplier<Screen> cameraScreenFactory;
 
     public ConfigWheelScreen(KeyMapping keyMapping) {
         super(Component.translatable("gui.mmdskin.config_wheel"), STYLE);
@@ -34,6 +35,10 @@ public class ConfigWheelScreen extends AbstractWheelScreen {
 
     public static void setModSettingsScreenFactory(Supplier<Screen> factory) {
         modSettingsScreenFactory = factory;
+    }
+
+    public static void setCameraScreenFactory(Supplier<Screen> factory) {
+        cameraScreenFactory = factory;
     }
 
     private void initConfigSlots() {
@@ -55,6 +60,10 @@ public class ConfigWheelScreen extends AbstractWheelScreen {
         configSlots.add(new ConfigSlot("stage",
                 Component.translatable("gui.mmdskin.config.stage_mode").getString(),
                 "stage", this::openStageSelect));
+        if (cameraScreenFactory != null) {
+            configSlots.add(new ConfigSlot("camera", Component.translatable("gui.mmdskin.camera.title").getString(),
+                    "cam", () -> Minecraft.getInstance().setScreen(cameraScreenFactory.get())));
+        }
         configSlots.add(new ConfigSlot("settings",
                 Component.translatable("gui.mmdskin.config.mod_settings").getString(),
                 "cfg", this::openModSettings));

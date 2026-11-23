@@ -1,4 +1,8 @@
 {
+  "gui.mmdskin.camera.title": "第三人称镜头",
+  "gui.mmdskin.camera.distance": "距离 %s",
+  "gui.mmdskin.camera.yaw": "水平角度 %s°",
+  "gui.mmdskin.camera.pitch": "俯仰角度 %s°",
   "gui.mmdskin.mod_settings.player_ragdoll": "玩家死亡布娃娃",
   "gui.mmdskin.mod_settings.surface_rain": "雨水湿润",
   "gui.mmdskin.mod_settings.surface_rain.tooltip": "启用 3渲2 时模拟近景模型表面的雨水",

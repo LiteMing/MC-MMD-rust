@@ -7,6 +7,8 @@ import com.shiroha.mmdskin.fabric.network.MmdSkinNetworkPack;
 import com.shiroha.mmdskin.mixin.fabric.KeyMappingAccessor;
 import com.shiroha.mmdskin.render.entity.EntityRenderFactory;
 import com.shiroha.mmdskin.ui.wheel.ConfigWheelScreen;
+import com.shiroha.mmdskin.ui.wheel.ThirdPersonCameraScreen;
+import com.shiroha.mmdskin.fabric.config.MmdSkinConfig;
 import com.shiroha.mmdskin.util.KeyMappingUtil;
 import java.io.File;
 import net.fabricmc.api.EnvType;
@@ -72,6 +74,7 @@ public class MmdSkinRegisterClient {
         }
 
         ConfigWheelScreen.setModSettingsScreenFactory(() -> ModConfigScreen.create(null));
+        ConfigWheelScreen.setCameraScreenFactory(() -> new ThirdPersonCameraScreen(MmdSkinConfig.getData(), MmdSkinConfig::save));
         NETWORK_BINDINGS.register(MCinstance);
         RUNTIME_HOOKS.register(MCinstance);
 

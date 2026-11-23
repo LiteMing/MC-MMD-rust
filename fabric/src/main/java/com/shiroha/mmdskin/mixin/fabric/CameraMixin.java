@@ -5,6 +5,7 @@ import com.shiroha.mmdskin.config.RuntimeConfigPortHolder;
 import com.shiroha.mmdskin.fabric.YsmCompat;
 import com.shiroha.mmdskin.stage.client.camera.MMDCameraController;
 import com.shiroha.mmdskin.player.runtime.FirstPersonManager;
+import com.shiroha.mmdskin.player.render.ThirdPersonCamera;
 import net.minecraft.client.Camera;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.Entity;
@@ -15,6 +16,7 @@ import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
+import org.spongepowered.asm.mixin.injection.ModifyArg;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 /** 相机 Mixin，用于接管舞台模式与第一人称 MMD 相机位置。 */
@@ -26,6 +28,15 @@ public abstract class CameraMixin {
 
     @Shadow
     protected abstract void setRotation(float yaw, float pitch);
+
+    @ModifyArg(method = "setup", at = @At(value = "INVOKE", target = "Lnet/minecraft/client/Camera;getMaxZoom(D)D"))
+    private double mmdskin$thirdPersonDistance(double distance) {
+        Camera camera = (Camera) (Object) this;
+        var settings = ThirdPersonCamera.resolve(camera.getEntity());
+        if (settings == null) return distance;
+        setRotation(camera.getYRot() + settings.yaw(), Mth.clamp(camera.getXRot() + settings.pitch(), -89, 89));
+        return settings.distance();
+    }
 
     @Inject(method = "setup", at = @At("TAIL"))
     private void onSetup(BlockGetter level, Entity entity, boolean detached, boolean mirrored, float partialTick, CallbackInfo ci) {

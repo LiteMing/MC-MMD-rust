@@ -1,5 +1,7 @@
 package com.shiroha.mmdskin.config;
 
+import com.shiroha.mmdskin.player.render.ThirdPersonCamera;
+
 /**
  * 渲染相关配置子接口
  */
@@ -30,6 +32,10 @@ public interface IRenderConfig {
     default int getAnimationLodFarUpdateInterval() { return 4; }
 
     default boolean isFirstPersonModelEnabled() { return false; }
+
+    default ThirdPersonCamera.Settings getThirdPersonCameraSettings() {
+        return new ThirdPersonCamera.Settings(4f, 0f, 0f);
+    }
 
     default float getFirstPersonCameraForwardOffset() { return 0.0f; }
 

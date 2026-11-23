@@ -1,5 +1,7 @@
 package com.shiroha.mmdskin.config;
 
+import com.shiroha.mmdskin.player.render.ThirdPersonCamera;
+
 /**
  * 配置提供者基类（DRY 原则）
  */
@@ -55,6 +57,9 @@ public abstract class AbstractMmdSkinConfig implements ConfigManager.IConfigProv
     @Override public float getPhysicsLodMaxDistance() { return data.physicsLodMaxDistance; }
 
     @Override public boolean isFirstPersonModelEnabled() { return data.firstPersonModelEnabled; }
+    @Override public ThirdPersonCamera.Settings getThirdPersonCameraSettings() {
+        return new ThirdPersonCamera.Settings(data.thirdPersonDistance, data.thirdPersonYaw, data.thirdPersonPitch);
+    }
     @Override public float getFirstPersonCameraForwardOffset() { return data.firstPersonCameraForwardOffset; }
     @Override public float getFirstPersonCameraVerticalOffset() { return data.firstPersonCameraVerticalOffset; }
     @Override public boolean isDebugHudEnabled() { return data.debugHudEnabled; }

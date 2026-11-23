@@ -38,6 +38,9 @@ public class ConfigData {
 
     public boolean toonRenderingEnabled = false;
     public boolean surfaceRainEnabled = false;
+    public float thirdPersonDistance = 4f;
+    public float thirdPersonYaw = 0f;
+    public float thirdPersonPitch = 0f;
     public int toonLevels = 4;
     public float toonRimPower = 5.6f;
     public float toonRimIntensity = 0.02f;
