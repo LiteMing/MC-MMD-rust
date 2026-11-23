@@ -72,9 +72,14 @@ public final class FirstPersonManager {
     public static boolean shouldRenderFirstPerson() {
         if (isLocalVrMmdModelActive()) return false;
         if (!RuntimeConfigPortHolder.get().isFirstPersonModelEnabled()) return false;
+        return isLocalFirstPersonView()
+                && MmdSkinRendererPlayerHelper.isUsingMmdModel(Minecraft.getInstance().player);
+    }
+
+    public static boolean isLocalFirstPersonView() {
         Minecraft mc = Minecraft.getInstance();
-        if (mc.options.getCameraType() != CameraType.FIRST_PERSON) return false;
-        return mc.player != null && MmdSkinRendererPlayerHelper.isUsingMmdModel(mc.player);
+        // A follow camera can keep the first-person control setting while using a separate camera entity.
+        return mc.player != null && mc.getCameraEntity() == mc.player && mc.options.getCameraType().isFirstPerson();
     }
 
     public static void preRender(long modelHandle, float modelScale, boolean isLocalPlayer) {

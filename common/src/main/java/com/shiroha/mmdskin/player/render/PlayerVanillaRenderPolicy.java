@@ -1,7 +1,6 @@
 package com.shiroha.mmdskin.player.render;
 
 import com.shiroha.mmdskin.player.runtime.FirstPersonManager;
-import net.minecraft.client.Minecraft;
 
 /** 文件职责：决定玩家是否回退到原版渲染管线。 */
 final class PlayerVanillaRenderPolicy {
@@ -13,8 +12,7 @@ final class PlayerVanillaRenderPolicy {
             return request.ysmActive() || shouldUseVanillaRenderer(request.selectedModel(), request.player())
                     ? PlayerRenderAction.FALLTHROUGH : null;
         }
-        Minecraft minecraft = Minecraft.getInstance();
-        boolean isLocalFirstPerson = request.localPlayer() && minecraft.options.getCameraType().isFirstPerson();
+        boolean isLocalFirstPerson = request.localPlayer() && FirstPersonManager.isLocalFirstPersonView();
 
         if (isLocalFirstPerson && !FirstPersonManager.shouldRenderFirstPerson() && !FirstPersonManager.vrRuntime().isLocalPlayerInVr()) {
             return PlayerRenderAction.FALLTHROUGH;

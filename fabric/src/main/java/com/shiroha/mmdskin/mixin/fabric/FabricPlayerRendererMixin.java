@@ -33,7 +33,7 @@ public abstract class FabricPlayerRendererMixin extends LivingEntityRenderer<Abs
                          MultiBufferSource vertexConsumers, int packedLight, CallbackInfo ci) {
         Minecraft minecraft = Minecraft.getInstance();
         boolean isLocalPlayer = minecraft.player != null && minecraft.player.getUUID().equals(player.getUUID());
-        if (!InventoryRenderHelper.isRenderingPreview() && isLocalPlayer && minecraft.options.getCameraType().isFirstPerson()
+        if (!InventoryRenderHelper.isRenderingPreview() && isLocalPlayer && FirstPersonManager.isLocalFirstPersonView()
                 && !FirstPersonManager.shouldRenderFirstPerson() && !VRArmHider.isLocalPlayerInVR()) {
             FirstPersonManager.reset();
             return;
