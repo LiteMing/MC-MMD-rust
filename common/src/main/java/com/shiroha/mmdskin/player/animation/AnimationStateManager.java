@@ -83,16 +83,52 @@ public class AnimationStateManager {
             state.airborne = false;
         }
 
-        if (state.stateLayers[BODY] != target) {
-            String key = target == EntityAnimState.State.Sneak ? "sneakIdle" : target.propertyName;
+        if ((target == EntityAnimState.State.Walk || target == EntityAnimState.State.Sprint)
+                && !model.animationLibrary().hasLocomotionOverride(target.propertyName)
+                && updateMatchedGait(player, model, target)) {
+            return target;
+        }
+        String key = target == EntityAnimState.State.Sneak ? "sneakIdle" : target.propertyName;
+        if (state.stateLayers[BODY] != target || !Objects.equals(state.layerAnimationKeys[BODY], key)) {
             long handle = model.animationLibrary().animation(key);
             if (handle == 0) handle = model.animationLibrary().animation("idle");
             boolean loop = target != EntityAnimState.State.Land && target != EntityAnimState.State.Jump
                     && target != EntityAnimState.State.Die;
             float blend = target == EntityAnimState.State.Land || target == EntityAnimState.State.Jump ? ACTION_BLEND : LOCOMOTION_BLEND;
+            model.modelInstance().setLocomotion(-1.0f, 1.0f);
             setLayer(model, BODY, target, key, handle, loop, blend);
         }
         return target;
+    }
+
+    private static boolean updateMatchedGait(AbstractClientPlayer player, ManagedModel model, EntityAnimState.State target) {
+        var data = model.entityState();
+        int tick = player.tickCount;
+        if (data.stateLayers[BODY] == target && data.gaitTick != Integer.MIN_VALUE && tick - data.gaitTick < 4) {
+            return data.layerAnimationKeys[BODY] != null && data.layerAnimationKeys[BODY].startsWith("gait");
+        }
+        double yaw = Math.toRadians(player.yBodyRot);
+        double dx = player.getX() - player.xo;
+        double dz = player.getZ() - player.zo;
+        double side = dx * Math.cos(yaw) + dz * Math.sin(yaw);
+        double forward = dz * Math.cos(yaw) - dx * Math.sin(yaw);
+        double nextSide = side + (side - data.gaitSide) * 0.38;
+        double nextForward = forward + (forward - data.gaitForward) * 0.38;
+        data.gaitTick = tick;
+        data.gaitSide = side;
+        data.gaitForward = forward;
+        var instance = model.modelInstance();
+        String currentKey = data.layerAnimationKeys[BODY];
+        var match = GaitMatcher.match(side, forward, nextSide, nextForward, target == EntityAnimState.State.Sprint ? 0.28 : 0.20,
+                instance.locomotionPhase(), currentKey, target == EntityAnimState.State.Sprint ? "gaitRun" : "gaitWalk");
+        boolean changed = !Objects.equals(currentKey, match.key());
+        if (changed) {
+            long handle = model.animationLibrary().animation(match.key());
+            if (handle == 0) return false;
+            setLayer(model, BODY, target, match.key(), handle, true, LOCOMOTION_BLEND);
+        }
+        instance.setLocomotion(changed ? match.phase() : -1.0f, match.speed());
+        return true;
     }
 
     private static EntityAnimState.State resolveMovement(AbstractClientPlayer player) {

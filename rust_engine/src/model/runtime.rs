@@ -1072,6 +1072,21 @@ impl MmdModel {
         self.animation_layer_manager.seek_layer(layer_id, frame);
     }
 
+    pub fn locomotion_phase(&self) -> f32 {
+        self.animation_layer_manager.get_layer(0).map_or(0.0, |layer| {
+            (layer.current_frame() / layer.max_frame().max(1) as f32).rem_euclid(1.0)
+        })
+    }
+
+    pub fn set_locomotion(&mut self, phase: f32, speed: f32) {
+        if speed.is_finite() {
+            self.set_layer_speed(0, speed.clamp(0.65, 1.65));
+        }
+        if (0.0..1.0).contains(&phase) {
+            self.seek_layer(0, phase * self.get_layer_max_frame(0) as f32);
+        }
+    }
+
     /// 设置层淡入淡出时间
     pub fn set_layer_fade_times(&mut self, layer_id: usize, fade_in: f32, fade_out: f32) {
         self.animation_layer_manager

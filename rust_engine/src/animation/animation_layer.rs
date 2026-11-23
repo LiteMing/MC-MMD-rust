@@ -774,5 +774,13 @@ mod tests {
                 assert!(clip.contains_bone_track(arm));
             }
         }
+        for gait in ["Walk", "Run"] {
+            for heading in ["North", "NorthEast", "East", "SouthEast", "South", "SouthWest", "West", "NorthWest"] {
+                let clip = VmdAnimation::load(defaults.join(format!("gait{gait}{heading}.vmd"))).unwrap();
+                assert!(clip.max_frame() >= 20);
+                assert!(clip.contains_bone_track("左足ＩＫ"));
+                assert!(clip.contains_bone_track("右足ＩＫ"));
+            }
+        }
     }
 }

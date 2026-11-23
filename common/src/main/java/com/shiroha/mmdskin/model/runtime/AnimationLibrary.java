@@ -21,6 +21,7 @@ public final class AnimationLibrary {
     private final NativeAnimationPort nativeAnimationPort;
     private final ModelInstance modelInstance;
     private final Map<String, Long> handlesByName = new ConcurrentHashMap<>();
+    private final Map<String, Boolean> overrideNames = new ConcurrentHashMap<>();
 
     public AnimationLibrary(ModelInstance modelInstance, NativeAnimationPort nativeAnimationPort) {
         this.modelInstance = modelInstance;
@@ -38,6 +39,24 @@ public final class AnimationLibrary {
     public void invalidate() {
         handlesByName.values().forEach(this::deleteHandle);
         handlesByName.clear();
+        overrideNames.clear();
+    }
+
+    public boolean hasLocomotionOverride(String name) {
+        return overrideNames.computeIfAbsent(name, key -> {
+            String modelDirectory = modelInstance.modelDir();
+            if (modelDirectory != null && (ModelAnimConfig.getMappedFile(modelDirectory, key) != null
+                    || containsAnimation(PathConstants.getModelAnimsDirByPath(modelDirectory), key)
+                    || containsAnimation(new File(modelDirectory), key))) return true;
+            return customAnimDir != null && containsAnimation(new File(customAnimDir), key);
+        });
+    }
+
+    private static boolean containsAnimation(File directory, String name) {
+        for (String extension : ANIMATION_EXTENSIONS) {
+            if (new File(directory, name + extension).isFile()) return true;
+        }
+        return false;
     }
 
     public void dispose() {

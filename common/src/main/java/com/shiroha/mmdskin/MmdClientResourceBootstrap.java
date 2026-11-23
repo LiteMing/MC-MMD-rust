@@ -31,7 +31,11 @@ final class MmdClientResourceBootstrap {
             "blockLeft.vmd", "blockRight.vmd", "bowLeft.vmd", "bowRight.vmd",
             "crossbowLeft.vmd", "crossbowRight.vmd", "drinkLeft.vmd", "drinkRight.vmd",
             "eatLeft.vmd", "eatRight.vmd", "holdLeft.vmd", "holdRight.vmd",
-            "spearLeft.vmd", "spearRight.vmd", "strikeLeft.vmd", "strikeRight.vmd"
+            "spearLeft.vmd", "spearRight.vmd", "strikeLeft.vmd", "strikeRight.vmd",
+            "gaitWalkNorth.vmd", "gaitWalkNorthEast.vmd", "gaitWalkEast.vmd", "gaitWalkSouthEast.vmd",
+            "gaitWalkSouth.vmd", "gaitWalkSouthWest.vmd", "gaitWalkWest.vmd", "gaitWalkNorthWest.vmd",
+            "gaitRunNorth.vmd", "gaitRunNorthEast.vmd", "gaitRunEast.vmd", "gaitRunSouthEast.vmd",
+            "gaitRunSouth.vmd", "gaitRunSouthWest.vmd", "gaitRunWest.vmd", "gaitRunNorthWest.vmd"
     };
 
     private MmdClientResourceBootstrap() {

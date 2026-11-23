@@ -35,6 +35,8 @@ public interface NativeRenderBackendPort extends NativeModelPort, NativeModelLoa
     int getMaterialSphereMode(long modelHandle, int materialIndex);
     boolean getPmxRenderMaterial(long modelHandle, int materialIndex, float[] values);
     boolean isLayerAnimationFinished(long modelHandle, long layer);
+    float getLocomotionPhase(long modelHandle);
+    void setLocomotion(long modelHandle, float phase, float speed);
     int getFootIkPositions(long modelHandle, float[] positions);
     void setFootTerrain(long modelHandle, float[] offsets);
 

@@ -1504,6 +1504,30 @@ pub extern "system" fn Java_com_shiroha_mmdskin_NativeFunc_SeekLayer(
     }
 }
 
+#[no_mangle]
+pub extern "system" fn Java_com_shiroha_mmdskin_NativeFunc_GetLocomotionPhase(
+    _env: JNIEnv,
+    _class: JClass,
+    model: jlong,
+) -> jfloat {
+    let models = MODELS.read().unwrap();
+    models.get(&model).map_or(0.0, |model| model.lock().unwrap().locomotion_phase())
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_shiroha_mmdskin_NativeFunc_SetLocomotion(
+    _env: JNIEnv,
+    _class: JClass,
+    model: jlong,
+    phase: jfloat,
+    speed: jfloat,
+) {
+    let models = MODELS.read().unwrap();
+    if let Some(model) = models.get(&model) {
+        model.lock().unwrap().set_locomotion(phase, speed);
+    }
+}
+
 /// 设置动画层淡入淡出时间
 /// layer: 动画层ID（0-3）
 /// fadeIn: 淡入时间（秒）

@@ -29,6 +29,10 @@ public interface ModelInstance {
         return true;
     }
 
+    default float locomotionPhase() { return 0f; }
+
+    default void setLocomotion(float phase, float speed) { }
+
     default int getFootIkPositions(float[] positions) { return 0; }
 
     default void setFootTerrain(float[] offsets) { }

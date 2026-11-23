@@ -120,6 +120,10 @@ public class NativeFunc {
 
     public native void SeekLayer(long model, long layer, float frame);
 
+    public native float GetLocomotionPhase(long model);
+
+    public native void SetLocomotion(long model, float phase, float speed);
+
     public native void ResetModelPhysics(long model);
 
     public native long CreateMat();

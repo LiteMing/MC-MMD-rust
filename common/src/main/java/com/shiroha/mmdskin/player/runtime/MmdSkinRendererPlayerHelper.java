@@ -106,6 +106,7 @@ public final class MmdSkinRendererPlayerHelper {
     }
 
     private static void clearOverlayLayers(ModelInstance model) {
+        model.setLocomotion(-1.0f, 1.0f);
         model.changeAnim(0, 1);
         model.changeAnim(0, 2);
         model.changeAnim(0, 3);

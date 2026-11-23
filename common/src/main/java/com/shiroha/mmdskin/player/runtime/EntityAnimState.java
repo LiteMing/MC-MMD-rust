@@ -60,6 +60,9 @@ public class EntityAnimState {
     public boolean actionMasksInitialized;
     public boolean airborne;
     public int lastSwingTime = -1;
+    public int gaitTick = Integer.MIN_VALUE;
+    public double gaitSide;
+    public double gaitForward;
     public final String[] queuedSwings = new String[4];
     public final float[] footIkPositions = new float[6];
     public final float[] footTerrainOffsets = new float[6];
@@ -88,6 +91,9 @@ public class EntityAnimState {
     public void invalidateStateLayers() {
         airborne = false;
         lastSwingTime = -1;
+        gaitTick = Integer.MIN_VALUE;
+        gaitSide = 0;
+        gaitForward = 0;
         footInContact[0] = false;
         footInContact[1] = false;
         for (int i = 0; i < stateLayers.length; i++) {

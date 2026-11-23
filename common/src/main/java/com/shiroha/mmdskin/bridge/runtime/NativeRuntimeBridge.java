@@ -267,6 +267,16 @@ public final class NativeRuntimeBridge implements
     }
 
     @Override
+    public float getLocomotionPhase(long modelHandle) {
+        return nativeFunc().GetLocomotionPhase(modelHandle);
+    }
+
+    @Override
+    public void setLocomotion(long modelHandle, float phase, float speed) {
+        nativeFunc().SetLocomotion(modelHandle, phase, speed);
+    }
+
+    @Override
     public int getFootIkPositions(long modelHandle, float[] positions) {
         return nativeFunc().GetFootIkPositions(modelHandle, positions);
     }

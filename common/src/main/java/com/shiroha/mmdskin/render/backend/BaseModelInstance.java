@@ -114,6 +114,16 @@ public abstract class BaseModelInstance implements ModelInstance {
     }
 
     @Override
+    public float locomotionPhase() {
+        return model == 0 ? 0f : backendPort().getLocomotionPhase(model);
+    }
+
+    @Override
+    public void setLocomotion(float phase, float speed) {
+        if (model != 0) backendPort().setLocomotion(model, phase, speed);
+    }
+
+    @Override
     public int getFootIkPositions(float[] positions) {
         return model == 0 ? 0 : backendPort().getFootIkPositions(model, positions);
     }
