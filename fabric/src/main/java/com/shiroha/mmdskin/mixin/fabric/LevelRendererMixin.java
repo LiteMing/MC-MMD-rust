@@ -55,7 +55,7 @@ public abstract class LevelRendererMixin {
                 return false;
             }
 
-            return camera.getXRot() >= 0;
+            return true;
         }
 
         return camera.isDetached();
