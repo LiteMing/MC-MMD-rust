@@ -4,9 +4,13 @@ import com.shiroha.mmdskin.bridge.runtime.NativeAnimationPort;
 import com.shiroha.mmdskin.config.ModelAnimConfig;
 import com.shiroha.mmdskin.config.PathConstants;
 import java.io.File;
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.file.Files;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import org.apache.commons.io.IOUtils;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
@@ -48,8 +52,23 @@ public final class AnimationLibrary {
             if (modelDirectory != null && (ModelAnimConfig.getMappedFile(modelDirectory, key) != null
                     || containsAnimation(PathConstants.getModelAnimsDirByPath(modelDirectory), key)
                     || containsAnimation(new File(modelDirectory), key))) return true;
-            return customAnimDir != null && containsAnimation(new File(customAnimDir), key);
+            return containsAnimation(new File(customAnimDir), key) || hasReplacedDefaultAnimation(key);
         });
+    }
+
+    private static boolean hasReplacedDefaultAnimation(String name) {
+        File directory = new File(defaultAnimDir);
+        File motion = new File(directory, name + ".vmd");
+        if (!motion.isFile()) return containsAnimation(directory, name);
+
+        try (InputStream packaged = AnimationLibrary.class.getResourceAsStream(
+                "/assets/mmdskin/default_anim/" + motion.getName());
+             InputStream installed = Files.newInputStream(motion.toPath())) {
+            return packaged == null || !IOUtils.contentEquals(installed, packaged);
+        } catch (IOException e) {
+            logger.warn("Could not compare default animation {}", motion, e);
+            return false;
+        }
     }
 
     private static boolean containsAnimation(File directory, String name) {
