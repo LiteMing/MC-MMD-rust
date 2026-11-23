@@ -284,6 +284,15 @@ final class GpuSkinningModelRenderer {
     }
 
     private static void renderToon(GpuSkinningModelInstance target, float lightIntensity, int water) {
+        renderToonMainPass(target, lightIntensity, water, false);
+        if (GpuSkinningModelInstance.toonConfig.isOutlineEnabled()) {
+            renderOutlinePass(target);
+        }
+        renderToonMainPass(target, lightIntensity, water, true);
+        GL46C.glUseProgram(0);
+    }
+
+    private static void renderToonMainPass(GpuSkinningModelInstance target, float lightIntensity, int water, boolean translucent) {
         GpuSkinningModelInstance.toonShaderCpu.useMain();
         int toonPosLoc = GpuSkinningModelInstance.toonShaderCpu.getPositionLocation();
         int toonNorLoc = GpuSkinningModelInstance.toonShaderCpu.getNormalLocation();
@@ -313,7 +322,7 @@ final class GpuSkinningModelRenderer {
         ToonRenderHelper.bindSphereUv(target.sphereUvBuffer);
         GpuSkinningModelInstance.toonShaderCpu.bindSurfaceRain(water);
         ToonRenderHelper.drawMaterials(GpuSkinningModelInstance.toonShaderCpu, target.mats, target.subMeshDataBuf,
-                target.subMeshCount, target.indexElementSize, target.indexType, target::effectiveMaterialAlpha);
+                target.subMeshCount, target.indexElementSize, target.indexType, target::effectiveMaterialAlpha, translucent);
         GL46C.glDisableVertexAttribArray(3);
         GL46C.glDisableVertexAttribArray(4);
 
@@ -321,11 +330,6 @@ final class GpuSkinningModelRenderer {
         if (toonNorLoc != -1) GL46C.glDisableVertexAttribArray(toonNorLoc);
         if (uvLoc != -1) GL46C.glDisableVertexAttribArray(uvLoc);
 
-        if (GpuSkinningModelInstance.toonConfig.isOutlineEnabled()) {
-            renderOutlinePass(target);
-        }
-
-        GL46C.glUseProgram(0);
     }
 
     private static void renderOutlinePass(GpuSkinningModelInstance target) {

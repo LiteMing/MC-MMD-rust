@@ -44,6 +44,8 @@ public abstract class ToonShaderBase {
     private int hasDiffuseLocation;
     private int parallaxLocation;
     private int surfaceRainLocation;
+    private int faceShadingLocation;
+    private int translucentPassLocation;
     private int materialAlphaLocation;
     private int pmxMaterialLocation;
     private int materialDiffuseLocation;
@@ -57,7 +59,6 @@ public abstract class ToonShaderBase {
     protected int outlineWidthLocation = -1;
     protected int outlineColorLocation = -1;
     protected int outlineSampler0Location = -1;
-    protected int outlineAlphaCutoffLocation = -1;
 
     protected int positionLocation = -1;
     protected int normalLocation = -1;
@@ -127,6 +128,8 @@ public abstract class ToonShaderBase {
         hasDiffuseLocation = GL46C.glGetUniformLocation(mainProgram, "HasDiffuse");
         parallaxLocation = GL46C.glGetUniformLocation(mainProgram, "PupilParallax");
         surfaceRainLocation = GL46C.glGetUniformLocation(mainProgram, "HasSurfaceRain");
+        faceShadingLocation = GL46C.glGetUniformLocation(mainProgram, "FaceShading");
+        translucentPassLocation = GL46C.glGetUniformLocation(mainProgram, "TranslucentPass");
         materialAlphaLocation = GL46C.glGetUniformLocation(mainProgram, "MaterialAlpha");
         pmxMaterialLocation = GL46C.glGetUniformLocation(mainProgram, "PmxMaterial");
         materialDiffuseLocation = GL46C.glGetUniformLocation(mainProgram, "MaterialDiffuse");
@@ -138,7 +141,6 @@ public abstract class ToonShaderBase {
         outlineWidthLocation = GL46C.glGetUniformLocation(outlineProgram, "OutlineWidth");
         outlineColorLocation = GL46C.glGetUniformLocation(outlineProgram, "OutlineColor");
         outlineSampler0Location = GL46C.glGetUniformLocation(outlineProgram, "Sampler0");
-        outlineAlphaCutoffLocation = GL46C.glGetUniformLocation(outlineProgram, "AlphaCutoff");
         outlineMaterialLocation = GL46C.glGetUniformLocation(outlineProgram, "MaterialEdge");
         outlineHasDiffuseLocation = GL46C.glGetUniformLocation(outlineProgram, "HasDiffuse");
     }
@@ -176,6 +178,7 @@ public abstract class ToonShaderBase {
     }
 
     public void bindMaterial(ModelMaterial material, float alpha) {
+        GL46C.glUniform1i(faceShadingLocation, material.faceShading());
         GL46C.glUniform1f(materialAlphaLocation, alpha);
         GL46C.glUniform1i(pmxMaterialLocation, material.pmx == null ? 0 : 1);
         if (material.pmx != null) {
@@ -189,6 +192,10 @@ public abstract class ToonShaderBase {
         GL46C.glUniform1i(hasDiffuseLocation, material.tex == 0 ? 0 : 1);
         GL46C.glUniform1i(parallaxLocation, material.pupilParallax ? 1 : 0);
         bindAuxiliaryTextures(material.sphereTexture, material.toonTexture);
+    }
+
+    public void setTranslucentPass(boolean translucent) {
+        GL46C.glUniform1i(translucentPassLocation, translucent ? 1 : 0);
     }
 
     public void bindOutlineMaterial(ModelMaterial material, float alpha, float width) {
@@ -317,11 +324,6 @@ public abstract class ToonShaderBase {
         }
     }
 
-    public void setOutlineAlphaCutoff(float cutoff) {
-        if (outlineAlphaCutoffLocation >= 0) {
-            GL46C.glUniform1f(outlineAlphaCutoffLocation, cutoff);
-        }
-    }
 
     public int getMainProgram() { return mainProgram; }
     public int getOutlineProgram() { return outlineProgram; }

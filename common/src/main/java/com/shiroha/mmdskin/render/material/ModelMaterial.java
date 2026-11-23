@@ -11,7 +11,8 @@ public class ModelMaterial {
             "eye", "eyes", "eyeline", "eyelash", "eyelid", "iris", "pupil", "brow", "eyebrow",
             "mouth", "lip", "teeth", "tooth", "tongue", "gum", "lash", "highlight", "eyeshadow",
             "瞳", "目", "眉", "睫", "口", "唇", "牙", "舌", "ハイライト", "まつげ", "くち",
-            "くちびる", "アイ", "アイライン", "アイラッシュ"
+            "くちびる", "アイ", "アイライン", "アイラッシュ",
+            "歯", "涙", "照れ", "青ざめ", "blush", "tear"
     };
 
     public int tex = 0;
@@ -77,12 +78,33 @@ public class ModelMaterial {
     }
 
     private Boolean cachedIsFacialFeature;
+    private int faceShading = -1;
+    private Boolean cachedIsAlphaHair;
+
+    public int faceShading() {
+        if (faceShading < 0) {
+            String materialName = name == null ? "" : name.toLowerCase(Locale.ROOT);
+            boolean face = materialName.contains("顔") || materialName.contains("脸") || materialName.contains("臉")
+                    || materialName.equals("face") || materialName.startsWith("face_") || materialName.startsWith("face ");
+            faceShading = containsFacialToken(materialName) ? 2 : face ? 1 : 0;
+        }
+        return faceShading;
+    }
 
     public boolean isFacialFeature() {
         if (cachedIsFacialFeature == null) {
-            cachedIsFacialFeature = containsFacialToken(name) || containsFacialToken(texturePath);
+            cachedIsFacialFeature = faceShading() != 0 || containsFacialToken(texturePath);
         }
         return cachedIsFacialFeature;
+    }
+
+    public boolean isAlphaHair() {
+        if (cachedIsAlphaHair == null) {
+            String materialName = name == null ? "" : name.toLowerCase(Locale.ROOT);
+            cachedIsAlphaHair = hasAlpha && (materialName.contains("髪") || materialName.contains("髮")
+                    || materialName.contains("发") || materialName.contains("hair") || materialName.contains("bangs"));
+        }
+        return cachedIsAlphaHair;
     }
 
     private static boolean containsFacialToken(String value) {

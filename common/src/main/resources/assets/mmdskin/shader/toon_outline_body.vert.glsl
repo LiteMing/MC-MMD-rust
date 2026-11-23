@@ -10,7 +10,6 @@ uniform float OutlineWidth;
 
 out vec2 texCoord0;
 out vec3 viewNormal;
-out vec3 viewPos;
 
 void main() {
     mat3 normalMatrix = transpose(inverse(mat3(ModelViewMat)));
@@ -25,5 +24,4 @@ void main() {
     gl_Position = ProjMat * vPos;
     texCoord0 = UV0;
     viewNormal = transformedNormal;
-    viewPos = vPos.xyz;
 }

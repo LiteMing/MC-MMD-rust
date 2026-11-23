@@ -39,8 +39,19 @@ public final class SubMeshDrawHelper {
         void bind(int materialId, float alpha);
     }
 
+    @FunctionalInterface
+    public interface MaterialFilter {
+        boolean include(int materialId, float alpha);
+    }
+
     public static void draw(ByteBuffer subMeshDataBuf, int subMeshCount, int indexElementSize, int indexType,
                             TextureResolver textureResolver, AlphaResolver alphaResolver, MaterialBinder binder) {
+        draw(subMeshDataBuf, subMeshCount, indexElementSize, indexType, textureResolver, alphaResolver, binder, null);
+    }
+
+    public static void draw(ByteBuffer subMeshDataBuf, int subMeshCount, int indexElementSize, int indexType,
+                            TextureResolver textureResolver, AlphaResolver alphaResolver, MaterialBinder binder,
+                            MaterialFilter filter) {
         RenderSystem.activeTexture(GL46C.GL_TEXTURE0);
         int lastBoundTexture = -1;
 
@@ -54,7 +65,7 @@ public final class SubMeshDrawHelper {
             boolean bothFace = subMeshDataBuf.get(base + 17) != 0;
 
             float effectiveAlpha = visible ? alphaResolver.resolve(materialId, alpha) : 0.0f;
-            if (effectiveAlpha < 0.001f) {
+            if (effectiveAlpha < 0.001f || filter != null && !filter.include(materialId, effectiveAlpha)) {
                 continue;
             }
 

@@ -20,7 +20,7 @@ import java.nio.ByteBuffer;
 public class ToonRenderHelper {
 
     private static final ToonConfig toonConfig = ToonConfig.getInstance();
-    private static final float ALPHA_CUTOFF = 0.1f;
+    private static final float ALPHA_CUTOFF = 1.0f / 255.0f;
 
     public static int uploadSphereUv(NativeRenderBackendPort backend, long model, int vertexCount) {
         long address = backend.getSphereUvDataAddress(model);
@@ -50,15 +50,20 @@ public class ToonRenderHelper {
     }
 
     public static void drawMaterials(ToonShaderBase shader, ModelMaterial[] materials, ByteBuffer meshes,
-                                     int count, int indexSize, int indexType, SubMeshDrawHelper.AlphaResolver alpha) {
+                                     int count, int indexSize, int indexType, SubMeshDrawHelper.AlphaResolver alpha,
+                                     boolean translucent) {
         RenderSystem.activeTexture(GL46C.GL_TEXTURE3);
         int previousSphere = GL46C.glGetInteger(GL46C.GL_TEXTURE_BINDING_2D);
         RenderSystem.activeTexture(GL46C.GL_TEXTURE4);
         int previousToon = GL46C.glGetInteger(GL46C.GL_TEXTURE_BINDING_2D);
+        shader.setTranslucentPass(translucent);
+        RenderSystem.depthMask(!translucent);
         try {
             SubMeshDrawHelper.draw(meshes, count, indexSize, indexType, id -> materials[id].tex, alpha,
-                    (id, opacity) -> shader.bindMaterial(materials[id], opacity));
+                    (id, opacity) -> shader.bindMaterial(materials[id], opacity),
+                    (id, opacity) -> translucent ? opacity < 0.99f || materials[id].hasAlpha : opacity >= 0.99f);
         } finally {
+            RenderSystem.depthMask(true);
             ToonShaderBase.bindAuxiliaryTextures(previousSphere, previousToon);
         }
     }
@@ -69,12 +74,13 @@ public class ToonRenderHelper {
         SubMeshDrawHelper.drawOutline(meshes, count, indexSize, indexType, id -> materials[id].tex,
                 (id, baseAlpha) -> {
                     ModelMaterial material = materials[id];
-                    if (material.isFacialFeature() || material.pmx != null
+                    float opacity = alpha.resolve(id, baseAlpha);
+                    if (material.isFacialFeature() || material.isAlphaHair() || opacity < 0.99f || material.pmx != null
                             && (!material.pmx.hasEdge() || material.pmx.edgeScale() <= 0f
                             || material.pmx.values()[13] <= 0f)) {
                         return 0f;
                     }
-                    return alpha.resolve(id, baseAlpha);
+                    return opacity;
                 },
                 (id, opacity) -> shader.bindOutlineMaterial(materials[id], opacity, width));
     }
@@ -111,7 +117,6 @@ public class ToonRenderHelper {
 
     public static void setupOutlineUniforms(ToonShaderBase shader) {
         shader.setOutlineSampler0(0);
-        shader.setOutlineAlphaCutoff(ALPHA_CUTOFF);
         shader.setOutlineWidth(toonConfig.getOutlineWidth());
         shader.setOutlineColor(
             toonConfig.getOutlineColorR(),

@@ -443,11 +443,12 @@ final class OpenGlModelRenderer {
         int water = scene != null && scene.isWorldScene()
                 ? target.surfaceRain.update(entity, target.nativeBackendPort(), target.nativeModelHandle(), target.vertexCount,
                         target.vertexBufferObject, target.normalBufferObject, pitch) : 0;
-        renderToonMainPass(target, lightIntensity, water);
+        renderToonMainPass(target, lightIntensity, water, false);
 
         if (OpenGlModelInstance.toonConfig.isOutlineEnabled()) {
             renderOutlinePass(target);
         }
+        renderToonMainPass(target, lightIntensity, water, true);
 
         GL46C.glBindBuffer(GL46C.GL_ARRAY_BUFFER, 0);
         GL46C.glBindBuffer(GL46C.GL_ELEMENT_ARRAY_BUFFER, 0);
@@ -499,7 +500,7 @@ final class OpenGlModelRenderer {
         if (uvLoc != -1) GL46C.glDisableVertexAttribArray(uvLoc);
     }
 
-    private static void renderToonMainPass(OpenGlModelInstance target, float lightIntensity, int water) {
+    private static void renderToonMainPass(OpenGlModelInstance target, float lightIntensity, int water, boolean translucent) {
         OpenGlModelInstance.toonShaderCpu.useMain();
         int posLoc = OpenGlModelInstance.toonShaderCpu.getPositionLocation();
         int norLoc = OpenGlModelInstance.toonShaderCpu.getNormalLocation();
@@ -528,7 +529,7 @@ final class OpenGlModelRenderer {
         ToonRenderHelper.bindSphereUv(target.sphereUvBuffer);
         OpenGlModelInstance.toonShaderCpu.bindSurfaceRain(water);
         ToonRenderHelper.drawMaterials(OpenGlModelInstance.toonShaderCpu, target.mats, target.subMeshDataBuf,
-                target.subMeshCount, target.indexElementSize, target.indexType, target::effectiveMaterialAlpha);
+                target.subMeshCount, target.indexElementSize, target.indexType, target::effectiveMaterialAlpha, translucent);
         GL46C.glDisableVertexAttribArray(3);
         GL46C.glDisableVertexAttribArray(4);
 
