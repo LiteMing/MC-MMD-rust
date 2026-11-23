@@ -6,6 +6,7 @@ import com.shiroha.mmdskin.fabric.YsmCompat;
 import com.shiroha.mmdskin.player.runtime.FirstPersonManager;
 import com.shiroha.mmdskin.player.render.PlayerRenderEntrypoint;
 import com.shiroha.mmdskin.player.render.PlayerRenderAction;
+import com.shiroha.mmdskin.player.render.InventoryRenderHelper;
 
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.model.PlayerModel;
@@ -32,7 +33,7 @@ public abstract class FabricPlayerRendererMixin extends LivingEntityRenderer<Abs
                          MultiBufferSource vertexConsumers, int packedLight, CallbackInfo ci) {
         Minecraft minecraft = Minecraft.getInstance();
         boolean isLocalPlayer = minecraft.player != null && minecraft.player.getUUID().equals(player.getUUID());
-        if (isLocalPlayer && minecraft.options.getCameraType().isFirstPerson()
+        if (!InventoryRenderHelper.isRenderingPreview() && isLocalPlayer && minecraft.options.getCameraType().isFirstPerson()
                 && !FirstPersonManager.shouldRenderFirstPerson() && !VRArmHider.isLocalPlayerInVR()) {
             FirstPersonManager.reset();
             return;

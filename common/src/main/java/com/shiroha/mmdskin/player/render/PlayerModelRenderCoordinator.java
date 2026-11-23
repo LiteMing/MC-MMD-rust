@@ -19,6 +19,7 @@ import com.shiroha.mmdskin.render.backend.BaseModelInstance;
 import net.minecraft.client.player.AbstractClientPlayer;
 import net.minecraft.client.renderer.GameRenderer;
 import net.minecraft.client.renderer.MultiBufferSource;
+import org.joml.Vector3f;
 
 /** 文件职责：协调玩家模型在普通视角、第一人称与 VR 场景中的渲染切换。 */
 final class PlayerModelRenderCoordinator {
@@ -35,6 +36,9 @@ final class PlayerModelRenderCoordinator {
                                                    int packedLight,
                                                    ManagedModel modelData) {
         ModelInstance model = modelData.modelInstance();
+        if (InventoryRenderHelper.isRenderingPreview()) {
+            return renderInventory(player, tickDelta, matrixStack, vertexConsumers, packedLight, modelData);
+        }
         VrRuntimePort vrRuntime = FirstPersonManager.vrRuntime();
 
         float[] size = PlayerRenderHelper.getModelSize(modelData);
@@ -55,7 +59,7 @@ final class PlayerModelRenderCoordinator {
         consumePendingSignals(player, modelData, selection.isLocalPlayer());
 
         MutableRenderPose params = PlayerRenderHelper.calculateMutableRenderPose(player, modelData, tickDelta);
-        if (isVr || isFirstPerson || InventoryRenderHelper.isInventoryScreen()) {
+        if (isVr || isFirstPerson) {
             PlayerRenderHelper.clearFootTerrain(modelData);
         } else {
             PlayerRenderHelper.updateFootTerrain(player, modelData, size[0], params.bodyYaw, tickDelta);
@@ -64,14 +68,10 @@ final class PlayerModelRenderCoordinator {
 
         matrixStack.pushPose();
         try {
-            if (InventoryRenderHelper.isInventoryScreen()) {
-                InventoryRenderHelper.renderInInventory(player, model, entityYaw, tickDelta, matrixStack, packedLight, size);
-            } else {
-                matrixStack.scale(size[0], size[0], size[0]);
-                RenderSystem.setShader(GameRenderer::getRendertypeEntityTranslucentShader);
-                RenderScene context = isFirstPerson ? RenderScene.FIRST_PERSON : RenderScene.WORLD;
-                model.render(player, params.bodyYaw, params.bodyPitch, params.translation, tickDelta, matrixStack, packedLight, context);
-            }
+            matrixStack.scale(size[0], size[0], size[0]);
+            RenderSystem.setShader(GameRenderer::getRendertypeEntityTranslucentShader);
+            RenderScene context = isFirstPerson ? RenderScene.FIRST_PERSON : RenderScene.WORLD;
+            model.render(player, params.bodyYaw, params.bodyPitch, params.translation, tickDelta, matrixStack, packedLight, context);
 
             if (needsPostRenderSync) {
                 FirstPersonManager.postRender(modelHandle, player, tickDelta);
@@ -96,6 +96,26 @@ final class PlayerModelRenderCoordinator {
             } finally {
                 matrixStack.popPose();
             }
+        }
+    }
+
+    private static PlayerRenderAction renderInventory(AbstractClientPlayer player, float tickDelta, PoseStack stack,
+                                                       MultiBufferSource buffers, int packedLight, ManagedModel managed) {
+        ModelInstance model = managed.modelInstance();
+        if (managed.entityState().stateLayers[0] == null && !managed.entityState().playCustomAnim) {
+            AnimationStateManager.updateAnimationState(player, managed);
+        }
+        float scale = managed.renderProperties().inventoryScale();
+        float itemScale = ModelConfigManager.getConfig(model.getModelName()).heldItemScale;
+        stack.pushPose();
+        try {
+            stack.scale(scale, scale, scale);
+            RenderSystem.setShader(GameRenderer::getRendertypeEntityTranslucentShader);
+            model.render(player, player.yBodyRot, 0.0f, new Vector3f(), tickDelta, stack, packedLight, RenderScene.INVENTORY);
+            ItemRenderHelper.renderItems(player, managed, stack, buffers, packedLight, itemScale, tickDelta, scale);
+            return PlayerRenderAction.CANCEL;
+        } finally {
+            stack.popPose();
         }
     }
 

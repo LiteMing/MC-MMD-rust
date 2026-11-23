@@ -27,7 +27,7 @@ final class PlayerRenderSelectionResolver {
             return PlayerRenderSelection.terminal(terminalAction);
         }
 
-        if (!PlayerPerformanceGate.allowsMmd(request.player())) {
+        if (!InventoryRenderHelper.isRenderingPreview() && !PlayerPerformanceGate.allowsMmd(request.player())) {
             return PlayerRenderSelection.terminal(PlayerRenderAction.FALLTHROUGH);
         }
 

@@ -7,6 +7,7 @@
   "mixins": [],
   "client": [
     "ForgePlayerRendererMixin",
+    "InventoryScreenMixin",
     "compat.VivecraftVRArmHelperMixin",
     "compat.VivecraftVRPlayerRendererMixin",
     "CameraMixin",

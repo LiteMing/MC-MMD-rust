@@ -34,6 +34,7 @@ public final class PlayerMixinDelegate {
         ManagedModel modelData = ClientRenderRuntime.get().modelRepository().acquire(requestKey);
 
         if (modelData == null) {
+            if (InventoryRenderHelper.isRenderingPreview()) return PlayerRenderAction.FALLTHROUGH;
             if (ClientRenderRuntime.get().modelRepository().isPending(requestKey)) {
                 return PlayerRenderAction.CANCEL;
             }
@@ -53,6 +54,7 @@ public final class PlayerMixinDelegate {
 
     public static void renderSceneModel(AbstractClientPlayer player, float tickDelta,
                                          PoseStack matrixStack, int packedLight) {
+        if (InventoryRenderHelper.isRenderingPreview()) return;
         Minecraft mc = Minecraft.getInstance();
         if (mc.player == null || !mc.player.getUUID().equals(player.getUUID())) return;
 

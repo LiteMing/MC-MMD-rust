@@ -9,6 +9,10 @@ final class PlayerVanillaRenderPolicy {
     }
 
     static PlayerRenderAction resolveTerminalAction(PlayerRenderRequest request) {
+        if (InventoryRenderHelper.isRenderingPreview()) {
+            return request.ysmActive() || shouldUseVanillaRenderer(request.selectedModel(), request.player())
+                    ? PlayerRenderAction.FALLTHROUGH : null;
+        }
         Minecraft minecraft = Minecraft.getInstance();
         boolean isLocalFirstPerson = request.localPlayer() && minecraft.options.getCameraType().isFirstPerson();
 
