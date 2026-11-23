@@ -6,6 +6,7 @@ import com.shiroha.mmdskin.compat.maid.runtime.MaidMMDModelManager;
 import com.shiroha.mmdskin.player.animation.PendingAnimSignalCache;
 import com.shiroha.mmdskin.player.sync.ClientNetworkBindings;
 import com.shiroha.mmdskin.player.sync.PlayerModelSyncService;
+import com.shiroha.mmdskin.player.sync.PlayerRelayBudget;
 import com.shiroha.mmdskin.player.runtime.MmdSkinRendererPlayerHelper;
 import com.shiroha.mmdskin.player.sync.MorphSyncHelper;
 import com.shiroha.mmdskin.player.sync.ServerModelRegistry;
@@ -19,9 +20,6 @@ import net.minecraft.world.entity.player.Player;
 import net.minecraftforge.network.NetworkEvent;
 import net.minecraftforge.network.PacketDistributor;
 
-import org.apache.logging.log4j.LogManager;
-import org.apache.logging.log4j.Logger;
-
 import java.util.UUID;
 import java.util.function.Supplier;
 
@@ -29,7 +27,11 @@ import java.util.function.Supplier;
  * Forge 网络包序列化与处理
  */
 public class MmdSkinNetworkPack {
-    private static final Logger logger = LogManager.getLogger();
+    private static final PlayerRelayBudget RELAY_BUDGET = new PlayerRelayBudget();
+
+    public static void onPlayerLeave(UUID player) {
+        RELAY_BUDGET.remove(player);
+    }
 
     public int opCode;
     public UUID playerUUID;
@@ -132,12 +134,13 @@ public class MmdSkinNetworkPack {
 
     private void handleOnServer(NetworkEvent.Context ctx) {
         ServerPlayer sender = ctx.getSender();
-        if (sender == null) return;
+        if (sender == null || sender.getServer() == null) return;
 
         if (!sender.getUUID().equals(playerUUID)) {
-            logger.warn("UUID 不匹配，丢弃数据包: claimed={}, real={}", playerUUID, sender.getUUID());
             return;
         }
+        if (opCode == NetworkOpCode.BONE_SYNC
+                || !RELAY_BUDGET.allow(playerUUID, opCode, sender.getServer().getTickCount())) return;
 
         if (opCode == NetworkOpCode.MODEL_SELECT) {
             ServerModelRegistry.updateModel(playerUUID, animId);
@@ -158,7 +161,18 @@ public class MmdSkinNetworkPack {
             return;
         }
 
-        MmdSkinRegisterCommon.channel.send(PacketDistributor.ALL.noArg(), this);
+        switch (opCode) {
+            case NetworkOpCode.MODEL_SELECT -> MmdSkinRegisterCommon.channel.send(PacketDistributor.ALL.noArg(), this);
+            case NetworkOpCode.MAID_MODEL, NetworkOpCode.MAID_ACTION -> {
+                Entity target = sender.level().getEntity(arg0);
+                if (target != null && sender.distanceToSqr(target) <= 32 * 32) {
+                    MmdSkinRegisterCommon.channel.send(PacketDistributor.TRACKING_ENTITY.with(() -> target), this);
+                }
+            }
+            case NetworkOpCode.CUSTOM_ANIM, NetworkOpCode.RESET_PHYSICS, NetworkOpCode.MORPH_SYNC ->
+                    MmdSkinRegisterCommon.channel.send(PacketDistributor.TRACKING_ENTITY.with(() -> sender), this);
+            default -> {}
+        }
     }
 
     private void doInClient() {

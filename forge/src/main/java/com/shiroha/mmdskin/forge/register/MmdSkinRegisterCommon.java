@@ -30,6 +30,7 @@ public class MmdSkinRegisterCommon {
 
         MinecraftForge.EVENT_BUS.addListener((PlayerEvent.PlayerLoggedOutEvent event) -> {
             ServerModelRegistry.onPlayerLeave(event.getEntity().getUUID());
+            MmdSkinNetworkPack.onPlayerLeave(event.getEntity().getUUID());
             if (event.getEntity() instanceof ServerPlayer player && player.getServer() != null) {
                 ForgeStageSessionRegistry.getInstance().onPlayerDisconnect(player.getServer(), player);
             }

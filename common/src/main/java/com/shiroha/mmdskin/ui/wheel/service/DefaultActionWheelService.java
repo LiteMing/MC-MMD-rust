@@ -56,8 +56,7 @@ public class DefaultActionWheelService implements ActionWheelService {
             if (mc.player == null) {
                 return false;
             }
-            MmdSkinRendererPlayerHelper.CustomAnim(mc.player, animId);
-            return true;
+            return MmdSkinRendererPlayerHelper.tryCustomAnim(mc.player, animId);
         }
     }
 }

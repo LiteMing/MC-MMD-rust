@@ -38,17 +38,25 @@ public final class MmdSkinRendererPlayerHelper {
     }
 
     public static void CustomAnim(Player player, String id) {
+        tryCustomAnim(player, id);
+    }
+
+    public static boolean tryCustomAnim(Player player, String id) {
         PlayerModelResolver.Result resolved = PlayerModelResolver.resolve(player);
-        if (resolved == null) return;
+        if (resolved == null) return false;
 
         ManagedModel managedModel = resolved.model();
+        if (managedModel.entityState().playStageAnim) return false;
+        long animation = managedModel.animationLibrary().animation(id);
+        if (animation == 0) return false;
         ModelInstance model = managedModel.modelInstance();
         managedModel.entityState().playCustomAnim = true;
 
         managedModel.entityState().invalidateStateLayers();
         model.setLayerLoop(0, true);
-        model.changeAnim(managedModel.animationLibrary().animation(id), 0);
+        model.changeAnim(animation, 0);
         clearOverlayLayers(model);
+        return true;
     }
 
     public static void startStageAnimation(ManagedModel modelData, long animHandle) {
