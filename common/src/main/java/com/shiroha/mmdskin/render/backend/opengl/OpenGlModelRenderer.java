@@ -11,7 +11,6 @@ import com.shiroha.mmdskin.render.shader.ToonShaderCpu;
 import com.shiroha.mmdskin.render.shader.ToonRenderHelper;
 import com.shiroha.mmdskin.render.pipeline.LightingHelper;
 import com.shiroha.mmdskin.render.pipeline.RenderPerformanceProfiler;
-import com.shiroha.mmdskin.render.material.ModelMaterial;
 import com.shiroha.mmdskin.render.material.SubMeshDrawHelper;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.ShaderInstance;
@@ -58,11 +57,11 @@ final class OpenGlModelRenderer {
         nativeBackend.batchGetSubMeshData(modelHandle, target.subMeshDataBuf);
         RenderPerformanceProfiler.get().endTimer(RenderPerformanceProfiler.SECTION_SUB_MESH_FETCH, subMeshTimer);
 
-        boolean useToon = initializeToonShaderIfNeeded();
+        boolean useToon = !IrisCompat.isIrisShaderActive() && initializeToonShaderIfNeeded();
         if (useToon) {
             long drawTimer = RenderPerformanceProfiler.get().startTimer();
             try {
-                renderToon(target, minecraft, light.intensity(), deliverStack);
+                renderToon(target, light.intensity(), deliverStack);
             } finally {
                 RenderPerformanceProfiler.get().endTimer(RenderPerformanceProfiler.SECTION_DRAW, drawTimer);
             }
@@ -400,21 +399,13 @@ final class OpenGlModelRenderer {
         RenderSystem.setShaderColor(1.0f, 1.0f, 1.0f, 1.0f);
     }
 
-    private static void renderToon(OpenGlModelInstance target, Minecraft minecraft, float lightIntensity, PoseStack deliverStack) {
+    private static void renderToon(OpenGlModelInstance target, float lightIntensity, PoseStack deliverStack) {
         BufferUploader.reset();
         GL46C.glBindVertexArray(target.vertexArrayObject);
         RenderSystem.enableBlend();
         RenderSystem.enableDepthTest();
         RenderSystem.blendEquation(GL46C.GL_FUNC_ADD);
         RenderSystem.blendFunc(GlStateManager.SourceFactor.SRC_ALPHA, GlStateManager.DestFactor.ONE_MINUS_SRC_ALPHA);
-
-        if (IrisCompat.isIrisShaderActive()) {
-            ShaderInstance irisShader = RenderSystem.getShader();
-            if (irisShader != null) {
-                target.setUniforms(irisShader, deliverStack);
-                irisShader.apply();
-            }
-        }
 
         long currentRevision = target.nativeUpdateRevisionValue();
         if (target.lastPositionRevision != currentRevision) {
@@ -447,10 +438,10 @@ final class OpenGlModelRenderer {
         RenderSystem.getProjectionMatrix().get(target.projMatBuff);
         GL46C.glBindBuffer(GL46C.GL_ELEMENT_ARRAY_BUFFER, target.indexBufferObject);
 
-        renderToonMainPass(target, minecraft, lightIntensity);
+        renderToonMainPass(target, lightIntensity);
 
         if (OpenGlModelInstance.toonConfig.isOutlineEnabled()) {
-            renderOutlinePass(target, minecraft);
+            renderOutlinePass(target);
         }
 
         GL46C.glBindBuffer(GL46C.GL_ARRAY_BUFFER, 0);
@@ -461,7 +452,7 @@ final class OpenGlModelRenderer {
         BufferUploader.reset();
     }
 
-    private static void renderOutlinePass(OpenGlModelInstance target, Minecraft minecraft) {
+    private static void renderOutlinePass(OpenGlModelInstance target) {
         OpenGlModelInstance.toonShaderCpu.useOutline();
         int posLoc = OpenGlModelInstance.toonShaderCpu.getOutlinePositionLocation();
         int norLoc = OpenGlModelInstance.toonShaderCpu.getOutlineNormalLocation();
@@ -486,29 +477,24 @@ final class OpenGlModelRenderer {
         OpenGlModelInstance.toonShaderCpu.setOutlineProjectionMatrix(target.projMatBuff);
         OpenGlModelInstance.toonShaderCpu.setOutlineModelViewMatrix(target.modelViewMatBuff);
         ToonRenderHelper.setupOutlineUniforms(OpenGlModelInstance.toonShaderCpu);
-        int missingTextureId = minecraft.getTextureManager()
-                .getTexture(TextureManager.INTENTIONAL_MISSING_TEXTURE)
-                .getId();
-
         RenderSystem.depthMask(false);
         GL46C.glCullFace(GL46C.GL_FRONT);
         RenderSystem.enableCull();
-        SubMeshDrawHelper.drawOutline(
-                target.subMeshDataBuf,
-                target.subMeshCount,
-                target.indexElementSize,
-                target.indexType,
-                materialId -> target.mats[materialId].tex == 0 ? missingTextureId : target.mats[materialId].tex,
-                (materialId, baseAlpha) -> effectiveOutlineAlpha(target, materialId, baseAlpha));
-        GL46C.glCullFace(GL46C.GL_BACK);
-        RenderSystem.depthMask(true);
+        try {
+            ToonRenderHelper.drawOutlines(OpenGlModelInstance.toonShaderCpu, target.mats, target.subMeshDataBuf,
+                    target.subMeshCount, target.indexElementSize, target.indexType, target::effectiveMaterialAlpha);
+        } finally {
+            GL46C.glCullFace(GL46C.GL_BACK);
+            RenderSystem.depthMask(true);
+        }
+
 
         if (posLoc != -1) GL46C.glDisableVertexAttribArray(posLoc);
         if (norLoc != -1) GL46C.glDisableVertexAttribArray(norLoc);
         if (uvLoc != -1) GL46C.glDisableVertexAttribArray(uvLoc);
     }
 
-    private static void renderToonMainPass(OpenGlModelInstance target, Minecraft minecraft, float lightIntensity) {
+    private static void renderToonMainPass(OpenGlModelInstance target, float lightIntensity) {
         OpenGlModelInstance.toonShaderCpu.useMain();
         int posLoc = OpenGlModelInstance.toonShaderCpu.getPositionLocation();
         int norLoc = OpenGlModelInstance.toonShaderCpu.getNormalLocation();
@@ -534,22 +520,15 @@ final class OpenGlModelRenderer {
         OpenGlModelInstance.toonShaderCpu.setModelViewMatrix(target.modelViewMatBuff);
         ToonRenderHelper.setupToonUniforms(OpenGlModelInstance.toonShaderCpu, lightIntensity, target.light0Direction);
 
-        drawSubMeshes(target, minecraft);
+        ToonRenderHelper.bindSphereUv(target.sphereUvBuffer);
+        ToonRenderHelper.drawMaterials(OpenGlModelInstance.toonShaderCpu, target.mats, target.subMeshDataBuf,
+                target.subMeshCount, target.indexElementSize, target.indexType, target::effectiveMaterialAlpha);
+        GL46C.glDisableVertexAttribArray(3);
 
         if (posLoc != -1) GL46C.glDisableVertexAttribArray(posLoc);
         if (norLoc != -1) GL46C.glDisableVertexAttribArray(norLoc);
         if (uvLoc != -1) GL46C.glDisableVertexAttribArray(uvLoc);
     }
 
-    private static float effectiveOutlineAlpha(OpenGlModelInstance target, int materialId, float baseAlpha) {
-        if (materialId < 0 || materialId >= target.mats.length) {
-            return 0.0f;
-        }
-        ModelMaterial material = target.mats[materialId];
-        if (material != null && material.isFacialFeature()) {
-            return 0.0f;
-        }
-        return target.effectiveMaterialAlpha(materialId, baseAlpha);
-    }
 }
 

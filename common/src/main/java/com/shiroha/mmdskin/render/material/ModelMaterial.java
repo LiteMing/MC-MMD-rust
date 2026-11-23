@@ -1,5 +1,8 @@
 package com.shiroha.mmdskin.render.material;
 
+import com.shiroha.mmdskin.bridge.runtime.NativeRenderBackendPort;
+import com.shiroha.mmdskin.texture.runtime.TextureRepository;
+import java.util.List;
 import java.util.Locale;
 
 /** MMD 模型材质定义。 */
@@ -16,6 +19,62 @@ public class ModelMaterial {
     public String name = "";
     public String texturePath = "";
     public boolean ownsTexture = false;
+    public int sphereTexture;
+    public int sphereMode;
+    public int toonTexture;
+    public boolean pupilParallax;
+    public PmxParameters pmx;
+
+    public record PmxParameters(float[] values) {
+        public float edgeScale() { return values[14]; }
+        public boolean hasEdge() { return values[15] != 0.0f; }
+    }
+
+    public static ModelMaterial load(NativeRenderBackendPort backend, long model, int index, List<String> keys) {
+        ModelMaterial material = new ModelMaterial();
+        float[] parameters = new float[16];
+        if (backend.getPmxRenderMaterial(model, index, parameters)) {
+            material.pmx = new PmxParameters(parameters);
+        }
+        material.name = backend.getMaterialName(model, index);
+        String path = backend.getMaterialTexturePath(model, index);
+        material.texturePath = path == null ? "" : path;
+        var base = acquire(path, keys);
+        if (base != null) {
+            material.tex = base.tex;
+            material.hasAlpha = base.hasAlpha;
+        }
+        material.sphereMode = backend.getMaterialSphereMode(model, index);
+        if (material.sphereMode != 0) {
+            var sphere = acquire(backend.getMaterialSphereTexturePath(model, index), keys);
+            if (sphere != null) {
+                material.sphereTexture = sphere.tex;
+            } else {
+                material.sphereMode = 0;
+            }
+        }
+        int sharedToon = backend.getMaterialSharedToon(model, index);
+        String toonPath = sharedToon >= 0 ? "mmdskin:toon/" + sharedToon
+                : backend.getMaterialToonTexturePath(model, index);
+        var toon = acquire(toonPath, keys);
+        if (toon != null) {
+            material.toonTexture = toon.tex;
+        }
+        String label = (material.name + " " + material.texturePath).toLowerCase(Locale.ROOT);
+        material.pupilParallax = base != null && (label.contains("pupil") || label.contains("iris") || label.contains("瞳"))
+                && !label.contains("highlight") && !label.contains("ハイライト");
+        return material;
+    }
+
+    private static TextureRepository.Texture acquire(String path, List<String> keys) {
+        if (path == null || path.isEmpty()) return null;
+        var texture = TextureRepository.GetTexture(path);
+        if (texture != null) {
+            TextureRepository.addRef(path);
+            keys.add(path);
+        }
+        return texture;
+    }
 
     private Boolean cachedIsFacialFeature;
 

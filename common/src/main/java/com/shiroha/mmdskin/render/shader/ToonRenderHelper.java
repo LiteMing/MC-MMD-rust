@@ -4,10 +4,15 @@ import com.mojang.blaze3d.platform.GlStateManager;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.BufferUploader;
 import com.shiroha.mmdskin.NativeFunc;
+import com.shiroha.mmdskin.bridge.runtime.NativeRenderBackendPort;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.texture.TextureManager;
 import org.joml.Vector3f;
 import org.lwjgl.opengl.GL46C;
+import org.lwjgl.system.MemoryUtil;
+import com.shiroha.mmdskin.render.material.ModelMaterial;
+import com.shiroha.mmdskin.render.material.SubMeshDrawHelper;
+import java.nio.ByteBuffer;
 
 /**
  * Toon 渲染辅助类。
@@ -16,6 +21,63 @@ public class ToonRenderHelper {
 
     private static final ToonConfig toonConfig = ToonConfig.getInstance();
     private static final float ALPHA_CUTOFF = 0.1f;
+
+    public static int uploadSphereUv(NativeRenderBackendPort backend, long model, int vertexCount) {
+        long address = backend.getSphereUvDataAddress(model);
+        if (address == 0) return 0;
+        int size = Math.multiplyExact(vertexCount, 8);
+        var data = MemoryUtil.memAlloc(size);
+        int buffer = GL46C.glGenBuffers();
+        try {
+            backend.copyNativeDataToBuffer(data, address, size);
+            GL46C.glBindBuffer(GL46C.GL_ARRAY_BUFFER, buffer);
+            GL46C.glBufferData(GL46C.GL_ARRAY_BUFFER, data, GL46C.GL_STATIC_DRAW);
+            return buffer;
+        } catch (RuntimeException | Error e) {
+            GL46C.glDeleteBuffers(buffer);
+            throw e;
+        } finally {
+            MemoryUtil.memFree(data);
+        }
+    }
+
+    public static void bindSphereUv(int buffer) {
+        if (buffer != 0) {
+            GL46C.glBindBuffer(GL46C.GL_ARRAY_BUFFER, buffer);
+            GL46C.glVertexAttribPointer(3, 2, GL46C.GL_FLOAT, false, 0, 0);
+            GL46C.glEnableVertexAttribArray(3);
+        }
+    }
+
+    public static void drawMaterials(ToonShaderBase shader, ModelMaterial[] materials, ByteBuffer meshes,
+                                     int count, int indexSize, int indexType, SubMeshDrawHelper.AlphaResolver alpha) {
+        RenderSystem.activeTexture(GL46C.GL_TEXTURE3);
+        int previousSphere = GL46C.glGetInteger(GL46C.GL_TEXTURE_BINDING_2D);
+        RenderSystem.activeTexture(GL46C.GL_TEXTURE4);
+        int previousToon = GL46C.glGetInteger(GL46C.GL_TEXTURE_BINDING_2D);
+        try {
+            SubMeshDrawHelper.draw(meshes, count, indexSize, indexType, id -> materials[id].tex, alpha,
+                    (id, opacity) -> shader.bindMaterial(materials[id], opacity));
+        } finally {
+            ToonShaderBase.bindAuxiliaryTextures(previousSphere, previousToon);
+        }
+    }
+
+    public static void drawOutlines(ToonShaderBase shader, ModelMaterial[] materials, ByteBuffer meshes,
+                                    int count, int indexSize, int indexType, SubMeshDrawHelper.AlphaResolver alpha) {
+        float width = toonConfig.getOutlineWidth();
+        SubMeshDrawHelper.drawOutline(meshes, count, indexSize, indexType, id -> materials[id].tex,
+                (id, baseAlpha) -> {
+                    ModelMaterial material = materials[id];
+                    if (material.isFacialFeature() || material.pmx != null
+                            && (!material.pmx.hasEdge() || material.pmx.edgeScale() <= 0f
+                            || material.pmx.values()[13] <= 0f)) {
+                        return 0f;
+                    }
+                    return alpha.resolve(id, baseAlpha);
+                },
+                (id, opacity) -> shader.bindOutlineMaterial(materials[id], opacity, width));
+    }
 
     public static void setupToonUniforms(ToonShaderBase shader, float lightIntensity, Vector3f lightDirection) {
         float lightX = 0.35f;

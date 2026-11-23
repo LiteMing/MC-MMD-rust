@@ -28,6 +28,7 @@ public class EntityAnimState {
 
     public enum State {
         Idle("idle"), Walk("walk"), Sprint("sprint"), Air("air"),
+        Jump("jump"), Land("land"), SneakWalk("sneakWalk"),
         OnClimbable("onClimbable"), OnClimbableUp("onClimbableUp"), OnClimbableDown("onClimbableDown"),
         Swim("swim"), Ride("ride"), Ridden("ridden"), Driven("driven"),
         Sleep("sleep"), ElytraFly("elytraFly"), Die("die"),
@@ -55,6 +56,16 @@ public class EntityAnimState {
     public String[] layerExitStacks;
     public String[] layerLoopStacks;
     public boolean layer1BoneMaskSet;
+    public boolean[] actionMasks = new boolean[4];
+    public boolean actionMasksInitialized;
+    public boolean airborne;
+    public int lastSwingTime = -1;
+    public final String[] queuedSwings = new String[4];
+    public final float[] footIkPositions = new float[6];
+    public final float[] footTerrainOffsets = new float[6];
+    public final double[] footAnchorX = new double[2];
+    public final double[] footAnchorZ = new double[2];
+    public final boolean[] footInContact = new boolean[2];
     private final NativeMatrixPort matrixPort;
 
     public EntityAnimState(int layerCount, NativeMatrixPort matrixPort) {
@@ -75,6 +86,10 @@ public class EntityAnimState {
     }
 
     public void invalidateStateLayers() {
+        airborne = false;
+        lastSwingTime = -1;
+        footInContact[0] = false;
+        footInContact[1] = false;
         for (int i = 0; i < stateLayers.length; i++) {
             stateLayers[i] = null;
             layerPhases[i] = AnimPhase.NONE;
@@ -82,6 +97,7 @@ public class EntityAnimState {
             layerGroupIds[i] = null;
             layerExitStacks[i] = null;
             layerLoopStacks[i] = null;
+            if (i < queuedSwings.length) queuedSwings[i] = null;
         }
     }
 

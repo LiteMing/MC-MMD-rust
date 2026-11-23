@@ -6,6 +6,8 @@ in vec3 viewPos;
 
 uniform sampler2D Sampler0;
 uniform vec3 OutlineColor;
+uniform vec4 MaterialEdge;
+uniform bool HasDiffuse;
 uniform float AlphaCutoff;
 
 layout(location = 0) out vec4 fragColor;
@@ -14,7 +16,7 @@ layout(location = 2) out vec4 fragData2;
 layout(location = 3) out vec4 fragData3;
 
 void main() {
-    vec4 texColor = texture(Sampler0, texCoord0);
+    vec4 texColor = HasDiffuse ? texture(Sampler0, texCoord0) : vec4(1.0);
     if (texColor.a < AlphaCutoff) {
         discard;
     }
@@ -31,9 +33,9 @@ void main() {
     }
 
     float texLum = dot(texColor.rgb, vec3(0.299, 0.587, 0.114));
-    vec3 finalOutline = OutlineColor * mix(1.0, texLum, 0.4);
+    vec3 finalOutline = OutlineColor * MaterialEdge.rgb * mix(1.0, texLum, 0.4);
 
-    fragColor = vec4(finalOutline, texColor.a * edge);
+    fragColor = vec4(finalOutline, texColor.a * edge * MaterialEdge.a);
     fragData1 = vec4(normal * 0.5 + 0.5, 1.0);
     fragData2 = vec4(0.0, 0.0, 0.0, 1.0);
     fragData3 = vec4(0.0, 0.0, 0.0, 1.0);

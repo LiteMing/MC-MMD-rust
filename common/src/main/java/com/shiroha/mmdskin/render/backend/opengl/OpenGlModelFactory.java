@@ -4,6 +4,7 @@ import com.mojang.blaze3d.vertex.BufferUploader;
 import com.shiroha.mmdskin.bridge.runtime.NativeRenderBackendPort;
 import com.shiroha.mmdskin.render.bootstrap.ClientRenderRuntime;
 import com.shiroha.mmdskin.render.material.ModelMaterial;
+import com.shiroha.mmdskin.render.shader.ToonRenderHelper;
 import com.shiroha.mmdskin.texture.runtime.TextureRepository;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
@@ -58,9 +59,11 @@ final class OpenGlModelFactory {
         int colorBufferObject = 0;
         int normalBufferObject = 0;
         int uv0BufferObject = 0;
+        int sphereUvBuffer = 0;
         int uv1BufferObject = 0;
         int uv2BufferObject = 0;
         ModelMaterial lightMapMaterial = null;
+        List<String> texKeys = new ArrayList<>();
         FloatBuffer modelViewMatBuff = null;
         FloatBuffer projMatBuff = null;
         FloatBuffer light0Buff = null;
@@ -107,23 +110,11 @@ final class OpenGlModelFactory {
                 default -> 0;
             };
 
-            List<String> texKeys = new ArrayList<>();
             ModelMaterial[] mats = new ModelMaterial[nativeBackend.getMaterialCount(model)];
             for (int i = 0; i < mats.length; ++i) {
-                mats[i] = new ModelMaterial();
-                mats[i].name = nativeBackend.getMaterialName(model, i);
-                String texFilename = nativeBackend.getMaterialTexturePath(model, i);
-                mats[i].texturePath = texFilename != null ? texFilename : "";
-                if (texFilename != null && !texFilename.isEmpty()) {
-                    TextureRepository.Texture mgrTex = TextureRepository.GetTexture(texFilename);
-                    if (mgrTex != null) {
-                        mats[i].tex = mgrTex.tex;
-                        mats[i].hasAlpha = mgrTex.hasAlpha;
-                        TextureRepository.addRef(texFilename);
-                        texKeys.add(texFilename);
-                    }
-                }
+                mats[i] = ModelMaterial.load(nativeBackend, model, i, texKeys);
             }
+            sphereUvBuffer = ToonRenderHelper.uploadSphereUv(nativeBackend, model, vertexCount);
 
             lightMapMaterial = new ModelMaterial();
             String lightMapPath = modelDir + "/lightMap.png";
@@ -199,6 +190,7 @@ final class OpenGlModelFactory {
             result.vertexBufferObject = positionBufferObject;
             result.colorBufferObject = colorBufferObject;
             result.texcoordBufferObject = uv0BufferObject;
+            result.sphereUvBuffer = sphereUvBuffer;
             result.uv1BufferObject = uv1BufferObject;
             result.uv2BufferObject = uv2BufferObject;
             result.normalBufferObject = normalBufferObject;
@@ -241,6 +233,8 @@ final class OpenGlModelFactory {
             if (colorBufferObject > 0) GL46C.glDeleteBuffers(colorBufferObject);
             if (normalBufferObject > 0) GL46C.glDeleteBuffers(normalBufferObject);
             if (uv0BufferObject > 0) GL46C.glDeleteBuffers(uv0BufferObject);
+            if (sphereUvBuffer > 0) GL46C.glDeleteBuffers(sphereUvBuffer);
+            TextureRepository.releaseAll(texKeys);
             if (uv1BufferObject > 0) GL46C.glDeleteBuffers(uv1BufferObject);
             if (uv2BufferObject > 0) GL46C.glDeleteBuffers(uv2BufferObject);
             if (lightMapMaterial != null && lightMapMaterial.ownsTexture && lightMapMaterial.tex > 0) {

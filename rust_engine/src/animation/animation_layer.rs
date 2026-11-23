@@ -161,8 +161,28 @@ impl AnimationLayer {
         bone_manager: &BoneManager,
         morph_manager: &MorphManager,
     ) {
-        // 捕获当前姿态
-        let snapshot = PoseSnapshot::capture(bone_manager, morph_manager);
+        let mut snapshot = self.transition_snapshot.take().unwrap_or_default();
+        let mut bone_indices: HashSet<_> = snapshot.bone_poses.keys().copied().collect();
+        let mut morph_indices: HashSet<_> = snapshot.morph_weights.keys().copied().collect();
+        for animation in self.animation.iter().chain(animation.iter()) {
+            bone_indices.extend(animation.bone_track_names().iter()
+                .filter_map(|name| bone_manager.find_bone_by_name(name)));
+            morph_indices.extend(animation.morph_track_names().iter()
+                .filter_map(|name| morph_manager.find_morph_by_name(name)));
+        }
+        snapshot.bone_poses.clear();
+        snapshot.morph_weights.clear();
+        for index in bone_indices.into_iter().filter(|&index| self.affects_bone(index)) {
+            if let Some(bone) = bone_manager.get_bone(index) {
+                snapshot.bone_poses.insert(index, BonePose {
+                    translation: bone.animation_translate,
+                    rotation: bone.animation_rotate,
+                });
+            }
+        }
+        for index in morph_indices {
+            snapshot.morph_weights.insert(index, morph_manager.get_morph_weight(index));
+        }
 
         // 设置新动画
         self.animation = animation;
@@ -260,7 +280,7 @@ impl AnimationLayer {
 
     /// 更新层状态
     pub fn update(&mut self, delta_time: f32) -> bool {
-        if !self.enabled || self.animation.is_none() {
+        if !self.enabled || (self.animation.is_none() && self.state != AnimationLayerState::Transitioning) {
             return false;
         }
 
@@ -296,15 +316,19 @@ impl AnimationLayer {
         if let Some(ref anim) = self.animation {
             let max_frame = anim.max_frame() as f32;
 
-            if max_frame > 0.0 {
+            if max_frame == 0.0 && !self.config.loop_playback && self.state != AnimationLayerState::Transitioning {
+                self.state = AnimationLayerState::Stopped;
+            } else if max_frame > 0.0 {
                 self.current_frame += dt * 30.0; // 30 FPS
 
                 if self.current_frame > max_frame {
                     if self.config.loop_playback {
                         self.current_frame = self.current_frame % max_frame;
-                    } else {
+                    } else if self.state != AnimationLayerState::Transitioning {
                         self.current_frame = max_frame;
                         self.state = AnimationLayerState::Stopped;
+                    } else {
+                        self.current_frame = max_frame;
                     }
                 }
             }
@@ -365,57 +389,24 @@ impl AnimationLayer {
             return;
         }
 
-        // 有骨骼遮罩/排除时，保存需保护的骨骼姿态
-        let saved = {
-            let need_save = |i: &usize| -> bool {
-                if let Some(ref mask) = self.bone_mask {
-                    if !mask.contains(i) {
-                        return true;
-                    }
-                }
-                if let Some(ref excl) = self.bone_exclude {
-                    if excl.contains(i) {
-                        return true;
-                    }
-                }
-                false
-            };
-            if self.bone_mask.is_some() || self.bone_exclude.is_some() {
-                Some(
-                    (0..bone_manager.bone_count())
-                        .filter(|i| need_save(i))
-                        .filter_map(|i| {
-                            bone_manager
-                                .get_bone(i)
-                                .map(|b| (i, b.animation_translate, b.animation_rotate))
-                        })
-                        .collect::<Vec<_>>(),
-                )
-            } else {
-                None
-            }
-        };
-
         if self.state == AnimationLayerState::Transitioning {
             self.evaluate_transition(bone_manager, morph_manager);
         } else if let Some(ref animation) = self.animation {
             if self.effective_weight > 0.001 {
-                animation.evaluate_with_weight(
+                animation.evaluate_masked(
                     self.current_frame,
                     self.effective_weight,
                     bone_manager,
                     morph_manager,
+                    |index| self.affects_bone(index),
                 );
             }
         }
+    }
 
-        // 恢复非遮罩骨骼
-        if let Some(saved_bones) = saved {
-            for (idx, trans, rot) in saved_bones {
-                bone_manager.set_bone_translation(idx, trans);
-                bone_manager.set_bone_rotation(idx, rot);
-            }
-        }
+    fn affects_bone(&self, index: usize) -> bool {
+        self.bone_mask.as_ref().map_or(true, |mask| mask.contains(&index))
+            && self.bone_exclude.as_ref().map_or(true, |excluded| !excluded.contains(&index))
     }
 
     /// 评估过渡动画（混合缓存姿态和新动画）
@@ -431,11 +422,12 @@ impl AnimationLayer {
 
         // 先应用新动画（权重 = 1.0，获取完整的新动画姿态）
         if let Some(ref animation) = self.animation {
-            animation.evaluate_with_weight(
+            animation.evaluate_masked(
                 self.current_frame,
                 self.effective_weight,
                 bone_manager,
                 morph_manager,
+                |index| self.affects_bone(index),
             );
         }
 
@@ -659,9 +651,8 @@ impl AnimationLayerManager {
             .enumerate()
             .filter(|(_, l)| {
                 l.is_enabled()
-                    && l.animation.is_some()
-                    && (l.effective_weight() > 0.001
-                        || l.state() == AnimationLayerState::Transitioning)
+                    && (l.state == AnimationLayerState::Transitioning
+                        || (l.animation.is_some() && l.effective_weight > 0.001))
             })
             .map(|(i, _)| i)
             .collect();
@@ -707,7 +698,7 @@ impl AnimationLayerManager {
                 // 非循环 + 已停止 = 播放完毕
                 !layer.config.loop_playback
                     && layer.state == AnimationLayerState::Stopped
-                    && layer.current_frame > 0.0
+                    && layer.current_frame >= layer.max_frame() as f32
             }
             None => true,
         }
@@ -725,5 +716,63 @@ impl AnimationLayerManager {
 impl Default for AnimationLayerManager {
     fn default() -> Self {
         Self::new(4)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::animation::{BoneKeyframe, Motion};
+    use crate::skeleton::BoneLink;
+
+    #[test]
+    fn fading_out_an_arm_does_not_freeze_the_leg_pose() {
+        let mut bones = BoneManager::new();
+        bones.add_bone(BoneLink::new("arm".into()));
+        bones.add_bone(BoneLink::new("leg".into()));
+        let mut morphs = MorphManager::new();
+        let mut motion = Motion::new();
+        motion.insert_bone_keyframe("arm", BoneKeyframe::with_transform(0, Vec3::X, Quat::IDENTITY));
+        motion.insert_bone_keyframe("leg", BoneKeyframe::with_transform(0, Vec3::Z, Quat::IDENTITY));
+        let mut layers = AnimationLayerManager::new(4);
+        let arm = layers.get_layer_mut(2).unwrap();
+        arm.set_bone_mask(Some(HashSet::from([0])));
+        arm.set_animation(Some(Arc::new(VmdAnimation::from_motion(motion))));
+        arm.play();
+        layers.evaluate_normalized(&mut bones, &mut morphs);
+        assert_eq!(bones.get_bone(0).unwrap().animation_translate, Vec3::X);
+        assert_eq!(bones.get_bone(1).unwrap().animation_translate, Vec3::ZERO);
+
+        layers.transition_layer_to(2, None, 0.2, &bones, &morphs);
+        bones.begin_update();
+        bones.set_bone_translation(1, Vec3::Y);
+        layers.update(0.1);
+        layers.evaluate_normalized(&mut bones, &mut morphs);
+        assert_eq!(bones.get_bone(0).unwrap().animation_translate, Vec3::X * 0.5);
+        assert_eq!(bones.get_bone(1).unwrap().animation_translate, Vec3::Y);
+
+        bones.begin_update();
+        layers.update(0.1);
+        layers.evaluate_normalized(&mut bones, &mut morphs);
+        assert_eq!(bones.get_bone(0).unwrap().animation_translate, Vec3::ZERO);
+    }
+
+    #[test]
+    fn authored_vmd_clips_load_with_both_handed_variants() {
+        let defaults = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../common/src/main/resources/assets/mmdskin/default_anim");
+        for key in ["air", "jump", "land", "sneakIdle", "sneakWalk"] {
+            let clip = VmdAnimation::load(defaults.join(format!("{key}.vmd"))).unwrap();
+            assert!(clip.max_frame() > 0);
+            assert!(clip.contains_bone_track("左足ＩＫ"));
+            assert!(clip.contains_bone_track("右足ＩＫ"));
+        }
+        for key in ["block", "bow", "crossbow", "drink", "eat", "hold", "spear", "strike"] {
+            for (side, arm) in [("Right", "右腕"), ("Left", "左腕")] {
+                let clip = VmdAnimation::load(defaults.join(format!("{key}{side}.vmd"))).unwrap();
+                assert!(clip.max_frame() > 0);
+                assert!(clip.contains_bone_track(arm));
+            }
+        }
     }
 }

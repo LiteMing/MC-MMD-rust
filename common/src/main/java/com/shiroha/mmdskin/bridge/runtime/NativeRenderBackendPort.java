@@ -28,6 +28,15 @@ public interface NativeRenderBackendPort extends NativeModelPort, NativeModelLoa
     long getNormalDataAddress(long modelHandle);
 
     long getUvDataAddress(long modelHandle);
+    long getSphereUvDataAddress(long modelHandle);
+    String getMaterialSphereTexturePath(long modelHandle, int materialIndex);
+    String getMaterialToonTexturePath(long modelHandle, int materialIndex);
+    int getMaterialSharedToon(long modelHandle, int materialIndex);
+    int getMaterialSphereMode(long modelHandle, int materialIndex);
+    boolean getPmxRenderMaterial(long modelHandle, int materialIndex, float[] values);
+    boolean isLayerAnimationFinished(long modelHandle, long layer);
+    int getFootIkPositions(long modelHandle, float[] positions);
+    void setFootTerrain(long modelHandle, float[] offsets);
 
     void copyNativeDataToBuffer(ByteBuffer targetBuffer, long sourceAddress, int size);
 

@@ -8,10 +8,53 @@ use crate::{MmdError, Result};
 
 /// 从文件加载纹理
 pub fn load_texture<P: AsRef<Path>>(path: P) -> Result<Texture> {
-    let img = image::open(path.as_ref())
+    let path = path.as_ref();
+    if let Some(index) = path.to_str().and_then(|s| s.strip_prefix("mmdskin:toon/"))
+        .and_then(|s| s.parse::<usize>().ok())
+    {
+        if let Some(ramp) = shared_toon(index) {
+            return Ok(ramp);
+        }
+    }
+    let img = match path.extension().and_then(|ext| ext.to_str()) {
+        Some(ext) if ext.eq_ignore_ascii_case("spa") || ext.eq_ignore_ascii_case("sph") => {
+            let bytes = std::fs::read(path)?;
+            image::load_from_memory(&bytes)
+        }
+        _ => image::open(path),
+    }
         .map_err(|e| MmdError::Texture(format!("Failed to load texture: {}", e)))?;
 
     Ok(texture_from_image(img))
+}
+
+/// Original shared Toon ramps. Rows are stored in OpenGL order, dark to light.
+fn shared_toon(index: usize) -> Option<Texture> {
+    const PALETTES: [([u8; 3], [u8; 3], f32); 10] = [
+        ([168, 168, 175], [225, 225, 231], 0.48),
+        ([155, 161, 184], [213, 223, 242], 0.49),
+        ([180, 154, 159], [238, 217, 218], 0.50),
+        ([139, 148, 164], [208, 218, 228], 0.49),
+        ([175, 159, 140], [232, 223, 207], 0.47),
+        ([150, 143, 167], [215, 204, 231], 0.50),
+        ([146, 166, 160], [209, 231, 221], 0.51),
+        ([157, 157, 157], [219, 219, 219], 0.52),
+        ([122, 127, 144], [189, 196, 214], 0.53),
+        ([193, 193, 200], [237, 237, 242], 0.45),
+    ];
+    let &(shadow, midtone, edge) = PALETTES.get(index)?;
+    let mut pixels = Vec::with_capacity(256 * 3);
+    for row in 0..256 {
+        let light = row as f32 / 255.0;
+        let penumbra = ((light - (edge - 0.025)) / 0.05).clamp(0.0, 1.0);
+        let lit = ((light - (edge + 0.045)) / 0.05).clamp(0.0, 1.0);
+        for (shadow, midtone) in shadow.into_iter().zip(midtone) {
+            let value = f32::from(shadow) + f32::from(midtone - shadow) * penumbra
+                + f32::from(255 - midtone) * lit;
+            pixels.push(value.round() as u8);
+        }
+    }
+    Some(Texture::new(1, 256, pixels, false))
 }
 
 fn texture_from_image(img: DynamicImage) -> Texture {

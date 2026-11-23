@@ -7,7 +7,6 @@ import com.mojang.blaze3d.vertex.PoseStack;
 import com.shiroha.mmdskin.bridge.runtime.NativeRenderBackendPort;
 import com.shiroha.mmdskin.compat.iris.IrisCompat;
 import com.shiroha.mmdskin.config.ConfigManager;
-import com.shiroha.mmdskin.render.material.ModelMaterial;
 import com.shiroha.mmdskin.render.material.SubMeshDrawHelper;
 import com.shiroha.mmdskin.render.pipeline.LightingHelper;
 import com.shiroha.mmdskin.render.pipeline.RenderPerformanceProfiler;
@@ -57,7 +56,7 @@ final class GpuSkinningModelRenderer {
 
         updateGpuStateIfDirty(target, nativeBackend, modelHandle);
 
-        boolean useToon = initializeToonShaderIfNeeded();
+        boolean useToon = !IrisCompat.isIrisShaderActive() && initializeToonShaderIfNeeded();
 
         BufferUploader.reset();
         GL46C.glBindVertexArray(target.vertexArrayObject);
@@ -77,7 +76,7 @@ final class GpuSkinningModelRenderer {
         long drawTimer = RenderPerformanceProfiler.get().startTimer();
         try {
             if (useToon && GpuSkinningModelInstance.toonShaderCpu != null && GpuSkinningModelInstance.toonShaderCpu.isInitialized()) {
-                renderToon(target, minecraft, light.intensity());
+                renderToon(target, light.intensity());
             } else {
                 renderNormal(target, minecraft, light.intensity(), light.blockLight(), light.skyLight(), light.skyDarken());
             }
@@ -279,15 +278,7 @@ final class GpuSkinningModelRenderer {
         target.lastSkyBrightness = skyBrightness;
     }
 
-    private static void renderToon(GpuSkinningModelInstance target, Minecraft minecraft, float lightIntensity) {
-        if (IrisCompat.isIrisShaderActive()) {
-            ShaderInstance irisShader = RenderSystem.getShader();
-            if (irisShader != null) {
-                target.setUniforms(irisShader, target.currentDeliverStack);
-                irisShader.apply();
-            }
-        }
-
+    private static void renderToon(GpuSkinningModelInstance target, float lightIntensity) {
         GpuSkinningModelInstance.toonShaderCpu.useMain();
         int toonPosLoc = GpuSkinningModelInstance.toonShaderCpu.getPositionLocation();
         int toonNorLoc = GpuSkinningModelInstance.toonShaderCpu.getNormalLocation();
@@ -314,20 +305,23 @@ final class GpuSkinningModelRenderer {
         GpuSkinningModelInstance.toonShaderCpu.setModelViewMatrix(target.modelViewMatBuff);
         ToonRenderHelper.setupToonUniforms(GpuSkinningModelInstance.toonShaderCpu, lightIntensity, target.light0Direction);
 
-        drawAllSubMeshes(target, minecraft);
+        ToonRenderHelper.bindSphereUv(target.sphereUvBuffer);
+        ToonRenderHelper.drawMaterials(GpuSkinningModelInstance.toonShaderCpu, target.mats, target.subMeshDataBuf,
+                target.subMeshCount, target.indexElementSize, target.indexType, target::effectiveMaterialAlpha);
+        GL46C.glDisableVertexAttribArray(3);
 
         if (toonPosLoc != -1) GL46C.glDisableVertexAttribArray(toonPosLoc);
         if (toonNorLoc != -1) GL46C.glDisableVertexAttribArray(toonNorLoc);
         if (uvLoc != -1) GL46C.glDisableVertexAttribArray(uvLoc);
 
         if (GpuSkinningModelInstance.toonConfig.isOutlineEnabled()) {
-            renderOutlinePass(target, minecraft);
+            renderOutlinePass(target);
         }
 
         GL46C.glUseProgram(0);
     }
 
-    private static void renderOutlinePass(GpuSkinningModelInstance target, Minecraft minecraft) {
+    private static void renderOutlinePass(GpuSkinningModelInstance target) {
         GpuSkinningModelInstance.toonShaderCpu.useOutline();
 
         int posLoc = GpuSkinningModelInstance.toonShaderCpu.getOutlinePositionLocation();
@@ -354,23 +348,17 @@ final class GpuSkinningModelRenderer {
         GpuSkinningModelInstance.toonShaderCpu.setOutlineProjectionMatrix(target.projMatBuff);
         GpuSkinningModelInstance.toonShaderCpu.setOutlineModelViewMatrix(target.modelViewMatBuff);
         ToonRenderHelper.setupOutlineUniforms(GpuSkinningModelInstance.toonShaderCpu);
-        int missingTextureId = minecraft.getTextureManager()
-                .getTexture(TextureManager.INTENTIONAL_MISSING_TEXTURE)
-                .getId();
-
         RenderSystem.depthMask(false);
         GL46C.glCullFace(GL46C.GL_FRONT);
         RenderSystem.enableCull();
-        SubMeshDrawHelper.drawOutline(
-                target.subMeshDataBuf,
-                target.subMeshCount,
-                target.indexElementSize,
-                target.indexType,
-                materialId -> target.mats[materialId].tex == 0 ? missingTextureId : target.mats[materialId].tex,
-                (materialId, baseAlpha) -> effectiveOutlineAlpha(target, materialId, baseAlpha)
-        );
-        GL46C.glCullFace(GL46C.GL_BACK);
-        RenderSystem.depthMask(true);
+        try {
+            ToonRenderHelper.drawOutlines(GpuSkinningModelInstance.toonShaderCpu, target.mats, target.subMeshDataBuf,
+                    target.subMeshCount, target.indexElementSize, target.indexType, target::effectiveMaterialAlpha);
+        } finally {
+            GL46C.glCullFace(GL46C.GL_BACK);
+            RenderSystem.depthMask(true);
+        }
+
 
         if (posLoc != -1) GL46C.glDisableVertexAttribArray(posLoc);
         if (norLoc != -1) GL46C.glDisableVertexAttribArray(norLoc);
@@ -391,14 +379,4 @@ final class GpuSkinningModelRenderer {
         );
     }
 
-    private static float effectiveOutlineAlpha(GpuSkinningModelInstance target, int materialId, float baseAlpha) {
-        if (materialId < 0 || materialId >= target.mats.length) {
-            return 0.0f;
-        }
-        ModelMaterial material = target.mats[materialId];
-        if (material != null && material.isFacialFeature()) {
-            return 0.0f;
-        }
-        return target.effectiveMaterialAlpha(materialId, baseAlpha);
-    }
 }

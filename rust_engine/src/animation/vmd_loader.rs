@@ -524,6 +524,13 @@ impl VmdAnimation {
         bone_manager: &mut BoneManager,
         morph_manager: &mut MorphManager,
     ) {
+        self.evaluate_masked(frame, weight, bone_manager, morph_manager, |_| true);
+    }
+
+    pub fn evaluate_masked(
+        &self, frame: f32, weight: f32, bone_manager: &mut BoneManager,
+        morph_manager: &mut MorphManager, affects_bone: impl Fn(usize) -> bool,
+    ) {
         let frame = frame.max(0.0);
         let frame_index = frame.floor() as u32;
         let amount = frame.fract();
@@ -531,6 +538,9 @@ impl VmdAnimation {
         // 应用骨骼动画
         for bone_name in self.motion.bone_track_names() {
             if let Some(bone_idx) = bone_manager.find_bone_by_name(bone_name) {
+                if !affects_bone(bone_idx) {
+                    continue;
+                }
                 let raw = self
                     .motion
                     .find_bone_transform(bone_name, frame_index, amount);
@@ -573,7 +583,7 @@ impl VmdAnimation {
         // 应用 IK 启用/禁用状态
         for ik_name in self.motion.ik_track_names() {
             let enabled = self.motion.is_ik_enabled(ik_name, frame_index);
-            if weight >= 1.0 {
+            if weight >= 1.0 && bone_manager.find_bone_by_name(ik_name).is_some_and(&affects_bone) {
                 bone_manager.set_ik_enabled_by_name(ik_name, enabled);
             }
         }

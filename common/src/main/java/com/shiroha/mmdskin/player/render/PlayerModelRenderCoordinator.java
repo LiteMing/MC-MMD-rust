@@ -55,6 +55,11 @@ final class PlayerModelRenderCoordinator {
         consumePendingSignals(player, modelData, selection.isLocalPlayer());
 
         MutableRenderPose params = PlayerRenderHelper.calculateMutableRenderPose(player, modelData, tickDelta);
+        if (isVr || isFirstPerson || InventoryRenderHelper.isInventoryScreen()) {
+            PlayerRenderHelper.clearFootTerrain(modelData);
+        } else {
+            PlayerRenderHelper.updateFootTerrain(player, modelData, size[0], params.bodyYaw, tickDelta);
+        }
         boolean needsPostRenderSync = selection.isLocalPlayer();
 
         matrixStack.pushPose();

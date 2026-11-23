@@ -80,6 +80,11 @@ pub struct MmdModel {
     pub update_positions_raw: Vec<f32>,
     pub update_normals_raw: Vec<f32>,
     pub update_uvs_raw: Vec<f32>,
+    pub sphere_uvs: Vec<f32>,
+    pub foot_terrain_targets: [Vec3; 2],
+    foot_terrain_offsets: [Vec3; 2],
+    foot_terrain_applied: [Vec3; 2],
+    foot_lift: [f32; 2],
 
     // 子系统
     pub bone_manager: BoneManager,
@@ -243,6 +248,11 @@ impl MmdModel {
             update_positions_raw: Vec::new(),
             update_normals_raw: Vec::new(),
             update_uvs_raw: Vec::new(),
+            sphere_uvs: Vec::new(),
+            foot_terrain_targets: [Vec3::ZERO; 2],
+            foot_terrain_offsets: [Vec3::ZERO; 2],
+            foot_terrain_applied: [Vec3::ZERO; 2],
+            foot_lift: [0.0; 2],
             bone_manager: BoneManager::new(),
             morph_manager: MorphManager::new(),
             animation_layer_manager: AnimationLayerManager::new(4), // 默认4层
@@ -1082,6 +1092,12 @@ impl MmdModel {
         animation: Option<Arc<VmdAnimation>>,
         transition_time: f32,
     ) {
+        if layer_id != 0 {
+            self.animation_layer_manager.transition_layer_to(
+                layer_id, animation, transition_time, &self.bone_manager, &self.morph_manager,
+            );
+            return;
+        }
         if transition_time > 0.0 {
             self.transition_matrices = self.bone_manager.get_skinning_matrices().to_vec();
             self.transition_duration = transition_time;
@@ -2267,6 +2283,7 @@ impl MmdModel {
             self.sync_gpu_uv_morph_weights_from_cache();
         }
 
+        self.apply_foot_terrain(elapsed);
         self.update_node_animation(false);
 
         if self.vr_enabled {
@@ -2323,6 +2340,51 @@ impl MmdModel {
                 log::info!("GPU钂欑毊鐗╃悊璋冭瘯: 鐗╃悊宸插惎鐢? {} 涓姩鎬侀楠?, dynamic_count);
             }
             */
+        }
+    }
+
+    pub fn foot_ik_position(&self, side: usize) -> Option<[f32; 3]> {
+        self.bone_manager.get_bone(self.foot_ik_index(side)?)
+            .map(|foot| {
+                let position = foot.local_to_world.w_axis.truncate() - self.foot_terrain_applied[side];
+                [position.x, position.z, self.foot_lift[side]]
+            })
+    }
+
+    fn foot_ik_index(&self, side: usize) -> Option<usize> {
+        let names = match side {
+            0 => ["左足ＩＫ", "左足IK", "LeftFootIK"],
+            _ => ["右足ＩＫ", "右足IK", "RightFootIK"],
+        };
+        names.into_iter().find_map(|name| {
+            let index = self.bone_manager.find_bone_by_name(name)?;
+            let bone = self.bone_manager.get_bone(index)?;
+            let chain = bone.ik_config.as_ref()?;
+            (!bone.deform_after_physics() && chain.links.len() >= 2).then_some(index)
+        })
+    }
+
+    fn apply_foot_terrain(&mut self, elapsed: f32) {
+        let blend = 1.0 - (-18.0 * elapsed).exp();
+        for side in 0..2 {
+            let target = if self.vr_enabled { Vec3::ZERO } else { self.foot_terrain_targets[side] };
+            let offset = self.foot_terrain_offsets[side].lerp(target, blend);
+            self.foot_terrain_offsets[side] = offset;
+            self.foot_terrain_applied[side] = Vec3::ZERO;
+            let Some(index) = self.foot_ik_index(side) else { continue };
+            let Some(foot) = self.bone_manager.get_bone(index) else { continue };
+            let Some(ankle) = foot.ik_config.as_ref()
+                .and_then(|config| self.bone_manager.get_bone(config.target_bone as usize)) else { continue };
+            let leg_height = ankle.initial_position.y.max(1.0);
+            let lift = foot.animation_translate.y.max(0.0) / leg_height;
+            self.foot_lift[side] = lift;
+            let contact = (1.0 - lift / 0.16).clamp(0.0, 1.0);
+            let applied = offset * contact;
+            let correction = foot.parent_to_world.inverse().transform_vector3(applied);
+            if correction.is_finite() {
+                self.bone_manager.set_bone_translation(index, foot.animation_translate + correction);
+                self.foot_terrain_applied[side] = applied;
+            }
         }
     }
 
@@ -2772,6 +2834,7 @@ impl MmdModel {
         total += (self.update_positions_raw.capacity() * size_of::<f32>()) as u64;
         total += (self.update_normals_raw.capacity() * size_of::<f32>()) as u64;
         total += (self.update_uvs_raw.capacity() * size_of::<f32>()) as u64;
+        total += (self.sphere_uvs.capacity() * size_of::<f32>()) as u64;
 
         // GPU 蒙皮缓冲区
         total += (self.bone_indices.capacity() * size_of::<i32>()) as u64;

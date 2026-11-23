@@ -1,5 +1,7 @@
 package com.shiroha.mmdskin.render.shader;
 
+import com.mojang.blaze3d.systems.RenderSystem;
+import com.shiroha.mmdskin.render.material.ModelMaterial;
 import com.shiroha.mmdskin.util.AssetsUtil;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -35,6 +37,19 @@ public abstract class ToonShaderBase {
     protected int specularIntensityLocation = -1;
     protected int lightDirLocation = -1;
     protected int alphaCutoffLocation = -1;
+    private int sphereSamplerLocation;
+    private int toonSamplerLocation;
+    private int sphereModeLocation;
+    private int hasToonLocation;
+    private int hasDiffuseLocation;
+    private int parallaxLocation;
+    private int materialAlphaLocation;
+    private int pmxMaterialLocation;
+    private int materialDiffuseLocation;
+    private int materialAmbientLocation;
+    private int materialSpecularLocation;
+    private int outlineMaterialLocation;
+    private int outlineHasDiffuseLocation;
 
     protected int outlineProjMatLocation = -1;
     protected int outlineModelViewMatLocation = -1;
@@ -104,6 +119,17 @@ public abstract class ToonShaderBase {
         specularIntensityLocation = GL46C.glGetUniformLocation(mainProgram, "SpecularIntensity");
         lightDirLocation = GL46C.glGetUniformLocation(mainProgram, "LightDir");
         alphaCutoffLocation = GL46C.glGetUniformLocation(mainProgram, "AlphaCutoff");
+        sphereSamplerLocation = GL46C.glGetUniformLocation(mainProgram, "SphereSampler");
+        toonSamplerLocation = GL46C.glGetUniformLocation(mainProgram, "ToonSampler");
+        sphereModeLocation = GL46C.glGetUniformLocation(mainProgram, "SphereMode");
+        hasToonLocation = GL46C.glGetUniformLocation(mainProgram, "HasToon");
+        hasDiffuseLocation = GL46C.glGetUniformLocation(mainProgram, "HasDiffuse");
+        parallaxLocation = GL46C.glGetUniformLocation(mainProgram, "PupilParallax");
+        materialAlphaLocation = GL46C.glGetUniformLocation(mainProgram, "MaterialAlpha");
+        pmxMaterialLocation = GL46C.glGetUniformLocation(mainProgram, "PmxMaterial");
+        materialDiffuseLocation = GL46C.glGetUniformLocation(mainProgram, "MaterialDiffuse");
+        materialAmbientLocation = GL46C.glGetUniformLocation(mainProgram, "MaterialAmbient");
+        materialSpecularLocation = GL46C.glGetUniformLocation(mainProgram, "MaterialSpecular");
 
         outlineProjMatLocation = GL46C.glGetUniformLocation(outlineProgram, "ProjMat");
         outlineModelViewMatLocation = GL46C.glGetUniformLocation(outlineProgram, "ModelViewMat");
@@ -111,6 +137,8 @@ public abstract class ToonShaderBase {
         outlineColorLocation = GL46C.glGetUniformLocation(outlineProgram, "OutlineColor");
         outlineSampler0Location = GL46C.glGetUniformLocation(outlineProgram, "Sampler0");
         outlineAlphaCutoffLocation = GL46C.glGetUniformLocation(outlineProgram, "AlphaCutoff");
+        outlineMaterialLocation = GL46C.glGetUniformLocation(outlineProgram, "MaterialEdge");
+        outlineHasDiffuseLocation = GL46C.glGetUniformLocation(outlineProgram, "HasDiffuse");
     }
 
     private void initCommonAttributes() {
@@ -131,7 +159,45 @@ public abstract class ToonShaderBase {
     public void useMain() {
         if (mainProgram > 0) {
             GL46C.glUseProgram(mainProgram);
+            GL46C.glUniform1i(sphereSamplerLocation, 3);
+            GL46C.glUniform1i(toonSamplerLocation, 4);
         }
+    }
+
+    public void bindMaterial(ModelMaterial material, float alpha) {
+        GL46C.glUniform1f(materialAlphaLocation, alpha);
+        GL46C.glUniform1i(pmxMaterialLocation, material.pmx == null ? 0 : 1);
+        if (material.pmx != null) {
+            float[] values = material.pmx.values();
+            GL46C.glUniform3f(materialDiffuseLocation, values[0], values[1], values[2]);
+            GL46C.glUniform3f(materialAmbientLocation, values[3], values[4], values[5]);
+            GL46C.glUniform4f(materialSpecularLocation, values[6], values[7], values[8], values[9]);
+        }
+        GL46C.glUniform1i(sphereModeLocation, material.sphereMode);
+        GL46C.glUniform1i(hasToonLocation, material.toonTexture == 0 ? 0 : 1);
+        GL46C.glUniform1i(hasDiffuseLocation, material.tex == 0 ? 0 : 1);
+        GL46C.glUniform1i(parallaxLocation, material.pupilParallax ? 1 : 0);
+        bindAuxiliaryTextures(material.sphereTexture, material.toonTexture);
+    }
+
+    public void bindOutlineMaterial(ModelMaterial material, float alpha, float width) {
+        GL46C.glUniform1i(outlineHasDiffuseLocation, material.tex == 0 ? 0 : 1);
+        if (material.pmx == null) {
+            setOutlineWidth(width);
+            GL46C.glUniform4f(outlineMaterialLocation, 1.0f, 1.0f, 1.0f, alpha);
+        } else {
+            float[] values = material.pmx.values();
+            setOutlineWidth(width * material.pmx.edgeScale());
+            GL46C.glUniform4f(outlineMaterialLocation, values[10], values[11], values[12], alpha * values[13]);
+        }
+    }
+
+    public static void bindAuxiliaryTextures(int sphere, int toon) {
+        RenderSystem.activeTexture(GL46C.GL_TEXTURE3);
+        GL46C.glBindTexture(GL46C.GL_TEXTURE_2D, sphere);
+        RenderSystem.activeTexture(GL46C.GL_TEXTURE4);
+        GL46C.glBindTexture(GL46C.GL_TEXTURE_2D, toon);
+        RenderSystem.activeTexture(GL46C.GL_TEXTURE0);
     }
 
     public void useOutline() {

@@ -46,10 +46,9 @@ public final class MmdSkinRendererPlayerHelper {
         managedModel.entityState().playCustomAnim = true;
 
         managedModel.entityState().invalidateStateLayers();
+        model.setLayerLoop(0, true);
         model.changeAnim(managedModel.animationLibrary().animation(id), 0);
-        model.setLayerLoop(1, true);
-        model.changeAnim(0, 1);
-        model.changeAnim(0, 2);
+        clearOverlayLayers(model);
     }
 
     public static void startStageAnimation(ManagedModel modelData, long animHandle) {
@@ -59,6 +58,7 @@ public final class MmdSkinRendererPlayerHelper {
         clearOverlayLayers(model);
         model.resetPhysics();
         modelData.entityState().invalidateStateLayers();
+        model.setLayerLoop(0, true);
         model.transitionAnim(animHandle, 0, STAGE_TRANSITION_TIME);
         modelData.entityState().playCustomAnim = true;
         modelData.entityState().playStageAnim = true;
@@ -74,6 +74,7 @@ public final class MmdSkinRendererPlayerHelper {
         ModelInstance model = modelData.modelInstance();
         modelData.entityState().playCustomAnim = false;
         modelData.entityState().playStageAnim = false;
+        model.setLayerLoop(0, true);
         model.changeAnim(modelData.animationLibrary().animation("idle"), 0);
         clearOverlayLayers(model);
         model.resetPhysics();
@@ -97,9 +98,10 @@ public final class MmdSkinRendererPlayerHelper {
     }
 
     private static void clearOverlayLayers(ModelInstance model) {
-        model.setLayerLoop(1, true);
         model.changeAnim(0, 1);
         model.changeAnim(0, 2);
+        model.changeAnim(0, 3);
+        model.setFootTerrain(null);
     }
 
     public static void onDisconnect() {

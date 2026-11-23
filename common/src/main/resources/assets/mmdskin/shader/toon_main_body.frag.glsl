@@ -4,8 +4,20 @@ in vec2 texCoord0;
 in vec3 viewNormal;
 in vec3 viewPos;
 in vec3 viewLightDir;
+in vec2 sphereUV;
 
 uniform sampler2D Sampler0;
+uniform sampler2D SphereSampler;
+uniform sampler2D ToonSampler;
+uniform int SphereMode;
+uniform bool HasToon;
+uniform bool HasDiffuse;
+uniform bool PupilParallax;
+uniform float MaterialAlpha;
+uniform bool PmxMaterial;
+uniform vec3 MaterialDiffuse;
+uniform vec3 MaterialAmbient;
+uniform vec4 MaterialSpecular;
 uniform float LightIntensity;
 uniform int ToonLevels;
 uniform float RimPower;
@@ -25,15 +37,38 @@ float saturate(float value) {
 }
 
 void main() {
-    vec4 texColor = texture(Sampler0, texCoord0);
+    vec3 normal = normalize(viewNormal);
+    vec3 viewDir = normalize(-viewPos);
+    vec2 diffuseUV = texCoord0;
+    if (PupilParallax) {
+        vec3 dx = dFdx(viewPos), dy = dFdy(viewPos);
+        vec2 ux = dFdx(texCoord0), uy = dFdy(texCoord0);
+        float determinant = ux.x * uy.y - uy.x * ux.y;
+        vec3 tangent = (dx * uy.y - dy * ux.y) * sign(determinant);
+        vec3 bitangent = (dy * ux.x - dx * uy.x) * sign(determinant);
+        if (abs(determinant) > 1e-10 && dot(tangent, tangent) > 1e-12 && dot(bitangent, bitangent) > 1e-12) {
+            vec2 shift = vec2(dot(viewDir, normalize(tangent)), dot(viewDir, normalize(bitangent)));
+            diffuseUV -= shift * 0.006 * smoothstep(0.15, 0.6, dot(normal, viewDir));
+        }
+    }
+    vec4 texColor = HasDiffuse ? texture(Sampler0, diffuseUV) : vec4(1.0);
     if (texColor.a < AlphaCutoff) {
         discard;
     }
 
-    vec3 albedo = texColor.rgb;
-    vec3 normal = normalize(viewNormal);
+    vec3 albedo = texColor.rgb * (PmxMaterial ? MaterialDiffuse : vec3(1.0));
     vec3 lightDir = normalize(viewLightDir);
-    vec3 viewDir = normalize(-viewPos);
+
+    vec3 additiveSphere = vec3(0.0);
+    if (SphereMode != 0) {
+        vec2 uv = SphereMode == 3 ? sphereUV : clamp(normal.xy * 0.5 + 0.5, vec2(0.001), vec2(0.999));
+        vec4 sphere = texture(SphereSampler, uv);
+        if (SphereMode == 2) {
+            additiveSphere = sphere.rgb * sphere.a;
+        } else {
+            albedo *= mix(vec3(1.0), sphere.rgb, sphere.a);
+        }
+    }
 
     float NdotL = dot(normal, lightDir);
     float halfLambert = NdotL * 0.5 + 0.5;
@@ -58,11 +93,17 @@ void main() {
     vec3 shadowTint = mix(shadowColor, coolShift, 0.2);
 
     vec3 baseColor = mix(shadowTint, albedo, toonRamp);
+    if (HasToon) {
+        float height = float(textureSize(ToonSampler, 0).y);
+        float y = mix(0.5 / height, 1.0 - 0.5 / height, saturate(halfLambert));
+        baseColor = albedo * texture(ToonSampler, vec2(0.5, y)).rgb;
+    }
 
-    float ambient = 0.2;
-    float lightFactor = max(LightIntensity, ambient);
+    float lightFactor = max(LightIntensity, 0.2);
     vec3 finalColor = baseColor * lightFactor;
-    finalColor = max(finalColor, albedo * ambient * 0.5);
+    vec3 ambientColor = PmxMaterial ? texColor.rgb * MaterialAmbient * 0.25 : albedo * 0.1;
+    finalColor = max(finalColor, ambientColor);
+    finalColor += additiveSphere * lightFactor;
 
     vec3 halfDir = normalize(lightDir + viewDir);
     float specAngle = saturate(dot(normal, halfDir));
@@ -70,7 +111,11 @@ void main() {
     float specThreshold = mix(0.82, 0.96, clamp(SpecularPower / 96.0, 0.0, 1.0));
     float specBand = smoothstep(specThreshold - 0.02, specThreshold + 0.02, specular);
     float specMask = step(0.5, halfLambert);
-    finalColor += vec3(1.0) * specBand * SpecularIntensity * specMask * 0.5;
+    if (PmxMaterial) {
+        finalColor += MaterialSpecular.rgb * pow(specAngle, max(MaterialSpecular.a, 1.0)) * specMask * lightFactor;
+    } else {
+        finalColor += vec3(1.0) * specBand * SpecularIntensity * specMask * 0.5;
+    }
 
     float fresnel = 1.0 - saturate(dot(viewDir, normal));
     float rim = pow(fresnel, max(RimPower, 1.0));
@@ -78,7 +123,7 @@ void main() {
     float rimMask = 1.0 - toonRamp;
     finalColor += albedo * rimEdge * RimIntensity * rimMask * 0.35;
 
-    fragColor = vec4(finalColor, texColor.a);
+    fragColor = vec4(finalColor, texColor.a * clamp(MaterialAlpha, 0.0, 1.0));
     fragData1 = vec4(normal * 0.5 + 0.5, 1.0);
     fragData2 = vec4(0.0, 0.0, 0.0, 1.0);
     fragData3 = vec4(0.0, 0.0, 0.0, 1.0);

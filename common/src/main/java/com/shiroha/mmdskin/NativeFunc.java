@@ -48,6 +48,14 @@ public class NativeFunc {
 
     public native long GetUVs(long model);
 
+    public native long GetSphereUVs(long model);
+
+    public native boolean GetPmxRenderMaterial(long model, int index, float[] values);
+
+    public native int GetFootIkPositions(long model, float[] positions);
+
+    public native void SetFootTerrain(long model, float[] offsets);
+
     public native long GetIndexElementSize(long model);
 
     public native long GetIndexCount(long model);
@@ -61,6 +69,8 @@ public class NativeFunc {
     public native String GetMaterialSpTex(long model, long pos);
 
     public native String GetMaterialToonTex(long model, long pos);
+
+    public native int GetMaterialSharedToon(long model, long pos);
 
     public native long GetMaterialAmbient(long model, long pos);
 

@@ -6,6 +6,7 @@ import com.mojang.blaze3d.vertex.PoseStack;
 import com.shiroha.mmdskin.bridge.runtime.NativeRenderBackendPort;
 import com.shiroha.mmdskin.render.backend.BaseModelInstance;
 import com.shiroha.mmdskin.render.material.ModelMaterial;
+import com.shiroha.mmdskin.render.shader.ToonRenderHelper;
 import com.shiroha.mmdskin.render.shader.ShaderConstants;
 import com.shiroha.mmdskin.render.shader.SkinningComputeShader;
 import com.shiroha.mmdskin.render.shader.ToonConfig;
@@ -38,6 +39,7 @@ public class GpuSkinningModelInstance extends BaseModelInstance {
     int positionBufferObject;
     int normalBufferObject;
     int uv0BufferObject;
+    int sphereUvBuffer;
     int boneIndicesBufferObject;
     int boneWeightsBufferObject;
 
@@ -154,6 +156,7 @@ public class GpuSkinningModelInstance extends BaseModelInstance {
         int posVbo = 0;
         int norVbo = 0;
         int uv0Vbo = 0;
+        int sphereUvVbo = 0;
         int boneIdxVbo = 0;
         int boneWgtVbo = 0;
         int colorVbo = 0;
@@ -288,20 +291,9 @@ public class GpuSkinningModelInstance extends BaseModelInstance {
 
             ModelMaterial[] mats = new ModelMaterial[nativeBackend.getMaterialCount(model)];
             for (int i = 0; i < mats.length; ++i) {
-                mats[i] = new ModelMaterial();
-                mats[i].name = nativeBackend.getMaterialName(model, i);
-                String texFilename = nativeBackend.getMaterialTexturePath(model, i);
-                mats[i].texturePath = texFilename != null ? texFilename : "";
-                if (texFilename != null && !texFilename.isEmpty()) {
-                    TextureRepository.Texture managerTexture = TextureRepository.GetTexture(texFilename);
-                    if (managerTexture != null) {
-                        mats[i].tex = managerTexture.tex;
-                        mats[i].hasAlpha = managerTexture.hasAlpha;
-                        TextureRepository.addRef(texFilename);
-                        textureKeys.add(texFilename);
-                    }
-                }
+                mats[i] = ModelMaterial.load(nativeBackend, model, i, textureKeys);
             }
+            sphereUvVbo = ToonRenderHelper.uploadSphereUv(nativeBackend, model, vertexCount);
 
             lightMapMaterial = new ModelMaterial();
             String lightMapPath = modelDir + "/lightMap.png";
@@ -376,6 +368,7 @@ public class GpuSkinningModelInstance extends BaseModelInstance {
             result.positionBufferObject = posVbo;
             result.normalBufferObject = norVbo;
             result.uv0BufferObject = uv0Vbo;
+            result.sphereUvBuffer = sphereUvVbo;
             result.boneIndicesBufferObject = boneIdxVbo;
             result.boneWeightsBufferObject = boneWgtVbo;
             result.colorBufferObject = colorVbo;
@@ -457,6 +450,7 @@ public class GpuSkinningModelInstance extends BaseModelInstance {
             if (posVbo > 0) GL46C.glDeleteBuffers(posVbo);
             if (norVbo > 0) GL46C.glDeleteBuffers(norVbo);
             if (uv0Vbo > 0) GL46C.glDeleteBuffers(uv0Vbo);
+            if (sphereUvVbo > 0) GL46C.glDeleteBuffers(sphereUvVbo);
             if (boneIdxVbo > 0) GL46C.glDeleteBuffers(boneIdxVbo);
             if (boneWgtVbo > 0) GL46C.glDeleteBuffers(boneWgtVbo);
             if (colorVbo > 0) GL46C.glDeleteBuffers(colorVbo);

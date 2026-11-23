@@ -25,6 +25,16 @@ public interface ModelInstance {
     default void setLayerLoop(long layer, boolean loop) {
     }
 
+    default boolean isLayerAnimationFinished(long layer) {
+        return true;
+    }
+
+    default int getFootIkPositions(float[] positions) { return 0; }
+
+    default void setFootTerrain(float[] offsets) { }
+
+    default float modelSpaceScale() { return 1.0f; }
+
     void resetPhysics();
 
     long getModelHandle();

@@ -13,7 +13,7 @@ out vec3 viewNormal;
 out vec3 viewPos;
 
 void main() {
-    mat3 normalMatrix = mat3(ModelViewMat);
+    mat3 normalMatrix = transpose(inverse(mat3(ModelViewMat)));
     vec3 transformedNormal = normalize(normalMatrix * Normal);
     vec4 vPos = ModelViewMat * vec4(Position, 1.0);
 

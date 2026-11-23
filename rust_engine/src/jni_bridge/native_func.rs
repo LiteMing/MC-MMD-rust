@@ -565,10 +565,114 @@ pub extern "system" fn Java_com_shiroha_mmdskin_NativeFunc_GetMaterialTextureAdd
 pub extern "system" fn Java_com_shiroha_mmdskin_NativeFunc_GetMaterialSpTextureMode(
     _env: JNIEnv,
     _class: JClass,
-    _model: jlong,
-    _pos: jlong,
+    model: jlong,
+    pos: jlong,
 ) -> jint {
-    0 // 默认无 sphere map
+    let models = MODELS.read().unwrap();
+    models.get(&model).map_or(0, |model| {
+        let model = model.lock().unwrap();
+        model.materials.get(pos as usize).map_or(0, |m| {
+            if m.environment_mode == 3 && model.sphere_uvs.is_empty() {
+                return 0;
+            }
+            jint::from(m.environment_mode)
+        })
+    })
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_shiroha_mmdskin_NativeFunc_GetMaterialSharedToon(
+    _env: JNIEnv,
+    _class: JClass,
+    model: jlong,
+    pos: jlong,
+) -> jint {
+    let models = MODELS.read().unwrap();
+    models.get(&model).map_or(-1, |model| {
+        model.lock().unwrap().materials.get(pos as usize)
+            .and_then(|m| m.shared_toon)
+            .map_or(-1, jint::from)
+    })
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_shiroha_mmdskin_NativeFunc_GetSphereUVs(
+    _env: JNIEnv,
+    _class: JClass,
+    model: jlong,
+) -> jlong {
+    let models = MODELS.read().unwrap();
+    models.get(&model).map_or(0, |model| {
+        let model = model.lock().unwrap();
+        if model.sphere_uvs.is_empty() { 0 } else { model.sphere_uvs.as_ptr() as jlong }
+    })
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_shiroha_mmdskin_NativeFunc_GetPmxRenderMaterial(
+    env: JNIEnv,
+    _class: JClass,
+    model: jlong,
+    pos: jint,
+    values: JFloatArray,
+) -> jboolean {
+    let models = MODELS.read().unwrap();
+    let Some(model) = models.get(&model) else { return 0 };
+    let model = model.lock().unwrap();
+    if model.is_vrm() {
+        return 0;
+    }
+    let Some(mat) = model.materials.get(pos as usize) else { return 0 };
+    let parameters = [
+        mat.diffuse.x, mat.diffuse.y, mat.diffuse.z,
+        mat.ambient.x, mat.ambient.y, mat.ambient.z,
+        mat.specular.x, mat.specular.y, mat.specular.z, mat.specular_strength,
+        mat.edge_color.x, mat.edge_color.y, mat.edge_color.z, mat.edge_color.w, mat.edge_scale,
+        if mat.has_edge() { 1.0 } else { 0.0 },
+    ];
+    env.set_float_array_region(&values, 0, &parameters).is_ok() as jboolean
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_shiroha_mmdskin_NativeFunc_GetFootIkPositions(
+    env: JNIEnv,
+    _class: JClass,
+    model: jlong,
+    positions: jni::objects::JFloatArray,
+) -> jint {
+    let models = MODELS.read().unwrap();
+    let Some(model) = models.get(&model) else { return 0 };
+    let model = model.lock().unwrap();
+    let mut mask = 0;
+    for side in 0..2 {
+        if let Some(position) = model.foot_ik_position(side) {
+            if env.set_float_array_region(&positions, side as jint * 3, &position).is_ok() {
+                mask |= 1 << side;
+            }
+        }
+    }
+    mask
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_shiroha_mmdskin_NativeFunc_SetFootTerrain(
+    env: JNIEnv,
+    _class: JClass,
+    model: jlong,
+    offsets: JFloatArray,
+) {
+    let mut values = [0.0; 6];
+    if !offsets.is_null() && env.get_float_array_region(&offsets, 0, &mut values).is_err() {
+        return;
+    }
+    let value = |value: f32| if value.is_finite() { value.clamp(-8.0, 8.0) } else { 0.0 };
+    let models = MODELS.read().unwrap();
+    if let Some(model) = models.get(&model) {
+        model.lock().unwrap().foot_terrain_targets = [
+            glam::Vec3::new(value(values[0]), value(values[1]), value(values[2])),
+            glam::Vec3::new(value(values[3]), value(values[4]), value(values[5])),
+        ];
+    }
 }
 
 /// 获取 Sphere 纹理乘法因子

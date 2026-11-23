@@ -92,7 +92,7 @@ public final class ManagedModel {
         this.modelName = Objects.requireNonNull(modelName, "modelName");
         this.modelInstance = Objects.requireNonNull(modelInstance, "modelInstance");
         this.animationLibrary = new AnimationLibrary(modelInstance, animationPort);
-        this.entityState = new EntityAnimState(3, matrixPort);
+        this.entityState = new EntityAnimState(4, matrixPort);
         this.properties = properties != null ? properties : new Properties();
         this.renderProperties = renderProperties != null ? renderProperties : ModelRenderProperties.DEFAULT;
     }

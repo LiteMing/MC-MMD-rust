@@ -42,6 +42,7 @@ pub fn load_pmx<P: AsRef<Path>>(path: P) -> Result<MmdModel> {
 
     let mut vertices = Vec::new();
     let mut weights = Vec::new();
+    let mut sphere_uvs = Vec::new();
 
     while let Some(v) = vertex_reader
         .next::<DefaultConfig>()
@@ -56,6 +57,9 @@ pub fn load_pmx<P: AsRef<Path>>(path: P) -> Result<MmdModel> {
         });
 
         weights.push(convert_weight_deform(v.weight_deform));
+        if let Some(uv) = v.additional.first() {
+            sphere_uvs.extend([uv[0], 1.0 - uv[1]]);
+        }
     }
 
     // 读取面
@@ -119,9 +123,14 @@ pub fn load_pmx<P: AsRef<Path>>(path: P) -> Result<MmdModel> {
             edge_scale: mat.edge_scale,
             texture_index: mat.texture_index,
             environment_index: mat.environment_index,
+            environment_mode: mat.environment_blend_mode as u8,
             toon_index: match mat.toon {
                 mmd::pmx::material::Toon::Texture(idx) => idx,
-                mmd::pmx::material::Toon::Internal(idx) => -(idx as i32) - 1,
+                mmd::pmx::material::Toon::Internal(_) => -1,
+            },
+            shared_toon: match mat.toon {
+                mmd::pmx::material::Toon::Internal(idx @ 0..=9) => Some(idx),
+                _ => None,
             },
             draw_flags: mat.draw_flags.bits(),
         });
@@ -209,6 +218,9 @@ pub fn load_pmx<P: AsRef<Path>>(path: P) -> Result<MmdModel> {
     model.update_positions = update_positions;
     model.update_normals = update_normals;
     model.update_uvs = update_uvs;
+    if model.materials.iter().any(|material| material.environment_mode == 3) {
+        model.sphere_uvs = sphere_uvs;
+    }
     model.bone_manager = bone_manager;
     model.morph_manager = morph_manager;
 

@@ -14,7 +14,9 @@ pub struct MmdMaterial {
     pub edge_scale: f32,
     pub texture_index: i32,
     pub environment_index: i32,
+    pub environment_mode: u8,
     pub toon_index: i32,
+    pub shared_toon: Option<u8>,
     pub draw_flags: u8,
 }
 
@@ -57,7 +59,9 @@ impl Default for MmdMaterial {
             edge_scale: 1.0,
             texture_index: -1,
             environment_index: -1,
+            environment_mode: 0,
             toon_index: -1,
+            shared_toon: None,
             draw_flags: 0,
         }
     }

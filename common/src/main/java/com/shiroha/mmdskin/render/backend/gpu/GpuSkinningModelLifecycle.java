@@ -86,6 +86,7 @@ final class GpuSkinningModelLifecycle {
         GL46C.glDeleteBuffers(target.positionBufferObject);
         GL46C.glDeleteBuffers(target.normalBufferObject);
         GL46C.glDeleteBuffers(target.uv0BufferObject);
+        GL46C.glDeleteBuffers(target.sphereUvBuffer);
         GL46C.glDeleteBuffers(target.boneIndicesBufferObject);
         GL46C.glDeleteBuffers(target.boneWeightsBufferObject);
         GL46C.glDeleteBuffers(target.colorBufferObject);

@@ -109,6 +109,26 @@ public abstract class BaseModelInstance implements ModelInstance {
     }
 
     @Override
+    public boolean isLayerAnimationFinished(long layer) {
+        return model == 0 || backendPort().isLayerAnimationFinished(model, layer);
+    }
+
+    @Override
+    public int getFootIkPositions(float[] positions) {
+        return model == 0 ? 0 : backendPort().getFootIkPositions(model, positions);
+    }
+
+    @Override
+    public void setFootTerrain(float[] offsets) {
+        if (model != 0) backendPort().setFootTerrain(model, offsets);
+    }
+
+    @Override
+    public float modelSpaceScale() {
+        return getModelScale();
+    }
+
+    @Override
     public void resetPhysics() {
         if (model != 0) backendPort().resetModelPhysics(model);
     }

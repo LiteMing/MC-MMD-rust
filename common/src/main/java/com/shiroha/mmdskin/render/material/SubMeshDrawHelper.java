@@ -31,6 +31,16 @@ public final class SubMeshDrawHelper {
                             int indexType,
                             TextureResolver textureResolver,
                             AlphaResolver alphaResolver) {
+        draw(subMeshDataBuf, subMeshCount, indexElementSize, indexType, textureResolver, alphaResolver, null);
+    }
+
+    @FunctionalInterface
+    public interface MaterialBinder {
+        void bind(int materialId, float alpha);
+    }
+
+    public static void draw(ByteBuffer subMeshDataBuf, int subMeshCount, int indexElementSize, int indexType,
+                            TextureResolver textureResolver, AlphaResolver alphaResolver, MaterialBinder binder) {
         RenderSystem.activeTexture(GL46C.GL_TEXTURE0);
         int lastBoundTexture = -1;
 
@@ -43,7 +53,8 @@ public final class SubMeshDrawHelper {
             boolean visible = subMeshDataBuf.get(base + 16) != 0;
             boolean bothFace = subMeshDataBuf.get(base + 17) != 0;
 
-            if (!visible || alphaResolver.resolve(materialId, alpha) < 0.001f) {
+            float effectiveAlpha = visible ? alphaResolver.resolve(materialId, alpha) : 0.0f;
+            if (effectiveAlpha < 0.001f) {
                 continue;
             }
 
@@ -60,6 +71,7 @@ public final class SubMeshDrawHelper {
                 lastBoundTexture = textureId;
             }
 
+            if (binder != null) binder.bind(materialId, effectiveAlpha);
             long startPos = (long) beginIndex * indexElementSize;
             GL46C.glDrawElements(GL46C.GL_TRIANGLES, vertexCount, indexType, startPos);
         }
@@ -70,7 +82,8 @@ public final class SubMeshDrawHelper {
                                    int indexElementSize,
                                    int indexType,
                                    TextureResolver textureResolver,
-                                   AlphaResolver alphaResolver) {
+                                   AlphaResolver alphaResolver,
+                                   MaterialBinder binder) {
         RenderSystem.activeTexture(GL46C.GL_TEXTURE0);
         int lastBoundTexture = -1;
 
@@ -82,7 +95,8 @@ public final class SubMeshDrawHelper {
             float alpha = subMeshDataBuf.getFloat(base + 12);
             boolean visible = subMeshDataBuf.get(base + 16) != 0;
 
-            if (!visible || alphaResolver.resolve(materialId, alpha) < 0.001f) {
+            float effectiveAlpha = visible ? alphaResolver.resolve(materialId, alpha) : 0.0f;
+            if (effectiveAlpha < 0.001f) {
                 continue;
             }
 
@@ -93,6 +107,7 @@ public final class SubMeshDrawHelper {
                 lastBoundTexture = textureId;
             }
 
+            binder.bind(materialId, effectiveAlpha);
             long startPos = (long) beginIndex * indexElementSize;
             GL46C.glDrawElements(GL46C.GL_TRIANGLES, vertexCount, indexType, startPos);
         }

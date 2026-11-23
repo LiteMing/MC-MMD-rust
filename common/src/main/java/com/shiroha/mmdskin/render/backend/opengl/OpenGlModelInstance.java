@@ -15,6 +15,7 @@ import net.minecraft.client.renderer.ShaderInstance;
 import net.minecraft.world.entity.Entity;
 import org.joml.Quaternionf;
 import org.joml.Vector3f;
+import org.lwjgl.opengl.GL46C;
 
 /** 文件职责：承载 CPU/OpenGL 蒙皮模型实例状态。 */
 public class OpenGlModelInstance extends BaseModelInstance {
@@ -69,6 +70,7 @@ public class OpenGlModelInstance extends BaseModelInstance {
     int colorBufferObject;
     int normalBufferObject;
     int texcoordBufferObject;
+    int sphereUvBuffer;
     int uv1BufferObject;
     int uv2BufferObject;
     int indexElementSize;
@@ -228,6 +230,7 @@ public class OpenGlModelInstance extends BaseModelInstance {
 
     void releaseBaseResources() {
         releaseTextures();
+        GL46C.glDeleteBuffers(sphereUvBuffer);
         disposeModelHandle();
         disposeMaterialMorphBuffers();
     }

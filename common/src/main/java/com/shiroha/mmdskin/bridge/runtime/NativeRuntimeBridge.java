@@ -232,6 +232,51 @@ public final class NativeRuntimeBridge implements
     }
 
     @Override
+    public long getSphereUvDataAddress(long modelHandle) {
+        return nativeFunc().GetSphereUVs(modelHandle);
+    }
+
+    @Override
+    public String getMaterialSphereTexturePath(long modelHandle, int materialIndex) {
+        return nativeFunc().GetMaterialSpTex(modelHandle, materialIndex);
+    }
+
+    @Override
+    public String getMaterialToonTexturePath(long modelHandle, int materialIndex) {
+        return nativeFunc().GetMaterialToonTex(modelHandle, materialIndex);
+    }
+
+    @Override
+    public int getMaterialSharedToon(long modelHandle, int materialIndex) {
+        return nativeFunc().GetMaterialSharedToon(modelHandle, materialIndex);
+    }
+
+    @Override
+    public int getMaterialSphereMode(long modelHandle, int materialIndex) {
+        return nativeFunc().GetMaterialSpTextureMode(modelHandle, materialIndex);
+    }
+
+    @Override
+    public boolean getPmxRenderMaterial(long modelHandle, int materialIndex, float[] values) {
+        return nativeFunc().GetPmxRenderMaterial(modelHandle, materialIndex, values);
+    }
+
+    @Override
+    public boolean isLayerAnimationFinished(long modelHandle, long layer) {
+        return nativeFunc().IsLayerAnimationFinished(modelHandle, layer);
+    }
+
+    @Override
+    public int getFootIkPositions(long modelHandle, float[] positions) {
+        return nativeFunc().GetFootIkPositions(modelHandle, positions);
+    }
+
+    @Override
+    public void setFootTerrain(long modelHandle, float[] offsets) {
+        nativeFunc().SetFootTerrain(modelHandle, offsets);
+    }
+
+    @Override
     public void copyNativeDataToBuffer(ByteBuffer targetBuffer, long sourceAddress, int size) {
         nativeFunc().CopyDataToByteBuffer(targetBuffer, sourceAddress, size);
     }

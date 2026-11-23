@@ -69,7 +69,9 @@ fn convert_single_material(
         edge_scale,
         texture_index,
         environment_index: -1,
+        environment_mode: 0,
         toon_index: -1,
+        shared_toon: None,
         draw_flags,
     }
 }

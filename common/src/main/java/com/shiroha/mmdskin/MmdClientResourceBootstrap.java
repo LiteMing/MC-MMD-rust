@@ -26,7 +26,12 @@ final class MmdClientResourceBootstrap {
             "itemActive_minecraft.shield_Left_using.vmd", "itemActive_minecraft.shield_Right_using.vmd",
             "lieDown.vmd", "onClimbable.vmd", "onClimbableDown.vmd", "onClimbableUp.vmd",
             "onHorse.vmd", "ride.vmd", "sleep.vmd", "sneak.vmd",
-            "sprint.vmd", "swim.vmd", "swingLeft.vmd", "swingRight.vmd", "walk.vmd"
+            "sprint.vmd", "swim.vmd", "swingLeft.vmd", "swingRight.vmd", "walk.vmd",
+            "air.vmd", "jump.vmd", "land.vmd", "sneakIdle.vmd", "sneakWalk.vmd",
+            "blockLeft.vmd", "blockRight.vmd", "bowLeft.vmd", "bowRight.vmd",
+            "crossbowLeft.vmd", "crossbowRight.vmd", "drinkLeft.vmd", "drinkRight.vmd",
+            "eatLeft.vmd", "eatRight.vmd", "holdLeft.vmd", "holdRight.vmd",
+            "spearLeft.vmd", "spearRight.vmd", "strikeLeft.vmd", "strikeRight.vmd"
     };
 
     private MmdClientResourceBootstrap() {
