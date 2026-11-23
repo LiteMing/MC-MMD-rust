@@ -5,6 +5,7 @@ in vec3 viewNormal;
 in vec3 viewPos;
 in vec3 viewLightDir;
 in vec2 sphereUV;
+in float surfaceWater;
 
 uniform sampler2D Sampler0;
 uniform sampler2D SphereSampler;
@@ -13,6 +14,7 @@ uniform int SphereMode;
 uniform bool HasToon;
 uniform bool HasDiffuse;
 uniform bool PupilParallax;
+uniform bool HasSurfaceRain;
 uniform float MaterialAlpha;
 uniform bool PmxMaterial;
 uniform vec3 MaterialDiffuse;
@@ -122,6 +124,14 @@ void main() {
     float rimEdge = smoothstep(0.7, 0.9, rim);
     float rimMask = 1.0 - toonRamp;
     finalColor += albedo * rimEdge * RimIntensity * rimMask * 0.35;
+
+    if (HasSurfaceRain) {
+        float film = clamp(surfaceWater, 0.0, 1.0);
+        float reflected = pow(specAngle, mix(18.0, 54.0, film));
+        vec3 skyReflection = vec3(0.62, 0.73, 0.86) * max(LightIntensity, 0.18);
+        finalColor *= 1.0 - 0.26 * film;
+        finalColor += skyReflection * film * (0.45 * reflected + 0.19 * fresnel);
+    }
 
     fragColor = vec4(finalColor, texColor.a * clamp(MaterialAlpha, 0.0, 1.0));
     fragData1 = vec4(normal * 0.5 + 0.5, 1.0);

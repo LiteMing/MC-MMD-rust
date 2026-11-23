@@ -156,6 +156,13 @@ public class ModConfigScreen {
             .build());
 
         toonCategory.addEntry(entryBuilder
+            .startBooleanToggle(Component.translatable("gui.mmdskin.mod_settings.surface_rain"), data.surfaceRainEnabled)
+            .setDefaultValue(false)
+            .setTooltip(Component.translatable("gui.mmdskin.mod_settings.surface_rain.tooltip"))
+            .setSaveConsumer(value -> data.surfaceRainEnabled = value)
+            .build());
+
+        toonCategory.addEntry(entryBuilder
             .startIntSlider(
                 Component.translatable("gui.mmdskin.mod_settings.toon_levels"),
                 data.toonLevels, 2, 5)

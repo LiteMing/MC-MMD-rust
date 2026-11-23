@@ -8,6 +8,8 @@ public interface IToonConfig {
 
     default boolean isToonRenderingEnabled() { return false; }
 
+    default boolean isSurfaceRainEnabled() { return false; }
+
     default int getToonLevels() { return 4; }
 
     default boolean isToonOutlineEnabled() { return true; }

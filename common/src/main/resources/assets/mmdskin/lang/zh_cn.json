@@ -1,4 +1,6 @@
 {
+  "gui.mmdskin.mod_settings.surface_rain": "雨水湿润",
+  "gui.mmdskin.mod_settings.surface_rain.tooltip": "启用 3渲2 时模拟近景模型表面的雨水",
   "key.categories.mmdskin": "MMD皮肤",
   "key.mmdskin.config_wheel": "配置轮盘",
   "key.mmdskin.action_wheel": "快捷动作轮盘",

@@ -11,6 +11,8 @@ import com.shiroha.mmdskin.render.shader.ShaderConstants;
 import com.shiroha.mmdskin.render.shader.SkinningComputeShader;
 import com.shiroha.mmdskin.render.shader.ToonConfig;
 import com.shiroha.mmdskin.render.shader.ToonShaderCpu;
+import com.shiroha.mmdskin.render.shader.SurfaceRain;
+import com.shiroha.mmdskin.render.scene.RenderScene;
 import com.shiroha.mmdskin.texture.runtime.TextureRepository;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
@@ -30,6 +32,7 @@ public class GpuSkinningModelInstance extends BaseModelInstance {
     static volatile SkinningComputeShader computeShader;
     static volatile ToonShaderCpu toonShaderCpu;
     static final ToonConfig toonConfig = ToonConfig.getInstance();
+    final SurfaceRain surfaceRain = new SurfaceRain();
 
     int vertexCount;
 
@@ -521,8 +524,9 @@ public class GpuSkinningModelInstance extends BaseModelInstance {
                                  float entityPitch,
                                  Vector3f entityTrans,
                                  PoseStack deliverStack,
-                                 int packedLight) {
-        GpuSkinningModelRenderer.render(this, entityIn, entityYaw, entityPitch, entityTrans, deliverStack);
+                                 int packedLight,
+                                 RenderScene scene) {
+        GpuSkinningModelRenderer.render(this, entityIn, entityYaw, entityPitch, entityTrans, deliverStack, scene);
     }
 
     void updateLocation(int program) {
@@ -582,6 +586,7 @@ public class GpuSkinningModelInstance extends BaseModelInstance {
     }
 
     void releaseBaseResources() {
+        surfaceRain.close();
         releaseTextures();
         disposeModelHandle();
         disposeMaterialMorphBuffers();

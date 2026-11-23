@@ -1,4 +1,6 @@
 {
+  "gui.mmdskin.mod_settings.surface_rain": "表面の雨",
+  "gui.mmdskin.mod_settings.surface_rain.tooltip": "トゥーン描画時に近くのモデルの雨濡れを計算します",
   "key.categories.mmdskin": "MMDスキン",
   "key.mmdskin.config_wheel": "設定ホイール",
   "key.mmdskin.action_wheel": "クイックアクションホイール",

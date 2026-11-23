@@ -13,6 +13,7 @@ import com.shiroha.mmdskin.render.pipeline.RenderPerformanceProfiler;
 import com.shiroha.mmdskin.render.shader.SkinningComputeShader;
 import com.shiroha.mmdskin.render.shader.ToonRenderHelper;
 import com.shiroha.mmdskin.render.shader.ToonShaderCpu;
+import com.shiroha.mmdskin.render.scene.RenderScene;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.ShaderInstance;
 import net.minecraft.client.renderer.texture.TextureManager;
@@ -35,7 +36,8 @@ final class GpuSkinningModelRenderer {
                        float entityYaw,
                        float entityPitch,
                        Vector3f entityTrans,
-                       PoseStack deliverStack) {
+                       PoseStack deliverStack,
+                       RenderScene scene) {
         Minecraft minecraft = Minecraft.getInstance();
         LightingHelper.LightData light = LightingHelper.sampleLight(entityIn, minecraft);
         var workingQuat = target.workingQuaternion();
@@ -76,7 +78,10 @@ final class GpuSkinningModelRenderer {
         long drawTimer = RenderPerformanceProfiler.get().startTimer();
         try {
             if (useToon && GpuSkinningModelInstance.toonShaderCpu != null && GpuSkinningModelInstance.toonShaderCpu.isInitialized()) {
-                renderToon(target, light.intensity());
+                int water = scene != null && scene.isWorldScene()
+                        ? target.surfaceRain.update(entityIn, nativeBackend, modelHandle, target.vertexCount,
+                                target.skinnedPositionsBuffer, target.skinnedNormalsBuffer, entityPitch) : 0;
+                renderToon(target, light.intensity(), water);
             } else {
                 renderNormal(target, minecraft, light.intensity(), light.blockLight(), light.skyLight(), light.skyDarken());
             }
@@ -278,7 +283,7 @@ final class GpuSkinningModelRenderer {
         target.lastSkyBrightness = skyBrightness;
     }
 
-    private static void renderToon(GpuSkinningModelInstance target, float lightIntensity) {
+    private static void renderToon(GpuSkinningModelInstance target, float lightIntensity, int water) {
         GpuSkinningModelInstance.toonShaderCpu.useMain();
         int toonPosLoc = GpuSkinningModelInstance.toonShaderCpu.getPositionLocation();
         int toonNorLoc = GpuSkinningModelInstance.toonShaderCpu.getNormalLocation();
@@ -306,9 +311,11 @@ final class GpuSkinningModelRenderer {
         ToonRenderHelper.setupToonUniforms(GpuSkinningModelInstance.toonShaderCpu, lightIntensity, target.light0Direction);
 
         ToonRenderHelper.bindSphereUv(target.sphereUvBuffer);
+        GpuSkinningModelInstance.toonShaderCpu.bindSurfaceRain(water);
         ToonRenderHelper.drawMaterials(GpuSkinningModelInstance.toonShaderCpu, target.mats, target.subMeshDataBuf,
                 target.subMeshCount, target.indexElementSize, target.indexType, target::effectiveMaterialAlpha);
         GL46C.glDisableVertexAttribArray(3);
+        GL46C.glDisableVertexAttribArray(4);
 
         if (toonPosLoc != -1) GL46C.glDisableVertexAttribArray(toonPosLoc);
         if (toonNorLoc != -1) GL46C.glDisableVertexAttribArray(toonNorLoc);

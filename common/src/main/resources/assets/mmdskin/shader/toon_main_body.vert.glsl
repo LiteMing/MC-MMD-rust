@@ -4,6 +4,7 @@ layout(location = 0) in vec3 Position;
 layout(location = 1) in vec3 Normal;
 layout(location = 2) in vec2 UV0;
 layout(location = 3) in vec2 SphereUV;
+layout(location = 4) in float SurfaceWater;
 
 uniform mat4 ProjMat;
 uniform mat4 ModelViewMat;
@@ -14,6 +15,7 @@ out vec3 viewNormal;
 out vec3 viewPos;
 out vec3 viewLightDir;
 out vec2 sphereUV;
+out float surfaceWater;
 
 void main() {
     vec4 viewPosition = ModelViewMat * vec4(Position, 1.0);
@@ -24,6 +26,7 @@ void main() {
     viewPos = viewPosition.xyz;
     texCoord0 = UV0;
     sphereUV = SphereUV;
+    surfaceWater = SurfaceWater;
 
     gl_Position = ProjMat * viewPosition;
 }

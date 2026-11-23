@@ -8,6 +8,8 @@ import com.shiroha.mmdskin.render.material.ModelMaterial;
 import com.shiroha.mmdskin.render.shader.ShaderProvider;
 import com.shiroha.mmdskin.render.shader.ToonConfig;
 import com.shiroha.mmdskin.render.shader.ToonShaderCpu;
+import com.shiroha.mmdskin.render.shader.SurfaceRain;
+import com.shiroha.mmdskin.render.scene.RenderScene;
 import java.nio.ByteBuffer;
 import java.nio.FloatBuffer;
 import java.util.List;
@@ -23,6 +25,7 @@ public class OpenGlModelInstance extends BaseModelInstance {
     static volatile int MMDShaderProgram;
     static volatile ToonShaderCpu toonShaderCpu;
     static final ToonConfig toonConfig = ToonConfig.getInstance();
+    final SurfaceRain surfaceRain = new SurfaceRain();
 
     int shaderProgram;
 
@@ -155,8 +158,9 @@ public class OpenGlModelInstance extends BaseModelInstance {
                                  float entityPitch,
                                  Vector3f entityTrans,
                                  PoseStack deliverStack,
-                                 int packedLight) {
-        OpenGlModelRenderer.render(this, entityIn, entityYaw, entityPitch, entityTrans, deliverStack, packedLight);
+                                 int packedLight,
+                                 RenderScene scene) {
+        OpenGlModelRenderer.render(this, entityIn, entityYaw, entityPitch, entityTrans, deliverStack, scene);
     }
 
     void updateLocation(int shaderProgram) {
@@ -229,6 +233,7 @@ public class OpenGlModelInstance extends BaseModelInstance {
     }
 
     void releaseBaseResources() {
+        surfaceRain.close();
         releaseTextures();
         GL46C.glDeleteBuffers(sphereUvBuffer);
         disposeModelHandle();

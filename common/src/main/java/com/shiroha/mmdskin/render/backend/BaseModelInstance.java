@@ -90,7 +90,7 @@ public abstract class BaseModelInstance implements ModelInstance {
         if (worldDecision.shouldUpdate()) {
             update();
         }
-        doRenderModel(entityIn, entityYaw, entityPitch, entityTrans, mat, packedLight);
+        doRenderModel(entityIn, entityYaw, entityPitch, entityTrans, mat, packedLight, context);
     }
 
     @Override
@@ -188,7 +188,7 @@ public abstract class BaseModelInstance implements ModelInstance {
 
             update();
         }
-        doRenderModel(entityIn, entityYaw, entityPitch, entityTrans, mat, packedLight);
+        doRenderModel(entityIn, entityYaw, entityPitch, entityTrans, mat, packedLight, context);
     }
 
     protected boolean update() {
@@ -303,7 +303,7 @@ public abstract class BaseModelInstance implements ModelInstance {
     }
 
     protected abstract void doRenderModel(Entity entityIn, float entityYaw, float entityPitch,
-                                           Vector3f entityTrans, PoseStack mat, int packedLight);
+                                           Vector3f entityTrans, PoseStack mat, int packedLight, RenderScene scene);
 
     protected abstract void onUpdate(float deltaTime);
 

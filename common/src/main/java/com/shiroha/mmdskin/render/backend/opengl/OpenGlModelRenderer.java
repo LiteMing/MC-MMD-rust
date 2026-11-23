@@ -9,6 +9,7 @@ import com.shiroha.mmdskin.compat.iris.IrisCompat;
 import com.shiroha.mmdskin.render.bootstrap.ClientRenderRuntime;
 import com.shiroha.mmdskin.render.shader.ToonShaderCpu;
 import com.shiroha.mmdskin.render.shader.ToonRenderHelper;
+import com.shiroha.mmdskin.render.scene.RenderScene;
 import com.shiroha.mmdskin.render.pipeline.LightingHelper;
 import com.shiroha.mmdskin.render.pipeline.RenderPerformanceProfiler;
 import com.shiroha.mmdskin.render.material.SubMeshDrawHelper;
@@ -29,7 +30,7 @@ final class OpenGlModelRenderer {
     }
 
     static void render(OpenGlModelInstance target, Entity entityIn, float entityYaw, float entityPitch,
-                       Vector3f entityTrans, PoseStack deliverStack, int packedLight) {
+                       Vector3f entityTrans, PoseStack deliverStack, RenderScene scene) {
         Minecraft minecraft = Minecraft.getInstance();
         LightingHelper.LightData light = LightingHelper.sampleLight(entityIn, minecraft);
         var workingQuat = target.workingQuaternion();
@@ -61,7 +62,7 @@ final class OpenGlModelRenderer {
         if (useToon) {
             long drawTimer = RenderPerformanceProfiler.get().startTimer();
             try {
-                renderToon(target, light.intensity(), deliverStack);
+                renderToon(target, light.intensity(), deliverStack, scene, entityIn, entityPitch);
             } finally {
                 RenderPerformanceProfiler.get().endTimer(RenderPerformanceProfiler.SECTION_DRAW, drawTimer);
             }
@@ -399,7 +400,8 @@ final class OpenGlModelRenderer {
         RenderSystem.setShaderColor(1.0f, 1.0f, 1.0f, 1.0f);
     }
 
-    private static void renderToon(OpenGlModelInstance target, float lightIntensity, PoseStack deliverStack) {
+    private static void renderToon(OpenGlModelInstance target, float lightIntensity, PoseStack deliverStack,
+                                   RenderScene scene, Entity entity, float pitch) {
         BufferUploader.reset();
         GL46C.glBindVertexArray(target.vertexArrayObject);
         RenderSystem.enableBlend();
@@ -438,7 +440,10 @@ final class OpenGlModelRenderer {
         RenderSystem.getProjectionMatrix().get(target.projMatBuff);
         GL46C.glBindBuffer(GL46C.GL_ELEMENT_ARRAY_BUFFER, target.indexBufferObject);
 
-        renderToonMainPass(target, lightIntensity);
+        int water = scene != null && scene.isWorldScene()
+                ? target.surfaceRain.update(entity, target.nativeBackendPort(), target.nativeModelHandle(), target.vertexCount,
+                        target.vertexBufferObject, target.normalBufferObject, pitch) : 0;
+        renderToonMainPass(target, lightIntensity, water);
 
         if (OpenGlModelInstance.toonConfig.isOutlineEnabled()) {
             renderOutlinePass(target);
@@ -494,7 +499,7 @@ final class OpenGlModelRenderer {
         if (uvLoc != -1) GL46C.glDisableVertexAttribArray(uvLoc);
     }
 
-    private static void renderToonMainPass(OpenGlModelInstance target, float lightIntensity) {
+    private static void renderToonMainPass(OpenGlModelInstance target, float lightIntensity, int water) {
         OpenGlModelInstance.toonShaderCpu.useMain();
         int posLoc = OpenGlModelInstance.toonShaderCpu.getPositionLocation();
         int norLoc = OpenGlModelInstance.toonShaderCpu.getNormalLocation();
@@ -521,9 +526,11 @@ final class OpenGlModelRenderer {
         ToonRenderHelper.setupToonUniforms(OpenGlModelInstance.toonShaderCpu, lightIntensity, target.light0Direction);
 
         ToonRenderHelper.bindSphereUv(target.sphereUvBuffer);
+        OpenGlModelInstance.toonShaderCpu.bindSurfaceRain(water);
         ToonRenderHelper.drawMaterials(OpenGlModelInstance.toonShaderCpu, target.mats, target.subMeshDataBuf,
                 target.subMeshCount, target.indexElementSize, target.indexType, target::effectiveMaterialAlpha);
         GL46C.glDisableVertexAttribArray(3);
+        GL46C.glDisableVertexAttribArray(4);
 
         if (posLoc != -1) GL46C.glDisableVertexAttribArray(posLoc);
         if (norLoc != -1) GL46C.glDisableVertexAttribArray(norLoc);

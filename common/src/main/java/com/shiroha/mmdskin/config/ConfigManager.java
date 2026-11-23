@@ -71,6 +71,10 @@ public class ConfigManager {
         return provider != null ? provider.isToonRenderingEnabled() : false;
     }
 
+    public static boolean isSurfaceRainEnabled() {
+        return provider != null && provider.isSurfaceRainEnabled();
+    }
+
     public static int getToonLevels() {
         return provider != null ? provider.getToonLevels() : 4;
     }

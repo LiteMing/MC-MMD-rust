@@ -43,6 +43,7 @@ public abstract class ToonShaderBase {
     private int hasToonLocation;
     private int hasDiffuseLocation;
     private int parallaxLocation;
+    private int surfaceRainLocation;
     private int materialAlphaLocation;
     private int pmxMaterialLocation;
     private int materialDiffuseLocation;
@@ -125,6 +126,7 @@ public abstract class ToonShaderBase {
         hasToonLocation = GL46C.glGetUniformLocation(mainProgram, "HasToon");
         hasDiffuseLocation = GL46C.glGetUniformLocation(mainProgram, "HasDiffuse");
         parallaxLocation = GL46C.glGetUniformLocation(mainProgram, "PupilParallax");
+        surfaceRainLocation = GL46C.glGetUniformLocation(mainProgram, "HasSurfaceRain");
         materialAlphaLocation = GL46C.glGetUniformLocation(mainProgram, "MaterialAlpha");
         pmxMaterialLocation = GL46C.glGetUniformLocation(mainProgram, "PmxMaterial");
         materialDiffuseLocation = GL46C.glGetUniformLocation(mainProgram, "MaterialDiffuse");
@@ -161,6 +163,15 @@ public abstract class ToonShaderBase {
             GL46C.glUseProgram(mainProgram);
             GL46C.glUniform1i(sphereSamplerLocation, 3);
             GL46C.glUniform1i(toonSamplerLocation, 4);
+        }
+    }
+
+    public void bindSurfaceRain(int buffer) {
+        GL46C.glUniform1i(surfaceRainLocation, buffer == 0 ? 0 : 1);
+        if (buffer != 0) {
+            GL46C.glBindBuffer(GL46C.GL_ARRAY_BUFFER, buffer);
+            GL46C.glVertexAttribPointer(4, 1, GL46C.GL_FLOAT, false, 0, 0);
+            GL46C.glEnableVertexAttribArray(4);
         }
     }
 
