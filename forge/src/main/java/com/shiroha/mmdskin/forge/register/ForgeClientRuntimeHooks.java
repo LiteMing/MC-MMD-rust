@@ -11,6 +11,7 @@ import com.shiroha.mmdskin.stage.client.camera.MMDCameraController;
 import com.shiroha.mmdskin.ui.QuickModelSwitcher;
 import com.shiroha.mmdskin.ui.config.ModelSelectorConfig;
 import com.shiroha.mmdskin.ui.network.NetworkOpCode;
+import com.shiroha.mmdskin.ui.wheel.ActionWheelScreen;
 import com.shiroha.mmdskin.ui.wheel.ConfigWheelScreen;
 import com.shiroha.mmdskin.ui.wheel.MaidConfigWheelScreen;
 import java.util.UUID;
@@ -32,14 +33,17 @@ import net.minecraftforge.event.entity.player.PlayerEvent;
 final class ForgeClientRuntimeHooks {
     private final KeyMapping keyConfigWheel;
     private final KeyMapping keyMaidConfigWheel;
+    private final KeyMapping keyActionWheel;
     private final KeyMapping[] keyQuickModels;
 
     private boolean configWheelKeyWasDown;
     private boolean maidConfigWheelKeyWasDown;
 
-    ForgeClientRuntimeHooks(KeyMapping keyConfigWheel, KeyMapping keyMaidConfigWheel, KeyMapping[] keyQuickModels) {
+    ForgeClientRuntimeHooks(KeyMapping keyConfigWheel, KeyMapping keyMaidConfigWheel, KeyMapping keyActionWheel,
+                            KeyMapping[] keyQuickModels) {
         this.keyConfigWheel = keyConfigWheel;
         this.keyMaidConfigWheel = keyMaidConfigWheel;
+        this.keyActionWheel = keyActionWheel;
         this.keyQuickModels = keyQuickModels;
     }
 
@@ -65,6 +69,8 @@ final class ForgeClientRuntimeHooks {
         } else {
             configWheelKeyWasDown = false;
         }
+
+        ActionWheelScreen.openFromHotkey(minecraft, keyActionWheel);
 
         if (minecraft.screen == null) {
             for (int i = 0; i < keyQuickModels.length; i++) {

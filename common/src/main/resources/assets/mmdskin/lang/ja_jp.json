@@ -1,6 +1,7 @@
 {
   "key.categories.mmdskin": "MMDスキン",
   "key.mmdskin.config_wheel": "設定ホイール",
+  "key.mmdskin.action_wheel": "クイックアクションホイール",
   "key.mmdskin.maid_config_wheel": "メイド設定ホイール",
   "gui.mmdskin.config_wheel": "設定ホイール",
   "gui.mmdskin.maid_config_wheel": "メイド設定",
@@ -274,6 +275,7 @@
   "gui.mmdskin.morph_wheel.select": "表情選択",
   "gui.mmdskin.morph_wheel.no_morphs": "利用可能な表情がありません",
   "gui.mmdskin.action_wheel.click_select": "◆ クリックで選択",
+  "gui.mmdskin.action_wheel.empty": "アクションが未設定です",
   "gui.mmdskin.action_wheel.no_actions": "アクション未設定、⚙ で設定",
   "gui.mmdskin.maid_action_wheel.no_actions": "アクション未設定",
   "gui.mmdskin.config.stats": "利用可能: %s  |  選択済: %s",

@@ -38,6 +38,9 @@ public class MmdSkinRegisterClient {
     static KeyMapping keyMaidConfigWheel = new KeyMapping("key.mmdskin.maid_config_wheel",
         InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_B, "key.categories.mmdskin");
 
+    static final KeyMapping keyActionWheel = new KeyMapping("key.mmdskin.action_wheel",
+        InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_G, "key.categories.mmdskin");
+
     static final KeyMapping[] keyQuickModels = new KeyMapping[4];
     static {
         for (int i = 0; i < 4; i++) {
@@ -47,7 +50,7 @@ public class MmdSkinRegisterClient {
     }
 
     private static final FabricClientRuntimeHooks RUNTIME_HOOKS =
-        new FabricClientRuntimeHooks(keyConfigWheel, keyMaidConfigWheel, keyQuickModels);
+        new FabricClientRuntimeHooks(keyConfigWheel, keyMaidConfigWheel, keyActionWheel, keyQuickModels);
 
     public static void Register() {
         Minecraft MCinstance = Minecraft.getInstance();
@@ -60,6 +63,7 @@ public class MmdSkinRegisterClient {
         });
 
         KeyBindingHelper.registerKeyBinding(keyConfigWheel);
+        KeyBindingHelper.registerKeyBinding(keyActionWheel);
         if (MaidCompatMixinPlugin.isMaidModLoaded()) {
             KeyBindingHelper.registerKeyBinding(keyMaidConfigWheel);
         }

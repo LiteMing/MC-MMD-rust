@@ -52,6 +52,14 @@ public class MmdSkinRegisterClient {
         "key.categories.mmdskin"
     );
 
+    public static final KeyMapping keyActionWheel = new KeyMapping(
+        "key.mmdskin.action_wheel",
+        KeyConflictContext.IN_GAME,
+        InputConstants.Type.KEYSYM,
+        GLFW.GLFW_KEY_G,
+        "key.categories.mmdskin"
+    );
+
     public static final KeyMapping[] keyQuickModels = new KeyMapping[4];
     static {
         for (int i = 0; i < 4; i++) {
@@ -66,7 +74,7 @@ public class MmdSkinRegisterClient {
     }
 
     private static final ForgeClientRuntimeHooks RUNTIME_HOOKS =
-        new ForgeClientRuntimeHooks(keyConfigWheel, keyMaidConfigWheel, keyQuickModels);
+        new ForgeClientRuntimeHooks(keyConfigWheel, keyMaidConfigWheel, keyActionWheel, keyQuickModels);
 
     public static void Register() {
         KeyMappingUtil.setBoundKeyGetter(k -> k.getKey());
@@ -79,6 +87,7 @@ public class MmdSkinRegisterClient {
     public static void onRegisterKeyMappings(RegisterKeyMappingsEvent event) {
         event.register(keyConfigWheel);
         event.register(keyMaidConfigWheel);
+        event.register(keyActionWheel);
         for (KeyMapping keyQuickModel : keyQuickModels) {
             event.register(keyQuickModel);
         }

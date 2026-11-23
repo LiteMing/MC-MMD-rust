@@ -1,6 +1,7 @@
 {
   "key.categories.mmdskin": "MMD Skin",
   "key.mmdskin.config_wheel": "Config Wheel",
+  "key.mmdskin.action_wheel": "Quick Action Wheel",
   "key.mmdskin.maid_config_wheel": "Maid Config Wheel",
   "gui.mmdskin.config_wheel": "Config Wheel",
   "gui.mmdskin.maid_config_wheel": "Maid Config",
@@ -274,6 +275,7 @@
   "gui.mmdskin.morph_wheel.select": "Select Expression",
   "gui.mmdskin.morph_wheel.no_morphs": "No expressions available",
   "gui.mmdskin.action_wheel.click_select": "Click to select",
+  "gui.mmdskin.action_wheel.empty": "No actions configured",
   "gui.mmdskin.action_wheel.no_actions": "No actions configured. Open config to add some.",
   "gui.mmdskin.maid_action_wheel.no_actions": "No actions configured",
   "gui.mmdskin.config.stats": "Available: %s  |  Selected: %s",

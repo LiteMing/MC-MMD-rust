@@ -1,6 +1,7 @@
 {
   "key.categories.mmdskin": "MMD皮肤",
   "key.mmdskin.config_wheel": "配置轮盘",
+  "key.mmdskin.action_wheel": "快捷动作轮盘",
   "key.mmdskin.maid_config_wheel": "女仆配置轮盘",
   
   "gui.mmdskin.config_wheel": "配置轮盘",
@@ -285,6 +286,7 @@
   "gui.mmdskin.morph_wheel.select": "表情选择",
   "gui.mmdskin.morph_wheel.no_morphs": "暂无可用表情",
   "gui.mmdskin.action_wheel.click_select": "◆ 点击选择",
+  "gui.mmdskin.action_wheel.empty": "未配置动作",
   "gui.mmdskin.action_wheel.no_actions": "没有配置动作，点击 ⚙ 配置",
   "gui.mmdskin.maid_action_wheel.no_actions": "没有配置动作",
   "gui.mmdskin.config.stats": "可用: %s  |  已选: %s",

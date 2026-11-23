@@ -13,6 +13,7 @@ import com.shiroha.mmdskin.stage.client.camera.MMDCameraController;
 import com.shiroha.mmdskin.ui.QuickModelSwitcher;
 import com.shiroha.mmdskin.ui.config.ModelSelectorConfig;
 import com.shiroha.mmdskin.ui.network.NetworkOpCode;
+import com.shiroha.mmdskin.ui.wheel.ActionWheelScreen;
 import com.shiroha.mmdskin.ui.wheel.ConfigWheelScreen;
 import com.shiroha.mmdskin.ui.wheel.MaidConfigWheelScreen;
 import net.fabricmc.api.EnvType;
@@ -32,14 +33,17 @@ import net.minecraft.world.phys.HitResult;
 final class FabricClientRuntimeHooks {
     private final KeyMapping keyConfigWheel;
     private final KeyMapping keyMaidConfigWheel;
+    private final KeyMapping keyActionWheel;
     private final KeyMapping[] keyQuickModels;
 
     private boolean configWheelKeyWasDown;
     private boolean maidConfigWheelKeyWasDown;
 
-    FabricClientRuntimeHooks(KeyMapping keyConfigWheel, KeyMapping keyMaidConfigWheel, KeyMapping[] keyQuickModels) {
+    FabricClientRuntimeHooks(KeyMapping keyConfigWheel, KeyMapping keyMaidConfigWheel, KeyMapping keyActionWheel,
+                             KeyMapping[] keyQuickModels) {
         this.keyConfigWheel = keyConfigWheel;
         this.keyMaidConfigWheel = keyMaidConfigWheel;
+        this.keyActionWheel = keyActionWheel;
         this.keyQuickModels = keyQuickModels;
     }
 
@@ -76,6 +80,8 @@ final class FabricClientRuntimeHooks {
         } else {
             configWheelKeyWasDown = false;
         }
+
+        ActionWheelScreen.openFromHotkey(minecraft, keyActionWheel);
 
         if (minecraft.screen == null) {
             for (int i = 0; i < keyQuickModels.length; i++) {
