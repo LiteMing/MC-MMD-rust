@@ -147,6 +147,18 @@ void bw_world_step(BW_World* w, float dt, int max_substeps, float fixed_dt) {
     w->world->stepSimulation(dt, max_substeps, fixed_dt);
 }
 
+void bw_world_reset_contacts(BW_World* w) {
+    if (!w) return;
+    const auto& objects = w->world->getCollisionObjectArray();
+    for (int i = 0; i < objects.size(); ++i) {
+        w->world->refreshBroadphaseProxy(objects[i]);
+    }
+    for (int i = 0; i < w->world->getNumConstraints(); ++i) {
+        w->world->getConstraint(i)->internalSetAppliedImpulse(btScalar(0));
+    }
+    w->solver->reset();
+}
+
 void bw_world_set_gravity(BW_World* w, float x, float y, float z) {
     if (!w) return;
     w->world->setGravity(btVector3(x, y, z));
@@ -289,6 +301,23 @@ void bw_rigid_body_set_transform(BW_RigidBody* rb, const float* matrix4x4) {
     btTransform t = mat4_to_bt(matrix4x4);
     body->setWorldTransform(t);
     body->getMotionState()->setWorldTransform(t);
+}
+
+void bw_rigid_body_reset_transform(BW_RigidBody* rb, const float* matrix4x4) {
+    if (!rb || !matrix4x4) return;
+    auto* body = (btRigidBody*)rb;
+    const btTransform transform = mat4_to_bt(matrix4x4);
+    const btVector3 zero(0, 0, 0);
+    body->setLinearVelocity(zero);
+    body->setAngularVelocity(zero);
+    body->setCenterOfMassTransform(transform);
+    body->setInterpolationWorldTransform(transform);
+    body->setInterpolationLinearVelocity(zero);
+    body->setInterpolationAngularVelocity(zero);
+    body->setHitFraction(btScalar(1));
+    body->getMotionState()->setWorldTransform(transform);
+    body->clearForces();
+    body->activate(true);
 }
 
 void bw_rigid_body_get_position(BW_RigidBody* rb, float* x, float* y, float* z) {

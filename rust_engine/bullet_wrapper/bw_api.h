@@ -62,6 +62,7 @@ typedef struct {
 BW_World* bw_world_create(float gravity_x, float gravity_y, float gravity_z);
 void bw_world_destroy(BW_World* world);
 void bw_world_step(BW_World* world, float dt, int max_substeps, float fixed_dt);
+void bw_world_reset_contacts(BW_World* world);
 void bw_world_set_gravity(BW_World* world, float x, float y, float z);
 void bw_world_add_rigid_body(BW_World* world, BW_RigidBody* rb, int group, int mask);
 void bw_world_remove_rigid_body(BW_World* world, BW_RigidBody* rb);
@@ -80,6 +81,7 @@ BW_RigidBody* bw_rigid_body_create(const BW_RigidBodyInfo* info);
 void bw_rigid_body_destroy(BW_RigidBody* rb);
 void bw_rigid_body_get_transform(BW_RigidBody* rb, float* matrix4x4);
 void bw_rigid_body_set_transform(BW_RigidBody* rb, const float* matrix4x4);
+void bw_rigid_body_reset_transform(BW_RigidBody* rb, const float* matrix4x4);
 void bw_rigid_body_get_position(BW_RigidBody* rb, float* x, float* y, float* z);
 void bw_rigid_body_get_rotation(BW_RigidBody* rb, float* x, float* y, float* z, float* w);
 void bw_rigid_body_set_linear_velocity(BW_RigidBody* rb, float x, float y, float z);

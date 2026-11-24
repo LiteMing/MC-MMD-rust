@@ -2420,13 +2420,16 @@ impl MmdModel {
     /// 重置物理系统
     pub fn reset_physics(&mut self) {
         if let Some(ref mut physics) = self.physics {
-            physics.reset();
+            physics.request_reset();
         }
     }
 
     /// 启用/禁用物理
     pub fn set_physics_enabled(&mut self, enabled: bool) {
-        self.physics_enabled = enabled;
+        if self.physics_enabled != enabled {
+            self.reset_physics();
+            self.physics_enabled = enabled;
+        }
     }
 
     /// 获取物理是否启用
@@ -2465,16 +2468,14 @@ impl MmdModel {
         // 拆分借用：先取出 physics 避免同时借用 self
         let mut physics = self.physics.take().unwrap();
 
-        // 1. 同步运动学刚体
-        physics.sync_bodies_with_model_velocity(
+        // Advance kinematic colliders and dynamics on the same fixed clock.
+        physics.advance(
             &self.physics_bone_transforms_buf,
             delta_time,
             model_transform,
             self.flight_state,
         );
 
-        // 2. Bullet3 步进
-        physics.step_simulation(delta_time);
 
         // 3. 同步物理结果回骨骼（复用内部缓冲区）
         let dynamic_bone_transforms =

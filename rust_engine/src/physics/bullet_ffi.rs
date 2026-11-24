@@ -66,6 +66,7 @@ mod ffi {
             max_substeps: c_int,
             fixed_dt: c_float,
         );
+        pub fn bw_world_reset_contacts(world: *mut BW_World);
         pub fn bw_world_set_gravity(world: *mut BW_World, x: c_float, y: c_float, z: c_float);
         pub fn bw_world_add_rigid_body(
             world: *mut BW_World,
@@ -93,6 +94,7 @@ mod ffi {
         pub fn bw_rigid_body_destroy(rb: *mut BW_RigidBody);
         pub fn bw_rigid_body_get_transform(rb: *mut BW_RigidBody, matrix4x4: *mut c_float);
         pub fn bw_rigid_body_set_transform(rb: *mut BW_RigidBody, matrix4x4: *const c_float);
+        pub fn bw_rigid_body_reset_transform(rb: *mut BW_RigidBody, matrix4x4: *const c_float);
         pub fn bw_rigid_body_get_position(
             rb: *mut BW_RigidBody,
             x: *mut c_float,
@@ -230,6 +232,10 @@ impl BulletWorld {
         unsafe { ffi::bw_world_step(self.ptr, dt, max_substeps, fixed_dt) }
     }
 
+    pub fn reset_contacts(&self) {
+        unsafe { ffi::bw_world_reset_contacts(self.ptr) }
+    }
+
     pub fn set_gravity(&self, x: f32, y: f32, z: f32) {
         unsafe { ffi::bw_world_set_gravity(self.ptr, x, y, z) }
     }
@@ -360,6 +366,11 @@ impl BulletRigidBody {
     }
 
     /// 设置世界变换
+    pub fn reset_transform(&self, transform: Mat4) {
+        let matrix = transform.to_cols_array();
+        unsafe { ffi::bw_rigid_body_reset_transform(self.ptr, matrix.as_ptr()) }
+    }
+
     pub fn set_transform(&self, transform: Mat4) {
         let m = mat4_to_col_major(transform);
         unsafe { ffi::bw_rigid_body_set_transform(self.ptr, m.as_ptr()) }
