@@ -25,6 +25,9 @@ public class AnimationStateManager {
     private static final int LEFT = 3;
     private static final float LOCOMOTION_BLEND = 0.18f;
     private static final float ACTION_BLEND = 0.09f;
+    private static final float TAKEOFF_BLEND = 0.12f;
+    private static final float FALL_BLEND = 0.28f;
+    private static final float LAND_BLEND = 0.15f;
     static final String DRINK_ANIMATION = "Drink";
 
     public static void updateAnimationState(AbstractClientPlayer player, ManagedModel model) {
@@ -79,7 +82,10 @@ public class AnimationStateManager {
         if (target == null) {
             boolean moving = hasMovement(player);
             if (!player.onGround() && !player.getAbilities().flying && !player.isInWater()) {
-                target = player.getY() > player.yo + 0.01 ? EntityAnimState.State.Jump : EntityAnimState.State.Air;
+                // Once descending, interpolation jitter must not restart the takeoff clip.
+                boolean descending = state.airborne && state.stateLayers[BODY] == EntityAnimState.State.Air;
+                target = !descending && player.getY() - player.yo > 0.01
+                        ? EntityAnimState.State.Jump : EntityAnimState.State.Air;
                 state.airborne = true;
             } else if (player.onGround() && (state.airborne || (state.stateLayers[BODY] == EntityAnimState.State.Land
                     && !model.modelInstance().isLayerAnimationFinished(BODY)))) {
@@ -111,7 +117,12 @@ public class AnimationStateManager {
             if (handle == 0) handle = model.animationLibrary().animation("idle");
             boolean loop = target != EntityAnimState.State.Land && target != EntityAnimState.State.Jump
                     && target != EntityAnimState.State.Die;
-            float blend = target == EntityAnimState.State.Land || target == EntityAnimState.State.Jump ? ACTION_BLEND : LOCOMOTION_BLEND;
+            float blend = switch (target) {
+                case Jump -> TAKEOFF_BLEND;
+                case Air -> FALL_BLEND;
+                case Land -> LAND_BLEND;
+                default -> LOCOMOTION_BLEND;
+            };
             model.modelInstance().setLocomotion(-1.0f, 1.0f);
             setLayer(model, BODY, target, key, handle, loop, blend);
         }

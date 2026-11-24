@@ -571,11 +571,11 @@ impl VmdAnimation {
                     .find_morph_weight(morph_name, frame_index, amount);
 
                 if weight >= 1.0 {
-                    morph_manager.set_morph_weight(morph_idx, morph_weight);
+                    morph_manager.set_animation_weight(morph_idx, morph_weight);
                 } else if weight > 0.0 {
                     let current = morph_manager.get_morph_weight(morph_idx);
                     let blended = current + (morph_weight - current) * weight;
-                    morph_manager.set_morph_weight(morph_idx, blended);
+                    morph_manager.set_animation_weight(morph_idx, blended);
                 }
             }
         }

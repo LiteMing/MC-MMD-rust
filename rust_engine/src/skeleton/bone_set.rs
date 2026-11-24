@@ -648,14 +648,6 @@ impl BoneSet {
         &self.skinning_matrices
     }
 
-    /// 设置指定骨骼的蒙皮矩阵（用于过渡插值）
-    #[inline]
-    pub fn set_skinning_matrix(&mut self, index: usize, matrix: Mat4) {
-        if index < self.skinning_matrices.len() {
-            self.skinning_matrices[index] = matrix;
-        }
-    }
-
     /// 覆盖指定骨骼的逆绑定矩阵（VRM 加载时用 glTF IBM 替换纯平移版本）
     #[inline]
     pub fn set_inverse_init(&mut self, index: usize, matrix: Mat4) {

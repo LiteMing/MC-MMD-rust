@@ -222,16 +222,6 @@ pub struct MmdModel {
     vr_ik_solver: VrIkSolver,
     /// 最新一帧 VR 调试遥测
     vr_debug_state: VrDebugState,
-
-    // ======== 矩阵插值过渡 ========
-    /// 缓存的蒙皮矩阵（过渡开始时的状态）
-    transition_matrices: Vec<Mat4>,
-    /// 过渡进度（0.0 - 1.0）
-    transition_progress: f32,
-    /// 过渡时长（秒）
-    transition_duration: f32,
-    /// 是否正在过渡
-    is_transitioning: bool,
 }
 
 impl MmdModel {
@@ -319,10 +309,6 @@ impl MmdModel {
             vr_ik_strength: 1.0,
             vr_ik_solver: VrIkSolver::new(),
             vr_debug_state: VrDebugState::default(),
-            transition_matrices: Vec::new(),
-            transition_progress: 0.0,
-            transition_duration: 0.0,
-            is_transitioning: false,
             first_person_enabled: false,
             head_bone_index: None,
             head_submesh_flags: Vec::new(),
@@ -887,6 +873,7 @@ impl MmdModel {
     /// 开始动画帧
     pub fn begin_animation(&mut self) {
         self.bone_manager.begin_update();
+        self.morph_manager.begin_animation_frame();
     }
 
     /// 结束动画帧
@@ -1008,6 +995,7 @@ impl MmdModel {
             animation.evaluate(frame, &mut self.bone_manager, &mut self.morph_manager);
         }
 
+        self.animation_layer_manager.record_animation_pose(&self.bone_manager);
         // 应用头部旋转
         self.apply_head_rotation();
 
@@ -1026,8 +1014,9 @@ impl MmdModel {
         if layer_id == 0 {
             if let Some(ref anim) = animation {
                 self.initialize_animation();
-                anim.evaluate(0.0, &mut self.bone_manager, &mut self.morph_manager);
                 self.begin_animation();
+                anim.evaluate(0.0, &mut self.bone_manager, &mut self.morph_manager);
+                self.animation_layer_manager.record_animation_pose(&self.bone_manager);
                 self.update_node_animation(false);
                 self.update_node_animation(true);
                 self.end_animation();
@@ -1108,36 +1097,20 @@ impl MmdModel {
             .set_layer_fade_times(layer_id, fade_in, fade_out);
     }
 
-    /// 带过渡地切换层动画（矩阵插值过渡）
-    ///
-    /// 从当前骨骼姿态平滑过渡到新动画的第一帧，避免动作切换时的突兀感。
-    ///
-    /// # 参数
-    /// - `layer_id`: 层 ID
-    /// - `animation`: 新动画
-    /// - `transition_time`: 过渡时间（秒），推荐 0.2 ~ 0.5 秒
+    /// 在求解 IK 和物理之前混合局部骨骼姿态，让蒙皮和挂载读取相同的姿态。
     pub fn transition_layer_to(
         &mut self,
         layer_id: usize,
         animation: Option<Arc<VmdAnimation>>,
         transition_time: f32,
     ) {
-        if layer_id != 0 {
-            self.animation_layer_manager.transition_layer_to(
-                layer_id, animation, transition_time, &self.bone_manager, &self.morph_manager,
-            );
-            return;
-        }
-        if transition_time > 0.0 {
-            self.transition_matrices = self.bone_manager.get_skinning_matrices().to_vec();
-            self.transition_duration = transition_time;
-            self.transition_progress = 0.0;
-            self.is_transitioning = true;
-        }
-
-        self.animation_layer_manager
-            .set_layer_animation(layer_id, animation);
-        self.animation_layer_manager.play_layer(layer_id);
+        self.animation_layer_manager.transition_layer_to(
+            layer_id,
+            animation,
+            transition_time,
+            &self.bone_manager,
+            &self.morph_manager,
+        );
     }
 
     /// 获取指定层的最大帧数
@@ -1267,71 +1240,7 @@ impl MmdModel {
 
         self.end_animation();
 
-        // 应用矩阵插值过渡
-        self.apply_transition_blend(elapsed);
-
         self.update();
-    }
-
-    /// 应用矩阵插值过渡
-    fn apply_transition_blend(&mut self, elapsed: f32) {
-        if !self.is_transitioning {
-            return;
-        }
-
-        // 检查过渡矩阵是否有效
-        if self.transition_matrices.is_empty() {
-            self.is_transitioning = false;
-            return;
-        }
-
-        // 除零保护：duration <= 0 时直接结束过渡
-        if self.transition_duration <= 0.0 {
-            self.is_transitioning = false;
-            self.transition_matrices.clear();
-            return;
-        }
-
-        // 更新过渡进度
-        self.transition_progress += elapsed / self.transition_duration;
-
-        if self.transition_progress >= 1.0 {
-            // 过渡完成，不再修改矩阵
-            self.transition_progress = 1.0;
-            self.is_transitioning = false;
-            self.transition_matrices.clear();
-            return;
-        }
-
-        // 平滑过渡曲线 (smoothstep)
-        let t = self.transition_progress;
-        let smooth_t = t * t * (3.0 - 2.0 * t);
-
-        // 先复制当前蒙皮矩阵（避免借用冲突）
-        let new_matrices: Vec<Mat4> = self.bone_manager.get_skinning_matrices().to_vec();
-        let bone_count = self.transition_matrices.len().min(new_matrices.len());
-
-        for i in 0..bone_count {
-            let old_mat = self.transition_matrices[i];
-            let new_mat = new_matrices[i];
-
-            // 简单的矩阵线性插值（LERP），避免分解失败导致的拉扯
-            // 对于蒙皮矩阵，直接插值通常比分解更稳定
-            let blended_mat = Self::lerp_matrix(old_mat, new_mat, smooth_t);
-            self.bone_manager.set_skinning_matrix(i, blended_mat);
-        }
-    }
-
-    /// 矩阵线性插值
-    fn lerp_matrix(a: Mat4, b: Mat4, t: f32) -> Mat4 {
-        // 分量线性插值
-        let cols_a = a.to_cols_array();
-        let cols_b = b.to_cols_array();
-        let mut result = [0.0f32; 16];
-        for i in 0..16 {
-            result[i] = cols_a[i] * (1.0 - t) + cols_b[i] * t;
-        }
-        Mat4::from_cols_array(&result)
     }
 
     /// 设置头部角度
@@ -1534,14 +1443,14 @@ impl MmdModel {
                 // 眨眼结束
                 self.is_blinking = false;
                 self.blink_phase = 0.0;
-                self.morph_manager.set_morph_weight(morph_idx, 0.0);
                 // 添加随机变化到下次眨眼间隔
                 self.blink_timer = self.blink_interval * (0.7 + rand_float() * 0.6);
                 needs_sync = true;
             } else {
                 // 计算眨眼权重：0 -> 1 -> 0 (使用 sin 曲线)
                 let weight = (self.blink_phase * std::f32::consts::PI).sin();
-                self.morph_manager.set_morph_weight(morph_idx, weight);
+                let weight = weight.max(self.morph_manager.get_morph_weight(morph_idx));
+                self.morph_manager.set_animation_weight(morph_idx, weight);
                 needs_sync = true;
             }
         } else {
@@ -2303,9 +2212,6 @@ impl MmdModel {
         self.end_physics_update();
         self.end_animation();
 
-        // 应用矩阵插值过渡（GPU蒙皮模式也需要）
-        self.apply_transition_blend(elapsed);
-
         // 调试日志（仅首次）
         if !self.debug_logged && physics_enabled {
             self.debug_logged = true;
@@ -2395,8 +2301,6 @@ impl MmdModel {
             runtime_state.refresh_output(model);
         });
 
-        self.apply_transition_blend(elapsed);
-
         if cpu_skinning {
             self.update();
         } else if !self.debug_logged && physics_enabled {
@@ -2432,8 +2336,6 @@ impl MmdModel {
         self.player_ragdoll = PlayerRagdoll::new(&self.bone_manager, yaw, scale, velocity, boxes);
         if self.player_ragdoll.is_some() {
             self.foot_terrain_targets = [Vec3::ZERO; 2];
-            self.transition_matrices.clear();
-            self.is_transitioning = false;
         }
         self.player_ragdoll.is_some()
     }
@@ -2951,7 +2853,6 @@ impl MmdModel {
 
         // 物理缓冲区
         total += (self.physics_bone_transforms_buf.capacity() * size_of::<Mat4>()) as u64;
-        total += (self.transition_matrices.capacity() * size_of::<Mat4>()) as u64;
 
         // 材质可见性
         total += (self.material_visible.capacity() * size_of::<bool>()) as u64;
@@ -3016,6 +2917,31 @@ mod tests {
     use crate::skeleton::BoneLink;
     use crate::vr::{VrTrackedPose, XR_TO_MODEL_SCALE};
     use crate::vrm_runtime::{ArmIkHandCalibration, BodyTrackingCalibration};
+
+    #[test]
+    fn body_transition_blends_the_solved_pose_without_reapplying_head_tracking() {
+        use crate::animation::{BoneKeyframe, Motion};
+
+        let mut model = MmdModel::new();
+        model.bone_manager.add_bone(BoneLink::new("head".into()));
+        model.bone_manager.build_hierarchy();
+        model.animation_layer_manager = AnimationLayerManager::new(1);
+        model.set_head_angle(0.25, 0.0, 0.0);
+        model.tick_animation_no_skinning(0.0);
+
+        let mut motion = Motion::new();
+        motion.insert_bone_keyframe(
+            "head",
+            BoneKeyframe::with_transform(0, Vec3::Y, Quat::IDENTITY),
+        );
+        model.transition_layer_to(0, Some(Arc::new(VmdAnimation::from_motion(motion))), 0.2);
+        model.tick_animation_no_skinning(0.1);
+
+        let head = model.bone_manager.get_bone(0).unwrap();
+        assert_eq!(head.local_to_world.w_axis.truncate(), Vec3::Y * 0.5);
+        assert!(head.animation_rotate.dot(Quat::from_rotation_x(0.25)).abs() > 1.0 - 1e-6);
+        assert_eq!(model.bone_manager.get_skinning_matrices()[0], head.get_skinning_matrix());
+    }
 
     #[test]
     fn set_first_person_mode_should_restore_user_material_visibility() {

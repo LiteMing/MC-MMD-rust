@@ -111,6 +111,7 @@ impl MaterialMorphResult {
 /// Morph 管理器
 pub struct MorphManager {
     morphs: Vec<Morph>,
+    animation_base_weights: Vec<Option<f32>>,
     name_to_index: HashMap<String, usize>,
     material_morph_results: Vec<MaterialMorphResult>,
     material_count: usize,
@@ -122,6 +123,7 @@ impl MorphManager {
     pub fn new() -> Self {
         Self {
             morphs: Vec::new(),
+            animation_base_weights: Vec::new(),
             name_to_index: HashMap::new(),
             material_morph_results: Vec::new(),
             material_count: 0,
@@ -144,6 +146,7 @@ impl MorphManager {
         let index = self.morphs.len();
         self.name_to_index.insert(morph.name.clone(), index);
         self.morphs.push(morph);
+        self.animation_base_weights.push(None);
     }
 
     pub fn find_morph_by_name(&self, name: &str) -> Option<usize> {
@@ -165,6 +168,23 @@ impl MorphManager {
     pub fn set_morph_weight(&mut self, index: usize, weight: f32) {
         if let Some(morph) = self.morphs.get_mut(index) {
             morph.set_weight(weight);
+            if let Some(base) = &mut self.animation_base_weights[index] {
+                *base = weight;
+            }
+        }
+    }
+
+    pub fn set_animation_weight(&mut self, index: usize, weight: f32) {
+        let morph = &mut self.morphs[index];
+        self.animation_base_weights[index].get_or_insert(morph.weight);
+        morph.set_weight(weight);
+    }
+
+    pub fn begin_animation_frame(&mut self) {
+        for (morph, base) in self.morphs.iter_mut().zip(&mut self.animation_base_weights) {
+            if let Some(weight) = base.take() {
+                morph.set_weight(weight);
+            }
         }
     }
 
@@ -173,6 +193,7 @@ impl MorphManager {
     }
 
     pub fn reset_all_weights(&mut self) {
+        self.animation_base_weights.fill(None);
         for morph in &mut self.morphs {
             morph.reset();
         }

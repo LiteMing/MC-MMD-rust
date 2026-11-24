@@ -154,13 +154,20 @@ impl AnimationLayer {
     }
 
     /// 带过渡地切换动画（姿态缓存过渡）
-    pub fn transition_to(
+    fn transition_to(
         &mut self,
         animation: Option<Arc<VmdAnimation>>,
         transition_time: f32,
         bone_manager: &BoneManager,
         morph_manager: &MorphManager,
+        previous_pose: &[BonePose],
     ) {
+        if transition_time <= 0.0 {
+            self.set_animation(animation);
+            self.play();
+            return;
+        }
+
         let mut snapshot = self.transition_snapshot.take().unwrap_or_default();
         let mut bone_indices: HashSet<_> = snapshot.bone_poses.keys().copied().collect();
         let mut morph_indices: HashSet<_> = snapshot.morph_weights.keys().copied().collect();
@@ -173,7 +180,9 @@ impl AnimationLayer {
         snapshot.bone_poses.clear();
         snapshot.morph_weights.clear();
         for index in bone_indices.into_iter().filter(|&index| self.affects_bone(index)) {
-            if let Some(bone) = bone_manager.get_bone(index) {
+            if let Some(pose) = previous_pose.get(index) {
+                snapshot.bone_poses.insert(index, pose.clone());
+            } else if let Some(bone) = bone_manager.get_bone(index) {
                 snapshot.bone_poses.insert(index, BonePose {
                     translation: bone.animation_translate,
                     rotation: bone.animation_rotate,
@@ -188,7 +197,7 @@ impl AnimationLayer {
         self.animation = animation;
         self.current_frame = 0.0;
 
-        if transition_time > 0.0 && !snapshot.is_empty() {
+        if !snapshot.is_empty() {
             // 开始过渡
             self.transition_snapshot = Some(snapshot);
             self.transition_duration = transition_time;
@@ -453,7 +462,7 @@ impl AnimationLayer {
                 // 手动线性插值: new_anim_weight * (1 - snapshot_weight) + snapshot_morph_weight * snapshot_weight
                 let blended =
                     new_anim_weight + (snapshot_morph_weight - new_anim_weight) * snapshot_weight;
-                morph_manager.set_morph_weight(morph_idx, blended);
+                morph_manager.set_animation_weight(morph_idx, blended);
             }
         }
     }
@@ -516,6 +525,8 @@ impl AnimationLayer {
 pub struct AnimationLayerManager {
     /// 所有层
     layers: Vec<AnimationLayer>,
+    // 原始动画局部姿态，不含头部追踪、地形修正、IK 和物理。
+    previous_pose: Vec<BonePose>,
 }
 
 impl AnimationLayerManager {
@@ -526,7 +537,10 @@ impl AnimationLayerManager {
             layers.push(AnimationLayer::new(i, format!("Layer_{}", i)));
         }
 
-        Self { layers }
+        Self {
+            layers,
+            previous_pose: Vec::new(),
+        }
     }
 
     /// 获取层（可变）
@@ -627,7 +641,7 @@ impl AnimationLayerManager {
         morph_manager: &MorphManager,
     ) {
         if let Some(layer) = self.layers.get_mut(layer_id) {
-            layer.transition_to(animation, transition_time, bone_manager, morph_manager);
+            layer.transition_to(animation, transition_time, bone_manager, morph_manager, &self.previous_pose);
         }
     }
 
@@ -640,33 +654,26 @@ impl AnimationLayerManager {
 
     /// 评估所有层（带权重归一化）
     pub fn evaluate_normalized(
-        &self,
+        &mut self,
         bone_manager: &mut BoneManager,
         morph_manager: &mut MorphManager,
     ) {
-        // 收集所有活跃层（包括过渡中的层）
-        let active_layers: Vec<usize> = self
-            .layers
-            .iter()
-            .enumerate()
-            .filter(|(_, l)| {
-                l.is_enabled()
-                    && (l.state == AnimationLayerState::Transitioning
-                        || (l.animation.is_some() && l.effective_weight > 0.001))
-            })
-            .map(|(i, _)| i)
-            .collect();
-
-        if active_layers.is_empty() {
-            return;
+        for layer in &self.layers {
+            layer.evaluate(bone_manager, morph_manager);
         }
+        self.record_animation_pose(bone_manager);
+    }
 
-        // 对每个活跃层进行评估（使用 layer.evaluate 以支持过渡）
-        for layer_idx in active_layers {
-            if let Some(layer) = self.layers.get(layer_idx) {
-                layer.evaluate(bone_manager, morph_manager);
-            }
-        }
+    pub(crate) fn record_animation_pose(&mut self, bone_manager: &BoneManager) {
+        self.previous_pose.clear();
+        self.previous_pose.extend(
+            (0..bone_manager.bone_count())
+                .filter_map(|index| bone_manager.get_bone(index))
+                .map(|bone| BonePose {
+                    translation: bone.animation_translate,
+                    rotation: bone.animation_rotate,
+                }),
+        );
     }
 
     /// 获取层数量
@@ -724,6 +731,35 @@ mod tests {
     use super::*;
     use crate::animation::{BoneKeyframe, Motion};
     use crate::skeleton::BoneLink;
+
+    #[test]
+    fn action_expression_fades_to_the_manual_weight() {
+        use crate::animation::MorphKeyframe;
+        use crate::morph::{Morph, MorphType};
+
+        let mut bones = BoneManager::new();
+        let mut morphs = MorphManager::new();
+        morphs.add_morph(Morph::new("surprised".into(), MorphType::Vertex));
+        morphs.set_morph_weight(0, 0.2);
+        let mut motion = Motion::new();
+        motion.insert_morph_keyframe("surprised", MorphKeyframe::new(0, 0.8));
+        let mut layers = AnimationLayerManager::new(4);
+        let action = layers.get_layer_mut(2).unwrap();
+        action.set_animation(Some(Arc::new(VmdAnimation::from_motion(motion))));
+        action.play();
+
+        layers.evaluate_normalized(&mut bones, &mut morphs);
+        assert!((morphs.get_morph_weight(0) - 0.8).abs() < 1e-6);
+        layers.transition_layer_to(2, None, 0.2, &bones, &morphs);
+        morphs.begin_animation_frame();
+        layers.update(0.1);
+        layers.evaluate_normalized(&mut bones, &mut morphs);
+        assert!((morphs.get_morph_weight(0) - 0.5).abs() < 1e-6);
+        morphs.begin_animation_frame();
+        layers.update(0.1);
+        layers.evaluate_normalized(&mut bones, &mut morphs);
+        assert!((morphs.get_morph_weight(0) - 0.2).abs() < 1e-6);
+    }
 
     #[test]
     fn fading_out_an_arm_does_not_freeze_the_leg_pose() {
