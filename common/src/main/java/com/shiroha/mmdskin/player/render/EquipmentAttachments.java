@@ -117,6 +117,16 @@ public final class EquipmentAttachments {
         return PathConstants.getModelDir(folder).toPath().resolve("equipment.json");
     }
 
+    public static boolean isStowed(AbstractClientPlayer player, String model, EquipmentSlot slot) {
+        Map<String, Attachment> bindings = CONFIGS.computeIfAbsent(model, EquipmentAttachments::load);
+        return !bindings.isEmpty() && shouldStow(player, bindings.get(key(player, slot)));
+    }
+
+    private static boolean shouldStow(AbstractClientPlayer player, Attachment attachment) {
+        return attachment != null && attachment.stow && !attachment.asset.isEmpty()
+                && !BattlePoseApi.isInBattle(player) && !player.isUsingItem() && !player.swinging;
+    }
+
     public static boolean render(AbstractClientPlayer player, ManagedModel avatar, EquipmentSlot slot,
                                  PoseStack stack, int light, float tickDelta) {
         String model = avatar.modelName();
@@ -135,8 +145,7 @@ public final class EquipmentAttachments {
         var nativeFunc = NativeFunc.GetInst();
         long handle = avatar.modelInstance().modelHandle();
         boolean hand = slot.getType() == EquipmentSlot.Type.HAND;
-        boolean stowed = hand && attachment.stow && !BattlePoseApi.isInBattle(player)
-                && !player.isUsingItem() && !player.swinging;
+        boolean stowed = hand && shouldStow(player, attachment);
         if (!resolveBone(nativeFunc, handle, player, slot, attachment.bone)) return false;
         Matrix4f boneTransform = new Matrix4f().set(BONE_MATRIX);
         if (hand && attachment.stow) {

@@ -2,13 +2,16 @@ package com.shiroha.mmdskin.player.animation;
 
 import com.shiroha.mmdskin.api.BattlePoseApi;
 import com.shiroha.mmdskin.player.runtime.EntityAnimState;
+import com.shiroha.mmdskin.player.render.EquipmentAttachments;
 import com.shiroha.mmdskin.player.runtime.MmdSkinRendererPlayerHelper;
 import com.shiroha.mmdskin.model.runtime.ManagedModel;
 import com.shiroha.mmdskin.player.sync.PlayerActionSyncService;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.AbstractClientPlayer;
+import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.HumanoidArm;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.UseAnim;
@@ -80,26 +83,31 @@ public class AnimationStateManager {
         boolean inBattle = BattlePoseApi.isInBattle(player);
         var target = resolveMovement(player);
         if (target == null) {
-            boolean moving = hasMovement(player);
-            if (!player.onGround() && !player.getAbilities().flying && !player.isInWater()) {
-                // Once descending, interpolation jitter must not restart the takeoff clip.
-                boolean descending = state.airborne && state.stateLayers[BODY] == EntityAnimState.State.Air;
-                target = !descending && player.getY() - player.yo > 0.01
-                        ? EntityAnimState.State.Jump : EntityAnimState.State.Air;
-                state.airborne = true;
-            } else if (player.onGround() && (state.airborne || (state.stateLayers[BODY] == EntityAnimState.State.Land
-                    && !model.modelInstance().isLayerAnimationFinished(BODY)))) {
-                target = EntityAnimState.State.Land;
-                state.airborne = false;
-            } else if (player.isShiftKeyDown()) {
-                target = moving ? EntityAnimState.State.SneakWalk : EntityAnimState.State.Sneak;
-            } else if (player.isSprinting() && moving) {
-                target = EntityAnimState.State.Sprint;
-            } else {
-                target = moving ? EntityAnimState.State.Walk : EntityAnimState.State.Idle;
+            double dx = player.getX() - player.xo;
+            double dz = player.getZ() - player.zo;
+            boolean hasInput = player instanceof LocalPlayer local
+                    && (Math.abs(local.input.leftImpulse) > 0.01f || Math.abs(local.input.forwardImpulse) > 0.01f);
+            state.locomotion.sample(player.tickCount, player.onGround() || player.isInWater(),
+                    player.getY(), player.yo, player.fallDistance, dx * dx + dz * dz, hasInput);
+            boolean moving = state.locomotion.isMoving();
+            boolean splitJump = state.locomotion.airPose(false) == EntityAnimState.State.Jump
+                    && (model.animationLibrary().hasLocomotionOverride("jump")
+                    || model.animationLibrary().hasLocomotionOverride("air"));
+            target = state.locomotion.airPose(splitJump);
+            if (target == null) {
+                if (!player.isInWater() && state.locomotion.shouldLand(state.stateLayers[BODY] == EntityAnimState.State.Land
+                        && !model.modelInstance().isLayerAnimationFinished(BODY))) {
+                    target = EntityAnimState.State.Land;
+                } else if (player.isShiftKeyDown()) {
+                    target = moving ? EntityAnimState.State.SneakWalk : EntityAnimState.State.Sneak;
+                } else if (player.isSprinting() && moving) {
+                    target = EntityAnimState.State.Sprint;
+                } else {
+                    target = moving ? EntityAnimState.State.Walk : EntityAnimState.State.Idle;
+                }
             }
         } else {
-            state.airborne = false;
+            state.locomotion.reset();
         }
 
         if ((target == EntityAnimState.State.Walk || target == EntityAnimState.State.Sprint)
@@ -121,7 +129,7 @@ public class AnimationStateManager {
                 case Jump -> TAKEOFF_BLEND;
                 case Air -> FALL_BLEND;
                 case Land -> LAND_BLEND;
-                default -> LOCOMOTION_BLEND;
+                default -> state.stateLayers[BODY] == EntityAnimState.State.Land ? 0.10f : LOCOMOTION_BLEND;
             };
             model.modelInstance().setLocomotion(-1.0f, 1.0f);
             setLayer(model, BODY, target, key, handle, loop, blend);
@@ -153,7 +161,8 @@ public class AnimationStateManager {
         if (changed) {
             long handle = model.animationLibrary().animation(match.key());
             if (handle == 0) return false;
-            setLayer(model, BODY, target, match.key(), handle, true, LOCOMOTION_BLEND);
+            float blend = data.stateLayers[BODY] == EntityAnimState.State.Land ? 0.10f : LOCOMOTION_BLEND;
+            setLayer(model, BODY, target, match.key(), handle, true, blend);
         }
         instance.setLocomotion(changed ? match.phase() : -1.0f, match.speed());
         return true;
@@ -229,9 +238,10 @@ public class AnimationStateManager {
                 };
                 // The built-in legacy bow entry was authored for the left hand.
                 if (use == UseAnim.BOW && hand == RIGHT && keys.size() > 1) keys = keys.subList(0, 1);
-                startFirstAvailable(model, useLayer, hand == RIGHT ? EntityAnimState.State.ItemRight : EntityAnimState.State.ItemLeft,
+                boolean started = startFirstAvailable(model, useLayer, hand == RIGHT ? EntityAnimState.State.ItemRight : EntityAnimState.State.ItemLeft,
                         keys, fallback, false);
                 state.queuedSwings[useLayer] = null;
+                if (!started) useLayer = 0;
             } else {
                 useLayer = 0;
             }
@@ -239,13 +249,12 @@ public class AnimationStateManager {
 
         if (useLayer != UPPER_BODY) clearAction(model, UPPER_BODY);
         int swingLayer = player.swingingArm == null ? 0 : physicalHand(player, player.swingingArm);
+        if (useLayer == UPPER_BODY) return;
         for (int layer = RIGHT; layer <= LEFT; layer++) {
-            if (useLayer == UPPER_BODY) {
-                clearAction(model, layer);
-            } else if (useLayer != layer) {
+            if (useLayer != layer) {
                 String swing = newSwing && swingLayer == layer
                         ? buildItemAnimationKey(getItemId(player.getItemInHand(player.swingingArm)), side(layer), "swinging") : null;
-                updateSwing(model, layer, swing);
+                if (!updateSwing(model, layer, swing)) updateHold(player, model, layer);
             }
         }
     }
@@ -260,44 +269,73 @@ public class AnimationStateManager {
         return layer == RIGHT ? "Right" : "Left";
     }
 
-    private static void updateSwing(ManagedModel model, int layer, String request) {
+    private static boolean updateSwing(ManagedModel model, int layer, String request) {
         var state = model.entityState();
-        if (!state.actionMasks[layer]) return;
-
+        if (!state.actionMasks[layer]) return false;
         var swingState = layer == RIGHT ? EntityAnimState.State.SwingRight : EntityAnimState.State.SwingLeft;
         if (request != null) state.queuedSwings[layer] = request;
-        if (state.stateLayers[layer] == swingState && !model.modelInstance().isLayerAnimationFinished(layer)) return;
-
+        if (state.stateLayers[layer] == swingState && !model.modelInstance().isLayerAnimationFinished(layer)) return true;
         String queued = state.queuedSwings[layer];
-        if (queued == null) {
+        if (queued == null) return false;
+        state.queuedSwings[layer] = null;
+        state.layerAnimationKeys[layer] = null;
+        return startFirstAvailable(model, layer, swingState, List.of(queued), "strike" + side(layer), false);
+    }
+
+    private static void updateHold(AbstractClientPlayer player, ManagedModel model, int layer) {
+        var state = model.entityState();
+        InteractionHand hand = physicalHand(player, InteractionHand.MAIN_HAND) == layer
+                ? InteractionHand.MAIN_HAND : InteractionHand.OFF_HAND;
+        ItemStack item = player.getItemInHand(hand);
+        EquipmentSlot slot = hand == InteractionHand.MAIN_HAND ? EquipmentSlot.MAINHAND : EquipmentSlot.OFFHAND;
+        if (!state.actionMasks[layer] || item.isEmpty() || EquipmentAttachments.isStowed(player, model.modelName(), slot)) {
             clearAction(model, layer);
             return;
         }
-        state.queuedSwings[layer] = null;
-        state.layerAnimationKeys[layer] = null;
-        startFirstAvailable(model, layer, swingState, List.of(queued), "strike" + side(layer), false);
+
+        if (state.heldItems[layer] != item.getItem()) {
+            state.heldItems[layer] = item.getItem();
+            state.holdAnimationKeys[layer] = buildItemAnimationKey(getItemId(item), side(layer), "holding");
+        }
+        String key = state.holdAnimationKeys[layer];
+        long handle = model.animationLibrary().animationIfPresent(key);
+        if (handle == 0) {
+            key = layer == RIGHT ? "carryRight" : "carryLeft";
+            handle = model.animationLibrary().animation(key);
+        }
+        if (handle != 0) {
+            var target = layer == RIGHT ? EntityAnimState.State.HoldRight : EntityAnimState.State.HoldLeft;
+            applyAction(model, layer, target, key, handle, true);
+        } else {
+            clearAction(model, layer);
+        }
     }
 
-    private static void startFirstAvailable(ManagedModel model, int layer, EntityAnimState.State target,
-                                            List<String> keys, String fallback, boolean loop) {
+    private static boolean startFirstAvailable(ManagedModel model, int layer, EntityAnimState.State target,
+                                               List<String> keys, String fallback, boolean loop) {
         for (String key : keys) {
-            long handle = model.animationLibrary().animation(key);
+            long handle = model.animationLibrary().animationIfPresent(key);
             if (handle != 0) {
                 applyAction(model, layer, target, key, handle, loop);
-                return;
+                return true;
             }
         }
         long handle = model.animationLibrary().animation(fallback);
-        if (handle == 0) {
-            clearAction(model, layer);
-        } else {
-            applyAction(model, layer, target, fallback, handle, loop);
-        }
+        if (handle == 0) return false;
+        applyAction(model, layer, target, fallback, handle, loop);
+        return true;
     }
 
     private static void applyAction(ManagedModel model, int layer, EntityAnimState.State state, String key, long handle, boolean loop) {
         if (model.entityState().stateLayers[layer] != state || !Objects.equals(model.entityState().layerAnimationKeys[layer], key)) {
             setLayer(model, layer, state, key, handle, loop, ACTION_BLEND);
+            if (layer == UPPER_BODY) {
+                // The body snapshot already includes the displayed arm poses.
+                for (int arm = RIGHT; arm <= LEFT; arm++) {
+                    model.entityState().queuedSwings[arm] = null;
+                    setLayer(model, arm, EntityAnimState.State.Idle, null, 0, false, 0f);
+                }
+            }
         }
     }
 
@@ -329,7 +367,9 @@ public class AnimationStateManager {
     }
 
     private static boolean hasMovement(AbstractClientPlayer player) {
-        return player.getX() - player.xo != 0.0f || player.getZ() - player.zo != 0.0f;
+        double dx = player.getX() - player.xo;
+        double dz = player.getZ() - player.zo;
+        return dx * dx + dz * dz > 0.012 * 0.012;
     }
 
     private static boolean isLocalPlayer(AbstractClientPlayer player) {
@@ -367,7 +407,7 @@ public class AnimationStateManager {
     }
 
     private static String buildItemAnimationKey(String itemName, String activeHand, String handState) {
-        return String.format("itemActive_%s_%s_%s", itemName, activeHand, handState);
+        return "itemActive_" + itemName + "_" + activeHand + "_" + handState;
     }
 
     private static String getItemId(ItemStack itemStack) {

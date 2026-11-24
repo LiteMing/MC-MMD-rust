@@ -163,7 +163,7 @@ final class PlayerModelRenderCoordinator {
 
         PendingAnimSignalCache.SignalType signal = PendingAnimSignalCache.consume(player.getUUID());
         if (signal == PendingAnimSignalCache.SignalType.RESET) {
-            MmdSkinRendererPlayerHelper.ResetPhysics(player);
+            MmdSkinRendererPlayerHelper.stopCustomAnimation(player);
         }
     }
 }

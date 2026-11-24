@@ -1,0 +1,129 @@
+"""Regenerate the fork's stock player VMDs without external motion assets."""
+from collections import defaultdict
+from math import cos, radians, sin
+from pathlib import Path
+import struct
+
+
+ASSETS = Path(__file__).resolve().parents[1] / "common/src/main/resources/assets/mmdskin/default_anim"
+CURVE = bytes([22] * 4 + [0] * 4 + [105] * 4 + [127] * 4 + [0] * 48)
+ZERO = (0.0, 0.0, 0.0)
+HANDS = (("右", 1), ("左", -1))
+
+
+def quaternion(euler):
+    x, y, z = (radians(angle) / 2 for angle in euler)
+    a, b, c = (cos(angle) for angle in (x, y, z))
+    d, e, f = (sin(angle) for angle in (x, y, z))
+    return (d*b*c - a*e*f, a*e*c + d*b*f, a*b*f - d*e*c, a*b*c + d*e*f)
+
+
+def key(bone, frame, rotation=ZERO, translation=ZERO):
+    name = bone.encode("cp932")
+    if len(name) > 15:
+        raise ValueError(bone)
+    return struct.pack("<15sI7f", name, frame, *translation, *quaternion(rotation)) + CURVE
+
+
+def write_motion(path, keys, header=None, tail=None):
+    header = header or struct.pack("<30s20s", b"Vocaloid Motion Data 0002", b"MMDSkin")
+    tail = tail if tail is not None else bytes(20)
+    path.write_bytes(header + struct.pack("<I", len(keys)) + b"".join(keys) + tail)
+
+
+def hand_pose(side, direction, grip):
+    for finger in ("人指", "中指", "薬指", "小指"):
+        for joint, bend in zip("１２３", (grip, grip * 0.7, grip * 0.4)):
+            yield side + finger + joint, (0, 0, direction * bend)
+    yield side + "親指１", (0, -direction * grip * 0.6, 0)
+    yield side + "親指２", (0, 0, direction * grip * 0.35)
+
+
+def neutral_pose():
+    yield "下半身", ZERO
+    yield "上半身2", ZERO
+    for side, direction in HANDS:
+        yield side + "肩", ZERO
+        yield side + "手首", ZERO
+        yield from hand_pose(side, direction, 8)
+
+
+def complete_tracks(path):
+    data = path.read_bytes()
+    count, = struct.unpack_from("<I", data, 50)
+    end = 54 + count * 111
+    keys = [data[offset:offset+111] for offset in range(54, end, 111)]
+    names = {record[:15].rstrip(b"\0") for record in keys}
+    for bone, rotation in neutral_pose():
+        if bone.encode("cp932") not in names:
+            keys.append(key(bone, 0, rotation))
+    write_motion(path, keys, data[:50], data[end:])
+
+
+# frame, pelvis lift, body lean, elbow bend, arm drop, right foot lift, left foot lift, foot spread
+STAND = (0.0, 4, 16, 51, 0.0, 0.0, 0.05)
+TOUCHDOWN = (0.08, 10, 23, 44, 0.0, 0.0, 0.10)
+HOP = (
+    (0, *STAND),
+    (2, -0.16, 12, 23, 46, 0.04, 0.04, 0.16),
+    (5, 0.16, 7, 29, 39, 0.72, 0.48, 0.35),
+    (8, 0.24, 5, 33, 35, 1.10, 0.74, 0.45),
+    (11, 0.18, 7, 29, 38, 0.70, 0.49, 0.33),
+    (14, 0.10, 9, 25, 42, 0.24, 0.18, 0.19),
+    (16, *TOUCHDOWN),
+)
+FALL = (
+    (0, 0.14, 9, 28, 40, 0.43, 0.28, 0.25),
+    (10, 0.18, 12, 31, 36, 0.53, 0.35, 0.38),
+    (20, 0.14, 9, 28, 40, 0.43, 0.28, 0.25),
+)
+LAND = (
+    (0, *TOUCHDOWN),
+    (3, -0.50, 20, 33, 42, 0.0, 0.0, 0.10),
+    (7, -0.14, 9, 23, 48, 0.0, 0.0, 0.08),
+    (11, *STAND),
+)
+
+
+def air_motion(name, frames):
+    tracks = defaultdict(list)
+    for frame, lift, lean, bend, drop, right, left, spread in frames:
+        tracks["センター"].append(key("センター", frame, translation=(0, lift, 0)))
+        for bone, tilt in (("下半身", -lean * 0.3), ("上半身", lean),
+                           ("上半身2", -lean * 0.18), ("首", -lean * 0.35)):
+            tracks[bone].append(key(bone, frame, (tilt, 0, 0)))
+        for (side, direction), foot in zip(HANDS, (right, left)):
+            arm = side + "腕"
+            elbow = side + "ひじ"
+            ik = side + "足ＩＫ"
+            tracks[arm].append(key(arm, frame, (-lean * 0.65, direction * 5, direction * drop)))
+            tracks[elbow].append(key(elbow, frame, (0, -direction * bend, 0)))
+            tracks[ik].append(key(ik, frame, translation=(0, foot, direction * spread)))
+    for bone, rotation in neutral_pose():
+        if bone not in tracks:
+            tracks[bone].append(key(bone, 0, rotation))
+    write_motion(ASSETS / (name + ".vmd"), [record for frames in tracks.values() for record in frames])
+
+
+def carry_motion(side, direction, suffix):
+    pose = [
+        (side + "腕", (-14, 9 * direction, 50 * direction)),
+        (side + "ひじ", (0, -39 * direction, 0)),
+        (side + "手首", (-4, 0, 5 * direction)),
+        *hand_pose(side, direction, 22),
+    ]
+    keys = [key(bone, frame, rotation) for bone, rotation in pose for frame in (0, 30)]
+    write_motion(ASSETS / ("carry" + suffix + ".vmd"), keys)
+
+
+def main():
+    for path in sorted(ASSETS.glob("gait*.vmd")):
+        complete_tracks(path)
+    for name, frames in (("jump", HOP), ("air", FALL), ("land", LAND)):
+        air_motion(name, frames)
+    for (side, direction), suffix in zip(HANDS, ("Right", "Left")):
+        carry_motion(side, direction, suffix)
+
+
+if __name__ == "__main__":
+    main()

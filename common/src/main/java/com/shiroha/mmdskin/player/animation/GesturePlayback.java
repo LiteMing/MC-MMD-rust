@@ -46,7 +46,7 @@ public record GesturePlayback(String animation, boolean upperBody, boolean loop,
         if (data.gesture != null) data.gesture.stop(model);
         if (!upperBody) {
             data.invalidateStateLayers();
-            for (int i = 1; i < data.stateLayers.length; i++) instance.changeAnim(0, i);
+            for (int i = 1; i < data.stateLayers.length; i++) instance.transitionAnim(0, i, fadeMillis / 1000f);
             instance.setLocomotion(-1, 1);
         } else {
             data.playCustomAnim = false;

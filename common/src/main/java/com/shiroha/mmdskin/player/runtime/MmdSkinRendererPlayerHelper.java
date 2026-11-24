@@ -18,6 +18,7 @@ import net.minecraft.world.entity.player.Player;
  */
 public final class MmdSkinRendererPlayerHelper {
     private static final float STAGE_TRANSITION_TIME = 0.3f;
+    private static final float ACTION_TRANSITION_TIME = 0.18f;
 
     public static boolean isUsingMmdModel(Player player) {
         if (player == null) return false;
@@ -31,11 +32,14 @@ public final class MmdSkinRendererPlayerHelper {
     private MmdSkinRendererPlayerHelper() {
     }
 
-    public static void ResetPhysics(Player player) {
+    public static void stopCustomAnimation(Player player) {
         PlayerModelResolver.Result resolved = PlayerModelResolver.resolve(player);
         if (resolved == null) return;
 
-        resetModelAnimationState(player, resolved.model());
+        var state = resolved.model().entityState();
+        if (!state.playStageAnim && !state.scriptedAnimationPlaying && (state.playCustomAnim || state.gesture != null)) {
+            resetModelAnimationState(player, resolved.model());
+        }
     }
 
     public static void CustomAnim(Player player, String id) {
@@ -60,7 +64,7 @@ public final class MmdSkinRendererPlayerHelper {
 
         managedModel.entityState().invalidateStateLayers();
         model.setLayerLoop(0, true);
-        model.changeAnim(animation, 0);
+        model.transitionAnim(animation, 0, ACTION_TRANSITION_TIME);
         clearOverlayLayers(model);
         return true;
     }
@@ -71,7 +75,6 @@ public final class MmdSkinRendererPlayerHelper {
         ModelInstance model = modelData.modelInstance();
         modelData.entityState().gesture = null;
         clearOverlayLayers(model);
-        model.resetPhysics();
         modelData.entityState().invalidateStateLayers();
         model.setLayerLoop(0, true);
         model.transitionAnim(animHandle, 0, STAGE_TRANSITION_TIME);
@@ -92,10 +95,7 @@ public final class MmdSkinRendererPlayerHelper {
         modelData.entityState().playStageAnim = false;
         modelData.entityState().scriptedModelState = null;
         modelData.entityState().scriptedAnimationPlaying = false;
-        model.setLayerLoop(0, true);
-        model.changeAnim(modelData.animationLibrary().animation("idle"), 0);
         clearOverlayLayers(model);
-        model.resetPhysics();
         modelData.entityState().invalidateStateLayers();
 
         if (player instanceof AbstractClientPlayer clientPlayer) {
@@ -120,9 +120,9 @@ public final class MmdSkinRendererPlayerHelper {
 
     private static void clearOverlayLayers(ModelInstance model) {
         model.setLocomotion(-1.0f, 1.0f);
-        model.changeAnim(0, 1);
-        model.changeAnim(0, 2);
-        model.changeAnim(0, 3);
+        model.transitionAnim(0, 1, ACTION_TRANSITION_TIME);
+        model.transitionAnim(0, 2, ACTION_TRANSITION_TIME);
+        model.transitionAnim(0, 3, ACTION_TRANSITION_TIME);
         model.setFootTerrain(null);
     }
 

@@ -193,7 +193,7 @@ public class MmdSkinNetworkPack {
             }
             case NetworkOpCode.RESET_PHYSICS -> {
                 if (target != null) {
-                    MmdSkinRendererPlayerHelper.ResetPhysics(target);
+                    MmdSkinRendererPlayerHelper.stopCustomAnimation(target);
                 } else {
                     PendingAnimSignalCache.put(playerUUID, PendingAnimSignalCache.SignalType.RESET);
                 }

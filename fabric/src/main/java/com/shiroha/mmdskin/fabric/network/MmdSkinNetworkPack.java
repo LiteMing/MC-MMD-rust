@@ -94,7 +94,7 @@ public class MmdSkinNetworkPack {
         if (opCode == NetworkOpCode.RESET_PHYSICS) {
             Player target = mc.level.getPlayerByUUID(playerUUID);
             if (target != null) {
-                MmdSkinRendererPlayerHelper.ResetPhysics(target);
+                MmdSkinRendererPlayerHelper.stopCustomAnimation(target);
             } else {
                 PendingAnimSignalCache.put(playerUUID, PendingAnimSignalCache.SignalType.RESET);
             }

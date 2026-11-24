@@ -57,7 +57,6 @@ public final class ScriptedModelStateClient {
         var model = managed.modelInstance();
         if (data.scriptedAnimationPlaying) {
             model.setLayerLoop(0, true);
-            model.changeAnim(0, 0);
             data.invalidateStateLayers();
             LOGGER.debug("Cleared scripted animation for {}", entity.getUUID());
         }
@@ -74,7 +73,7 @@ public final class ScriptedModelStateClient {
         model.setLocomotion(-1.0f, 1.0f);
         model.setLayerLoop(0, request.loop());
         for (int layer = 1; layer < data.stateLayers.length; layer++) {
-            model.changeAnim(0, layer);
+            model.transitionAnim(0, layer, 0.18f);
         }
         model.setFootTerrain(null);
         model.transitionAnim(animation, 0, 0.18f);

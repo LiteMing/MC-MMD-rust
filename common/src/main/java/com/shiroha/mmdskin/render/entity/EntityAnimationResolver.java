@@ -64,7 +64,8 @@ public final class EntityAnimationResolver {
         if (model.entityState().stateLayers[layer] != targetState) {
             model.entityState().stateLayers[layer] = targetState;
             String property = EntityAnimState.getPropertyName(targetState);
-            model.modelInstance().changeAnim(model.animationLibrary().animation(property), layer);
+            model.modelInstance().setLayerLoop(layer, targetState != EntityAnimState.State.Die);
+            model.modelInstance().transitionAnim(model.animationLibrary().animation(property), layer, 0.18f);
         }
     }
 }

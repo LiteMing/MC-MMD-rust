@@ -37,6 +37,14 @@ public final class AnimationLibrary {
         if (animationName == null || animationName.isBlank()) {
             return 0L;
         }
+        long handle = handlesByName.computeIfAbsent(animationName, this::loadAnimation);
+        if (handle == 0L && warnedAnimations.add(animationName)) {
+            logger.warn("Animation not found: {}", animationName);
+        }
+        return handle;
+    }
+
+    public long animationIfPresent(String animationName) {
         return handlesByName.computeIfAbsent(animationName, this::loadAnimation);
     }
 
@@ -106,9 +114,6 @@ public final class AnimationLibrary {
             animationHandle = tryLoadFromDirectory(defaultAnimDir, animationName);
         }
 
-        if (animationHandle == 0L && warnedAnimations.add(animationName)) {
-            logger.warn("Animation not found: {}", animationName);
-        }
         return animationHandle;
     }
 

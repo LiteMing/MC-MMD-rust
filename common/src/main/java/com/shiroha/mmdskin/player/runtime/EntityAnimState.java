@@ -2,8 +2,10 @@ package com.shiroha.mmdskin.player.runtime;
 
 import com.shiroha.mmdskin.api.ModelStateApi;
 import com.shiroha.mmdskin.player.animation.GesturePlayback;
+import com.shiroha.mmdskin.player.animation.PlayerLocomotion;
 import com.shiroha.mmdskin.bridge.runtime.NativeMatrixPort;
 import java.nio.ByteBuffer;
+import net.minecraft.world.item.Item;
 
 /** 文件职责：保存单个模型实例的动画层与手部矩阵状态。 */
 public class EntityAnimState {
@@ -35,6 +37,7 @@ public class EntityAnimState {
         Swim("swim"), Ride("ride"), Ridden("ridden"), Driven("driven"),
         Sleep("sleep"), Fly("fly"), ElytraFly("elytraFly"), Die("die"),
         SwingRight("swingRight"), SwingLeft("swingLeft"), ItemRight("itemRight"), ItemLeft("itemLeft"),
+        HoldRight("carryRight"), HoldLeft("carryLeft"),
         Sneak("sneak"), OnHorse("onHorse"), Crawl("crawl"), LieDown("lieDown");
 
         public final String propertyName;
@@ -65,13 +68,15 @@ public class EntityAnimState {
     public boolean layer1BoneMaskSet;
     public boolean[] actionMasks = new boolean[4];
     public boolean actionMasksInitialized;
-    public boolean airborne;
+    public final PlayerLocomotion locomotion = new PlayerLocomotion();
     public boolean ragdollAttempted;
     public int lastSwingTime = -1;
     public int gaitTick = Integer.MIN_VALUE;
     public double gaitSide;
     public double gaitForward;
     public final String[] queuedSwings = new String[4];
+    public final Item[] heldItems = new Item[4];
+    public final String[] holdAnimationKeys = new String[4];
     public final float[] footIkPositions = new float[6];
     public final float[] footTerrainOffsets = new float[6];
     public final double[] footAnchorX = new double[2];
@@ -97,7 +102,7 @@ public class EntityAnimState {
     }
 
     public void invalidateStateLayers() {
-        airborne = false;
+        locomotion.reset();
         lastSwingTime = -1;
         gaitTick = Integer.MIN_VALUE;
         gaitSide = 0;
