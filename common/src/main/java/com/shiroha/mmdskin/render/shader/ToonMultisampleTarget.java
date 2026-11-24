@@ -1,6 +1,7 @@
 package com.shiroha.mmdskin.render.shader;
 
 import com.mojang.blaze3d.pipeline.RenderTarget;
+import com.shiroha.mmdskin.config.ConfigManager;
 import com.shiroha.mmdskin.render.backend.BaseModelInstance;
 import com.shiroha.mmdskin.render.material.ModelMaterial;
 import org.apache.logging.log4j.LogManager;
@@ -42,7 +43,7 @@ public final class ToonMultisampleTarget {
     public static boolean begin(RenderTarget source, boolean outlines, BaseModelInstance model,
                                 int gpuBones, int gpuMorphs, ModelMaterial[] materials,
                                 FloatBuffer modelView, FloatBuffer projection) {
-        if (!outlines) {
+        if (!ConfigManager.isToonModelAntialiasingEnabled()) {
             if (INSTANCE.framebuffer != 0) {
                 INSTANCE.release();
                 INSTANCE.sourceColor = 0;
@@ -55,8 +56,8 @@ public final class ToonMultisampleTarget {
                 || glGetInteger(GL_DRAW_BUFFER1) != GL_NONE) {
             return false;
         }
-        float padding = ToonRenderHelper.outlineBoundsPadding(materials);
-        if (!Float.isFinite(padding) || padding <= 0f) return false;
+        float padding = outlines ? ToonRenderHelper.outlineBoundsPadding(materials) : 0f;
+        if (!Float.isFinite(padding) || padding < 0f) return false;
         float[] bounds = model.renderBounds(gpuBones, gpuMorphs);
         if (bounds == null || !INSTANCE.projectRegion(bounds, padding, modelView, projection, source.width, source.height)) {
             return false;

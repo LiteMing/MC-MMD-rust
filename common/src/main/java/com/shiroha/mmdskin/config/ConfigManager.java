@@ -88,6 +88,10 @@ public class ConfigManager {
         return provider != null && provider.isToonOutlineEnabled();
     }
 
+    public static boolean isToonModelAntialiasingEnabled() {
+        return provider == null || provider.isToonModelAntialiasingEnabled();
+    }
+
     public static float getToonOutlineWidth() {
         return provider != null ? provider.getToonOutlineWidth() : 0.0022f;
     }

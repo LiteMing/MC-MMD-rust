@@ -234,6 +234,15 @@ public class ModConfigScreen {
 
         toonCategory.addEntry(entryBuilder
             .startBooleanToggle(
+                Component.translatable("gui.mmdskin.mod_settings.toon_model_antialiasing"),
+                data.toonModelAntialiasing)
+            .setDefaultValue(true)
+            .setTooltip(Component.translatable("gui.mmdskin.mod_settings.toon_model_antialiasing.tooltip"))
+            .setSaveConsumer(value -> data.toonModelAntialiasing = value)
+            .build());
+
+        toonCategory.addEntry(entryBuilder
+            .startBooleanToggle(
                 Component.translatable("gui.mmdskin.mod_settings.toon_outline"),
                 data.toonOutlineEnabled)
             .setDefaultValue(false)

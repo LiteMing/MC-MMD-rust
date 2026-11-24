@@ -92,6 +92,8 @@
   "gui.mmdskin.mod_settings.toon_specular_power.tooltip": "Specular highlight sharpness (1-128)",
   "gui.mmdskin.mod_settings.toon_specular_intensity": "Specular Intensity",
   "gui.mmdskin.mod_settings.toon_specular_intensity.tooltip": "Specular highlight brightness (0-100%)",
+  "gui.mmdskin.mod_settings.toon_model_antialiasing": "Model Anti-Aliasing (MSAA)",
+  "gui.mmdskin.mod_settings.toon_model_antialiasing.tooltip": "Smooths Toon model edges even with outlines disabled.",
   "gui.mmdskin.mod_settings.toon_outline": "Enable Outline",
   "gui.mmdskin.mod_settings.toon_outline.tooltip": "Add outline stroke effect to the model",
   "gui.mmdskin.mod_settings.toon_outline_width": "Outline Width",
