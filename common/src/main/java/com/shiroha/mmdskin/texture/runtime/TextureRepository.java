@@ -81,6 +81,14 @@ public class TextureRepository {
     }
 
     public static Texture GetTexture(String filename) {
+        return getTexture(filename, false);
+    }
+
+    public static Texture getDiffuseTexture(String filename) {
+        return getTexture(filename, true);
+    }
+
+    private static Texture getTexture(String filename, boolean diffuse) {
         Map<String, TextureSlot> localSlots = textureSlots;
         if (localSlots == null) return null;
 
@@ -96,6 +104,7 @@ public class TextureRepository {
                     if (slot.pending) {
                         budgetManager.activatePendingTexture(slot, slot.texture, activeTextureCount);
                     }
+                    if (diffuse) configureDiffuse(filename, slot.texture);
                     return slot.texture;
                 }
 
@@ -103,6 +112,7 @@ public class TextureRepository {
                 if (predecoded != null) {
                     slot.predecoded = null;
                     Texture uploaded = TextureGpuLoader.uploadPredecoded(predecoded);
+                    if (diffuse) configureDiffuse(filename, uploaded);
                     slot.texture = uploaded;
                     slot.retired = false;
                     activeTextureCount.incrementAndGet();
@@ -111,6 +121,7 @@ public class TextureRepository {
 
                 Texture loaded = TextureGpuLoader.loadToGpu(filename, texturePort);
                 if (loaded != null) {
+                    if (diffuse) configureDiffuse(filename, loaded);
                     slot.texture = loaded;
                     slot.retired = false;
                     activeTextureCount.incrementAndGet();
@@ -122,6 +133,13 @@ public class TextureRepository {
             localSlots.remove(filename, slot);
             if (!retry) return null;
         }
+    }
+
+    private static void configureDiffuse(String filename, Texture texture) {
+        if (texture.diffuseFiltering) return;
+        TextureGpuLoader.enableDiffuseFiltering(texture);
+        IrisPbrTextures.register(texture.tex, filename, texturePort);
+        texture.diffuseFiltering = true;
     }
 
     public static void addRef(String filename) {
@@ -249,6 +267,9 @@ public class TextureRepository {
         public int tex;
         public boolean hasAlpha;
         public long vramSize;
+        int width;
+        int height;
+        boolean diffuseFiltering;
         final AtomicInteger refCount = new AtomicInteger(0);
         volatile long lastReleaseTime;
     }

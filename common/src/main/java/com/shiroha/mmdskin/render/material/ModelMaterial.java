@@ -40,14 +40,14 @@ public class ModelMaterial {
         material.name = backend.getMaterialName(model, index);
         String path = backend.getMaterialTexturePath(model, index);
         material.texturePath = path == null ? "" : path;
-        var base = acquire(path, keys);
+        var base = acquire(path, keys, true);
         if (base != null) {
             material.tex = base.tex;
             material.hasAlpha = base.hasAlpha;
         }
         material.sphereMode = backend.getMaterialSphereMode(model, index);
         if (material.sphereMode != 0) {
-            var sphere = acquire(backend.getMaterialSphereTexturePath(model, index), keys);
+            var sphere = acquire(backend.getMaterialSphereTexturePath(model, index), keys, false);
             if (sphere != null) {
                 material.sphereTexture = sphere.tex;
             } else {
@@ -57,7 +57,7 @@ public class ModelMaterial {
         int sharedToon = backend.getMaterialSharedToon(model, index);
         String toonPath = sharedToon >= 0 ? "mmdskin:toon/" + sharedToon
                 : backend.getMaterialToonTexturePath(model, index);
-        var toon = acquire(toonPath, keys);
+        var toon = acquire(toonPath, keys, false);
         if (toon != null) {
             material.toonTexture = toon.tex;
         }
@@ -67,9 +67,9 @@ public class ModelMaterial {
         return material;
     }
 
-    private static TextureRepository.Texture acquire(String path, List<String> keys) {
+    private static TextureRepository.Texture acquire(String path, List<String> keys, boolean diffuse) {
         if (path == null || path.isEmpty()) return null;
-        var texture = TextureRepository.GetTexture(path);
+        var texture = diffuse ? TextureRepository.getDiffuseTexture(path) : TextureRepository.GetTexture(path);
         if (texture != null) {
             TextureRepository.addRef(path);
             keys.add(path);

@@ -107,6 +107,15 @@ mod tests {
     use std::time::{SystemTime, UNIX_EPOCH};
 
     #[test]
+    fn loads_all_pmx_shared_toon_indices_without_files() {
+        for index in 0..10 {
+            let ramp = load_texture(format!("mmdskin:toon/{index}")).expect("shared PMX Toon ramp");
+            assert_eq!((ramp.width, ramp.height, ramp.has_alpha), (1, 256, false));
+            assert_eq!(&ramp.data[765..], &[255, 255, 255]);
+            assert!(ramp.data[..3].iter().all(|&value| value < 255));
+        }
+    }
+    #[test]
     fn load_texture_should_decode_dxt1_dds_file() {
         let bytes = dds_texture("DXT1", 8, &[0x00, 0xF8, 0x00, 0x00, 0, 0, 0, 0]);
         let path = write_temp_dds(&bytes);

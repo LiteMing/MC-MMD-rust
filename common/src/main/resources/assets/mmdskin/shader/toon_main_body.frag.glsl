@@ -113,9 +113,9 @@ void main() {
         float height = float(textureSize(ToonSampler, 0).y);
         float texel = 0.5 / height;
         float y = mix(texel, 1.0 - texel, saturate(halfLambert));
-        vec3 ramp = texture(ToonSampler, vec2(0.5, y)).rgb * 0.4;
-        ramp += texture(ToonSampler, vec2(0.5, max(texel, y - width * 0.40))).rgb * 0.3;
-        ramp += texture(ToonSampler, vec2(0.5, min(1.0 - texel, y + width * 0.40))).rgb * 0.3;
+        vec3 ramp = textureLod(ToonSampler, vec2(0.5, y), 0.0).rgb * 0.4;
+        ramp += textureLod(ToonSampler, vec2(0.5, max(texel, y - width * 0.40)), 0.0).rgb * 0.3;
+        ramp += textureLod(ToonSampler, vec2(0.5, min(1.0 - texel, y + width * 0.40)), 0.0).rgb * 0.3;
         tone = mix(tone, ramp, 0.72);
     }
 

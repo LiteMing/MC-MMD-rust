@@ -180,7 +180,8 @@ public abstract class ToonShaderBase {
         int buffer = rain.buffer();
         GL46C.glUniform1i(rainMeshLocation, buffer == 0 ? 0 : 1);
         GL46C.glUniform1f(rainPhaseLocation, rain.phase());
-        GL46C.glUniform2f(rainUpLocation, rain.upY(), rain.upZ());
+        var up = rain.up();
+        GL46C.glUniform3f(rainUpLocation, up.x, up.y, up.z);
         if (buffer != 0) {
             GL46C.glBindBuffer(GL46C.GL_ARRAY_BUFFER, buffer);
             GL46C.glVertexAttribPointer(4, 1, GL46C.GL_FLOAT, false, 0, 0);

@@ -10,6 +10,8 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.Entity;
+import org.joml.Quaternionfc;
+import org.joml.Vector3f;
 import org.lwjgl.opengl.GL;
 import org.lwjgl.opengl.GL43C;
 import org.lwjgl.system.MemoryUtil;
@@ -44,13 +46,12 @@ public final class SurfaceRain {
     private float wetness;
     private float drawWetness;
     private float phase;
-    private float upY;
-    private float upZ;
+    private final Vector3f up = new Vector3f();
     private boolean topologyUnsupported;
     private final BlockPos.MutableBlockPos weatherProbe = new BlockPos.MutableBlockPos();
 
     public SurfaceRain update(Entity entity, NativeRenderBackendPort backend, long handle, int vertexCount,
-                              int positions, int normals, float pitch) {
+                              int positions, int normals, float pitch, Quaternionfc glideRotation) {
         if (!ConfigManager.isSurfaceRainEnabled() || entity == null) {
             close();
             wetness = 0;
@@ -85,8 +86,8 @@ public final class SurfaceRain {
                 / (MAX_DISTANCE_SQUARED - FULL_DETAIL_DISTANCE_SQUARED), 0, 1);
         phase = Math.floorMod(now, 128_000_000_000L) * 1e-9f;
         float radians = pitch * Mth.DEG_TO_RAD;
-        upY = Mth.cos(radians);
-        upZ = -Mth.sin(radians);
+        up.set(0, Mth.cos(radians), -Mth.sin(radians));
+        if (glideRotation != null) glideRotation.transformInverse(up.set(0, 1, 0));
 
         if ((lastStep == 0 || now - lastStep >= STEP_NANOS) && !topologyUnsupported
                 && vertexCount > 0 && vertexCount <= MAX_VERTICES
@@ -142,8 +143,7 @@ public final class SurfaceRain {
     public int buffer() { return moisture[active]; }
     public float wetness() { return drawWetness; }
     public float phase() { return phase; }
-    public float upY() { return upY; }
-    public float upZ() { return upZ; }
+    public Vector3f up() { return up; }
 
     private void step(long now, int vertexCount, int positions, int normals) {
         int target = GL43C.GL_SHADER_STORAGE_BUFFER;
@@ -163,7 +163,7 @@ public final class SurfaceRain {
             GL43C.glUniform1f(rainUniform, exposure);
             float elapsed = lastStep == 0 ? 0.1f : Math.min(0.2f, (now - lastStep) * 1e-9f);
             GL43C.glUniform1f(deltaUniform, elapsed);
-            GL43C.glUniform3f(pitchUniform, 0, upY, upZ);
+            GL43C.glUniform3f(pitchUniform, up.x, up.y, up.z);
             GL43C.glDispatchCompute((vertexCount + 127) / 128, 1, 1);
             GL43C.glMemoryBarrier(GL43C.GL_VERTEX_ATTRIB_ARRAY_BARRIER_BIT | GL43C.GL_SHADER_STORAGE_BARRIER_BIT);
             active = 1 - active;

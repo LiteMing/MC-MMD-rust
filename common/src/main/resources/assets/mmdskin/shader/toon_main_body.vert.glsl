@@ -10,7 +10,7 @@ uniform mat4 ProjMat;
 uniform mat4 ModelViewMat;
 uniform vec3 LightDir;
 uniform float RainWetness;
-uniform vec2 RainUp;
+uniform vec3 RainUp;
 
 out vec2 texCoord0;
 out vec3 viewNormal;
@@ -32,9 +32,10 @@ void main() {
     sphereUV = SphereUV;
     surfaceWater = SurfaceWater;
     if (RainWetness > 0.0) {
-        float across = dot(Position.yz, vec2(-RainUp.y, RainUp.x));
-        rainPosition = vec2(Position.x + across * 0.63, dot(Position.yz, RainUp));
-        runoffSlope = 1.0 - abs(dot(Normal.yz, RainUp));
+        vec3 sideways = cross(RainUp, abs(RainUp.z) > 0.97 ? vec3(0, 1, 0) : vec3(0, 0, 1));
+        vec3 across = normalize(sideways);
+        rainPosition = vec2(dot(Position, across + cross(across, RainUp) * 0.63), dot(Position, RainUp));
+        runoffSlope = 1.0 - abs(dot(Normal, RainUp));
     } else {
         rainPosition = vec2(0.0);
         runoffSlope = 0.0;

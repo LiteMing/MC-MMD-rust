@@ -1,7 +1,10 @@
 package com.shiroha.mmdskin.texture.runtime;
 
+import com.mojang.blaze3d.platform.GlStateManager;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.shiroha.mmdskin.bridge.runtime.NativeTexturePort;
+import org.lwjgl.opengl.EXTTextureFilterAnisotropic;
+import org.lwjgl.opengl.GL;
 import org.lwjgl.opengl.GL46C;
 import org.lwjgl.system.MemoryUtil;
 
@@ -25,6 +28,7 @@ final class TextureGpuLoader {
 
         ByteBuffer buf = MemoryUtil.memAlloc(size);
         int texId = GL46C.glGenTextures();
+        int previous = GL46C.glGetInteger(GL46C.GL_TEXTURE_BINDING_2D);
         try {
             GL46C.glBindTexture(GL46C.GL_TEXTURE_2D, texId);
             port.copyTextureData(buf, dataAddr, size);
@@ -36,6 +40,7 @@ final class TextureGpuLoader {
             deleteGlTexture(texId);
             throw e;
         } finally {
+            GL46C.glBindTexture(GL46C.GL_TEXTURE_2D, previous);
             MemoryUtil.memFree(buf);
             port.deleteTexture(handle);
         }
@@ -61,6 +66,7 @@ final class TextureGpuLoader {
 
     static TextureRepository.Texture uploadPredecoded(TextureRepository.PredecodedTexture pre) {
         int texId = GL46C.glGenTextures();
+        int previous = GL46C.glGetInteger(GL46C.GL_TEXTURE_BINDING_2D);
         try {
             GL46C.glBindTexture(GL46C.GL_TEXTURE_2D, texId);
             uploadPixels(pre.width, pre.height, pre.hasAlpha, pre.pixelData());
@@ -70,6 +76,7 @@ final class TextureGpuLoader {
             deleteGlTexture(texId);
             throw e;
         } finally {
+            GL46C.glBindTexture(GL46C.GL_TEXTURE_2D, previous);
             pre.release();
         }
     }
@@ -84,19 +91,32 @@ final class TextureGpuLoader {
     static void deleteGlTexture(int texId) {
         if (texId <= 0) return;
         if (RenderSystem.isOnRenderThreadOrInit()) {
-            GL46C.glDeleteTextures(texId);
+            GlStateManager._deleteTexture(texId);
         } else {
-            RenderSystem.recordRenderCall(() -> GL46C.glDeleteTextures(texId));
+            RenderSystem.recordRenderCall(() -> GlStateManager._deleteTexture(texId));
         }
     }
 
     private static void uploadPixels(int w, int h, boolean hasAlpha, ByteBuffer buf) {
-        if (hasAlpha) {
-            GL46C.glPixelStorei(GL46C.GL_UNPACK_ALIGNMENT, 4);
-            GL46C.glTexImage2D(GL46C.GL_TEXTURE_2D, 0, GL46C.GL_RGBA, w, h, 0, GL46C.GL_RGBA, GL46C.GL_UNSIGNED_BYTE, buf);
-        } else {
-            GL46C.glPixelStorei(GL46C.GL_UNPACK_ALIGNMENT, 1);
-            GL46C.glTexImage2D(GL46C.GL_TEXTURE_2D, 0, GL46C.GL_RGB, w, h, 0, GL46C.GL_RGB, GL46C.GL_UNSIGNED_BYTE, buf);
+        int previous = GL46C.glGetInteger(GL46C.GL_UNPACK_ALIGNMENT);
+        int rowLength = GL46C.glGetInteger(GL46C.GL_UNPACK_ROW_LENGTH);
+        int skipRows = GL46C.glGetInteger(GL46C.GL_UNPACK_SKIP_ROWS);
+        int skipPixels = GL46C.glGetInteger(GL46C.GL_UNPACK_SKIP_PIXELS);
+        int unpackBuffer = GL46C.glGetInteger(GL46C.GL_PIXEL_UNPACK_BUFFER_BINDING);
+        int format = hasAlpha ? GL46C.GL_RGBA : GL46C.GL_RGB;
+        try {
+            GL46C.glPixelStorei(GL46C.GL_UNPACK_ALIGNMENT, hasAlpha ? 4 : 1);
+            GL46C.glPixelStorei(GL46C.GL_UNPACK_ROW_LENGTH, 0);
+            GL46C.glPixelStorei(GL46C.GL_UNPACK_SKIP_ROWS, 0);
+            GL46C.glPixelStorei(GL46C.GL_UNPACK_SKIP_PIXELS, 0);
+            if (unpackBuffer != 0) GL46C.glBindBuffer(GL46C.GL_PIXEL_UNPACK_BUFFER, 0);
+            GL46C.glTexImage2D(GL46C.GL_TEXTURE_2D, 0, format, w, h, 0, format, GL46C.GL_UNSIGNED_BYTE, buf);
+        } finally {
+            if (unpackBuffer != 0) GL46C.glBindBuffer(GL46C.GL_PIXEL_UNPACK_BUFFER, unpackBuffer);
+            GL46C.glPixelStorei(GL46C.GL_UNPACK_SKIP_PIXELS, skipPixels);
+            GL46C.glPixelStorei(GL46C.GL_UNPACK_SKIP_ROWS, skipRows);
+            GL46C.glPixelStorei(GL46C.GL_UNPACK_ROW_LENGTH, rowLength);
+            GL46C.glPixelStorei(GL46C.GL_UNPACK_ALIGNMENT, previous);
         }
     }
 
@@ -104,13 +124,46 @@ final class TextureGpuLoader {
         GL46C.glTexParameteri(GL46C.GL_TEXTURE_2D, GL46C.GL_TEXTURE_MAX_LEVEL, 0);
         GL46C.glTexParameteri(GL46C.GL_TEXTURE_2D, GL46C.GL_TEXTURE_MIN_FILTER, GL46C.GL_LINEAR);
         GL46C.glTexParameteri(GL46C.GL_TEXTURE_2D, GL46C.GL_TEXTURE_MAG_FILTER, GL46C.GL_LINEAR);
-        GL46C.glBindTexture(GL46C.GL_TEXTURE_2D, 0);
+    }
+
+    static void enableDiffuseFiltering(TextureRepository.Texture texture) {
+        int width = texture.width;
+        int height = texture.height;
+        if (Math.max(width, height) <= 1) return;
+
+        int target = GL46C.GL_TEXTURE_2D;
+        int previous = GL46C.glGetInteger(GL46C.GL_TEXTURE_BINDING_2D);
+        try {
+            GL46C.glBindTexture(target, texture.tex);
+            int maxLevel = 31 - Integer.numberOfLeadingZeros(Math.max(width, height));
+            GL46C.glTexParameteri(target, GL46C.GL_TEXTURE_MAX_LEVEL, maxLevel);
+            GL46C.glGenerateMipmap(target);
+            GL46C.glTexParameteri(target, GL46C.GL_TEXTURE_MIN_FILTER, GL46C.GL_LINEAR_MIPMAP_LINEAR);
+            if (GL.getCapabilities().GL_EXT_texture_filter_anisotropic || GL.getCapabilities().OpenGL46) {
+                float supported = GL46C.glGetFloat(EXTTextureFilterAnisotropic.GL_MAX_TEXTURE_MAX_ANISOTROPY_EXT);
+                GL46C.glTexParameterf(target, EXTTextureFilterAnisotropic.GL_TEXTURE_MAX_ANISOTROPY_EXT,
+                        Math.min(4.0f, supported));
+            }
+            texture.vramSize = mipChainSize(width, height, texture.hasAlpha ? 4 : 3, maxLevel);
+        } finally {
+            GL46C.glBindTexture(target, previous);
+        }
+    }
+
+    static long mipChainSize(int width, int height, int channels, int maxLevel) {
+        long texels = 0;
+        for (int level = 0; level <= maxLevel; level++) {
+            texels += (long) Math.max(1, width >> level) * Math.max(1, height >> level);
+        }
+        return texels * channels;
     }
 
     private static TextureRepository.Texture buildTexture(int texId, int w, int h, boolean hasAlpha) {
         TextureRepository.Texture t = new TextureRepository.Texture();
         t.tex = texId;
         t.hasAlpha = hasAlpha;
+        t.width = w;
+        t.height = h;
         t.vramSize = (long) w * h * (hasAlpha ? 4 : 3);
         return t;
     }
