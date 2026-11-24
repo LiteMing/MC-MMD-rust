@@ -127,6 +127,7 @@ pub struct MmdModel {
 
     // 模型全局变换
     model_transform: Mat4,
+    flight_state: bool,
 
     // 物理系统
     physics: Option<MMDPhysics>,
@@ -281,6 +282,7 @@ impl MmdModel {
             is_vrm: false,
             vrm_runtime_state: None,
             model_transform: Mat4::IDENTITY,
+            flight_state: false,
             physics: None,
             physics_enabled: false,
             physics_bone_transforms_buf: Vec::new(),
@@ -1555,18 +1557,28 @@ impl MmdModel {
     /// 设置模型全局变换
     pub fn set_model_transform(&mut self, transform: Mat4) {
         self.model_transform = transform;
+        self.flight_state = false;
+    }
+
+    pub fn set_model_glide_transform(&mut self, rotation: Quat, position: Vec3) {
+        self.model_transform = Mat4::from_rotation_translation(rotation, position);
+        self.flight_state = true;
+    }
+
+    pub fn set_model_flight_state(&mut self, flight: bool) {
+        self.flight_state = flight;
     }
 
     /// 设置模型位置和朝向（用于惯性计算）
     pub fn set_model_position_and_yaw(&mut self, x: f32, y: f32, z: f32, yaw: f32) {
         let cos_y = yaw.cos();
         let sin_y = yaw.sin();
-        self.model_transform = Mat4::from_cols(
+        self.set_model_transform(Mat4::from_cols(
             Vec4::new(cos_y, 0.0, sin_y, 0.0),
             Vec4::new(0.0, 1.0, 0.0, 0.0),
             Vec4::new(-sin_y, 0.0, cos_y, 0.0),
             Vec4::new(x, y, z, 1.0),
-        );
+        ));
     }
 
     /// 获取模型全局变换
@@ -2523,6 +2535,7 @@ impl MmdModel {
             &self.physics_bone_transforms_buf,
             delta_time,
             model_transform,
+            self.flight_state,
         );
 
         // 2. Bullet3 步进

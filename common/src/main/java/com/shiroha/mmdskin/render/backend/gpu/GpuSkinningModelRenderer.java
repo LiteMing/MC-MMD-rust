@@ -38,7 +38,8 @@ final class GpuSkinningModelRenderer {
                        float entityPitch,
                        Vector3f entityTrans,
                        PoseStack deliverStack,
-                       RenderScene scene) {
+                       RenderScene scene,
+                       org.joml.Quaternionfc glideRotation) {
         Minecraft minecraft = Minecraft.getInstance();
         LightingHelper.LightData light = LightingHelper.sampleLight(entityIn, minecraft);
         var workingQuat = target.workingQuaternion();
@@ -52,7 +53,11 @@ final class GpuSkinningModelRenderer {
         target.light1Direction.rotate(workingQuat.identity().rotateY(yawRad));
 
         deliverStack.mulPose(workingQuat.identity().rotateY(-yawRad));
-        deliverStack.mulPose(workingQuat.identity().rotateX(entityPitch * ((float) Math.PI / 180F)));
+        if (glideRotation == null) {
+            deliverStack.mulPose(workingQuat.identity().rotateX(entityPitch * ((float) Math.PI / 180F)));
+        } else {
+            GpuSkinningModelInstance.rotateGlide(deliverStack, glideRotation);
+        }
         deliverStack.translate(entityTrans.x, entityTrans.y, entityTrans.z);
         float baseScale = target.modelScaleValue();
         deliverStack.scale(baseScale, baseScale, baseScale);
@@ -81,7 +86,7 @@ final class GpuSkinningModelRenderer {
             if (useToon && GpuSkinningModelInstance.toonShaderCpu != null && GpuSkinningModelInstance.toonShaderCpu.isInitialized()) {
                 SurfaceRain water = scene != null && scene.isWorldScene() && !IrisCompat.isRenderingShadows()
                         ? target.surfaceRain.update(entityIn, nativeBackend, modelHandle, target.vertexCount,
-                                target.skinnedPositionsBuffer, target.skinnedNormalsBuffer, entityPitch) : null;
+                                target.skinnedPositionsBuffer, target.skinnedNormalsBuffer, entityPitch, glideRotation) : null;
                 renderToon(target, light.intensity(), water);
             } else {
                 renderNormal(target, minecraft, light.intensity(), light.blockLight(), light.skyLight(), light.skyDarken());

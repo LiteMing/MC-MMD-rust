@@ -115,7 +115,7 @@ public final class FirstPersonManager {
     }
 
     public static void postRender(long modelHandle, Player player, float tickDelta) {
-        if (activeDesktopFirstPerson && modelHandle != 0) {
+        if (activeDesktopFirstPerson && modelHandle != 0 && !player.isFallFlying()) {
             try {
                 modelPort.getEyeBonePosition(modelHandle, eyeBonePos);
                 eyeBoneValid = (eyeBonePos[0] != 0.0f || eyeBonePos[1] != 0.0f || eyeBonePos[2] != 0.0f);

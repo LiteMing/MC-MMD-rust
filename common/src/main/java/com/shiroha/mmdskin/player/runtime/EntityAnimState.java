@@ -33,7 +33,7 @@ public class EntityAnimState {
         Jump("jump"), Land("land"), SneakWalk("sneakWalk"),
         OnClimbable("onClimbable"), OnClimbableUp("onClimbableUp"), OnClimbableDown("onClimbableDown"),
         Swim("swim"), Ride("ride"), Ridden("ridden"), Driven("driven"),
-        Sleep("sleep"), ElytraFly("elytraFly"), Die("die"),
+        Sleep("sleep"), Fly("fly"), ElytraFly("elytraFly"), Die("die"),
         SwingRight("swingRight"), SwingLeft("swingLeft"), ItemRight("itemRight"), ItemLeft("itemLeft"),
         Sneak("sneak"), OnHorse("onHorse"), Crawl("crawl"), LieDown("lieDown");
 

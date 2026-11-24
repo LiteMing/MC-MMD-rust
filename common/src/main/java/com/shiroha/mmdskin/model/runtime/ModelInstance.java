@@ -4,6 +4,7 @@ import com.mojang.blaze3d.vertex.PoseStack;
 import com.shiroha.mmdskin.render.scene.RenderScene;
 import net.minecraft.world.entity.Entity;
 import org.joml.Vector3f;
+import org.joml.Quaternionfc;
 
 /** 文件职责：定义 MMD 运行时模型实例的统一能力边界。 */
 public interface ModelInstance {
@@ -19,6 +20,11 @@ public interface ModelInstance {
             RenderScene scene);
 
     void changeAnim(long animHandle, long layer);
+
+    default void render(Entity entity, float yaw, float pitch, Vector3f translation, float tickDelta,
+                        PoseStack stack, int light, RenderScene scene, Quaternionfc glideRotation) {
+        render(entity, yaw, pitch, translation, tickDelta, stack, light, scene);
+    }
 
     void transitionAnim(long animHandle, long layer, float transitionTime);
 

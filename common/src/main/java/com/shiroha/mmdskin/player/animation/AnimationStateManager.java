@@ -30,7 +30,7 @@ public class AnimationStateManager {
     public static void updateAnimationState(AbstractClientPlayer player, ManagedModel model) {
         var gesture = model.entityState().gesture;
         if (gesture != null) {
-            if (!player.isAlive() || player.isSleeping() || player.isFallFlying()
+            if (!player.isAlive() || player.isSleeping() || player.isFallFlying() || player.getAbilities().flying
                     || (gesture.upperBody() && (player.swinging || player.isUsingItem()))) {
                 gesture.stop(model);
             } else if (gesture.update(model)) {
@@ -154,6 +154,7 @@ public class AnimationStateManager {
         if (player.isSleeping()) return EntityAnimState.State.Sleep;
         if (player.isPassenger()) return resolveRidingState(player);
         if (player.isSwimming()) return EntityAnimState.State.Swim;
+        if (player.getAbilities().flying) return EntityAnimState.State.Fly;
         if (player.onClimbable()) return resolveClimbingState(player);
         if (player.isVisuallyCrawling()) return resolveCrawlState(player);
         return null;
@@ -309,7 +310,7 @@ public class AnimationStateManager {
     }
 
     private static boolean shouldStopCustomAnimation(AbstractClientPlayer player) {
-        return player.getHealth() == 0.0f || player.isFallFlying()
+        return player.getHealth() == 0.0f || player.isFallFlying() || player.getAbilities().flying
                 || player.isSleeping() || player.isSwimming()
                 || player.onClimbable() || player.isSprinting()
                 || player.isVisuallyCrawling() || player.isPassenger()

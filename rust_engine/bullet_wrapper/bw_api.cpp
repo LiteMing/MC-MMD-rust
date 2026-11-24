@@ -113,7 +113,7 @@ struct BW_World {
     btDbvtBroadphase* broadphase;
     btSequentialImpulseConstraintSolver* solver;
     btDiscreteDynamicsWorld* world;
-    KinematicDynamicFilter* kinematicFilter;
+    KinematicDynamicFilter kinematicFilter;
 };
 
 BW_World* bw_world_create(float gravity_x, float gravity_y, float gravity_z) {
@@ -126,7 +126,6 @@ BW_World* bw_world_create(float gravity_x, float gravity_y, float gravity_z) {
     w->world      = new btDiscreteDynamicsWorld(
         w->dispatcher, w->broadphase, w->solver, w->config);
     w->world->setGravity(btVector3(gravity_x, gravity_y, gravity_z));
-    w->kinematicFilter = nullptr;
     g_alloc_worlds.fetch_add(1, std::memory_order_relaxed);
     return w;
     BW_CATCH_NULL
@@ -134,7 +133,6 @@ BW_World* bw_world_create(float gravity_x, float gravity_y, float gravity_z) {
 
 void bw_world_destroy(BW_World* w) {
     if (!w) return;
-    delete w->kinematicFilter;
     delete w->world;
     delete w->solver;
     delete w->broadphase;
@@ -180,15 +178,13 @@ void bw_world_remove_constraint(BW_World* w, BW_Constraint* c) {
 
 void bw_world_set_kinematic_filter(BW_World* w, bool enabled) {
     if (!w) return;
-    if (enabled) {
-        if (!w->kinematicFilter) {
-            w->kinematicFilter = new KinematicDynamicFilter();
+    w->world->getPairCache()->setOverlapFilterCallback(enabled ? &w->kinematicFilter : nullptr);
+    // Rebuild existing contacts when the filter changes, even for overlapping bodies at rest.
+    auto& objects = w->world->getCollisionObjectArray();
+    for (int i = 0; i < objects.size(); ++i) {
+        if (objects[i]->isKinematicObject() && objects[i]->hasContactResponse()) {
+            w->world->refreshBroadphaseProxy(objects[i]);
         }
-        w->world->getPairCache()->setOverlapFilterCallback(w->kinematicFilter);
-    } else {
-        w->world->getPairCache()->setOverlapFilterCallback(nullptr);
-        delete w->kinematicFilter;
-        w->kinematicFilter = nullptr;
     }
 }
 

@@ -15,10 +15,14 @@ use super::config::get_config;
 use super::mmd_joint::MmdJointData;
 use super::mmd_rigid_body::{MmdRigidBodyData, PhysicsMode};
 
+fn to_bullet_space(vector: Vec3) -> Vec3 {
+    Vec3::new(vector.x, vector.y, -vector.z)
+}
+
 /// MMD 物理世界管理器（Bullet3 引擎）
 ///
 /// 移植自 babylon-mmd，管理 Bullet3 世界、刚体、关节。
-/// 物理在模型局部空间运行（Minecraft 仅绕 Y 轴旋转，重力方向不变）。
+/// 物理在模型局部空间运行，世界重力和惯性按模型姿态变换。
 /// 流程：build_physics → 每帧 [sync_bodies → stepSimulation → sync_bones]
 pub struct MMDPhysics {
     /// MMD 关节数据列表（Drop 顺序：约束先于刚体先于世界）
@@ -40,6 +44,8 @@ pub struct MMDPhysics {
 
     /// 上一帧模型世界位置（用于计算移动速度实现惯性）
     prev_model_position: Option<Vec3>,
+    local_gravity: Vec3,
+    kinematic_filter_enabled: bool,
 }
 
 impl MMDPhysics {
@@ -65,6 +71,8 @@ impl MMDPhysics {
             dynamic_bone_indices: HashSet::new(),
             dynamic_bone_buf: Vec::new(),
             prev_model_position: None,
+            local_gravity: Vec3::new(0.0, config.gravity_y, 0.0),
+            kinematic_filter_enabled: false,
         })
     }
 
@@ -107,6 +115,8 @@ impl MMDPhysics {
             rb_data.bullet_shape = shape;
             self.rigid_bodies.push(rb_data);
         }
+
+        self.set_kinematic_filter(config.kinematic_filter);
 
         // 第二步：统一将已存储的刚体添加到世界
         // 此时所有权已在 self.rigid_bodies 中，panic 时 Drop 链会正确清理
@@ -171,8 +181,6 @@ impl MMDPhysics {
         self.dynamic_bone_buf
             .reserve(self.dynamic_bone_indices.len());
 
-        self.world.set_kinematic_filter(config.kinematic_filter);
-
         let kinematic_count = self
             .rigid_bodies
             .iter()
@@ -233,10 +241,16 @@ impl MMDPhysics {
         bone_transforms: &[Mat4],
         delta_time: f32,
         model_transform: Mat4,
+        flight: bool,
     ) {
         let config = get_config();
         let dt = delta_time.max(0.001);
         let curr_pos = model_transform.w_axis.truncate();
+        let world_to_model = Mat3::from_mat4(model_transform).transpose();
+        let gravity = to_bullet_space(world_to_model * Vec3::new(0.0, config.gravity_y, 0.0));
+        if (gravity - self.local_gravity).length_squared() > 0.0025 {
+            self.set_gravity(gravity.x, gravity.y, gravity.z);
+        }
 
         // 计算模型世界速度
         let model_velocity = if let Some(prev_pos) = self.prev_model_position {
@@ -248,6 +262,8 @@ impl MMDPhysics {
 
         // 第一步：同步运动学刚体位置
         self.sync_bodies(bone_transforms);
+        // Gliding needs the model's authored leg and cloth contacts.
+        self.set_kinematic_filter(config.kinematic_filter && !flight);
 
         // 第二步：给动态刚体施加惯性力
         if config.inertia_strength > 0.0 && model_velocity.length_squared() > 1e-8 {
@@ -261,15 +277,7 @@ impl MMDPhysics {
             };
 
             // 世界速度 → 模型局部空间（R^T * v_world）
-            let rot_inv = Mat3::from_mat4(model_transform).transpose();
-            let local_vel = rot_inv * world_vel;
-
-            // 模型局部空间惯性（Z-flip 坐标系中 Z 方向需取反）
-            let inertia_vel = Vec3::new(
-                -local_vel.x * config.inertia_strength,
-                -local_vel.y * config.inertia_strength,
-                local_vel.z * config.inertia_strength,
-            );
+            let inertia_vel = to_bullet_space(world_to_model * -world_vel) * config.inertia_strength;
 
             // 最大加速度 = max_linear_velocity * physics_fps
             // 确保单个物理子步内速度增量不超过 max_linear_velocity
@@ -404,8 +412,16 @@ impl MMDPhysics {
     }
 
     /// 设置重力
-    pub fn set_gravity(&self, x: f32, y: f32, z: f32) {
+    pub fn set_gravity(&mut self, x: f32, y: f32, z: f32) {
+        self.local_gravity = Vec3::new(x, y, z);
         self.world.set_gravity(x, y, z);
+    }
+
+    fn set_kinematic_filter(&mut self, enabled: bool) {
+        if self.kinematic_filter_enabled != enabled {
+            self.world.set_kinematic_filter(enabled);
+            self.kinematic_filter_enabled = enabled;
+        }
     }
 
     pub fn rigid_body_count(&self) -> usize {
@@ -489,6 +505,88 @@ impl Drop for MMDPhysics {
                 stats.worlds, stats.shapes, stats.rigid_bodies,
                 stats.constraints, stats.motion_states
             );
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use glam::Quat;
+    use mmd::pmx::rigid_body::{RigidBodyMode, RigidBodyShape};
+    use std::f32::consts::FRAC_PI_2;
+
+    fn sphere(mode: RigidBodyMode, x: f32, group: u8, mask: u16) -> PmxRigidBody {
+        PmxRigidBody {
+            local_name: String::new(),
+            universal_name: String::new(),
+            bone_index: -1,
+            group,
+            un_collision_group_flag: mask,
+            shape: RigidBodyShape::Sphere,
+            size: [1.0, 0.0, 0.0],
+            position: [x, 0.0, 0.0],
+            rotation: [0.0; 3],
+            mass: 1.0,
+            move_attenuation: 0.0,
+            rotation_attenuation: 0.0,
+            repulsion: 0.0,
+            friction: 0.5,
+            mode,
+        }
+    }
+
+    #[test]
+    fn glide_gravity_follows_pitch_and_bank_in_bullet_space() {
+        let mut physics = MMDPhysics::new().unwrap();
+        let dt = 1.0 / 60.0;
+        physics.build_physics(&[sphere(RigidBodyMode::Dynamic, 0.0, 0, 0)], &[], &[]);
+        let pitch = Quat::from_rotation_x(FRAC_PI_2);
+        physics.sync_bodies_with_model_velocity(&[], dt, Mat4::from_quat(pitch), true);
+        physics.step_simulation(dt);
+        let vel = physics.rigid_bodies[0]
+            .bullet_body
+            .as_ref()
+            .unwrap()
+            .get_linear_velocity();
+        assert!(vel.x.abs() < 0.001 && vel.y.abs() < 0.001 && vel.z < -1.0);
+
+        let bank = Quat::from_rotation_y(FRAC_PI_2);
+        physics.sync_bodies_with_model_velocity(&[], dt, Mat4::from_quat(pitch * bank), true);
+        assert!((physics.local_gravity - Vec3::X * get_config().gravity_y).length() < 0.001);
+        physics.sync_bodies_with_model_velocity(&[], dt, Mat4::IDENTITY, false);
+        assert_eq!(physics.local_gravity, Vec3::Y * get_config().gravity_y);
+    }
+
+    #[test]
+    fn flight_restores_authored_contacts_for_already_overlapping_bodies() {
+        let mut physics = MMDPhysics::new().unwrap();
+        physics.build_physics(
+            &[
+                sphere(RigidBodyMode::Static, 0.0, 0, 1 << 1),
+                sphere(RigidBodyMode::Dynamic, 1.5, 1, 1 << 0),
+                sphere(RigidBodyMode::Static, 10.0, 0, 0),
+                sphere(RigidBodyMode::Dynamic, 11.5, 1, 1 << 0),
+            ],
+            &[],
+            &[],
+        );
+        let dt = 1.0 / 60.0;
+        for (gliding, expected_contact) in [(false, false), (true, true), (false, false)] {
+            physics.reset();
+            physics.sync_bodies_with_model_velocity(&[], dt, Mat4::IDENTITY, gliding);
+            physics.set_gravity(0.0, 0.0, 0.0);
+            physics.step_simulation(dt);
+            let x = |index: usize| {
+                physics.rigid_bodies[index]
+                    .bullet_body
+                    .as_ref()
+                    .unwrap()
+                    .get_position()
+                    .x
+            };
+            assert_eq!(x(1) > 1.501, expected_contact);
+            assert_eq!(x(3), 11.5);
         }
     }
 }

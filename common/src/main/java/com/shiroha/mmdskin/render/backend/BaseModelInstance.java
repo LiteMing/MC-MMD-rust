@@ -20,6 +20,7 @@ import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.joml.Quaternionf;
 import org.joml.Vector3f;
+import org.joml.Quaternionfc;
 import org.lwjgl.system.MemoryUtil;
 
 import java.nio.ByteBuffer;
@@ -30,6 +31,12 @@ import java.util.concurrent.atomic.AtomicLong;
  * MMD 模型抽象基类。
  */
 public abstract class BaseModelInstance implements ModelInstance {
+    public static void rotateGlide(PoseStack stack, Quaternionfc rotation) {
+        // Rotate about the torso so a barrel roll doesn't swing the model around its feet.
+        stack.translate(0, 0.86, 0);
+        stack.mulPose(new org.joml.Quaternionf(rotation));
+        stack.translate(0, -0.86, 0);
+    }
     protected static final Logger logger = LogManager.getLogger();
 
     protected static final float MAX_DELTA_TIME = 0.25f;
@@ -68,10 +75,17 @@ public abstract class BaseModelInstance implements ModelInstance {
     public void render(Entity entityIn, float entityYaw, float entityPitch,
                        Vector3f entityTrans, float tickDelta, PoseStack mat,
                        int packedLight, RenderScene context) {
+        render(entityIn, entityYaw, entityPitch, entityTrans, tickDelta, mat, packedLight, context, null);
+    }
+
+    @Override
+    public void render(Entity entityIn, float entityYaw, float entityPitch,
+                       Vector3f entityTrans, float tickDelta, PoseStack mat,
+                       int packedLight, RenderScene context, Quaternionfc glideRotation) {
         if (model == 0 || !isReady()) return;
 
         if (context == RenderScene.ITEM) {
-            doRenderModel(entityIn, entityYaw, entityPitch, entityTrans, mat, packedLight, context);
+            doRenderModel(entityIn, entityYaw, entityPitch, entityTrans, mat, packedLight, context, glideRotation);
             return;
         }
 
@@ -87,7 +101,7 @@ public abstract class BaseModelInstance implements ModelInstance {
 
         if (entityIn instanceof LivingEntity living) {
             handleLivingEntity(living, entityYaw, entityPitch, entityTrans,
-                    tickDelta, mat, packedLight, context, worldDecision);
+                    tickDelta, mat, packedLight, context, worldDecision, glideRotation);
             return;
         }
 
@@ -95,7 +109,7 @@ public abstract class BaseModelInstance implements ModelInstance {
         if (worldDecision.shouldUpdate()) {
             update();
         }
-        doRenderModel(entityIn, entityYaw, entityPitch, entityTrans, mat, packedLight, context);
+        doRenderModel(entityIn, entityYaw, entityPitch, entityTrans, mat, packedLight, context, glideRotation);
     }
 
     @Override
@@ -193,7 +207,8 @@ public abstract class BaseModelInstance implements ModelInstance {
 
     private void handleLivingEntity(LivingEntity entityIn, float entityYaw, float entityPitch,
                                      Vector3f entityTrans, float tickDelta, PoseStack mat,
-                                     int packedLight, RenderScene context, WorldRenderPolicy.Decision worldDecision) {
+                                     int packedLight, RenderScene context, WorldRenderPolicy.Decision worldDecision,
+                                     Quaternionfc glideRotation) {
         boolean stagePlaying = MMDCameraController.getInstance().isStagePlayingModel(model);
 
         applyPhysicsState(worldDecision.physicsEnabled());
@@ -208,12 +223,13 @@ public abstract class BaseModelInstance implements ModelInstance {
                     context,
                     getModelName(),
                     stagePlaying,
-                    vrActive);
+                    vrActive,
+                    glideRotation);
             RenderPerformanceProfiler.get().endTimer(RenderPerformanceProfiler.SECTION_LIVING_STATE_SYNC, syncTimer);
 
             update();
         }
-        doRenderModel(entityIn, entityYaw, entityPitch, entityTrans, mat, packedLight, context);
+        doRenderModel(entityIn, entityYaw, entityPitch, entityTrans, mat, packedLight, context, glideRotation);
     }
 
     protected boolean update() {
@@ -328,7 +344,8 @@ public abstract class BaseModelInstance implements ModelInstance {
     }
 
     protected abstract void doRenderModel(Entity entityIn, float entityYaw, float entityPitch,
-                                           Vector3f entityTrans, PoseStack mat, int packedLight, RenderScene scene);
+                                           Vector3f entityTrans, PoseStack mat, int packedLight, RenderScene scene,
+                                           Quaternionfc glideRotation);
 
     protected abstract void onUpdate(float deltaTime);
 

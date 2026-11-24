@@ -1,6 +1,7 @@
 package com.shiroha.mmdskin.player.render;
 
 import com.shiroha.mmdskin.model.runtime.ManagedModel;
+import com.shiroha.mmdskin.compat.BarrelRollCompat;
 import com.shiroha.mmdskin.model.runtime.ModelRenderProperties;
 import com.shiroha.mmdskin.player.runtime.FirstPersonManager;
 import com.shiroha.mmdskin.player.runtime.EntityAnimState;
@@ -9,6 +10,7 @@ import net.minecraft.client.player.AbstractClientPlayer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.util.Mth;
 import net.minecraft.world.phys.shapes.CollisionContext;
+import org.joml.Quaternionf;
 
 /** 文件职责：集中计算玩家模型渲染姿态与模型属性读取。 */
 public final class PlayerRenderHelper {
@@ -24,7 +26,22 @@ public final class PlayerRenderHelper {
         params.translation.zero();
 
         if (player.isFallFlying()) {
-            params.bodyPitch = player.getXRot() + renderProperties.flyingPitch();
+            float duration = player.getFallFlyingTicks() + tickDelta;
+            float blend = Mth.clamp(duration * duration / 100f, 0f, 1f);
+            float pitch = player.isAutoSpinAttack() ? 0f : blend * (90f + Mth.lerp(tickDelta, player.xRotO, player.getXRot()));
+            float bank = BarrelRollCompat.roll(player, tickDelta);
+            if (!Float.isFinite(bank)) {
+                var look = player.getViewVector(tickDelta);
+                var velocity = player.getDeltaMovementLerped(tickDelta);
+                bank = (float) (Math.atan2(velocity.x * look.z - velocity.z * look.x,
+                        velocity.x * look.x + velocity.z * look.z) * Mth.RAD_TO_DEG);
+                if (velocity.horizontalDistanceSqr() < 1e-7 || look.horizontalDistanceSqr() < 1e-7) bank = 0f;
+            } else {
+                params.bodyYaw = Mth.rotLerp(tickDelta, player.yRotO, player.getYRot());
+            }
+            params.bodyPitch = pitch + renderProperties.flyingPitch();
+            params.glideRotation = new Quaternionf().rotationX(params.bodyPitch * Mth.DEG_TO_RAD)
+                    .rotateY(bank * Mth.DEG_TO_RAD);
             params.translation.set(renderProperties.flyingTranslation());
         } else if (player.isSleeping()) {
             params.bodyYaw = player.getBedOrientation().toYRot() + 180.0f;

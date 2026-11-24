@@ -1246,6 +1246,41 @@ pub extern "system" fn Java_com_shiroha_mmdskin_NativeFunc_SetModelTransform(
     }
 }
 
+#[no_mangle]
+pub extern "system" fn Java_com_shiroha_mmdskin_NativeFunc_SetModelGlideTransform(
+    _env: JNIEnv,
+    _class: JClass,
+    model: jlong,
+    x: jfloat,
+    y: jfloat,
+    z: jfloat,
+    qx: jfloat,
+    qy: jfloat,
+    qz: jfloat,
+    qw: jfloat,
+) {
+    let models = MODELS.read().unwrap();
+    if let Some(model_arc) = models.get(&model) {
+        model_arc.lock().unwrap().set_model_glide_transform(
+            glam::Quat::from_xyzw(qx, qy, qz, qw),
+            glam::Vec3::new(x, y, z),
+        );
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_shiroha_mmdskin_NativeFunc_SetModelFlightState(
+    _env: JNIEnv,
+    _class: JClass,
+    model: jlong,
+    flight: jboolean,
+) {
+    let models = MODELS.read().unwrap();
+    if let Some(model_arc) = models.get(&model) {
+        model_arc.lock().unwrap().set_model_flight_state(flight != 0);
+    }
+}
+
 /// 设置模型位置和朝向（简化版，用于惯性计算）
 /// pos_x, pos_y, pos_z: 模型位置（已缩放）
 /// yaw: 人物朝向角度（弧度）

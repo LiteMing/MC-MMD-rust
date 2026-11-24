@@ -159,8 +159,8 @@ public class OpenGlModelInstance extends BaseModelInstance {
                                  Vector3f entityTrans,
                                  PoseStack deliverStack,
                                  int packedLight,
-                                 RenderScene scene) {
-        OpenGlModelRenderer.render(this, entityIn, entityYaw, entityPitch, entityTrans, deliverStack, scene);
+                                 RenderScene scene, org.joml.Quaternionfc glideRotation) {
+        OpenGlModelRenderer.render(this, entityIn, entityYaw, entityPitch, entityTrans, deliverStack, scene, glideRotation);
     }
 
     void updateLocation(int shaderProgram) {

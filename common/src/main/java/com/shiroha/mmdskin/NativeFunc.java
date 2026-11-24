@@ -188,6 +188,11 @@ public class NativeFunc {
 
     public native void SetModelPositionAndYaw(long model, float posX, float posY, float posZ, float yaw);
 
+    public native void SetModelGlideTransform(long model, float x, float y, float z,
+                                             float qx, float qy, float qz, float qw);
+
+    public native void SetModelFlightState(long model, boolean flight);
+
     public native void SetEyeAngle(long model, float eyeX, float eyeY);
 
     public native void SetEyeMaxAngle(long model, float maxAngle);

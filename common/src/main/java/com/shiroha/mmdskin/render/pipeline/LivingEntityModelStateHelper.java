@@ -7,6 +7,8 @@ import net.minecraft.util.Mth;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.phys.Vec3;
+import org.joml.Quaternionf;
+import org.joml.Quaternionfc;
 
 /** 文件职责：同步生物实体到模型运行时的姿态状态。 */
 public final class LivingEntityModelStateHelper {
@@ -53,7 +55,8 @@ public final class LivingEntityModelStateHelper {
                                       RenderScene context,
                                       String modelName,
                                       boolean stagePlaying,
-        boolean vrActive) {
+                                      boolean vrActive,
+                                      Quaternionfc glideRotation) {
         if (stagePlaying) {
             scenePort.setHeadAngle(modelHandle, 0.0f, 0.0f, 0.0f, context.isWorldScene());
         } else if (!vrActive) {
@@ -75,10 +78,17 @@ public final class LivingEntityModelStateHelper {
         float posX = (float) (renderOrigin.x * MODEL_SCALE);
         float posY = (float) (renderOrigin.y * MODEL_SCALE);
         float posZ = (float) (renderOrigin.z * MODEL_SCALE);
-        float bodyYaw = entity instanceof Player player
-                ? resolveBodyYaw(player, tickDelta)
-                : Mth.rotLerp(tickDelta, entity.yBodyRotO, entity.yBodyRot) * ((float) Math.PI / 180F);
-        scenePort.setModelPositionAndYaw(modelHandle, posX, posY, posZ, bodyYaw);
+        if (glideRotation == null) {
+            float bodyYaw = entity instanceof Player player
+                    ? resolveBodyYaw(player, tickDelta)
+                    : Mth.rotLerp(tickDelta, entity.yBodyRotO, entity.yBodyRot) * Mth.DEG_TO_RAD;
+            scenePort.setModelPositionAndYaw(modelHandle, posX, posY, posZ, bodyYaw);
+        } else {
+            Quaternionf modelToWorld = new Quaternionf().rotationY(-entityYaw * Mth.DEG_TO_RAD).mul(glideRotation);
+            scenePort.setModelGlideTransform(modelHandle, posX, posY, posZ, modelToWorld);
+        }
+        scenePort.setModelFlightState(modelHandle,
+                glideRotation != null || (entity instanceof Player player && player.getAbilities().flying));
     }
 
     private static Vec3 resolveRenderOrigin(Player player, float tickDelta) {

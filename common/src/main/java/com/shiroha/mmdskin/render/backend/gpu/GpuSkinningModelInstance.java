@@ -525,8 +525,8 @@ public class GpuSkinningModelInstance extends BaseModelInstance {
                                  Vector3f entityTrans,
                                  PoseStack deliverStack,
                                  int packedLight,
-                                 RenderScene scene) {
-        GpuSkinningModelRenderer.render(this, entityIn, entityYaw, entityPitch, entityTrans, deliverStack, scene);
+                                 RenderScene scene, org.joml.Quaternionfc glideRotation) {
+        GpuSkinningModelRenderer.render(this, entityIn, entityYaw, entityPitch, entityTrans, deliverStack, scene, glideRotation);
     }
 
     void updateLocation(int program) {

@@ -31,7 +31,7 @@ final class OpenGlModelRenderer {
     }
 
     static void render(OpenGlModelInstance target, Entity entityIn, float entityYaw, float entityPitch,
-                       Vector3f entityTrans, PoseStack deliverStack, RenderScene scene) {
+                       Vector3f entityTrans, PoseStack deliverStack, RenderScene scene, org.joml.Quaternionfc glideRotation) {
         Minecraft minecraft = Minecraft.getInstance();
         LightingHelper.LightData light = LightingHelper.sampleLight(entityIn, minecraft);
         var workingQuat = target.workingQuaternion();
@@ -45,7 +45,11 @@ final class OpenGlModelRenderer {
         target.light1Direction.rotate(workingQuat.identity().rotateY(yawRad));
 
         deliverStack.mulPose(workingQuat.identity().rotateY(-yawRad));
-        deliverStack.mulPose(workingQuat.identity().rotateX(entityPitch * ((float) Math.PI / 180F)));
+        if (glideRotation == null) {
+            deliverStack.mulPose(workingQuat.identity().rotateX(entityPitch * ((float) Math.PI / 180F)));
+        } else {
+            OpenGlModelInstance.rotateGlide(deliverStack, glideRotation);
+        }
         deliverStack.translate(entityTrans.x, entityTrans.y, entityTrans.z);
         float baseScale = target.modelScaleValue();
         deliverStack.scale(baseScale, baseScale, baseScale);
@@ -63,7 +67,7 @@ final class OpenGlModelRenderer {
         if (useToon) {
             long drawTimer = RenderPerformanceProfiler.get().startTimer();
             try {
-                renderToon(target, light.intensity(), deliverStack, scene, entityIn, entityPitch);
+                renderToon(target, light.intensity(), deliverStack, scene, entityIn, entityPitch, glideRotation);
             } finally {
                 RenderPerformanceProfiler.get().endTimer(RenderPerformanceProfiler.SECTION_DRAW, drawTimer);
             }
@@ -402,7 +406,7 @@ final class OpenGlModelRenderer {
     }
 
     private static void renderToon(OpenGlModelInstance target, float lightIntensity, PoseStack deliverStack,
-                                   RenderScene scene, Entity entity, float pitch) {
+                                   RenderScene scene, Entity entity, float pitch, org.joml.Quaternionfc glideRotation) {
         BufferUploader.reset();
         GL46C.glBindVertexArray(target.vertexArrayObject);
         RenderSystem.enableBlend();
@@ -443,7 +447,7 @@ final class OpenGlModelRenderer {
 
         SurfaceRain water = scene != null && scene.isWorldScene() && !IrisCompat.isRenderingShadows()
                 ? target.surfaceRain.update(entity, target.nativeBackendPort(), target.nativeModelHandle(), target.vertexCount,
-                        target.vertexBufferObject, target.normalBufferObject, pitch) : null;
+                        target.vertexBufferObject, target.normalBufferObject, pitch, glideRotation) : null;
         renderToonMainPass(target, lightIntensity, water, false);
 
         if (OpenGlModelInstance.toonConfig.isOutlineEnabled()) {
