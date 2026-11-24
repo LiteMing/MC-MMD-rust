@@ -17,12 +17,13 @@ void main() {
     vec4 vPos = ModelViewMat * vec4(Position, 1.0);
 
     float viewDepth = max(-vPos.z, 0.5);
-    float outlineScale = mix(0.8, 1.2, clamp((viewDepth - 1.0) / 12.0, 0.0, 1.0));
+    // Hold the projected width through normal gameplay distances, with bounded extrusion.
+    float outlineScale = clamp(viewDepth / 2.5, 0.72, 3.0);
     float distanceFade = clamp(1.0 - (viewDepth - 25.0) / 15.0, 0.0, 1.0);
     float extrusion = OutlineWidth * outlineScale * distanceFade;
-    vPos.xyz += transformedNormal * extrusion;
-    // Keep the back hull behind the original surface at grazing angles.
-    vPos.z -= extrusion * 0.6;
+    vPos.xy += transformedNormal.xy * extrusion;
+    // A front-facing averaged vertex normal must never pull a back face toward the camera.
+    vPos.z -= extrusion * (0.6 + 0.4 * max(0.0, transformedNormal.z));
 
     gl_Position = ProjMat * vPos;
     texCoord0 = UV0;
