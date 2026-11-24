@@ -8,6 +8,7 @@ import com.shiroha.mmdskin.config.ConfigManager;
 import com.shiroha.mmdskin.compat.iris.IrisCompat;
 import com.shiroha.mmdskin.render.bootstrap.ClientRenderRuntime;
 import com.shiroha.mmdskin.render.shader.ToonShaderCpu;
+import com.shiroha.mmdskin.render.shader.SurfaceRain;
 import com.shiroha.mmdskin.render.shader.ToonRenderHelper;
 import com.shiroha.mmdskin.render.scene.RenderScene;
 import com.shiroha.mmdskin.render.pipeline.LightingHelper;
@@ -440,9 +441,9 @@ final class OpenGlModelRenderer {
         RenderSystem.getProjectionMatrix().get(target.projMatBuff);
         GL46C.glBindBuffer(GL46C.GL_ELEMENT_ARRAY_BUFFER, target.indexBufferObject);
 
-        int water = scene != null && scene.isWorldScene()
+        SurfaceRain water = scene != null && scene.isWorldScene() && !IrisCompat.isRenderingShadows()
                 ? target.surfaceRain.update(entity, target.nativeBackendPort(), target.nativeModelHandle(), target.vertexCount,
-                        target.vertexBufferObject, target.normalBufferObject, pitch) : 0;
+                        target.vertexBufferObject, target.normalBufferObject, pitch) : null;
         renderToonMainPass(target, lightIntensity, water, false);
 
         if (OpenGlModelInstance.toonConfig.isOutlineEnabled()) {
@@ -500,7 +501,7 @@ final class OpenGlModelRenderer {
         if (uvLoc != -1) GL46C.glDisableVertexAttribArray(uvLoc);
     }
 
-    private static void renderToonMainPass(OpenGlModelInstance target, float lightIntensity, int water, boolean translucent) {
+    private static void renderToonMainPass(OpenGlModelInstance target, float lightIntensity, SurfaceRain water, boolean translucent) {
         OpenGlModelInstance.toonShaderCpu.useMain();
         int posLoc = OpenGlModelInstance.toonShaderCpu.getPositionLocation();
         int norLoc = OpenGlModelInstance.toonShaderCpu.getNormalLocation();

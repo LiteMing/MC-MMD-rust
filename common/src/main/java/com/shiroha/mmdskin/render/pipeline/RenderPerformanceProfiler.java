@@ -9,6 +9,7 @@ import org.apache.logging.log4j.Logger;
 
 /** 文件职责：记录渲染热路径耗时并按周期输出统计。 */
 public final class RenderPerformanceProfiler {
+    public static final String SECTION_SURFACE_RAIN = "surfaceRain";
     public static final String SECTION_LIVING_STATE_SYNC = "livingStateSync";
     public static final String SECTION_NATIVE_MODEL_UPDATE = "nativeModelUpdate";
     public static final String SECTION_BONE_UPLOAD = "boneUpload";
@@ -38,6 +39,7 @@ public final class RenderPerformanceProfiler {
         profilingTotalsNanos.put(SECTION_COMPUTE_DISPATCH, 0L);
         profilingTotalsNanos.put(SECTION_SUB_MESH_FETCH, 0L);
         profilingTotalsNanos.put(SECTION_DRAW, 0L);
+        profilingTotalsNanos.put(SECTION_SURFACE_RAIN, 0L);
     }
 
     public static RenderPerformanceProfiler get() {

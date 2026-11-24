@@ -2,10 +2,13 @@ package com.shiroha.mmdskin.render.shader;
 
 import com.shiroha.mmdskin.bridge.runtime.NativeRenderBackendPort;
 import com.shiroha.mmdskin.config.ConfigManager;
+import com.shiroha.mmdskin.render.pipeline.RenderPerformanceProfiler;
 import com.shiroha.mmdskin.util.AssetsUtil;
 import java.nio.ByteOrder;
 import java.util.Arrays;
 import net.minecraft.client.Minecraft;
+import net.minecraft.core.BlockPos;
+import net.minecraft.util.Mth;
 import net.minecraft.world.entity.Entity;
 import org.lwjgl.opengl.GL;
 import org.lwjgl.opengl.GL43C;
@@ -18,11 +21,14 @@ public final class SurfaceRain {
     private static final int MAX_INDICES = 720_000;
     private static final int MAX_MESHES = 8;
     private static final long STEP_NANOS = 100_000_000L;
-    private static final long DRY_NANOS = 12_000_000_000L;
+    private static final long WEATHER_SAMPLE_NANOS = 200_000_000L;
+    private static final double FULL_DETAIL_DISTANCE_SQUARED = 12 * 12;
+    private static final double MAX_DISTANCE_SQUARED = 18 * 18;
     private static final SurfaceRain[] RESIDENT = new SurfaceRain[MAX_MESHES];
     private static int program = -1;
     private static int countUniform;
     private static int rainUniform;
+    private static int deltaUniform;
     private static int pitchUniform;
     private static long lastAllocation;
 
@@ -32,36 +38,114 @@ public final class SurfaceRain {
     private int active;
     private int residencySlot = -1;
     private long lastStep;
-    private long lastRain;
+    private long lastWeatherSample;
+    private long lastWetnessUpdate;
+    private float exposure;
+    private float wetness;
+    private float drawWetness;
+    private float phase;
+    private float upY;
+    private float upZ;
+    private boolean topologyUnsupported;
+    private final BlockPos.MutableBlockPos weatherProbe = new BlockPos.MutableBlockPos();
 
-    public int update(Entity entity, NativeRenderBackendPort backend, long handle, int vertexCount,
-                      int positions, int normals, float pitch) {
-        if (!ConfigManager.isSurfaceRainEnabled() || !GL.getCapabilities().OpenGL43) return 0;
-        var camera = Minecraft.getInstance().getCameraEntity();
-        if (entity == null || camera == null || entity.distanceToSqr(camera) > 16 * 16
-                || vertexCount <= 0 || vertexCount > MAX_VERTICES) return 0;
+    public SurfaceRain update(Entity entity, NativeRenderBackendPort backend, long handle, int vertexCount,
+                              int positions, int normals, float pitch) {
+        if (!ConfigManager.isSurfaceRainEnabled() || entity == null) {
+            close();
+            wetness = 0;
+            exposure = 0;
+            lastWetnessUpdate = 0;
+            lastWeatherSample = 0;
+            return null;
+        }
+        var camera = Minecraft.getInstance().gameRenderer.getMainCamera().getPosition();
+        double distanceSquared = entity.distanceToSqr(camera);
+        if (distanceSquared >= MAX_DISTANCE_SQUARED) return null;
 
         long now = System.nanoTime();
-        if (adjacency != 0 && now - lastStep < STEP_NANOS) return moisture[active];
-        float rain = entity.level().isRainingAt(entity.blockPosition().above())
-                ? entity.level().getRainLevel(1.0f) : 0.0f;
-        if (rain > 0.01f) {
-            lastRain = now;
-        } else if (adjacency == 0 || now - lastRain >= DRY_NANOS) {
+        float elapsed = lastWetnessUpdate == 0 ? 0 : (now - lastWetnessUpdate) * 1e-9f;
+        if (elapsed > 1f) {
+            wetness = Math.max(0, wetness - (elapsed - 0.2f) / 12f);
+            elapsed = 0.2f;
+        }
+        lastWetnessUpdate = now;
+        if (lastWeatherSample == 0 || now - lastWeatherSample >= WEATHER_SAMPLE_NANOS) {
+            exposure = sampleExposure(entity);
+            lastWeatherSample = now;
+        }
+        wetness = Mth.clamp(wetness + elapsed * (0.64f * exposure * (1f - wetness)
+                - (1f - exposure) / 12f), 0f, 1f);
+        if (wetness <= 0.002f) {
             close();
-            return 0;
+            return null;
         }
 
-        if (!ensureProgram()) return 0;
-        if (adjacency == 0) {
-            if (lastAllocation != 0 && now - lastAllocation < STEP_NANOS) return 0;
-            int slot = freeSlot(now);
-            if (slot < 0 || !initialize(backend, handle, vertexCount)) return 0;
-            lastAllocation = now;
-            residencySlot = slot;
-            RESIDENT[slot] = this;
-        }
+        drawWetness = wetness * (float) Mth.clamp((MAX_DISTANCE_SQUARED - distanceSquared)
+                / (MAX_DISTANCE_SQUARED - FULL_DETAIL_DISTANCE_SQUARED), 0, 1);
+        phase = Math.floorMod(now, 128_000_000_000L) * 1e-9f;
+        float radians = pitch * Mth.DEG_TO_RAD;
+        upY = Mth.cos(radians);
+        upZ = -Mth.sin(radians);
 
+        if ((lastStep == 0 || now - lastStep >= STEP_NANOS) && !topologyUnsupported
+                && vertexCount > 0 && vertexCount <= MAX_VERTICES
+                && GL.getCapabilities().OpenGL43 && ensureProgram()) {
+            var profiler = RenderPerformanceProfiler.get();
+            long start = profiler.startTimer();
+            try {
+                if (adjacency == 0 && exposure > 0.01f && (lastAllocation == 0 || now - lastAllocation >= STEP_NANOS)) {
+                    int slot = freeSlot(now);
+                    if (slot >= 0) {
+                        lastAllocation = now;
+                        if (initialize(backend, handle, vertexCount)) {
+                            residencySlot = slot;
+                            RESIDENT[slot] = this;
+                        } else {
+                            topologyUnsupported = true;
+                        }
+                    }
+                }
+                if (adjacency != 0) step(now, vertexCount, positions, normals);
+            } finally {
+                profiler.endTimer(RenderPerformanceProfiler.SECTION_SURFACE_RAIN, start);
+            }
+        }
+        return this;
+    }
+
+    private float sampleExposure(Entity entity) {
+        var level = entity.level();
+        float rain = level.getRainLevel(1.0f);
+        if (rain <= 0.01f) return 0;
+        var bounds = entity.getBoundingBox();
+        int y = Mth.floor(bounds.minY + bounds.getYsize() * 0.65);
+        int minX = Mth.floor(bounds.minX), maxX = Mth.floor(bounds.maxX - 1e-5);
+        int minZ = Mth.floor(bounds.minZ), maxZ = Mth.floor(bounds.maxZ - 1e-5);
+        int exposed = level.isRainingAt(weatherProbe.set(minX, y, minZ)) ? 1 : 0;
+        int samples = 1;
+        if (minX != maxX) {
+            if (level.isRainingAt(weatherProbe.set(maxX, y, minZ))) exposed++;
+            samples++;
+        }
+        if (minZ != maxZ) {
+            if (level.isRainingAt(weatherProbe.set(minX, y, maxZ))) exposed++;
+            samples++;
+            if (minX != maxX) {
+                if (level.isRainingAt(weatherProbe.set(maxX, y, maxZ))) exposed++;
+                samples++;
+            }
+        }
+        return rain * exposed / samples;
+    }
+
+    public int buffer() { return moisture[active]; }
+    public float wetness() { return drawWetness; }
+    public float phase() { return phase; }
+    public float upY() { return upY; }
+    public float upZ() { return upZ; }
+
+    private void step(long now, int vertexCount, int positions, int normals) {
         int target = GL43C.GL_SHADER_STORAGE_BUFFER;
         int genericBinding = GL43C.glGetInteger(GL43C.GL_SHADER_STORAGE_BUFFER_BINDING);
         int previousProgram = GL43C.glGetInteger(GL43C.GL_CURRENT_PROGRAM);
@@ -76,14 +160,14 @@ public final class SurfaceRain {
             GL43C.glBindBufferBase(target, 3, moisture[active]);
             GL43C.glBindBufferBase(target, 4, moisture[1 - active]);
             GL43C.glUniform1i(countUniform, vertexCount);
-            GL43C.glUniform1f(rainUniform, rain);
-            float radians = (float) Math.toRadians(pitch);
-            GL43C.glUniform3f(pitchUniform, 0, (float) Math.cos(radians), -(float) Math.sin(radians));
+            GL43C.glUniform1f(rainUniform, exposure);
+            float elapsed = lastStep == 0 ? 0.1f : Math.min(0.2f, (now - lastStep) * 1e-9f);
+            GL43C.glUniform1f(deltaUniform, elapsed);
+            GL43C.glUniform3f(pitchUniform, 0, upY, upZ);
             GL43C.glDispatchCompute((vertexCount + 127) / 128, 1, 1);
             GL43C.glMemoryBarrier(GL43C.GL_VERTEX_ATTRIB_ARRAY_BARRIER_BIT | GL43C.GL_SHADER_STORAGE_BARRIER_BIT);
             active = 1 - active;
             lastStep = now;
-            return moisture[active];
         } finally {
             for (int i = 0; i < previousBindings.length; i++) {
                 GL43C.glBindBufferBase(target, i, previousBindings[i]);
@@ -123,6 +207,7 @@ public final class SurfaceRain {
             if (program != 0) {
                 countUniform = GL43C.glGetUniformLocation(program, "VertexCount");
                 rainUniform = GL43C.glGetUniformLocation(program, "RainStrength");
+                deltaUniform = GL43C.glGetUniformLocation(program, "StepSeconds");
                 pitchUniform = GL43C.glGetUniformLocation(program, "Up");
             }
         }

@@ -44,6 +44,9 @@ public abstract class ToonShaderBase {
     private int hasDiffuseLocation;
     private int parallaxLocation;
     private int surfaceRainLocation;
+    private int rainMeshLocation;
+    private int rainPhaseLocation;
+    private int rainUpLocation;
     private int faceShadingLocation;
     private int translucentPassLocation;
     private int materialAlphaLocation;
@@ -127,7 +130,10 @@ public abstract class ToonShaderBase {
         hasToonLocation = GL46C.glGetUniformLocation(mainProgram, "HasToon");
         hasDiffuseLocation = GL46C.glGetUniformLocation(mainProgram, "HasDiffuse");
         parallaxLocation = GL46C.glGetUniformLocation(mainProgram, "PupilParallax");
-        surfaceRainLocation = GL46C.glGetUniformLocation(mainProgram, "HasSurfaceRain");
+        surfaceRainLocation = GL46C.glGetUniformLocation(mainProgram, "RainWetness");
+        rainMeshLocation = GL46C.glGetUniformLocation(mainProgram, "HasRainMesh");
+        rainPhaseLocation = GL46C.glGetUniformLocation(mainProgram, "RainPhase");
+        rainUpLocation = GL46C.glGetUniformLocation(mainProgram, "RainUp");
         faceShadingLocation = GL46C.glGetUniformLocation(mainProgram, "FaceShading");
         translucentPassLocation = GL46C.glGetUniformLocation(mainProgram, "TranslucentPass");
         materialAlphaLocation = GL46C.glGetUniformLocation(mainProgram, "MaterialAlpha");
@@ -168,8 +174,13 @@ public abstract class ToonShaderBase {
         }
     }
 
-    public void bindSurfaceRain(int buffer) {
-        GL46C.glUniform1i(surfaceRainLocation, buffer == 0 ? 0 : 1);
+    public void bindSurfaceRain(SurfaceRain rain) {
+        GL46C.glUniform1f(surfaceRainLocation, rain == null ? 0f : rain.wetness());
+        if (rain == null) return;
+        int buffer = rain.buffer();
+        GL46C.glUniform1i(rainMeshLocation, buffer == 0 ? 0 : 1);
+        GL46C.glUniform1f(rainPhaseLocation, rain.phase());
+        GL46C.glUniform2f(rainUpLocation, rain.upY(), rain.upZ());
         if (buffer != 0) {
             GL46C.glBindBuffer(GL46C.GL_ARRAY_BUFFER, buffer);
             GL46C.glVertexAttribPointer(4, 1, GL46C.GL_FLOAT, false, 0, 0);

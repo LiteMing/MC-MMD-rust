@@ -6,6 +6,8 @@ in vec3 viewPos;
 in vec3 viewLightDir;
 in vec2 sphereUV;
 in float surfaceWater;
+in vec2 rainPosition;
+in float runoffSlope;
 
 uniform sampler2D Sampler0;
 uniform sampler2D SphereSampler;
@@ -14,7 +16,9 @@ uniform int SphereMode;
 uniform bool HasToon;
 uniform bool HasDiffuse;
 uniform bool PupilParallax;
-uniform bool HasSurfaceRain;
+uniform float RainWetness;
+uniform bool HasRainMesh;
+uniform float RainPhase;
 uniform int FaceShading;
 uniform bool TranslucentPass;
 uniform float MaterialAlpha;
@@ -38,6 +42,25 @@ layout(location = 3) out vec4 fragData3;
 
 float saturate(float value) {
     return clamp(value, 0.0, 1.0);
+}
+
+vec2 rainStreak(vec2 position) {
+    vec2 grid = position * vec2(4.8, 1.16);
+    // Compute coverage from continuous coordinates to avoid flicker at cell boundaries.
+    float edge = max(fwidth(grid.x), 0.008);
+    float farFade = 1.0 - smoothstep(0.12, 0.45, edge);
+    float lane = floor(grid.x);
+    float seed = fract(sin(lane * 127.1 + 19.7) * 43758.5453);
+    float center = 0.18 + 0.64 * seed + 0.09 * sin(position.y * 1.7 + seed * 23.0);
+    float crossDistance = abs(fract(grid.x) - center);
+    float speed = 1.0 + floor(3.0 * seed);
+    float down = fract(grid.y + RainPhase * speed + seed * 19.3);
+    float bead = 1.0 - smoothstep(0.03, 0.16, abs(down - 0.20));
+    float trail = smoothstep(0.17, 0.30, down) * (1.0 - smoothstep(0.34, 0.83, down));
+    float width = mix(0.023, 0.067, bead);
+    float coverage = (1.0 - smoothstep(width, width + edge, crossDistance))
+            * smoothstep(0.27, 0.52, seed) * farFade;
+    return vec2(coverage * trail, coverage * bead);
 }
 
 void main() {
@@ -119,12 +142,16 @@ void main() {
         finalColor += albedo * rim * RimIntensity * lightFactor * 0.22;
     }
 
-    if (HasSurfaceRain && FaceShading == 0) {
-        float film = clamp(surfaceWater, 0.0, 1.0);
-        float reflected = pow(specAngle, mix(18.0, 54.0, film));
-        vec3 skyReflection = vec3(0.62, 0.73, 0.86) * max(LightIntensity, 0.18);
-        finalColor *= 1.0 - 0.26 * film;
-        finalColor += skyReflection * film * (0.45 * reflected + 0.19 * fresnel);
+    if (RainWetness > 0.0 && FaceShading == 0) {
+        float film = RainWetness * (HasRainMesh ? mix(0.36, 1.0, saturate(surfaceWater)) : 0.58);
+        vec2 runoff = rainStreak(rainPosition) * smoothstep(0.08, 0.73, runoffSlope);
+        runoff *= smoothstep(0.05, 0.52, film);
+        float reflected = pow(specAngle, mix(16.0, 44.0, film));
+        vec3 skyReflection = vec3(0.70, 0.80, 0.91) * max(LightIntensity, 0.28);
+        finalColor *= 1.0 - 0.27 * film - 0.16 * runoff.x;
+        finalColor += skyReflection * (film * (0.39 * reflected + 0.14 * fresnel)
+                + runoff.x * (0.035 + 0.09 * reflected)
+                + runoff.y * (0.11 + 0.25 * reflected + 0.13 * fresnel));
     }
 
     fragColor = vec4(finalColor, TranslucentPass ? alpha : 1.0);

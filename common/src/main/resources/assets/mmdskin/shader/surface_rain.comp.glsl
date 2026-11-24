@@ -8,6 +8,7 @@ layout(std430, binding = 4) writeonly buffer NextWater { float nextWater[]; };
 
 uniform int VertexCount;
 uniform float RainStrength;
+uniform float StepSeconds;
 uniform vec3 Up;
 
 vec3 vertexPosition(int i) {
@@ -30,6 +31,8 @@ void main() {
     }
     int k = i * 3;
     vec3 n = vec3(normal[k], normal[k + 1], normal[k + 2]);
-    float deposition = 0.085 * RainStrength * (0.08 + 0.92 * clamp(dot(Up, n), 0.0, 1.0));
-    nextWater[i] = clamp(film * 0.976 + (1.0 - film) * deposition + 0.10 * transport, 0.0, 1.0);
+    float deposition = 0.90 * RainStrength * (0.12 + 0.88 * clamp(dot(Up, n), 0.0, 1.0));
+    float evaporation = mix(0.36, 0.20, RainStrength);
+    nextWater[i] = clamp(film + StepSeconds * ((1.0 - film) * deposition - evaporation * film
+            + 0.72 * transport), 0.0, 1.0);
 }

@@ -11,6 +11,7 @@ import com.shiroha.mmdskin.render.material.SubMeshDrawHelper;
 import com.shiroha.mmdskin.render.pipeline.LightingHelper;
 import com.shiroha.mmdskin.render.pipeline.RenderPerformanceProfiler;
 import com.shiroha.mmdskin.render.shader.SkinningComputeShader;
+import com.shiroha.mmdskin.render.shader.SurfaceRain;
 import com.shiroha.mmdskin.render.shader.ToonRenderHelper;
 import com.shiroha.mmdskin.render.shader.ToonShaderCpu;
 import com.shiroha.mmdskin.render.scene.RenderScene;
@@ -78,9 +79,9 @@ final class GpuSkinningModelRenderer {
         long drawTimer = RenderPerformanceProfiler.get().startTimer();
         try {
             if (useToon && GpuSkinningModelInstance.toonShaderCpu != null && GpuSkinningModelInstance.toonShaderCpu.isInitialized()) {
-                int water = scene != null && scene.isWorldScene()
+                SurfaceRain water = scene != null && scene.isWorldScene() && !IrisCompat.isRenderingShadows()
                         ? target.surfaceRain.update(entityIn, nativeBackend, modelHandle, target.vertexCount,
-                                target.skinnedPositionsBuffer, target.skinnedNormalsBuffer, entityPitch) : 0;
+                                target.skinnedPositionsBuffer, target.skinnedNormalsBuffer, entityPitch) : null;
                 renderToon(target, light.intensity(), water);
             } else {
                 renderNormal(target, minecraft, light.intensity(), light.blockLight(), light.skyLight(), light.skyDarken());
@@ -283,7 +284,7 @@ final class GpuSkinningModelRenderer {
         target.lastSkyBrightness = skyBrightness;
     }
 
-    private static void renderToon(GpuSkinningModelInstance target, float lightIntensity, int water) {
+    private static void renderToon(GpuSkinningModelInstance target, float lightIntensity, SurfaceRain water) {
         renderToonMainPass(target, lightIntensity, water, false);
         if (GpuSkinningModelInstance.toonConfig.isOutlineEnabled()) {
             renderOutlinePass(target);
@@ -292,7 +293,7 @@ final class GpuSkinningModelRenderer {
         GL46C.glUseProgram(0);
     }
 
-    private static void renderToonMainPass(GpuSkinningModelInstance target, float lightIntensity, int water, boolean translucent) {
+    private static void renderToonMainPass(GpuSkinningModelInstance target, float lightIntensity, SurfaceRain water, boolean translucent) {
         GpuSkinningModelInstance.toonShaderCpu.useMain();
         int toonPosLoc = GpuSkinningModelInstance.toonShaderCpu.getPositionLocation();
         int toonNorLoc = GpuSkinningModelInstance.toonShaderCpu.getNormalLocation();
