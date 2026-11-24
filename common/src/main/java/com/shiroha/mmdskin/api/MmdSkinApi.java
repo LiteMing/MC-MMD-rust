@@ -166,6 +166,17 @@ public final class MmdSkinApi {
         }
     }
 
+    /** Request a cloth/rigid-body reset at the next evaluated pose, on the client game thread. */
+    public static boolean resetPhysics(Player player) {
+        if (player == null || !player.level().isClientSide) return false;
+        var resolved = PlayerModelResolver.resolve(player);
+        if (resolved == null || resolved.model() == null || resolved.model().modelInstance().modelHandle() == 0) {
+            return false;
+        }
+        resolved.model().modelInstance().resetPhysics();
+        return true;
+    }
+
     public static float[] getUV(Player player) {
         long handle = resolveModelHandle(player);
         return readRealtimeUvs(handle, modelQueryPort);

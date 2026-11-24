@@ -36,6 +36,7 @@ public final class NativeRuntimeBridge implements
                     physicsConfig.enabled(),
                     physicsConfig.gravityY(),
                     physicsConfig.physicsFps(),
+                    physicsConfig.followFrameRate(),
                     physicsConfig.maxSubstepCount(),
                     physicsConfig.inertiaStrength(),
                     physicsConfig.maxLinearVelocity(),

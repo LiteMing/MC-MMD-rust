@@ -327,6 +327,7 @@ public class NativeFunc {
         boolean enabled,
         float gravityY,
         float physicsFps,
+        boolean followFrameRate,
         int maxSubstepCount,
         float inertiaStrength,
         float maxLinearVelocity,

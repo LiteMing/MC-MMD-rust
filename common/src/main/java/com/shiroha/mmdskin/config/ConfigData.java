@@ -60,6 +60,7 @@ public class ConfigData {
     public boolean playerRagdollEnabled = false;
     public float physicsGravityY = -98.0f;
     public float physicsFps = 60.0f;
+    public boolean physicsFollowFrameRate = false;
     public int physicsMaxSubstepCount = 5;
     public float physicsInertiaStrength = 0.5f;
     public float physicsMaxLinearVelocity = 20.0f;

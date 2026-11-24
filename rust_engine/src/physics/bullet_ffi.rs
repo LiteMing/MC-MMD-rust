@@ -94,6 +94,7 @@ mod ffi {
         pub fn bw_rigid_body_destroy(rb: *mut BW_RigidBody);
         pub fn bw_rigid_body_get_transform(rb: *mut BW_RigidBody, matrix4x4: *mut c_float);
         pub fn bw_rigid_body_set_transform(rb: *mut BW_RigidBody, matrix4x4: *const c_float);
+        pub fn bw_rigid_body_set_kinematic_transform(rb: *mut BW_RigidBody, matrix4x4: *const c_float);
         pub fn bw_rigid_body_reset_transform(rb: *mut BW_RigidBody, matrix4x4: *const c_float);
         pub fn bw_rigid_body_get_position(
             rb: *mut BW_RigidBody,
@@ -365,6 +366,11 @@ impl BulletRigidBody {
     /// 设置世界变换
     pub fn ignore_pair(&self, other: &Self) {
         unsafe { ffi::bw_rigid_body_ignore_pair(self.ptr, other.ptr) }
+    }
+
+    pub fn set_kinematic_transform(&self, transform: Mat4) {
+        let matrix = transform.to_cols_array();
+        unsafe { ffi::bw_rigid_body_set_kinematic_transform(self.ptr, matrix.as_ptr()) }
     }
 
     pub fn reset_transform(&self, transform: Mat4) {

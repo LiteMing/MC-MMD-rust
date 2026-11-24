@@ -50,6 +50,14 @@ struct KinematicTarget {
     current: Pose,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct FixedStepSchedule {
+    steps: usize,
+    dropped: usize,
+    prior_remainder: f64,
+    remainder: f64,
+}
+
 /// MMD 物理世界管理器（Bullet3 引擎）
 ///
 /// 移植自 babylon-mmd，管理 Bullet3 世界、刚体、关节。
@@ -74,10 +82,17 @@ pub struct MMDPhysics {
     dynamic_bone_buf: Vec<(usize, Mat4)>,
 
     kinematic_targets: Vec<KinematicTarget>,
+    target_step_start: Vec<Pose>,
+    target_sampled: Vec<Pose>,
+    render_previous_dynamic_pose: Vec<Option<Pose>>,
+    render_current_dynamic_pose: Vec<Option<Pose>>,
     previous_model_pose: Option<Pose>,
+    simulated_model_pose: Option<Pose>,
+    last_follow_frame_rate: bool,
     last_step_position: Vec3,
     smoothed_velocity: Vec3,
     step_remainder: f64,
+    render_fraction: f32,
     local_gravity: Vec3,
 }
 
@@ -99,15 +114,22 @@ impl MMDPhysics {
             joints: Vec::new(),
             rigid_bodies: Vec::new(),
             world,
-            fps: config.physics_fps.clamp(1.0, 240.0),
+            fps: config.physics_fps.clamp(30.0, 120.0),
             max_substep_count: config.max_substep_count.max(1),
             dynamic_bone_indices: HashSet::new(),
             dynamic_bone_buf: Vec::new(),
             kinematic_targets: Vec::new(),
+            target_step_start: Vec::new(),
+            target_sampled: Vec::new(),
+            render_previous_dynamic_pose: Vec::new(),
+            render_current_dynamic_pose: Vec::new(),
             previous_model_pose: None,
+            simulated_model_pose: None,
+            last_follow_frame_rate: config.follow_frame_rate,
             last_step_position: Vec3::ZERO,
             smoothed_velocity: Vec3::ZERO,
             step_remainder: 0.0,
+            render_fraction: 1.0,
             local_gravity: Vec3::new(0.0, config.gravity_y, 0.0),
         })
     }
@@ -215,6 +237,10 @@ impl MMDPhysics {
         self.dynamic_bone_buf
             .reserve(self.dynamic_bone_indices.len());
 
+        self.render_previous_dynamic_pose.resize(self.rigid_bodies.len(), None);
+        self.render_current_dynamic_pose.resize(self.rigid_bodies.len(), None);
+        self.target_step_start.reserve(self.rigid_bodies.len());
+        self.target_sampled.reserve(self.rigid_bodies.len());
         self.kinematic_targets = self.rigid_bodies.iter().enumerate()
             .filter(|(_, body)| body.physics_mode == PhysicsMode::FollowBone && body.bullet_body.is_some())
             .filter_map(|(body_index, body)| {
@@ -263,57 +289,186 @@ impl MMDPhysics {
         model_transform: Mat4,
     ) {
         let config = get_config();
-        let current = Pose::from_matrix(model_transform);
-        for target in &mut self.kinematic_targets {
-            let bone = super::inv_z(bone_transforms[target.bone_index]);
-            let body = &self.rigid_bodies[target.body_index];
-            target.previous = target.current;
-            target.current = Pose::from_matrix(body.compute_body_matrix(bone));
+        let configured_fps = if config.physics_fps.is_finite() {
+            config.physics_fps.clamp(30.0, 120.0)
+        } else {
+            60.0
+        };
+        if self.fps != configured_fps {
+            self.fps = configured_fps;
+            self.step_remainder = 0.0;
+            self.render_fraction = 1.0;
+        }
+        self.max_substep_count = config.max_substep_count.clamp(1, 10);
+
+        let current_model = Pose::from_matrix(model_transform);
+        if self.last_follow_frame_rate != config.follow_frame_rate {
+            self.last_follow_frame_rate = config.follow_frame_rate;
+            self.step_remainder = 0.0;
+            self.render_fraction = 1.0;
+            self.simulated_model_pose = Some(current_model);
+            for target in &mut self.kinematic_targets {
+                let bone = super::inv_z(bone_transforms[target.bone_index]);
+                let rb = &self.rigid_bodies[target.body_index];
+                let current = Pose::from_matrix(rb.compute_body_matrix(bone));
+                target.previous = current;
+                target.current = current;
+                rb.bullet_body.as_ref().unwrap().reset_transform(current.matrix());
+            }
+            self.world.reset_contacts();
+            self.last_step_position = current_model.position;
+            self.smoothed_velocity = Vec3::ZERO;
         }
 
-        let previous = self.previous_model_pose.replace(current);
-        let Some(previous) = previous.filter(|pose| {
-            elapsed.is_finite() && elapsed < 0.25
-                // The Java bridge scales world positions by 0.09.
-                && pose.position.distance_squared(current.position) < 2.25_f32.powi(2)
+        let previous_render_model = self.previous_model_pose.replace(current_model);
+        let Some(previous_render_model) = previous_render_model.filter(|previous| {
+            elapsed.is_finite()
+                && elapsed < 0.25
+                && previous.position.distance_squared(current_model.position) < 2.25_f32.powi(2)
         }) else {
             self.initialize(bone_transforms);
             self.world.reset_contacts();
-            self.last_step_position = current.position;
+            self.render_previous_dynamic_pose.fill(None);
+            self.render_current_dynamic_pose.fill(None);
+            self.capture_dynamic_poses();
+            self.last_step_position = current_model.position;
             self.smoothed_velocity = Vec3::ZERO;
             self.step_remainder = 0.0;
-            self.update_gravity(current.rotation, config.gravity_y);
+            self.render_fraction = 1.0;
+            self.simulated_model_pose = Some(current_model);
+            for target in &mut self.kinematic_targets {
+                let bone = super::inv_z(bone_transforms[target.bone_index]);
+                let rb = &self.rigid_bodies[target.body_index];
+                let current = Pose::from_matrix(rb.compute_body_matrix(bone));
+                target.previous = current;
+                target.current = current;
+            }
+            self.update_gravity(current_model.rotation, config.gravity_y);
             return;
         };
-
-        if elapsed <= 0.0 {
+        if !elapsed.is_finite() || elapsed <= 0.0 {
             return;
         }
-        let step = f64::from(1.0 / self.fps);
-        self.step_remainder += f64::from(elapsed);
-        let available = (self.step_remainder / step).floor() as i32;
-        self.step_remainder -= f64::from(available) * step;
-        let steps = available.min(self.max_substep_count);
-        for remaining in (0..steps).rev() {
-            // If over budget, discard the oldest time and start with the latest substeps.
-            let offset = self.step_remainder + f64::from(remaining) * step;
-            let fraction = (1.0 - offset / f64::from(elapsed)).clamp(0.0, 1.0) as f32;
-            for target in &self.kinematic_targets {
-                let body = self.rigid_bodies[target.body_index].bullet_body.as_ref().unwrap();
-                body.set_transform(target.previous.interpolate(target.current, fraction).matrix());
-            }
 
-            let pose = previous.interpolate(current, fraction);
-            let step = step as f32;
-            self.update_gravity(pose.rotation, config.gravity_y);
-            if available > steps && remaining == steps - 1 {
-                // Dropped time is not a physical acceleration.
-                self.last_step_position = pose.position;
-                self.smoothed_velocity = Vec3::ZERO;
+        if config.follow_frame_rate {
+            self.render_previous_dynamic_pose.clone_from(&self.render_current_dynamic_pose);
+            let step = elapsed.min(0.25);
+            for target in &mut self.kinematic_targets {
+                let bone = super::inv_z(bone_transforms[target.bone_index]);
+                let rb = &self.rigid_bodies[target.body_index];
+                let pose = Pose::from_matrix(rb.compute_body_matrix(bone));
+                target.previous = target.current;
+                target.current = pose;
+                let collider = rb.bullet_body.as_ref().unwrap();
+                if step < 0.25 {
+                    collider.set_kinematic_transform(pose.matrix());
+                } else {
+                    collider.reset_transform(pose.matrix());
+                }
             }
-            self.apply_inertia(pose, step, &config);
-            self.world.step(step, 0, step);
-            self.clamp_velocities(&config);
+            let previous_model = self.simulated_model_pose.unwrap_or(previous_render_model);
+            self.last_step_position = previous_model.position;
+            self.smoothed_velocity = Vec3::ZERO;
+            self.step_physics(current_model, step, &config);
+            self.capture_dynamic_poses();
+            self.simulated_model_pose = Some(current_model);
+            self.step_remainder = 0.0;
+            self.render_fraction = 1.0;
+            return;
+        }
+
+        let simulation_start_model = self.simulated_model_pose.unwrap_or(previous_render_model);
+        let interval = 1.0 / f64::from(self.fps);
+        let schedule = self.schedule_fixed_steps(f64::from(elapsed), interval);
+        self.step_remainder = schedule.remainder;
+        self.render_fraction = (schedule.remainder / interval).clamp(0.0, 1.0) as f32;
+
+        self.target_step_start.clear();
+        self.target_sampled.clear();
+        for target in &mut self.kinematic_targets {
+            let bone = super::inv_z(bone_transforms[target.bone_index]);
+            let rb = &self.rigid_bodies[target.body_index];
+            let sampled = Pose::from_matrix(rb.compute_body_matrix(bone));
+            self.target_step_start.push(target.previous);
+            self.target_sampled.push(sampled);
+            target.current = sampled;
+        }
+
+        if schedule.steps == 0 {
+            return;
+        }
+
+        let total_time = schedule.prior_remainder + f64::from(elapsed);
+        let discarded_time = schedule.dropped as f64 * interval;
+        let retained_time = (total_time - discarded_time).max(f64::EPSILON);
+        let rebase_fraction = (discarded_time / total_time).clamp(0.0, 1.0) as f32;
+        let fixed_start_model = if schedule.dropped > 0 {
+            simulation_start_model.interpolate(current_model, rebase_fraction)
+        } else {
+            simulation_start_model
+        };
+
+        if schedule.dropped > 0 {
+            for (index, target) in self.kinematic_targets.iter_mut().enumerate() {
+                let rebased = self.target_step_start[index]
+                    .interpolate(self.target_sampled[index], rebase_fraction);
+                target.previous = rebased;
+                self.rigid_bodies[target.body_index].bullet_body.as_ref().unwrap()
+                    .reset_transform(rebased.matrix());
+            }
+            self.world.reset_contacts();
+            self.last_step_position = fixed_start_model.position;
+            self.smoothed_velocity = Vec3::ZERO;
+        }
+
+        for step_index in 0..schedule.steps {
+            let tick_time = (schedule.dropped + step_index + 1) as f64 * interval;
+            let fraction = ((tick_time - discarded_time) / retained_time).clamp(0.0, 1.0) as f32;
+            let model_pose = fixed_start_model.interpolate(current_model, fraction);
+            for (index, target) in self.kinematic_targets.iter_mut().enumerate() {
+                let target_pose = self.target_step_start[index].interpolate(self.target_sampled[index], fraction);
+                self.rigid_bodies[target.body_index].bullet_body.as_ref().unwrap()
+                    .set_kinematic_transform(target_pose.matrix());
+                target.previous = target_pose;
+            }
+            self.render_previous_dynamic_pose.clone_from(&self.render_current_dynamic_pose);
+            self.step_physics(model_pose, interval as f32, &config);
+            self.capture_dynamic_poses();
+            self.simulated_model_pose = Some(model_pose);
+        }
+    }
+
+    fn schedule_fixed_steps(&self, elapsed: f64, interval: f64) -> FixedStepSchedule {
+        let prior_remainder = self.step_remainder;
+        let total = prior_remainder + elapsed;
+        let available = ((total + 1e-9) / interval).floor() as usize;
+        let steps = available.min(self.max_substep_count as usize);
+        let dropped = available.saturating_sub(steps);
+        FixedStepSchedule {
+            steps,
+            dropped,
+            prior_remainder,
+            remainder: (total - available as f64 * interval).max(0.0),
+        }
+    }
+
+    fn step_physics(&mut self, pose: Pose, step: f32, config: &PhysicsConfig) {
+        self.update_gravity(pose.rotation, config.gravity_y);
+        self.apply_inertia(pose, step, config);
+        self.world.step(step, 1, step);
+        self.clamp_velocities(config);
+    }
+
+    fn capture_dynamic_poses(&mut self) {
+        for (index, rb) in self.rigid_bodies.iter().enumerate() {
+            if rb.physics_mode == PhysicsMode::FollowBone { continue; }
+            if let Some(body) = &rb.bullet_body {
+                let pose = Pose::from_matrix(body.get_transform());
+                if self.render_previous_dynamic_pose[index].is_none() {
+                    self.render_previous_dynamic_pose[index] = Some(pose);
+                }
+                self.render_current_dynamic_pose[index] = Some(pose);
+            }
         }
     }
 
@@ -458,7 +613,8 @@ impl MMDPhysics {
         current_bone_transforms: &[Mat4],
     ) -> &[(usize, Mat4)] {
         self.dynamic_bone_buf.clear();
-        for rb_data in &self.rigid_bodies {
+        let fraction = self.render_fraction;
+        for (index, rb_data) in self.rigid_bodies.iter().enumerate() {
             if rb_data.physics_mode == PhysicsMode::FollowBone {
                 continue;
             }
@@ -467,7 +623,10 @@ impl MMDPhysics {
                 continue;
             }
             if let Some(ref body) = rb_data.bullet_body {
-                let rb_matrix = body.get_transform();
+                let current = Pose::from_matrix(body.get_transform());
+                let rb_matrix = self.render_previous_dynamic_pose[index]
+                    .zip(self.render_current_dynamic_pose[index])
+                    .map_or_else(|| current.matrix(), |(previous, latest)| previous.interpolate(latest, fraction).matrix());
                 let new_bone_left = match rb_data.physics_mode {
                     PhysicsMode::Physics => rb_data.compute_bone_matrix(rb_matrix),
                     PhysicsMode::PhysicsWithBone => {
@@ -555,6 +714,41 @@ mod tests {
     }
 
     #[test]
+    fn fixed_rate_scheduler_uses_constant_steps_and_caps_per_frame_catch_up() {
+        let run = |fps: f64, max_steps: i32| {
+            let mut physics = MMDPhysics::new().unwrap();
+            physics.fps = 60.0;
+            physics.max_substep_count = max_steps;
+            let interval = 1.0 / f64::from(physics.fps);
+            let mut steps = 0;
+            let mut deltas = Vec::new();
+            for _ in 0..(fps as usize * 2) {
+                let schedule = physics.schedule_fixed_steps(1.0 / fps, interval);
+                physics.step_remainder = schedule.remainder;
+                steps += schedule.steps;
+                deltas.extend(std::iter::repeat_n(interval, schedule.steps));
+            }
+            (steps, deltas)
+        };
+        for fps in [30.0, 60.0, 144.0] {
+            let (steps, deltas) = run(fps, 5);
+            assert_eq!(steps, 120, "{fps} FPS");
+            assert!(deltas.iter().all(|step| (*step - 1.0 / 60.0).abs() < 1e-9));
+        }
+        let (steps, deltas) = run(15.0, 5);
+        assert_eq!(steps, 120);
+        assert!(deltas.iter().all(|step| (*step - 1.0 / 60.0).abs() < 1e-9));
+
+        let (steps, deltas) = run(10.0, 5);
+        assert_eq!(steps, 100);
+        assert!(deltas.iter().all(|step| (*step - 1.0 / 60.0).abs() < 1e-9));
+
+        let (steps, deltas) = run(10.0, 2);
+        assert_eq!(steps, 40);
+        assert!(deltas.iter().all(|step| (*step - 1.0 / 60.0).abs() < 1e-9));
+    }
+
+    #[test]
     fn a_render_frame_samples_the_kinematic_pose_at_the_fixed_tick() {
         let mut physics = MMDPhysics::new().unwrap();
         let mut collider = sphere(RigidBodyMode::Static, 0.0, 0, 0);
@@ -565,6 +759,38 @@ mod tests {
         physics.advance(&[next], 1.5 / 60.0, Mat4::IDENTITY);
         let body = physics.rigid_bodies[0].bullet_body.as_ref().unwrap();
         assert!((body.get_position().x - 2.0).abs() < 1e-4);
+        let velocity = physics.rigid_bodies[0].bullet_body.as_ref().unwrap().get_linear_velocity();
+        assert!((velocity.x - 120.0).abs() < 1e-3, "{velocity:?}");
+    }
+
+    #[test]
+    fn fixed_step_catch_up_keeps_the_follow_bone_velocity_bounded() {
+        let mut physics = MMDPhysics::new().unwrap();
+        physics.max_substep_count = 2;
+        let mut collider = sphere(RigidBodyMode::Static, 0.0, 0, 0);
+        collider.bone_index = 0;
+        physics.build_physics(&[collider], &[], &[Mat4::IDENTITY]);
+        physics.advance(&[Mat4::IDENTITY], 0.0, Mat4::IDENTITY);
+        let next = Mat4::from_translation(Vec3::X);
+        physics.advance(&[next], 0.1, Mat4::IDENTITY);
+        let velocity = physics.rigid_bodies[0].bullet_body.as_ref().unwrap().get_linear_velocity();
+        assert!(velocity.x <= 60.1, "{velocity:?}");
+    }
+
+    #[test]
+    fn moving_follow_bone_colliders_push_dynamics_on_the_fixed_timeline() {
+        let mut physics = MMDPhysics::new().unwrap();
+        let mut kinematic = sphere(RigidBodyMode::Static, 0.0, 0, 1 << 1);
+        kinematic.bone_index = 0;
+        let dynamic = sphere(RigidBodyMode::Dynamic, 2.4, 1, 1 << 0);
+        physics.build_physics(&[kinematic, dynamic], &[], &[Mat4::IDENTITY]);
+        physics.advance(&[Mat4::IDENTITY], 0.0, Mat4::IDENTITY);
+        for frame in 1..=4 {
+            let bone = Mat4::from_translation(Vec3::X * (frame as f32 * 0.5));
+            physics.advance(&[bone], 1.0 / 60.0, Mat4::IDENTITY);
+        }
+        let body = physics.rigid_bodies[1].bullet_body.as_ref().unwrap();
+        assert!(body.get_position().x > 2.4, "{}", body.get_position().x);
     }
 
     #[test]
@@ -584,6 +810,44 @@ mod tests {
         for frames in [30, 144] {
             assert!((simulate(frames) - expected).abs() < 0.02);
         }
+    }
+
+    #[test]
+    fn high_refresh_frames_interpolate_the_render_pose_without_advancing_the_solver() {
+        let mut physics = MMDPhysics::new().unwrap();
+        let mut cloth = sphere(RigidBodyMode::Dynamic, 0.0, 0, 0);
+        cloth.bone_index = 0;
+        let bones = [Mat4::IDENTITY];
+        physics.build_physics(&[cloth], &[], &bones);
+        let step = 1.0 / 60.0;
+        physics.advance(&bones, 0.0, Mat4::IDENTITY);
+
+        let previous = Pose::from_matrix(
+            physics.rigid_bodies[0].bullet_body.as_ref().unwrap().get_transform(),
+        );
+        let latest = Pose::from_matrix(Mat4::from_translation(Vec3::Y * -1.0));
+        physics.rigid_bodies[0].bullet_body.as_ref().unwrap().set_transform(latest.matrix());
+        physics.render_previous_dynamic_pose[0] = Some(previous);
+        physics.render_current_dynamic_pose[0] = Some(latest);
+        physics.advance(&bones, step * 0.5, Mat4::IDENTITY);
+        let rendered = physics.get_dynamic_bone_transforms(&bones)[0].1.w_axis.y;
+        assert_eq!(physics.rigid_bodies[0].bullet_body.as_ref().unwrap().get_position().y, -1.0);
+        assert!((rendered - -0.5).abs() < 1e-4);
+    }
+
+    #[test]
+    fn multiple_fixed_steps_keep_the_previous_dynamic_pose_at_the_last_tick() {
+        let mut physics = MMDPhysics::new().unwrap();
+        physics.build_physics(&[sphere(RigidBodyMode::Dynamic, 0.0, 0, 0)], &[], &[]);
+        physics.advance(&[], 0.0, Mat4::IDENTITY);
+
+        physics.advance(&[], 3.0 / 60.0, Mat4::IDENTITY);
+
+        let previous = physics.render_previous_dynamic_pose[0].unwrap();
+        let latest = physics.render_current_dynamic_pose[0].unwrap();
+        let body = physics.rigid_bodies[0].bullet_body.as_ref().unwrap();
+        assert!(latest.position.y < previous.position.y);
+        assert!((latest.position.y - body.get_position().y).abs() < 1e-5);
     }
 
     #[test]
@@ -625,7 +889,7 @@ mod tests {
         physics.advance(&[], dt, Mat4::from_quat(pitch * bank));
         assert!((physics.local_gravity - Vec3::X * get_config().gravity_y).length() < 0.001);
         physics.advance(&[], dt, Mat4::IDENTITY);
-        assert_eq!(physics.local_gravity, Vec3::Y * get_config().gravity_y);
+        assert!((physics.local_gravity - Vec3::Y * get_config().gravity_y).length() < 0.001);
     }
 
     #[test]

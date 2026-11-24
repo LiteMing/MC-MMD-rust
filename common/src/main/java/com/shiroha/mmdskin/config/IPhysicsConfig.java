@@ -13,6 +13,8 @@ public interface IPhysicsConfig {
 
     default float getPhysicsFps() { return 60.0f; }
 
+    default boolean isPhysicsFollowFrameRate() { return false; }
+
     default int getPhysicsMaxSubstepCount() { return 5; }
 
     default float getPhysicsInertiaStrength() { return 0.5f; }

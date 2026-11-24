@@ -152,6 +152,10 @@ public class ConfigManager {
         return provider != null ? provider.getPhysicsFps() : 60.0f;
     }
 
+    public static boolean isPhysicsFollowFrameRate() {
+        return provider != null && provider.isPhysicsFollowFrameRate();
+    }
+
     public static int getPhysicsMaxSubstepCount() {
         return provider != null ? provider.getPhysicsMaxSubstepCount() : 5;
     }

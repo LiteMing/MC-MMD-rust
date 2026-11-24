@@ -321,6 +321,15 @@ public class ModConfigScreen {
             .build());
 
         physicsCategory.addEntry(entryBuilder
+            .startBooleanToggle(
+                Component.translatable("gui.mmdskin.mod_settings.physics_follow_frame_rate"),
+                data.physicsFollowFrameRate)
+            .setDefaultValue(false)
+            .setTooltip(Component.translatable("gui.mmdskin.mod_settings.physics_follow_frame_rate.tooltip"))
+            .setSaveConsumer(value -> data.physicsFollowFrameRate = value)
+            .build());
+
+        physicsCategory.addEntry(entryBuilder
             .startIntSlider(
                 Component.translatable("gui.mmdskin.mod_settings.physics_substeps"),
                 data.physicsMaxSubstepCount, 1, 10)

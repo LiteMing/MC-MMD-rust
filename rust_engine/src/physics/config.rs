@@ -12,6 +12,7 @@ pub struct PhysicsConfig {
     pub gravity_y: f32,
     /// 物理 FPS（Bullet3 固定时间步），默认 60.0
     pub physics_fps: f32,
+    pub follow_frame_rate: bool,
     /// 每帧最大子步数，默认 5
     pub max_substep_count: i32,
     /// 惯性效果强度（0.0=无惯性, 1.0=正常）
@@ -32,6 +33,7 @@ impl Default for PhysicsConfig {
             enabled: true,
             gravity_y: -98.0,
             physics_fps: 60.0,
+            follow_frame_rate: false,
             max_substep_count: 5,
             inertia_strength: 0.5,
             max_linear_velocity: 20.0,
