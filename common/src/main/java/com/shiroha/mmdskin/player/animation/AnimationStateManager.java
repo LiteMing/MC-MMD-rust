@@ -1,5 +1,6 @@
 package com.shiroha.mmdskin.player.animation;
 
+import com.shiroha.mmdskin.api.BattlePoseApi;
 import com.shiroha.mmdskin.player.runtime.EntityAnimState;
 import com.shiroha.mmdskin.player.runtime.MmdSkinRendererPlayerHelper;
 import com.shiroha.mmdskin.model.runtime.ManagedModel;
@@ -27,6 +28,16 @@ public class AnimationStateManager {
     static final String DRINK_ANIMATION = "Drink";
 
     public static void updateAnimationState(AbstractClientPlayer player, ManagedModel model) {
+        var gesture = model.entityState().gesture;
+        if (gesture != null) {
+            if (!player.isAlive() || player.isSleeping() || player.isFallFlying()
+                    || (gesture.upperBody() && (player.swinging || player.isUsingItem()))) {
+                gesture.stop(model);
+            } else if (gesture.update(model)) {
+                if (gesture.upperBody()) updateBody(player, model);
+                return;
+            }
+        }
         if (model.entityState().playCustomAnim) {
             if (!model.entityState().playStageAnim) {
                 boolean local = isLocalPlayer(player);
@@ -44,13 +55,14 @@ public class AnimationStateManager {
         updateActions(player, model, target);
     }
 
-    private static void initializeMasks(ManagedModel model) {
+    static boolean initializeMasks(ManagedModel model) {
         var state = model.entityState();
-        if (state.actionMasksInitialized) return;
+        if (state.actionMasksInitialized) return state.actionMasks[UPPER_BODY];
         state.actionMasks[UPPER_BODY] = setMask(model, UPPER_BODY, "上半身", "Spine", "spine", "Chest", "chest", "J_Bip_C_Spine");
         state.actionMasks[RIGHT] = setMask(model, RIGHT, "右肩P", "右肩", "右腕", "RightShoulder", "RightArm", "J_Bip_R_UpperArm");
         state.actionMasks[LEFT] = setMask(model, LEFT, "左肩P", "左肩", "左腕", "LeftShoulder", "LeftArm", "J_Bip_L_UpperArm");
         state.actionMasksInitialized = true;
+        return state.actionMasks[UPPER_BODY];
     }
 
     private static boolean setMask(ManagedModel model, int layer, String... roots) {
@@ -62,6 +74,7 @@ public class AnimationStateManager {
 
     private static EntityAnimState.State updateBody(AbstractClientPlayer player, ManagedModel model) {
         var state = model.entityState();
+        boolean inBattle = BattlePoseApi.isInBattle(player);
         var target = resolveMovement(player);
         if (target == null) {
             boolean moving = hasMovement(player);
@@ -89,6 +102,10 @@ public class AnimationStateManager {
             return target;
         }
         String key = target == EntityAnimState.State.Sneak ? "sneakIdle" : target.propertyName;
+        if (target == EntityAnimState.State.Idle && inBattle
+                && model.animationLibrary().animation("idle_battle") != 0L) {
+            key = "idle_battle";
+        }
         if (state.stateLayers[BODY] != target || !Objects.equals(state.layerAnimationKeys[BODY], key)) {
             long handle = model.animationLibrary().animation(key);
             if (handle == 0) handle = model.animationLibrary().animation("idle");

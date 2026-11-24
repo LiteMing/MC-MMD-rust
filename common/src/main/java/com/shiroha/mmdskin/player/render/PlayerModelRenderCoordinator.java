@@ -105,8 +105,9 @@ final class PlayerModelRenderCoordinator {
     private static PlayerRenderAction renderInventory(AbstractClientPlayer player, float tickDelta, PoseStack stack,
                                                        MultiBufferSource buffers, int packedLight, ManagedModel managed) {
         ModelInstance model = managed.modelInstance();
-        if (!ScriptedModelStateClient.updateAnimation(player, managed, !player.isSleeping())
-                && managed.entityState().stateLayers[0] == null && !managed.entityState().playCustomAnim) {
+        if (!InventoryRenderHelper.applyAction(managed)
+                && !ScriptedModelStateClient.updateAnimation(player, managed, !player.isSleeping())
+                && !managed.entityState().playCustomAnim) {
             AnimationStateManager.updateAnimationState(player, managed);
         }
         float scale = managed.renderProperties().inventoryScale();

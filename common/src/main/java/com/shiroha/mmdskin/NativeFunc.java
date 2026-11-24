@@ -116,6 +116,10 @@ public class NativeFunc {
 
     public native void SetLayerLoop(long model, long layer, boolean loop);
 
+    public native void SetLayerSpeed(long model, long layer, float speed);
+
+    public native float GetLayerFrame(long model, long layer);
+
     public native boolean IsLayerAnimationFinished(long model, long layer);
 
     public native boolean SetLayerBoneMask(long model, long layer, String rootBoneName);
@@ -336,6 +340,8 @@ public class NativeFunc {
     public native void GetEyeBonePosition(long model, float[] out);
 
     public native String GetBoneNames(long model);
+
+    public native boolean GetBoneTransform(long model, String boneName, float[] matrix);
 
     public native int CopyBonePositionsToBuffer(long model, java.nio.ByteBuffer buffer);
 

@@ -62,6 +62,7 @@ public final class ModelRepository implements ModelRepositoryPort, ModelDiagnost
         ManagedModel loadedModel = loadCoordinator.resolveOrQueue(
                 requestKey.cacheKey(),
                 requestKey.modelName(),
+                requestKey.subjectKind() == ModelSubjectKind.EQUIPMENT,
                 result -> finalizeLoadedModel(requestKey, result));
         if (loadedModel != null) {
             modelCache.put(requestKey.cacheKey(), loadedModel);
@@ -154,16 +155,19 @@ public final class ModelRepository implements ModelRepositoryPort, ModelDiagnost
     }
 
     private ManagedModel createManagedModel(ModelRequestKey requestKey, ModelInstance modelInstance) {
-        Properties properties = loadProperties(requestKey.modelName());
+        boolean equipment = requestKey.subjectKind() == ModelSubjectKind.EQUIPMENT;
+        Properties properties = equipment ? new Properties() : loadProperties(requestKey.modelName());
         ManagedModel managedModel = new ManagedModel(
                 requestKey,
                 requestKey.modelName(),
                 modelInstance,
                 properties,
                 ModelRenderProperties.from(properties));
-        modelInstance.resetPhysics();
-        modelInstance.changeAnim(managedModel.animationLibrary().animation("idle"), 0);
-        applyMaterialVisibility(modelInstance.getModelHandle(), requestKey.modelName());
+        if (!equipment) {
+            modelInstance.resetPhysics();
+            modelInstance.changeAnim(managedModel.animationLibrary().animation("idle"), 0);
+            applyMaterialVisibility(modelInstance.getModelHandle(), requestKey.modelName());
+        }
         return managedModel;
     }
 

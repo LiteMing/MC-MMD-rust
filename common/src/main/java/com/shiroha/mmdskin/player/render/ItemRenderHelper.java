@@ -5,11 +5,13 @@ import com.mojang.blaze3d.vertex.PoseStack;
 import com.shiroha.mmdskin.bridge.runtime.NativeMatrixPort;
 import com.shiroha.mmdskin.config.ModelConfigData;
 import com.shiroha.mmdskin.model.runtime.ManagedModel;
+import com.shiroha.mmdskin.player.runtime.FirstPersonManager;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.AbstractClientPlayer;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.texture.OverlayTexture;
 import net.minecraft.world.InteractionHand;
+import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.item.ItemDisplayContext;
 import net.minecraft.world.item.ItemStack;
 import org.joml.Matrix4f;
@@ -78,7 +80,7 @@ public class ItemRenderHelper {
                 vertexConsumers,
                 packedLight,
                 InteractionHand.MAIN_HAND,
-                heldItemScale);
+                heldItemScale, tickDelta);
         renderHandItem(
                 player,
                 model,
@@ -86,8 +88,18 @@ public class ItemRenderHelper {
                 vertexConsumers,
                 packedLight,
                 InteractionHand.OFF_HAND,
-                heldItemScale);
+                heldItemScale, tickDelta);
+        for (EquipmentSlot slot : ARMOR_SLOTS) {
+            if (slot != EquipmentSlot.HEAD || !FirstPersonManager.isLocalFirstPersonView()
+                    || player != Minecraft.getInstance().player || InventoryRenderHelper.isRenderingPreview()) {
+                EquipmentAttachments.render(player, model, slot, matrixStack, packedLight, tickDelta);
+            }
+        }
     }
+
+    private static final EquipmentSlot[] ARMOR_SLOTS = {
+            EquipmentSlot.HEAD, EquipmentSlot.CHEST, EquipmentSlot.LEGS, EquipmentSlot.FEET
+    };
 
     public static boolean applyMmdHandMatrix(ManagedModel model, PoseStack matrixStack, InteractionHand hand) {
         matrixStack.last().pose().mul(getMmdHandMatrix(model, hand));
@@ -106,11 +118,13 @@ public class ItemRenderHelper {
 
     private static void renderHandItem(AbstractClientPlayer player, ManagedModel model,
                                           PoseStack matrixStack, MultiBufferSource vertexConsumers,
-                                          int packedLight, InteractionHand hand, float heldItemScale) {
+                                          int packedLight, InteractionHand hand, float heldItemScale, float tickDelta) {
         ItemStack itemStack = player.getItemInHand(hand);
         if (itemStack.isEmpty()) {
             return;
         }
+        var slot = hand == InteractionHand.MAIN_HAND ? EquipmentSlot.MAINHAND : EquipmentSlot.OFFHAND;
+        if (EquipmentAttachments.render(player, model, slot, matrixStack, packedLight, tickDelta)) return;
 
         boolean isMainHand = (hand == InteractionHand.MAIN_HAND);
         NativeMatrixPort runtimeBridge = matrixPort;

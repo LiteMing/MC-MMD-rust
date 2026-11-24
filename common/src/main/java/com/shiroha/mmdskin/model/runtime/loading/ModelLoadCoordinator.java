@@ -87,6 +87,7 @@ public final class ModelLoadCoordinator {
 
     public ManagedModel resolveOrQueue(String fullCacheKey,
                                        String modelName,
+                                       boolean equipment,
                                        Function<AsyncLoadResult, ManagedModel> finalizer) {
         PendingLoad pendingLoad = pendingLoads.get(fullCacheKey);
         if (pendingLoad != null) {
@@ -104,7 +105,8 @@ public final class ModelLoadCoordinator {
         }
         failedLoads.remove(fullCacheKey);
 
-        ModelCatalogEntry modelInfo = ModelCatalogEntry.findByFolderName(modelName);
+        ModelCatalogEntry modelInfo = equipment ? ModelCatalogEntry.findEquipment(modelName)
+                : ModelCatalogEntry.findByFolderName(modelName);
         if (modelInfo == null) {
             if (missingModels.add(modelName)) {
                 logger.warn("模型本地不存在，跳过加载: {}", modelName);

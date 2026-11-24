@@ -74,6 +74,10 @@ public final class PathConstants {
         return new File(getSkinRootDir(), SCENE_MODEL_DIR);
     }
 
+    public static File getEquipmentDir() {
+        return new File(getSkinRootDir(), "Equipment");
+    }
+
     public static File getDefaultAnimDir() {
         return new File(getSkinRootDir(), DEFAULT_ANIM_DIR);
     }

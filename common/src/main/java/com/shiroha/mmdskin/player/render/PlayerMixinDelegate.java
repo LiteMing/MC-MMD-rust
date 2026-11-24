@@ -28,7 +28,7 @@ public final class PlayerMixinDelegate {
         }
 
         ModelRequestKey requestKey = InventoryRenderHelper.isRenderingPreview()
-                ? new ModelRequestKey(ModelSubjectKind.OTHER, "inventory/" + selection.playerCacheKey(), selection.selectedModel())
+                ? InventoryRenderHelper.requestKey(selection.playerCacheKey(), selection.selectedModel())
                 : new ModelRequestKey(ModelSubjectKind.PLAYER, selection.playerCacheKey(), selection.selectedModel());
         ManagedModel modelData = ClientRenderRuntime.get().modelRepository().acquire(requestKey);
 

@@ -69,7 +69,7 @@ final class GpuSkinningModelRenderer {
 
         target.modelViewMatBuff.clear();
         target.projMatBuff.clear();
-        deliverStack.last().pose().get(target.modelViewMatBuff);
+        com.shiroha.mmdskin.player.render.InventoryRenderHelper.modelView(deliverStack.last().pose()).get(target.modelViewMatBuff);
         RenderSystem.getProjectionMatrix().get(target.projMatBuff);
 
         GL46C.glBindBuffer(GL46C.GL_ELEMENT_ARRAY_BUFFER, target.indexBufferObject);

@@ -149,4 +149,11 @@ public class ModelCatalogEntry {
         }
         return null;
     }
+
+    public static ModelCatalogEntry findEquipment(String folderName) {
+        if (folderName.isBlank() || folderName.equals(".") || folderName.equals("..")
+                || folderName.chars().anyMatch(ch -> Character.isISOControl(ch) || "/\\:*?\"<>|".indexOf(ch) >= 0)) return null;
+        ModelCatalogEntry entry = scanModelFolder(new File(PathConstants.getEquipmentDir(), folderName));
+        return entry != null && !entry.isPMD() && !entry.isVRM() ? entry : null;
+    }
 }

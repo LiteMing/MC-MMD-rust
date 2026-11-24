@@ -70,6 +70,11 @@ public abstract class BaseModelInstance implements ModelInstance {
                        int packedLight, RenderScene context) {
         if (model == 0 || !isReady()) return;
 
+        if (context == RenderScene.ITEM) {
+            doRenderModel(entityIn, entityYaw, entityPitch, entityTrans, mat, packedLight, context);
+            return;
+        }
+
         WorldRenderPolicy.Decision worldDecision = nonWorldDecision();
         if (context != null && context.isWorldScene()) {
             worldDecision = WorldRenderPolicy.get().resolve(model, entityIn);
@@ -285,7 +290,7 @@ public abstract class BaseModelInstance implements ModelInstance {
     protected static void setupShaderUniforms(ShaderInstance shader, PoseStack deliverStack,
                                                Vector3f light0Dir, Vector3f light1Dir, int lightMapTex) {
         if (shader.MODEL_VIEW_MATRIX != null)
-            shader.MODEL_VIEW_MATRIX.set(deliverStack.last().pose());
+            shader.MODEL_VIEW_MATRIX.set(com.shiroha.mmdskin.player.render.InventoryRenderHelper.modelView(deliverStack.last().pose()));
         if (shader.PROJECTION_MATRIX != null)
             shader.PROJECTION_MATRIX.set(RenderSystem.getProjectionMatrix());
         if (shader.INVERSE_VIEW_ROTATION_MATRIX != null)

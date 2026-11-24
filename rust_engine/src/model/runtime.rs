@@ -1075,6 +1075,12 @@ impl MmdModel {
         self.animation_layer_manager.seek_layer(layer_id, frame);
     }
 
+    pub fn get_layer_current_frame(&self, layer_id: usize) -> f32 {
+        self.animation_layer_manager
+            .get_layer(layer_id)
+            .map_or(0.0, |layer| layer.current_frame())
+    }
+
     pub fn locomotion_phase(&self) -> f32 {
         self.animation_layer_manager.get_layer(0).map_or(0.0, |layer| {
             (layer.current_frame() / layer.max_frame().max(1) as f32).rem_euclid(1.0)

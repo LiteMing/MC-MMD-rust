@@ -2,6 +2,7 @@ package com.shiroha.mmdskin.player.runtime;
 
 import com.shiroha.mmdskin.config.UIConstants;
 import com.shiroha.mmdskin.player.animation.AnimationStateManager;
+import com.shiroha.mmdskin.player.animation.GesturePlayback;
 import com.shiroha.mmdskin.player.animation.PendingAnimSignalCache;
 import com.shiroha.mmdskin.player.model.PlayerModelResolver;
 import com.shiroha.mmdskin.model.runtime.ManagedModel;
@@ -47,8 +48,13 @@ public final class MmdSkinRendererPlayerHelper {
 
         ManagedModel managedModel = resolved.model();
         if (managedModel.entityState().playStageAnim || managedModel.entityState().scriptedAnimationPlaying) return false;
+        if (GesturePlayback.isEncoded(id)) {
+            GesturePlayback gesture = GesturePlayback.decode(id);
+            return gesture != null && gesture.start(managedModel);
+        }
         long animation = managedModel.animationLibrary().animation(id);
         if (animation == 0) return false;
+        if (managedModel.entityState().gesture != null) managedModel.entityState().gesture.stop(managedModel);
         ModelInstance model = managedModel.modelInstance();
         managedModel.entityState().playCustomAnim = true;
 
@@ -63,6 +69,7 @@ public final class MmdSkinRendererPlayerHelper {
         if (modelData == null || modelData.modelInstance() == null || modelData.entityState() == null || animHandle == 0) return;
 
         ModelInstance model = modelData.modelInstance();
+        modelData.entityState().gesture = null;
         clearOverlayLayers(model);
         model.resetPhysics();
         modelData.entityState().invalidateStateLayers();
@@ -80,6 +87,7 @@ public final class MmdSkinRendererPlayerHelper {
         if (modelData == null || modelData.modelInstance() == null || modelData.entityState() == null) return;
 
         ModelInstance model = modelData.modelInstance();
+        modelData.entityState().gesture = null;
         modelData.entityState().playCustomAnim = false;
         modelData.entityState().playStageAnim = false;
         modelData.entityState().scriptedModelState = null;
@@ -99,6 +107,7 @@ public final class MmdSkinRendererPlayerHelper {
         if (modelData == null || modelData.modelInstance() == null || modelData.entityState() == null) return;
 
         ModelInstance model = modelData.modelInstance();
+        modelData.entityState().gesture = null;
         modelData.entityState().playCustomAnim = false;
         modelData.entityState().playStageAnim = false;
         modelData.entityState().scriptedModelState = null;

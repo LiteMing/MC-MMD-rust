@@ -69,6 +69,7 @@ public final class ScriptedModelStateClient {
         if (animation == 0) return false;
 
         data.playCustomAnim = false;
+        data.gesture = null;
         data.invalidateStateLayers();
         model.setLocomotion(-1.0f, 1.0f);
         model.setLayerLoop(0, request.loop());

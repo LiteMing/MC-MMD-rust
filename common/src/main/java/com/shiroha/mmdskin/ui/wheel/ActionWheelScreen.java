@@ -103,6 +103,13 @@ public class ActionWheelScreen extends AbstractWheelScreen {
     public boolean mouseReleased(double mouseX, double mouseY, int button) {
         if (super.mouseReleased(mouseX, mouseY, button)) return true;
         if (heldKey != null && heldKey.matchesMouse(button)) return finishAt(mouseX, mouseY, true);
+        if (button == 1 && heldKey == null) {
+            updateSelectedSlot((int) mouseX, (int) mouseY);
+            if (selectedSlot >= 0) {
+                minecraft.setScreen(new ActionPreviewScreen(this, actionWheelService, actions.get(page * PAGE_SIZE + selectedSlot)));
+                return true;
+            }
+        }
         return button == 0 && heldKey == null && finishAt(mouseX, mouseY, false);
     }
 

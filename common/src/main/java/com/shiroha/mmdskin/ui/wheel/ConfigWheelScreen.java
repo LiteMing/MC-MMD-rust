@@ -1,5 +1,8 @@
 package com.shiroha.mmdskin.ui.wheel;
 
+import com.shiroha.mmdskin.api.BattlePoseApi;
+import com.shiroha.mmdskin.asset.catalog.ModelCatalogEntry;
+import com.shiroha.mmdskin.player.sync.PlayerModelSyncService;
 import com.mojang.blaze3d.platform.InputConstants;
 import com.shiroha.mmdskin.ui.selector.MaterialVisibilityScreen;
 import com.shiroha.mmdskin.ui.selector.ModelSelectorScreen;
@@ -48,12 +51,16 @@ public class ConfigWheelScreen extends AbstractWheelScreen {
         configSlots.add(new ConfigSlot("action",
                 Component.translatable("gui.mmdskin.config.action_select").getString(),
                 "action", this::openActionWheel));
+        configSlots.add(new ConfigSlot("battle", Component.translatable("gui.mmdskin.battle.title").getString(),
+                "battle", this::cycleBattleMode));
         configSlots.add(new ConfigSlot("morph",
                 Component.translatable("gui.mmdskin.config.morph_select").getString(),
                 "morph", this::openMorphWheel));
         configSlots.add(new ConfigSlot("material",
                 Component.translatable("gui.mmdskin.config.material_control").getString(),
                 "mat", this::openMaterialVisibility));
+        configSlots.add(new ConfigSlot("equipment", Component.translatable("gui.mmdskin.equipment.title").getString(),
+                "equipment", this::openEquipmentEditor));
         configSlots.add(new ConfigSlot("scene",
                 Component.translatable("gui.mmdskin.config.scene_mode").getString(),
                 "scene", this::openSceneSelector));
@@ -138,6 +145,18 @@ public class ConfigWheelScreen extends AbstractWheelScreen {
         Minecraft.getInstance().setScreen(new ActionWheelScreen());
     }
 
+    private void cycleBattleMode() {
+        var client = Minecraft.getInstance();
+        if (client.player == null) return;
+        var next = switch (BattlePoseApi.getMode(client.player)) {
+            case AUTO -> BattlePoseApi.Mode.BATTLE;
+            case BATTLE -> BattlePoseApi.Mode.PEACE;
+            case PEACE -> BattlePoseApi.Mode.AUTO;
+        };
+        BattlePoseApi.setMode(client.player, next);
+        client.gui.setOverlayMessage(Component.translatable("gui.mmdskin.battle." + next.name().toLowerCase(java.util.Locale.ROOT)), false);
+    }
+
     private void openMorphWheel() {
         Minecraft.getInstance().setScreen(new MorphWheelScreen(monitoredKey));
     }
@@ -149,6 +168,17 @@ public class ConfigWheelScreen extends AbstractWheelScreen {
         } else {
             Minecraft.getInstance().gui.getChat().addMessage(
                     Component.translatable("message.mmdskin.player.model_not_found"));
+        }
+    }
+
+    private void openEquipmentEditor() {
+        var client = Minecraft.getInstance();
+        if (client.player == null) return;
+        String model = PlayerModelSyncService.getPlayerModel(client.player.getUUID(), client.player.getName().getString(), true);
+        if (ModelCatalogEntry.findByFolderName(model) != null) {
+            client.setScreen(new EquipmentEditorScreen(model));
+        } else {
+            client.gui.getChat().addMessage(Component.translatable("message.mmdskin.player.model_not_found"));
         }
     }
 

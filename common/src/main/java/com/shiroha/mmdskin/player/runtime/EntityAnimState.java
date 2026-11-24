@@ -1,6 +1,7 @@
 package com.shiroha.mmdskin.player.runtime;
 
 import com.shiroha.mmdskin.api.ModelStateApi;
+import com.shiroha.mmdskin.player.animation.GesturePlayback;
 import com.shiroha.mmdskin.bridge.runtime.NativeMatrixPort;
 import java.nio.ByteBuffer;
 
@@ -46,6 +47,9 @@ public class EntityAnimState {
     public enum AnimPhase { NONE, ENTERING, LOOPING, EXITING }
 
     public boolean playCustomAnim;
+    public GesturePlayback gesture;
+    public final float[] equipmentStow = {-1, -1};
+    public final long[] equipmentStowTime = new long[2];
     public boolean playStageAnim;
     public ModelStateApi.State scriptedModelState;
     public boolean scriptedAnimationPlaying;

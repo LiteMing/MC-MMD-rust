@@ -1,0 +1,211 @@
+package com.shiroha.mmdskin.player.render;
+
+import com.google.gson.Gson;
+import com.google.gson.GsonBuilder;
+import com.google.gson.reflect.TypeToken;
+import com.mojang.blaze3d.vertex.PoseStack;
+import com.shiroha.mmdskin.NativeFunc;
+import com.shiroha.mmdskin.api.BattlePoseApi;
+import com.shiroha.mmdskin.config.PathConstants;
+import com.shiroha.mmdskin.model.runtime.ManagedModel;
+import com.shiroha.mmdskin.model.runtime.ModelRequestKey;
+import com.shiroha.mmdskin.model.runtime.ModelSubjectKind;
+import com.shiroha.mmdskin.render.bootstrap.ClientRenderRuntime;
+import com.shiroha.mmdskin.render.scene.RenderScene;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.util.HashMap;
+import java.util.Map;
+import net.minecraft.client.player.AbstractClientPlayer;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.world.entity.EquipmentSlot;
+import net.minecraft.world.entity.HumanoidArm;
+import org.apache.logging.log4j.LogManager;
+import org.joml.Matrix4f;
+import org.joml.Quaternionf;
+import org.joml.Vector3f;
+import com.mojang.blaze3d.systems.RenderSystem;
+
+public final class EquipmentAttachments {
+    private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
+    private static final Map<String, Map<String, Attachment>> CONFIGS = new HashMap<>();
+    private static final float[] BONE_MATRIX = new float[16];
+    private static final Vector3f ZERO = new Vector3f();
+    private static final float RAD = (float) Math.PI / 180;
+    private static Preview preview;
+    private static Matrix4f previewTransform;
+
+    public record Attachment(String asset, String bone, boolean stow,
+                             float x, float y, float z, float pitch, float yaw, float roll, float scale) {
+        public Attachment {
+            asset = asset == null ? "" : asset.strip();
+            bone = bone == null ? "" : bone.strip();
+            x = bounded(x, -80, 80, 0);
+            y = bounded(y, -80, 80, 0);
+            z = bounded(z, -80, 80, 0);
+            pitch = bounded(pitch, -360, 360, 0);
+            yaw = bounded(yaw, -360, 360, 0);
+            roll = bounded(roll, -360, 360, 0);
+            scale = bounded(scale, 0.01f, 20, 1);
+        }
+
+        private static float bounded(float value, float min, float max, float fallback) {
+            return Float.isFinite(value) ? Math.max(min, Math.min(max, value)) : fallback;
+        }
+    }
+
+    private record Preview(String model, String key, Attachment attachment) {}
+
+    private EquipmentAttachments() {}
+
+    public static String key(AbstractClientPlayer player, EquipmentSlot slot) {
+        var stack = player.getItemBySlot(slot);
+        return stack.isEmpty() ? "" : slot.getName() + "/" + BuiltInRegistries.ITEM.getKey(stack.getItem());
+    }
+
+    public static Attachment get(String model, String key) {
+        return CONFIGS.computeIfAbsent(model, EquipmentAttachments::load).get(key);
+    }
+
+    public static void setPreview(String model, String key, Attachment attachment) {
+        preview = attachment == null ? null : new Preview(model, key, attachment);
+    }
+
+    public static void beginPreviewFrame() {
+        previewTransform = null;
+    }
+
+    public static Matrix4f previewTransform() {
+        return previewTransform;
+    }
+
+    public static void save(String model, String key, Attachment attachment) throws IOException {
+        Map<String, Attachment> bindings = new HashMap<>(CONFIGS.computeIfAbsent(model, EquipmentAttachments::load));
+        if (attachment.asset().isEmpty()) bindings.remove(key);
+        else bindings.put(key, attachment);
+        Path file = file(model);
+        Path pending = Files.createTempFile(file.getParent(), "equipment-", ".json");
+        try {
+            try (var writer = Files.newBufferedWriter(pending)) {
+                GSON.toJson(bindings, writer);
+            }
+            Files.move(pending, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+            CONFIGS.put(model, bindings);
+        } finally {
+            Files.deleteIfExists(pending);
+        }
+    }
+
+    private static Map<String, Attachment> load(String model) {
+        Path file = file(model);
+        if (Files.isRegularFile(file)) {
+            try (var reader = Files.newBufferedReader(file)) {
+                Map<String, Attachment> loaded = GSON.fromJson(reader, new TypeToken<Map<String, Attachment>>() {});
+                if (loaded != null) return loaded;
+            } catch (IOException | RuntimeException e) {
+                LogManager.getLogger().warn("Could not read {}", file, e);
+            }
+        }
+        return Map.of();
+    }
+
+    private static Path file(String model) {
+        String folder = model.replace('/', '_').replace('\\', '_');
+        if (folder.equals(".") || folder.equals("..")) throw new IllegalArgumentException("Invalid model folder");
+        return PathConstants.getModelDir(folder).toPath().resolve("equipment.json");
+    }
+
+    public static boolean render(AbstractClientPlayer player, ManagedModel avatar, EquipmentSlot slot,
+                                 PoseStack stack, int light, float tickDelta) {
+        String model = avatar.modelName();
+        String key = key(player, slot);
+        if (key.isEmpty()) return false;
+        boolean editing = InventoryRenderHelper.isRenderingPreview() && preview != null
+                && preview.model.equals(model) && preview.key.equals(key);
+        Attachment attachment = editing ? preview.attachment : get(model, key);
+        if (attachment == null || attachment.asset.isEmpty()) {
+            if (slot.getType() == EquipmentSlot.Type.HAND) {
+                avatar.entityState().equipmentStow[slot == EquipmentSlot.MAINHAND ? 0 : 1] = -1;
+            }
+            return false;
+        }
+
+        var nativeFunc = NativeFunc.GetInst();
+        long handle = avatar.modelInstance().modelHandle();
+        boolean hand = slot.getType() == EquipmentSlot.Type.HAND;
+        boolean stowed = hand && attachment.stow && !BattlePoseApi.isInBattle(player)
+                && !player.isUsingItem() && !player.swinging;
+        if (!resolveBone(nativeFunc, handle, player, slot, attachment.bone)) return false;
+        Matrix4f boneTransform = new Matrix4f().set(BONE_MATRIX);
+        if (hand && attachment.stow) {
+            float blend = stowBlend(avatar, slot, stowed);
+            if (blend > 0 && findBone(nativeFunc, handle, "上半身2", "上半身", "Chest", "Spine", "J_Bip_C_Chest")) {
+                Matrix4f back = new Matrix4f().set(BONE_MATRIX).translate(0, 0, -1.8f);
+                Quaternionf rotation = boneTransform.getNormalizedRotation(new Quaternionf())
+                        .slerp(back.getNormalizedRotation(new Quaternionf()), blend);
+                Vector3f position = boneTransform.getTranslation(new Vector3f())
+                        .lerp(back.getTranslation(new Vector3f()), blend);
+                boneTransform.translationRotate(position, rotation);
+            }
+        }
+
+        var assetKey = new ModelRequestKey(ModelSubjectKind.EQUIPMENT, "shared", attachment.asset);
+        ManagedModel equipment = ClientRenderRuntime.get().modelRepository().acquire(assetKey);
+        stack.pushPose();
+        try {
+            stack.mulPoseMatrix(boneTransform);
+            stack.last().normal().mul(boneTransform.get3x3(new org.joml.Matrix3f()));
+            stack.translate(attachment.x, attachment.y, attachment.z);
+            if (editing) {
+                previewTransform = new Matrix4f(RenderSystem.getProjectionMatrix()).mul(InventoryRenderHelper.modelView(stack.last().pose()));
+            }
+            if (equipment == null) return false;
+            stack.mulPose(new Quaternionf().rotationXYZ(attachment.pitch * RAD, attachment.yaw * RAD, attachment.roll * RAD));
+            float scale = attachment.scale / equipment.modelInstance().modelSpaceScale();
+            stack.scale(scale, scale, scale);
+            equipment.modelInstance().render(player, 0, 0, ZERO, tickDelta, stack, light, RenderScene.ITEM);
+            return true;
+        } finally {
+            stack.popPose();
+        }
+    }
+
+    private static float stowBlend(ManagedModel avatar, EquipmentSlot slot, boolean stowed) {
+        var state = avatar.entityState();
+        int index = slot == EquipmentSlot.MAINHAND ? 0 : 1;
+        long now = System.nanoTime();
+        float target = stowed ? 1 : 0;
+        float current = state.equipmentStow[index];
+        float step = Math.min(1, (now - state.equipmentStowTime[index]) / 180_000_000f);
+        float result = current < 0 ? target
+                : current + Math.max(-step, Math.min(step, target - current));
+        state.equipmentStowTime[index] = now;
+        state.equipmentStow[index] = result;
+        return result;
+    }
+
+    private static boolean resolveBone(NativeFunc nativeFunc, long handle, AbstractClientPlayer player,
+                                       EquipmentSlot slot, String bone) {
+        if (!bone.isEmpty()) return nativeFunc.GetBoneTransform(handle, bone, BONE_MATRIX);
+        return switch (slot) {
+            case MAINHAND, OFFHAND -> {
+                HumanoidArm arm = slot == EquipmentSlot.MAINHAND ? player.getMainArm() : player.getMainArm().getOpposite();
+                yield arm == HumanoidArm.RIGHT
+                        ? findBone(nativeFunc, handle, "右手首", "RightHand", "right_hand", "J_Bip_R_Hand")
+                        : findBone(nativeFunc, handle, "左手首", "LeftHand", "left_hand", "J_Bip_L_Hand");
+            }
+            case HEAD -> findBone(nativeFunc, handle, "頭", "Head", "head", "J_Bip_C_Head");
+            case CHEST -> findBone(nativeFunc, handle, "上半身2", "上半身", "Chest", "Spine", "J_Bip_C_Chest");
+            case LEGS, FEET -> findBone(nativeFunc, handle, "下半身", "Hips", "hips", "J_Bip_C_Hips");
+        };
+    }
+
+    private static boolean findBone(NativeFunc nativeFunc, long handle, String... names) {
+        for (String name : names) {
+            if (nativeFunc.GetBoneTransform(handle, name, BONE_MATRIX)) return true;
+        }
+        return false;
+    }
+}

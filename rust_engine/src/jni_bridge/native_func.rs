@@ -3487,6 +3487,37 @@ pub extern "system" fn Java_com_shiroha_mmdskin_NativeFunc_BatchGetSubMeshData(
 // 公共 API 相关
 // ============================================================================
 
+#[no_mangle]
+pub extern "system" fn Java_com_shiroha_mmdskin_NativeFunc_GetBoneTransform(
+    mut env: JNIEnv,
+    _class: JClass,
+    model: jlong,
+    bone_name: JString,
+    matrix: JFloatArray,
+) -> jboolean {
+    let Ok(name) = env.get_string(&bone_name) else { return 0; };
+    let name = name.to_string_lossy();
+    let models = MODELS.read().unwrap();
+    let Some(model) = models.get(&model) else { return 0; };
+    let model = model.lock().unwrap();
+    let Some(index) = model.bone_manager.find_bone_by_name(&name) else { return 0; };
+    let transform = model.bone_manager.get_global_transform(index).to_cols_array();
+    env.set_float_array_region(&matrix, 0, &transform).is_ok() as jboolean
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_shiroha_mmdskin_NativeFunc_GetLayerFrame(
+    _env: JNIEnv,
+    _class: JClass,
+    model: jlong,
+    layer: jlong,
+) -> jfloat {
+    let models = MODELS.read().unwrap();
+    models.get(&model).map_or(0.0, |model| {
+        model.lock().unwrap().get_layer_current_frame(layer as usize)
+    })
+}
+
 /// 获取所有骨骼名称（JSON 数组格式）
 #[no_mangle]
 pub extern "system" fn Java_com_shiroha_mmdskin_NativeFunc_GetBoneNames(
