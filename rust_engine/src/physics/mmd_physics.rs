@@ -771,6 +771,23 @@ mod tests {
     }
 
     #[test]
+    fn fixed_rate_scheduler_supports_120_hz_at_60_fps_rendering() {
+        let mut physics = MMDPhysics::new().unwrap();
+        physics.fps = 120.0;
+        physics.max_substep_count = 5;
+        let interval = 1.0 / f64::from(physics.fps);
+        let mut simulated_steps = 0;
+        for _ in 0..120 {
+            let schedule = physics.schedule_fixed_steps(1.0 / 60.0, interval);
+            physics.step_remainder = schedule.remainder;
+            assert_eq!(schedule.steps, 2);
+            simulated_steps += schedule.steps;
+        }
+        assert_eq!(simulated_steps, 240);
+        assert!((interval - 1.0 / 120.0).abs() < 1e-9);
+    }
+
+    #[test]
     fn a_render_frame_samples_the_kinematic_pose_at_the_fixed_tick() {
         let mut physics = MMDPhysics::new().unwrap();
         let mut collider = sphere(RigidBodyMode::Static, 0.0, 0, 0);
@@ -890,6 +907,38 @@ mod tests {
         assert_eq!(body.get_linear_velocity(), Vec3::ZERO);
         assert_eq!(body.get_angular_velocity(), Vec3::ZERO);
         assert_eq!(physics.step_remainder, 0.0);
+    }
+
+    #[test]
+    fn unbound_rigid_bodies_reset_to_the_authored_transform() {
+        let mut physics = MMDPhysics::new().unwrap();
+        physics.build_physics(&[sphere(RigidBodyMode::Dynamic, 5.0, 0, 0)], &[], &[]);
+        physics.advance(&[], 0.0, Mat4::IDENTITY);
+        assert!((physics.rigid_bodies[0].bullet_body.as_ref().unwrap().get_position().x - 5.0).abs() < 1e-5);
+
+        physics.request_reset();
+        physics.advance(&[], 1.0 / 60.0, Mat4::IDENTITY);
+        let body = physics.rigid_bodies[0].bullet_body.as_ref().unwrap();
+        assert!((body.get_position().x - 5.0).abs() < 1e-5);
+        assert_eq!(body.get_linear_velocity(), Vec3::ZERO);
+    }
+
+    #[test]
+    fn direct_transform_set_clears_interpolation_velocity() {
+        let mut physics = MMDPhysics::new().unwrap();
+        physics.build_physics(&[sphere(RigidBodyMode::Dynamic, 0.0, 0, 0)], &[], &[]);
+        physics.advance(&[], 0.0, Mat4::IDENTITY);
+        physics.advance(&[], 1.0 / 60.0, Mat4::IDENTITY);
+        assert!(physics.rigid_bodies[0].bullet_body.as_ref().unwrap()
+            .get_linear_velocity().length_squared() > 0.0);
+
+        let transform = Mat4::from_translation(Vec3::X * 3.0);
+        physics.rigid_bodies[0].bullet_body.as_ref().unwrap().set_transform(transform);
+
+        let body = physics.rigid_bodies[0].bullet_body.as_ref().unwrap();
+        assert_eq!(body.get_position(), Vec3::X * 3.0);
+        assert_eq!(body.get_linear_velocity(), Vec3::ZERO);
+        assert_eq!(body.get_angular_velocity(), Vec3::ZERO);
     }
 
     #[test]

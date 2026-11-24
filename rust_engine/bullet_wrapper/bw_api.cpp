@@ -272,11 +272,7 @@ void bw_rigid_body_get_transform(BW_RigidBody* rb, float* matrix4x4) {
 }
 
 void bw_rigid_body_set_transform(BW_RigidBody* rb, const float* matrix4x4) {
-    if (!rb || !matrix4x4) return;
-    btRigidBody* body = (btRigidBody*)rb;
-    btTransform t = mat4_to_bt(matrix4x4);
-    body->setWorldTransform(t);
-    body->getMotionState()->setWorldTransform(t);
+    bw_rigid_body_reset_transform(rb, matrix4x4);
 }
 
 void bw_rigid_body_set_kinematic_transform(BW_RigidBody* rb, const float* matrix4x4) {
