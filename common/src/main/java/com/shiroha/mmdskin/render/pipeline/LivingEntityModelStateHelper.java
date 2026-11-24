@@ -87,8 +87,10 @@ public final class LivingEntityModelStateHelper {
             Quaternionf modelToWorld = new Quaternionf().rotationY(-entityYaw * Mth.DEG_TO_RAD).mul(glideRotation);
             scenePort.setModelGlideTransform(modelHandle, posX, posY, posZ, modelToWorld);
         }
-        scenePort.setModelFlightState(modelHandle,
-                glideRotation != null || (entity instanceof Player player && player.getAbilities().flying));
+        // Use the authored leg/cloth contacts throughout a jump as well as in flight.
+        boolean airborne = entity instanceof Player player && (player.getAbilities().flying
+                || (!player.onGround() && !player.isInWater() && !player.onClimbable() && !player.isPassenger()));
+        scenePort.setModelFlightState(modelHandle, glideRotation != null || airborne);
     }
 
     private static Vec3 resolveRenderOrigin(Player player, float tickDelta) {

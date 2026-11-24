@@ -262,7 +262,7 @@ impl MMDPhysics {
 
         // 第一步：同步运动学刚体位置
         self.sync_bodies(bone_transforms);
-        // Gliding needs the model's authored leg and cloth contacts.
+        // Airborne poses need the model's authored leg and cloth contacts.
         self.set_kinematic_filter(config.kinematic_filter && !flight);
 
         // 第二步：给动态刚体施加惯性力
