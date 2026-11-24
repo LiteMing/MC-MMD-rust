@@ -44,6 +44,8 @@ public class MmdSkinRegisterClient {
         InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_G, "key.categories.mmdskin");
 
     static final KeyMapping[] keyQuickModels = new KeyMapping[4];
+    static final KeyMapping keyMaterialVisibility = new KeyMapping("key.mmdskin.material_visibility",
+            InputConstants.Type.KEYSYM, InputConstants.UNKNOWN.getValue(), "key.categories.mmdskin");
     static {
         for (int i = 0; i < 4; i++) {
             keyQuickModels[i] = new KeyMapping("key.mmdskin.quick_model_" + (i + 1),
@@ -66,6 +68,7 @@ public class MmdSkinRegisterClient {
 
         KeyBindingHelper.registerKeyBinding(keyConfigWheel);
         KeyBindingHelper.registerKeyBinding(keyActionWheel);
+        KeyBindingHelper.registerKeyBinding(keyMaterialVisibility);
         if (MaidCompatMixinPlugin.isMaidModLoaded()) {
             KeyBindingHelper.registerKeyBinding(keyMaidConfigWheel);
         }

@@ -63,6 +63,9 @@ public class MmdSkinRegisterClient {
     );
 
     public static final KeyMapping[] keyQuickModels = new KeyMapping[4];
+    static final KeyMapping keyMaterialVisibility = new KeyMapping(
+            "key.mmdskin.material_visibility", KeyConflictContext.IN_GAME, InputConstants.Type.KEYSYM,
+            InputConstants.UNKNOWN.getValue(), "key.categories.mmdskin");
     static {
         for (int i = 0; i < 4; i++) {
             keyQuickModels[i] = new KeyMapping(
@@ -91,6 +94,7 @@ public class MmdSkinRegisterClient {
         event.register(keyConfigWheel);
         event.register(keyMaidConfigWheel);
         event.register(keyActionWheel);
+        event.register(keyMaterialVisibility);
         for (KeyMapping keyQuickModel : keyQuickModels) {
             event.register(keyQuickModel);
         }

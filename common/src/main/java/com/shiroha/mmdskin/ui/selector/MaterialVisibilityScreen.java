@@ -6,6 +6,7 @@ import com.shiroha.mmdskin.ui.selector.application.MaterialVisibilityApplication
 import com.shiroha.mmdskin.ui.selector.application.MaterialVisibilityApplicationService.MaterialEntryState;
 import com.shiroha.mmdskin.ui.selector.application.MaterialVisibilityApplicationService.MaterialScreenContext;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.KeyMapping;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
@@ -63,6 +64,13 @@ public class MaterialVisibilityScreen extends Screen {
 
     public static MaterialVisibilityScreen createForPlayer() {
         return SERVICE.createPlayerContext().map(MaterialVisibilityScreen::new).orElse(null);
+    }
+
+    public static void openFromHotkey(Minecraft client, KeyMapping key) {
+        if (!key.consumeClick() || client.screen != null) return;
+        MaterialVisibilityScreen screen = createForPlayer();
+        if (screen != null) client.setScreen(screen);
+        else client.gui.setOverlayMessage(Component.translatable("message.mmdskin.player.model_not_found"), false);
     }
 
     public static MaterialVisibilityScreen createForMaid(UUID maidUUID, String maidName) {

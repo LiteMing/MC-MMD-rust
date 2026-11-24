@@ -262,6 +262,10 @@ public final class EquipmentEditorScreen extends Screen {
                 return true;
             }
             if (keyCode == GLFW.GLFW_KEY_X) {
+                if (hasShiftDown() && slot.getType() == EquipmentSlot.Type.HAND && !asset.isBlank()) {
+                    mirrorToOtherHand();
+                    return true;
+                }
                 translation[0] = -translation[0];
                 rotation[1] = -rotation[1];
                 rotation[2] = -rotation[2];
@@ -270,6 +274,23 @@ public final class EquipmentEditorScreen extends Screen {
             }
         }
         return super.keyPressed(keyCode, scanCode, modifiers);
+    }
+
+    private void mirrorToOtherHand() {
+        EquipmentSlot other = slot == EquipmentSlot.MAINHAND ? EquipmentSlot.OFFHAND : EquipmentSlot.MAINHAND;
+        String targetKey = EquipmentAttachments.key(minecraft.player, other);
+        if (targetKey.isEmpty()) {
+            assetError = "other_hand_empty";
+            return;
+        }
+        Attachment source = attachment();
+        Attachment target = EquipmentAttachments.get(model, targetKey);
+        String targetBone = target == null ? "" : target.bone();
+        slot = other;
+        key = targetKey;
+        load(new Attachment(source.asset(), targetBone, source.stow(), -source.x(), source.y(), source.z(),
+                source.pitch(), -source.yaw(), -source.roll(), source.scale()));
+        rebuildWidgets();
     }
 
     @Override

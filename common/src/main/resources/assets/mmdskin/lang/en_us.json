@@ -1,4 +1,7 @@
 {
+  "gui.mmdskin.model_anim.slot.fly": "Free flight",
+  "key.mmdskin.material_visibility": "Model parts",
+  "gui.mmdskin.equipment.other_hand_empty": "Equip an item in the other hand to mirror",
   "gui.mmdskin.gesture.upper": "Upper body",
   "gui.mmdskin.gesture.loop": "Loop",
   "gui.mmdskin.gesture.end": "End frame",
@@ -115,7 +118,7 @@
   "gui.mmdskin.mod_settings.physics_joints_enabled": "Enable Joints",
   "gui.mmdskin.mod_settings.physics_joints_enabled.tooltip": "Disable to let hair fall apart (for debugging)",
   "gui.mmdskin.mod_settings.physics_kinematic_filter": "Collision Filter",
-  "gui.mmdskin.mod_settings.physics_kinematic_filter.tooltip": "Filter collisions between hair and body parts (e.g. chest) to prevent jitter from clipping",
+  "gui.mmdskin.mod_settings.physics_kinematic_filter.tooltip": "Filter collisions between bone-following and dynamic bodies to reduce jitter. Elytra gliding uses the model's collision groups.",
   "gui.mmdskin.mod_settings.physics_debug_log": "Debug Log",
   "gui.mmdskin.mod_settings.physics_debug_log.tooltip": "Output physics system debug logs",
   "gui.mmdskin.mod_settings.max_physics_models": "Max Physics Models",

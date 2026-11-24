@@ -183,7 +183,7 @@ public final class EquipmentAttachments {
                 : current + Math.max(-step, Math.min(step, target - current));
         state.equipmentStowTime[index] = now;
         state.equipmentStow[index] = result;
-        return result;
+        return result * result * (3 - 2 * result);
     }
 
     private static boolean resolveBone(NativeFunc nativeFunc, long handle, AbstractClientPlayer player,

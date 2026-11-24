@@ -11,6 +11,7 @@ import com.shiroha.mmdskin.stage.client.camera.MMDCameraController;
 import com.shiroha.mmdskin.ui.QuickModelSwitcher;
 import com.shiroha.mmdskin.ui.config.ModelSelectorConfig;
 import com.shiroha.mmdskin.ui.network.NetworkOpCode;
+import com.shiroha.mmdskin.ui.selector.MaterialVisibilityScreen;
 import com.shiroha.mmdskin.ui.wheel.ActionWheelScreen;
 import com.shiroha.mmdskin.ui.wheel.ConfigWheelScreen;
 import com.shiroha.mmdskin.ui.wheel.MaidConfigWheelScreen;
@@ -71,6 +72,7 @@ final class ForgeClientRuntimeHooks {
         }
 
         ActionWheelScreen.openFromHotkey(minecraft, keyActionWheel);
+        MaterialVisibilityScreen.openFromHotkey(minecraft, MmdSkinRegisterClient.keyMaterialVisibility);
 
         if (minecraft.screen == null) {
             for (int i = 0; i < keyQuickModels.length; i++) {

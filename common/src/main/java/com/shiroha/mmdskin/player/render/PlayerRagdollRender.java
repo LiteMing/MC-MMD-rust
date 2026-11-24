@@ -53,7 +53,13 @@ final class PlayerRagdollRender {
             float scale = worldScale * model.modelSpaceScale();
             var boxes = new float[MAX_BOXES * 6];
             int count = collisionBoxes(player, origin, boxes);
-            var velocity = player.getDeltaMovement().scale(20);
+            Vec3 velocity = player.getDeltaMovement();
+            // Remote interpolation can carry the death impulse even when the entity's velocity is zero.
+            if (velocity.lengthSqr() < 1e-6) {
+                Vec3 displacement = new Vec3(player.getX() - player.xo, player.getY() - player.yo, player.getZ() - player.zo);
+                if (displacement.lengthSqr() < 9) velocity = displacement;
+            }
+            velocity = velocity.scale(20);
             if (model.startPlayerRagdoll(pose.bodyYaw, scale, (float) velocity.x, (float) velocity.y,
                     (float) velocity.z, boxes, count)) {
                 fall = new Fall(origin, pose.bodyYaw, now + LIFETIME_NANOS);
@@ -65,6 +71,7 @@ final class PlayerRagdollRender {
             Vec3 offset = delta.yRot(fall.yaw * Mth.DEG_TO_RAD).scale(1 / worldScale);
             pose.bodyYaw = fall.yaw;
             pose.bodyPitch = 0;
+            pose.glideRotation = null;
             pose.translation.set((float) offset.x, (float) offset.y, (float) offset.z);
         }
     }

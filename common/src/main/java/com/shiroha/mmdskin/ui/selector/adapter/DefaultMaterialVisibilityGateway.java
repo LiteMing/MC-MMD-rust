@@ -8,7 +8,7 @@ import com.shiroha.mmdskin.compat.maid.runtime.MaidMMDModelManager;
 import com.shiroha.mmdskin.model.runtime.ManagedModel;
 import com.shiroha.mmdskin.model.runtime.ModelRequestKey;
 import com.shiroha.mmdskin.render.bootstrap.ClientRenderRuntime;
-import com.shiroha.mmdskin.ui.config.ModelSelectorConfig;
+import com.shiroha.mmdskin.player.sync.PlayerModelSyncService;
 import com.shiroha.mmdskin.ui.selector.application.MaterialVisibilityApplicationService.MaterialEntryState;
 import com.shiroha.mmdskin.ui.selector.application.MaterialVisibilityApplicationService.MaterialScreenContext;
 import com.shiroha.mmdskin.ui.selector.port.MaterialVisibilityGateway;
@@ -67,7 +67,8 @@ public class DefaultMaterialVisibilityGateway implements MaterialVisibilityGatew
             return Optional.empty();
         }
 
-        String modelName = ModelSelectorConfig.getInstance().getSelectedModel();
+        String modelName = PlayerModelSyncService.getPlayerModel(
+                minecraft.player.getUUID(), minecraft.player.getName().getString(), true);
         if (modelName == null || modelName.isEmpty()) {
             LOGGER.warn("Player has no selected model");
             return Optional.empty();
