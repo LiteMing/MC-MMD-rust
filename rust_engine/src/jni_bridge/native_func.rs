@@ -1285,19 +1285,6 @@ pub extern "system" fn Java_com_shiroha_mmdskin_NativeFunc_SetModelGlideTransfor
     }
 }
 
-#[no_mangle]
-pub extern "system" fn Java_com_shiroha_mmdskin_NativeFunc_SetModelFlightState(
-    _env: JNIEnv,
-    _class: JClass,
-    model: jlong,
-    flight: jboolean,
-) {
-    let models = MODELS.read().unwrap();
-    if let Some(model_arc) = models.get(&model) {
-        model_arc.lock().unwrap().set_model_flight_state(flight != 0);
-    }
-}
-
 /// 设置模型位置和朝向（简化版，用于惯性计算）
 /// pos_x, pos_y, pos_z: 模型位置（已缩放）
 /// yaw: 人物朝向角度（弧度）
@@ -3400,7 +3387,6 @@ pub extern "system" fn Java_com_shiroha_mmdskin_NativeFunc_SetPhysicsConfig(
     max_linear_velocity: jfloat,
     max_angular_velocity: jfloat,
     joints_enabled: jboolean,
-    kinematic_filter: jboolean,
     debug_log: jboolean,
 ) {
     use crate::physics::config::{set_config, PhysicsConfig};
@@ -3414,7 +3400,6 @@ pub extern "system" fn Java_com_shiroha_mmdskin_NativeFunc_SetPhysicsConfig(
         max_linear_velocity,
         max_angular_velocity,
         joints_enabled: joints_enabled != 0,
-        kinematic_filter: kinematic_filter != 0,
         debug_log: debug_log != 0,
     };
 

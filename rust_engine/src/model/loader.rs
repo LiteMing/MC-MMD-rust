@@ -206,6 +206,17 @@ pub fn load_pmx<P: AsRef<Path>>(path: P) -> Result<MmdModel> {
     let update_uvs: Vec<Vec2> = vertices.iter().map(|v| v.uv).collect();
 
     let mut model = MmdModel::new();
+    let physics_file = path.as_ref().with_extension("physics.json");
+    match File::open(&physics_file) {
+        Ok(file) => match serde_json::from_reader(BufReader::new(file)) {
+            Ok(pairs) => model.physics_contact_exclusions = pairs,
+            Err(error) => log::warn!("Invalid collision exclusions {}: {error}", physics_file.display()),
+        },
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+            log::warn!("Could not read collision exclusions {}: {error}", physics_file.display());
+        }
+        Err(_) => {}
+    }
     model.name = model_name;
     model.vertices = vertices;
     model.indices = indices;

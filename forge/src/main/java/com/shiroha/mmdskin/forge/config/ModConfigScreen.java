@@ -367,15 +367,6 @@ public class ModConfigScreen {
 
         physicsCategory.addEntry(entryBuilder
             .startBooleanToggle(
-                Component.translatable("gui.mmdskin.mod_settings.physics_kinematic_filter"),
-                data.physicsKinematicFilter)
-            .setDefaultValue(true)
-            .setTooltip(Component.translatable("gui.mmdskin.mod_settings.physics_kinematic_filter.tooltip"))
-            .setSaveConsumer(value -> data.physicsKinematicFilter = value)
-            .build());
-
-        physicsCategory.addEntry(entryBuilder
-            .startBooleanToggle(
                 Component.translatable("gui.mmdskin.mod_settings.physics_debug_log"),
                 data.physicsDebugLog)
             .setDefaultValue(false)

@@ -79,7 +79,6 @@ pub struct MMDPhysics {
     smoothed_velocity: Vec3,
     step_remainder: f64,
     local_gravity: Vec3,
-    kinematic_filter_enabled: bool,
 }
 
 impl MMDPhysics {
@@ -110,7 +109,6 @@ impl MMDPhysics {
             smoothed_velocity: Vec3::ZERO,
             step_remainder: 0.0,
             local_gravity: Vec3::new(0.0, config.gravity_y, 0.0),
-            kinematic_filter_enabled: false,
         })
     }
 
@@ -153,8 +151,6 @@ impl MMDPhysics {
             rb_data.bullet_shape = shape;
             self.rigid_bodies.push(rb_data);
         }
-
-        self.set_kinematic_filter(config.kinematic_filter);
 
         // 第二步：统一将已存储的刚体添加到世界
         // 此时所有权已在 self.rigid_bodies 中，panic 时 Drop 链会正确清理
@@ -265,10 +261,8 @@ impl MMDPhysics {
         bone_transforms: &[Mat4],
         elapsed: f32,
         model_transform: Mat4,
-        flight: bool,
     ) {
         let config = get_config();
-        self.set_kinematic_filter(config.kinematic_filter && !flight);
         let current = Pose::from_matrix(model_transform);
         for target in &mut self.kinematic_targets {
             let bone = super::inv_z(bone_transforms[target.bone_index]);
@@ -435,10 +429,17 @@ impl MMDPhysics {
         self.world.set_gravity(x, y, z);
     }
 
-    fn set_kinematic_filter(&mut self, enabled: bool) {
-        if self.kinematic_filter_enabled != enabled {
-            self.world.set_kinematic_filter(enabled);
-            self.kinematic_filter_enabled = enabled;
+    pub(crate) fn apply_contact_exclusions(&self, pairs: &[[usize; 2]]) {
+        let mut seen = HashSet::new();
+        for &[left, right] in pairs {
+            if left == right || !seen.insert((left.min(right), left.max(right))) {
+                continue;
+            }
+            let body = |index: usize| self.rigid_bodies.get(index)?.bullet_body.as_ref();
+            match (body(left), body(right)) {
+                (Some(a), Some(b)) => a.ignore_pair(b),
+                _ => log::warn!("PMX collision exclusion references missing rigid bodies: {left}, {right}"),
+            }
         }
     }
 
@@ -559,9 +560,9 @@ mod tests {
         let mut collider = sphere(RigidBodyMode::Static, 0.0, 0, 0);
         collider.bone_index = 0;
         physics.build_physics(&[collider], &[], &[Mat4::IDENTITY]);
-        physics.advance(&[Mat4::IDENTITY], 0.0, Mat4::IDENTITY, true);
+        physics.advance(&[Mat4::IDENTITY], 0.0, Mat4::IDENTITY);
         let next = Mat4::from_translation(Vec3::X * 3.0);
-        physics.advance(&[next], 1.5 / 60.0, Mat4::IDENTITY, true);
+        physics.advance(&[next], 1.5 / 60.0, Mat4::IDENTITY);
         let body = physics.rigid_bodies[0].bullet_body.as_ref().unwrap();
         assert!((body.get_position().x - 2.0).abs() < 1e-4);
     }
@@ -571,10 +572,10 @@ mod tests {
         let simulate = |frames: usize| {
             let mut physics = MMDPhysics::new().unwrap();
             physics.build_physics(&[sphere(RigidBodyMode::Dynamic, 0.0, 0, 0)], &[], &[]);
-            physics.advance(&[], 0.0, Mat4::IDENTITY, true);
+            physics.advance(&[], 0.0, Mat4::IDENTITY);
             for frame in 1..=frames {
                 let position = Vec3::X * (frame as f32 / frames as f32);
-                physics.advance(&[], 1.0 / frames as f32, Mat4::from_translation(position), true);
+                physics.advance(&[], 1.0 / frames as f32, Mat4::from_translation(position));
             }
             physics.rigid_bodies[0].bullet_body.as_ref().unwrap().get_position().x
         };
@@ -591,13 +592,13 @@ mod tests {
         let mut cloth = sphere(RigidBodyMode::Dynamic, 0.0, 0, 0);
         cloth.bone_index = 0;
         physics.build_physics(&[cloth], &[], &[Mat4::IDENTITY]);
-        physics.advance(&[Mat4::IDENTITY], 0.0, Mat4::IDENTITY, true);
-        physics.advance(&[Mat4::IDENTITY], 1.0 / 60.0, Mat4::IDENTITY, true);
+        physics.advance(&[Mat4::IDENTITY], 0.0, Mat4::IDENTITY);
+        physics.advance(&[Mat4::IDENTITY], 1.0 / 60.0, Mat4::IDENTITY);
         assert!(physics.rigid_bodies[0].bullet_body.as_ref().unwrap().get_linear_velocity().y < -1.0);
 
         physics.request_reset();
         let next = Mat4::from_translation(Vec3::X * 3.0);
-        physics.advance(&[next], 1.0 / 60.0, Mat4::IDENTITY, true);
+        physics.advance(&[next], 1.0 / 60.0, Mat4::IDENTITY);
         let body = physics.rigid_bodies[0].bullet_body.as_ref().unwrap();
         assert_eq!(body.get_position(), Vec3::X * 3.0);
         assert_eq!(body.get_linear_velocity(), Vec3::ZERO);
@@ -611,8 +612,8 @@ mod tests {
         let dt = 1.0 / 60.0;
         physics.build_physics(&[sphere(RigidBodyMode::Dynamic, 0.0, 0, 0)], &[], &[]);
         let pitch = Quat::from_rotation_x(FRAC_PI_2);
-        physics.advance(&[], 0.0, Mat4::from_quat(pitch), true);
-        physics.advance(&[], dt, Mat4::from_quat(pitch), true);
+        physics.advance(&[], 0.0, Mat4::from_quat(pitch));
+        physics.advance(&[], dt, Mat4::from_quat(pitch));
         let vel = physics.rigid_bodies[0]
             .bullet_body
             .as_ref()
@@ -621,14 +622,14 @@ mod tests {
         assert!(vel.x.abs() < 0.001 && vel.y.abs() < 0.001 && vel.z < -1.0);
 
         let bank = Quat::from_rotation_y(FRAC_PI_2);
-        physics.advance(&[], dt, Mat4::from_quat(pitch * bank), true);
+        physics.advance(&[], dt, Mat4::from_quat(pitch * bank));
         assert!((physics.local_gravity - Vec3::X * get_config().gravity_y).length() < 0.001);
-        physics.advance(&[], dt, Mat4::IDENTITY, false);
+        physics.advance(&[], dt, Mat4::IDENTITY);
         assert_eq!(physics.local_gravity, Vec3::Y * get_config().gravity_y);
     }
 
     #[test]
-    fn flight_restores_authored_contacts_for_already_overlapping_bodies() {
+    fn authored_contacts_are_kept_except_for_pmx_masks_and_explicit_pairs() {
         let mut physics = MMDPhysics::new().unwrap();
         physics.build_physics(
             &[
@@ -636,25 +637,20 @@ mod tests {
                 sphere(RigidBodyMode::Dynamic, 1.5, 1, 1 << 0),
                 sphere(RigidBodyMode::Static, 10.0, 0, 0),
                 sphere(RigidBodyMode::Dynamic, 11.5, 1, 1 << 0),
+                sphere(RigidBodyMode::Static, 20.0, 0, 1 << 1),
+                sphere(RigidBodyMode::Dynamic, 21.5, 1, 1 << 0),
             ],
             &[],
             &[],
         );
-        let dt = 1.0 / 60.0;
-        for (flight, expected_contact) in [(false, false), (true, true), (false, false)] {
-            physics.request_reset();
-            physics.advance(&[], 0.0, Mat4::IDENTITY, flight);
-            physics.advance(&[], dt, Mat4::IDENTITY, flight);
-            let x = |index: usize| {
-                physics.rigid_bodies[index]
-                    .bullet_body
-                    .as_ref()
-                    .unwrap()
-                    .get_position()
-                    .x
-            };
-            assert_eq!(x(1) > 1.501, expected_contact);
-            assert_eq!(x(3), 11.5);
-        }
+        physics.apply_contact_exclusions(&[[4, 5], [5, 4]]);
+        physics.advance(&[], 0.0, Mat4::IDENTITY);
+        physics.advance(&[], 1.0 / 60.0, Mat4::IDENTITY);
+        let x = |index: usize| {
+            physics.rigid_bodies[index].bullet_body.as_ref().unwrap().get_position().x
+        };
+        assert!(x(1) > 1.501);
+        assert_eq!(x(3), 11.5);
+        assert_eq!(x(5), 21.5);
     }
 }

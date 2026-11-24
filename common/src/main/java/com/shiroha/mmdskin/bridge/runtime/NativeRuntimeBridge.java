@@ -41,7 +41,6 @@ public final class NativeRuntimeBridge implements
                     physicsConfig.maxLinearVelocity(),
                     physicsConfig.maxAngularVelocity(),
                     physicsConfig.jointsEnabled(),
-                    physicsConfig.kinematicFilter(),
                     physicsConfig.debugLog());
         } catch (UnsatisfiedLinkError e) {
             logger.warn("物理配置 JNI 方法未找到，请重新编译 Rust 库");
@@ -510,11 +509,6 @@ public final class NativeRuntimeBridge implements
     public void setModelGlideTransform(long modelHandle, float x, float y, float z, Quaternionfc rotation) {
         nativeFunc().SetModelGlideTransform(modelHandle, x, y, z,
                 rotation.x(), rotation.y(), rotation.z(), rotation.w());
-    }
-
-    @Override
-    public void setModelFlightState(long modelHandle, boolean flight) {
-        nativeFunc().SetModelFlightState(modelHandle, flight);
     }
 
     @Override

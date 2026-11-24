@@ -88,32 +88,12 @@ static void bt_to_mat4(const btTransform& t, float* m) {
 
 /* ===== 物理世界 ===== */
 
-// 运动学-动态碰撞过滤回调（宽相阶段拦截，解决头发穿透胸部抖动）
-struct KinematicDynamicFilter : public btOverlapFilterCallback {
-    bool needBroadphaseCollision(btBroadphaseProxy* proxy0, btBroadphaseProxy* proxy1) const override {
-        bool collides = (proxy0->m_collisionFilterGroup & proxy1->m_collisionFilterMask) != 0;
-        collides = collides && (proxy1->m_collisionFilterGroup & proxy0->m_collisionFilterMask) != 0;
-        if (!collides) return false;
-
-        auto* obj0 = static_cast<btCollisionObject*>(proxy0->m_clientObject);
-        auto* obj1 = static_cast<btCollisionObject*>(proxy1->m_clientObject);
-        if (!obj0 || !obj1) return true;
-
-        bool k0 = obj0->isKinematicObject();
-        bool k1 = obj1->isKinematicObject();
-        if (k0 != k1) return false;
-
-        return true;
-    }
-};
-
 struct BW_World {
     btDefaultCollisionConfiguration* config;
     btCollisionDispatcher* dispatcher;
     btDbvtBroadphase* broadphase;
     btSequentialImpulseConstraintSolver* solver;
     btDiscreteDynamicsWorld* world;
-    KinematicDynamicFilter kinematicFilter;
 };
 
 BW_World* bw_world_create(float gravity_x, float gravity_y, float gravity_z) {
@@ -188,16 +168,12 @@ void bw_world_remove_constraint(BW_World* w, BW_Constraint* c) {
     w->world->removeConstraint(constraint);
 }
 
-void bw_world_set_kinematic_filter(BW_World* w, bool enabled) {
-    if (!w) return;
-    w->world->getPairCache()->setOverlapFilterCallback(enabled ? &w->kinematicFilter : nullptr);
-    // Rebuild existing contacts when the filter changes, even for overlapping bodies at rest.
-    auto& objects = w->world->getCollisionObjectArray();
-    for (int i = 0; i < objects.size(); ++i) {
-        if (objects[i]->isKinematicObject() && objects[i]->hasContactResponse()) {
-            w->world->refreshBroadphaseProxy(objects[i]);
-        }
-    }
+void bw_rigid_body_ignore_pair(BW_RigidBody* a, BW_RigidBody* b) {
+    if (!a || !b || a == b) return;
+    auto* left = (btRigidBody*)a;
+    auto* right = (btRigidBody*)b;
+    left->setIgnoreCollisionCheck(right, true);
+    right->setIgnoreCollisionCheck(left, true);
 }
 
 /* ===== 碰撞形状 ===== */

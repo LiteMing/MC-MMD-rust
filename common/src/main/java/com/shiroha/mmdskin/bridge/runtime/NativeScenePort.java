@@ -12,9 +12,6 @@ public interface NativeScenePort {
     default void setModelGlideTransform(long modelHandle, float x, float y, float z, Quaternionfc rotation) {
     }
 
-    default void setModelFlightState(long modelHandle, boolean flight) {
-    }
-
     void setAutoBlinkEnabled(long modelHandle, boolean enabled);
 
     void setEyeTrackingEnabled(long modelHandle, boolean enabled);

@@ -12,7 +12,6 @@ public record PhysicsConfigSnapshot(
         float maxLinearVelocity,
         float maxAngularVelocity,
         boolean jointsEnabled,
-        boolean kinematicFilter,
         boolean debugLog) {
 
     public static PhysicsConfigSnapshot from(ConfigData data) {
@@ -26,7 +25,6 @@ public record PhysicsConfigSnapshot(
                 data.physicsMaxLinearVelocity,
                 data.physicsMaxAngularVelocity,
                 data.physicsJointsEnabled,
-                data.physicsKinematicFilter,
                 data.physicsDebugLog);
     }
 }

@@ -172,10 +172,6 @@ public class ConfigManager {
         return provider != null ? provider.isPhysicsJointsEnabled() : true;
     }
 
-    public static boolean isPhysicsKinematicFilter() {
-        return provider != null ? provider.isPhysicsKinematicFilter() : true;
-    }
-
     public static boolean isPhysicsDebugLog() {
         return provider != null ? provider.isPhysicsDebugLog() : false;
     }

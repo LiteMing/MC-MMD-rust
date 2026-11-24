@@ -23,7 +23,6 @@ public interface IPhysicsConfig {
 
     default boolean isPhysicsJointsEnabled() { return true; }
 
-    default boolean isPhysicsKinematicFilter() { return true; }
 
     default boolean isPhysicsDebugLog() { return false; }
 

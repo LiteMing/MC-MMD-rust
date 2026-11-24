@@ -81,7 +81,7 @@ mod ffi {
             disable_collision: bool,
         );
         pub fn bw_world_remove_constraint(world: *mut BW_World, c: *mut BW_Constraint);
-        pub fn bw_world_set_kinematic_filter(world: *mut BW_World, enabled: bool);
+        pub fn bw_rigid_body_ignore_pair(a: *mut BW_RigidBody, b: *mut BW_RigidBody);
 
         // 碰撞形状
         pub fn bw_shape_sphere(radius: c_float) -> *mut BW_Shape;
@@ -257,9 +257,6 @@ impl BulletWorld {
         unsafe { ffi::bw_world_remove_constraint(self.ptr, constraint.ptr) }
     }
 
-    pub fn set_kinematic_filter(&self, enabled: bool) {
-        unsafe { ffi::bw_world_set_kinematic_filter(self.ptr, enabled) }
-    }
 }
 
 impl Drop for BulletWorld {
@@ -366,6 +363,10 @@ impl BulletRigidBody {
     }
 
     /// 设置世界变换
+    pub fn ignore_pair(&self, other: &Self) {
+        unsafe { ffi::bw_rigid_body_ignore_pair(self.ptr, other.ptr) }
+    }
+
     pub fn reset_transform(&self, transform: Mat4) {
         let matrix = transform.to_cols_array();
         unsafe { ffi::bw_rigid_body_reset_transform(self.ptr, matrix.as_ptr()) }

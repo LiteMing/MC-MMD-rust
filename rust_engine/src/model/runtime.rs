@@ -127,10 +127,10 @@ pub struct MmdModel {
 
     // 模型全局变换
     model_transform: Mat4,
-    flight_state: bool,
 
     // 物理系统
     physics: Option<MMDPhysics>,
+    pub(crate) physics_contact_exclusions: Vec<[usize; 2]>,
     physics_enabled: bool,
     /// 骨骼变换缓冲区（避免每帧堆分配）
     physics_bone_transforms_buf: Vec<Mat4>,
@@ -274,8 +274,8 @@ impl MmdModel {
             is_vrm: false,
             vrm_runtime_state: None,
             model_transform: Mat4::IDENTITY,
-            flight_state: false,
             physics: None,
+            physics_contact_exclusions: Vec::new(),
             physics_enabled: false,
             physics_bone_transforms_buf: Vec::new(),
             material_visible: Vec::new(),
@@ -1470,16 +1470,10 @@ impl MmdModel {
     /// 设置模型全局变换
     pub fn set_model_transform(&mut self, transform: Mat4) {
         self.model_transform = transform;
-        self.flight_state = false;
     }
 
     pub fn set_model_glide_transform(&mut self, rotation: Quat, position: Vec3) {
         self.model_transform = Mat4::from_rotation_translation(rotation, position);
-        self.flight_state = true;
-    }
-
-    pub fn set_model_flight_state(&mut self, flight: bool) {
-        self.flight_state = flight;
     }
 
     /// 设置模型位置和朝向（用于惯性计算）
@@ -2410,6 +2404,7 @@ impl MmdModel {
             &self.joints,
             &self.physics_bone_transforms_buf,
         );
+        physics.apply_contact_exclusions(&self.physics_contact_exclusions);
         physics.initialize(&self.physics_bone_transforms_buf);
 
         self.physics = Some(physics);
@@ -2473,7 +2468,6 @@ impl MmdModel {
             &self.physics_bone_transforms_buf,
             delta_time,
             model_transform,
-            self.flight_state,
         );
 
 
