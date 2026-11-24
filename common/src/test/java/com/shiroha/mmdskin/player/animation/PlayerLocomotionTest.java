@@ -17,6 +17,23 @@ class PlayerLocomotionTest {
     }
 
     @Test
+    void remoteStepDepartureHoldsGroundPoseForFourTicks() {
+        var motion = new PlayerLocomotion();
+        motion.sample(1, true, 64, 64, 0, 0, false);
+        motion.sample(2, false, 63.9, 64, 0.1, 0, false);
+        assertTrue(motion.shouldHoldGroundPose());
+        motion.sample(3, false, 63.8, 63.9, 0.2, 0, false);
+        motion.sample(4, false, 63.7, 63.8, 0.3, 0, false);
+        motion.sample(5, false, 63.6, 63.7, 0.4, 0, false);
+        assertTrue(motion.shouldHoldGroundPose());
+        motion.sample(6, false, 63.5, 63.6, 0.5, 0, false);
+        assertTrue(motion.shouldHoldGroundPose());
+        motion.sample(7, false, 63.4, 63.5, 0.6, 0, false);
+        assertFalse(motion.shouldHoldGroundPose());
+        assertNull(motion.airPose(false));
+    }
+
+    @Test
     void standingHopCanPlayThroughTheApexAndLand() {
         var motion = new PlayerLocomotion();
         motion.sample(1, true, 64, 64, 0, 0, false);

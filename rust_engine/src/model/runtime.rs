@@ -22,6 +22,22 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use super::VrmExtensions;
 use super::{MmdMaterial, RuntimeVertex, SubMesh, VertexWeight};
 
+const MMD_NEUTRAL_BONES: &[(&str, f32)] = &[
+    ("センター", 0.0), ("下半身", 0.0), ("上半身", 0.0), ("上半身2", 0.0),
+    ("右肩", 0.0), ("左肩", 0.0), ("右肩P", 0.0), ("左肩P", 0.0),
+    ("右ひじ", 5.0), ("左ひじ", -5.0), ("右手首", 0.0), ("左手首", 0.0),
+    ("右人指１", 8.0), ("右人指２", 5.6), ("右人指３", 3.2),
+    ("右中指１", 8.0), ("右中指２", 5.6), ("右中指３", 3.2),
+    ("右薬指１", 8.0), ("右薬指２", 5.6), ("右薬指３", 3.2),
+    ("右小指１", 8.0), ("右小指２", 5.6), ("右小指３", 3.2),
+    ("右親指１", -4.8), ("右親指２", 2.8),
+    ("左人指１", -8.0), ("左人指２", -5.6), ("左人指３", -3.2),
+    ("左中指１", -8.0), ("左中指２", -5.6), ("左中指３", -3.2),
+    ("左薬指１", -8.0), ("左薬指２", -5.6), ("左薬指３", -3.2),
+    ("左小指１", -8.0), ("左小指２", -5.6), ("左小指３", -3.2),
+    ("左親指１", 4.8), ("左親指２", -2.8),
+];
+
 thread_local! {
     /// 线程局部 PRNG 状态（xorshift32），避免多线程竞态
     static PRNG_STATE: std::cell::Cell<u32> = std::cell::Cell::new(0);
@@ -128,6 +144,8 @@ pub struct MmdModel {
     // 模型全局变换
     model_transform: Mat4,
     model_is_gliding: bool,
+    neutral_pose_bones: Vec<(usize, Quat)>,
+    neutral_pose_bones_ready: bool,
 
     // 物理系统
     physics: Option<MMDPhysics>,
@@ -276,6 +294,8 @@ impl MmdModel {
             vrm_runtime_state: None,
             model_transform: Mat4::IDENTITY,
             model_is_gliding: false,
+            neutral_pose_bones: Vec::new(),
+            neutral_pose_bones_ready: false,
             physics: None,
             physics_contact_exclusions: Vec::new(),
             physics_enabled: false,
@@ -2141,6 +2161,25 @@ impl MmdModel {
         }
     }
 
+    fn apply_mmd_neutral_pose(&mut self) {
+        if self.is_vrm {
+            return;
+        }
+        if !self.neutral_pose_bones_ready {
+            let mut neutral_bones = Vec::with_capacity(MMD_NEUTRAL_BONES.len());
+            for &(name, degrees) in MMD_NEUTRAL_BONES {
+                if let Some(index) = self.bone_manager.find_bone_by_name(name) {
+                    neutral_bones.push((index, Quat::from_rotation_z(degrees.to_radians())));
+                }
+            }
+            self.neutral_pose_bones = neutral_bones;
+            self.neutral_pose_bones_ready = true;
+        }
+        for &(index, rotation) in &self.neutral_pose_bones {
+            self.bone_manager.set_bone_rotation(index, rotation);
+        }
+    }
+
     pub fn set_external_ik_override(&mut self, ik_name: String, enabled: bool) {
         if ik_name.is_empty() {
             return;
@@ -2237,6 +2276,7 @@ impl MmdModel {
 
         self.animation_layer_manager.update(elapsed);
         self.begin_animation();
+        self.apply_mmd_neutral_pose();
         self.bone_manager.reset_all_ik_enabled();
 
         self.animation_layer_manager
@@ -2948,6 +2988,21 @@ mod tests {
         assert_eq!(head.local_to_world.w_axis.truncate(), Vec3::Y * 0.5);
         assert!(head.animation_rotate.dot(Quat::from_rotation_x(0.25)).abs() > 1.0 - 1e-6);
         assert_eq!(model.bone_manager.get_skinning_matrices()[0], head.get_skinning_matrix());
+    }
+
+    #[test]
+    fn missing_base_tracks_use_the_static_mmd_neutral_pose() {
+        let mut model = MmdModel::new();
+        model.bone_manager.add_bone(BoneLink::new("右人指１".into()));
+        model.bone_manager.build_hierarchy();
+        model.animation_layer_manager = AnimationLayerManager::new(1);
+        model.bone_manager.set_bone_rotation(0, Quat::from_rotation_x(1.0));
+
+        model.tick_animation_no_skinning(1.0 / 60.0);
+
+        let expected = Quat::from_rotation_z(8.0_f32.to_radians());
+        let actual = model.bone_manager.get_bone(0).unwrap().animation_rotate;
+        assert!(actual.dot(expected).abs() > 1.0 - 1e-6);
     }
 
     #[test]

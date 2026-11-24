@@ -7,11 +7,22 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.util.HexFormat;
+import java.util.Map;
 import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.*;
 
 class MmdClientResourceBootstrapTest {
+    @Test
+    void whitelistsLegacyReStMotionsIncludingTheOpenMouthIdle() {
+        Map<String, Set<String>> hashes = MmdClientResourceBootstrap.loadReplacedMotionHashes();
+
+        assertTrue(hashes.get("idle.vmd").contains("7ea919ea72021cd88c4eb0c52f09e080315bae0da9c4201118c64c8b3f593162"));
+        assertTrue(hashes.get("idle.vmd").contains("6a938972c44d4128ec0087275c3925e7f7232ef600f803c835b5c523d4c57f75"));
+        assertTrue(hashes.get("jump.vmd").contains("fd1069ec93b574d91419419c87ccfbc2d5300bf2cccc90f60ba1632531fa2ece"));
+        assertTrue(hashes.get("air.vmd").contains("4df8a8bedd7fcc7d34d55aff6b7c518888bc5f1726df940eee3cf001bc6cd931"));
+    }
+
     @Test
     void replacesOnlyRecognizedStockMotions(@TempDir Path folder) throws Exception {
         Path motion = folder.resolve("jump.vmd");

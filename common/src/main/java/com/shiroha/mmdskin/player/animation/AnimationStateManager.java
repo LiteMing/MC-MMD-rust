@@ -94,6 +94,13 @@ public class AnimationStateManager {
                     && (model.animationLibrary().hasLocomotionOverride("jump")
                     || model.animationLibrary().hasLocomotionOverride("air"));
             target = state.locomotion.airPose(splitJump);
+            EntityAnimState.State previous = state.stateLayers[BODY];
+            if (target == null && state.locomotion.shouldHoldGroundPose()
+                    && (previous == EntityAnimState.State.Idle || previous == EntityAnimState.State.Walk
+                    || previous == EntityAnimState.State.Sprint || previous == EntityAnimState.State.Sneak
+                    || previous == EntityAnimState.State.SneakWalk)) {
+                target = previous;
+            }
             if (target == null) {
                 if (!player.isInWater() && state.locomotion.shouldLand(state.stateLayers[BODY] == EntityAnimState.State.Land
                         && !model.modelInstance().isLayerAnimationFinished(BODY))) {

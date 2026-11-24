@@ -4,8 +4,10 @@ import com.shiroha.mmdskin.player.runtime.EntityAnimState.State;
 
 /** Tick-based locomotion inputs shared by local and replicated players. */
 public final class PlayerLocomotion {
-    private static final double TAKEOFF_SPEED = 0.12;
+    private static final double TAKEOFF_SPEED = 0.20;
     private static final double LONG_FALL_HEIGHT = 1.5;
+    private static final double STEP_GRACE_MAX_FALL = 1.25;
+    private static final int STEP_GRACE_TICKS = 4;
     private static final double MOVE_START = 0.025;
     private static final double MOVE_STOP = 0.012;
     private int sampledTick = Integer.MIN_VALUE;
@@ -21,12 +23,14 @@ public final class PlayerLocomotion {
     private boolean landing;
     private boolean heavyLanding;
     private int landingTick;
+    private double currentFallDistance;
 
     public void sample(int tick, boolean onGround, double y, double previousY, double fallDistance,
                        double horizontalDistanceSquared, boolean hasInput) {
         if (sampledTick == tick) return;
         if ((long) tick - sampledTick > 4 || tick < sampledTick) reset();
         sampledTick = tick;
+        currentFallDistance = fallDistance;
 
         double threshold = moving ? MOVE_STOP : MOVE_START;
         moving = horizontalDistanceSquared > threshold * threshold;
@@ -66,6 +70,12 @@ public final class PlayerLocomotion {
     public boolean shouldLand(boolean landAnimationActive) {
         if (!landing || (sampledTick != landingTick && !landAnimationActive)) return false;
         return !movingOrIntent || (heavyLanding && sampledTick - landingTick < 4);
+    }
+
+    public boolean shouldHoldGroundPose() {
+        return airborne && !jumped && !longFall
+                && sampledTick - departureTick <= STEP_GRACE_TICKS
+                && currentFallDistance < STEP_GRACE_MAX_FALL;
     }
 
     public boolean isMoving() {

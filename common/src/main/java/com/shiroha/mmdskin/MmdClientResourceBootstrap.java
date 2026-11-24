@@ -110,7 +110,7 @@ final class MmdClientResourceBootstrap {
         }
     }
 
-    private static Map<String, Set<String>> loadReplacedMotionHashes() {
+    static Map<String, Set<String>> loadReplacedMotionHashes() {
         InputStream resource = MmdSkinClient.class.getResourceAsStream(MOTION_ASSETS + "replaced-vmd.sha256");
         if (resource == null) return Map.of();
         Map<String, Set<String>> hashes = new HashMap<>();
