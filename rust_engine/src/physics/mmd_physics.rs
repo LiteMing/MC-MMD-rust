@@ -15,6 +15,10 @@ use super::config::{get_config, PhysicsConfig};
 use super::mmd_joint::MmdJointData;
 use super::mmd_rigid_body::{MmdRigidBodyData, PhysicsMode};
 
+const GLIDE_GRAVITY_SCALE: f32 = 0.15;
+const GLIDE_DRAG_COEFFICIENT: f32 = 12.0;
+const MAX_GLIDE_DRAG_ACCELERATION: f32 = 24.0;
+
 fn to_bullet_space(vector: Vec3) -> Vec3 {
     Vec3::new(vector.x, vector.y, -vector.z)
 }
@@ -88,6 +92,7 @@ pub struct MMDPhysics {
     render_current_dynamic_pose: Vec<Option<Pose>>,
     previous_model_pose: Option<Pose>,
     simulated_model_pose: Option<Pose>,
+    is_gliding: bool,
     last_follow_frame_rate: bool,
     last_step_position: Vec3,
     smoothed_velocity: Vec3,
@@ -125,6 +130,7 @@ impl MMDPhysics {
             render_current_dynamic_pose: Vec::new(),
             previous_model_pose: None,
             simulated_model_pose: None,
+            is_gliding: false,
             last_follow_frame_rate: config.follow_frame_rate,
             last_step_position: Vec3::ZERO,
             smoothed_velocity: Vec3::ZERO,
@@ -280,6 +286,10 @@ impl MMDPhysics {
     /// Latch a discontinuity. The next evaluated animation pose supplies the reset transforms.
     pub fn request_reset(&mut self) {
         self.previous_model_pose = None;
+    }
+
+    pub fn set_gliding(&mut self, is_gliding: bool) {
+        self.is_gliding = is_gliding;
     }
 
     pub fn advance(
@@ -453,8 +463,9 @@ impl MMDPhysics {
     }
 
     fn step_physics(&mut self, pose: Pose, step: f32, config: &PhysicsConfig) {
-        self.update_gravity(pose.rotation, config.gravity_y);
-        self.apply_inertia(pose, step, config);
+        let gravity_scale = if self.is_gliding { GLIDE_GRAVITY_SCALE } else { 1.0 };
+        self.update_gravity(pose.rotation, config.gravity_y * gravity_scale);
+        self.apply_inertia(pose, step, config, self.is_gliding);
         self.world.step(step, 1, step);
         self.clamp_velocities(config);
     }
@@ -479,16 +490,27 @@ impl MMDPhysics {
         }
     }
 
-    fn apply_inertia(&mut self, pose: Pose, step: f32, config: &PhysicsConfig) {
+    fn apply_inertia(&mut self, pose: Pose, step: f32, config: &PhysicsConfig, is_gliding: bool) {
         let velocity = ((pose.position - self.last_step_position) / step).clamp_length_max(20.0);
         self.last_step_position = pose.position;
         let filtered = self.smoothed_velocity.lerp(velocity, 1.0 - (-12.0 * step).exp());
         let mut acceleration = (self.smoothed_velocity - filtered) / step;
         self.smoothed_velocity = filtered;
-        acceleration.y = (acceleration.y * 0.25).clamp(-10.0, 10.0);
-        let force_per_mass = to_bullet_space(pose.rotation.conjugate() * acceleration)
+        acceleration.y = if acceleration.y > 0.0 {
+            (acceleration.y * 0.10).clamp(0.0, 2.0)
+        } else {
+            (acceleration.y * 0.25).clamp(-10.0, 0.0)
+        };
+        let inertia_force = to_bullet_space(pose.rotation.conjugate() * acceleration)
             .clamp_length_max(config.max_linear_velocity * 6.0)
             * config.inertia_strength;
+        let glide_drag = if is_gliding {
+            to_bullet_space(pose.rotation.conjugate() * -velocity * GLIDE_DRAG_COEFFICIENT)
+                .clamp_length_max(MAX_GLIDE_DRAG_ACCELERATION)
+        } else {
+            Vec3::ZERO
+        };
+        let force_per_mass = inertia_force + glide_drag;
         if force_per_mass.length_squared() <= 1e-8 {
             return;
         }
@@ -890,6 +912,29 @@ mod tests {
         assert!((physics.local_gravity - Vec3::X * get_config().gravity_y).length() < 0.001);
         physics.advance(&[], dt, Mat4::IDENTITY);
         assert!((physics.local_gravity - Vec3::Y * get_config().gravity_y).length() < 0.001);
+    }
+
+    #[test]
+    fn gliding_applies_reverse_motion_drag_with_reduced_gravity() {
+        let simulate = |is_gliding: bool| {
+            let mut physics = MMDPhysics::new().unwrap();
+            physics.build_physics(&[sphere(RigidBodyMode::Dynamic, 0.0, 0, 0)], &[], &[]);
+            physics.advance(&[], 0.0, Mat4::IDENTITY);
+            physics.set_gliding(is_gliding);
+            physics.advance(
+                &[],
+                1.0 / 60.0,
+                Mat4::from_translation(Vec3::X * 0.1),
+            );
+            let body = physics.rigid_bodies[0].bullet_body.as_ref().unwrap();
+            (body.get_linear_velocity(), physics.local_gravity)
+        };
+
+        let (ground_velocity, ground_gravity) = simulate(false);
+        let (glide_velocity, glide_gravity) = simulate(true);
+        assert!(glide_velocity.x < ground_velocity.x);
+        assert!(glide_velocity.y > ground_velocity.y);
+        assert!((glide_gravity.y - ground_gravity.y * GLIDE_GRAVITY_SCALE).abs() < 0.001);
     }
 
     #[test]

@@ -202,8 +202,12 @@ public final class EquipmentAttachments {
             case MAINHAND, OFFHAND -> {
                 HumanoidArm arm = slot == EquipmentSlot.MAINHAND ? player.getMainArm() : player.getMainArm().getOpposite();
                 yield arm == HumanoidArm.RIGHT
-                        ? findBone(nativeFunc, handle, "右手首", "RightHand", "right_hand", "J_Bip_R_Hand")
-                        : findBone(nativeFunc, handle, "左手首", "LeftHand", "left_hand", "J_Bip_L_Hand");
+                        ? findBone(nativeFunc, handle,
+                                "右item", "右アイテム", "右持ち物", "right_item", "rightitem", "ritem", "item_r",
+                                "右手首", "RightHand", "right_hand", "J_Bip_R_Hand")
+                        : findBone(nativeFunc, handle,
+                                "左item", "左アイテム", "左持ち物", "left_item", "leftitem", "litem", "item_l",
+                                "左手首", "LeftHand", "left_hand", "J_Bip_L_Hand");
             }
             case HEAD -> findBone(nativeFunc, handle, "頭", "Head", "head", "J_Bip_C_Head");
             case CHEST -> findBone(nativeFunc, handle, "上半身2", "上半身", "Chest", "Spine", "J_Bip_C_Chest");

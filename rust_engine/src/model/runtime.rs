@@ -127,6 +127,7 @@ pub struct MmdModel {
 
     // 模型全局变换
     model_transform: Mat4,
+    model_is_gliding: bool,
 
     // 物理系统
     physics: Option<MMDPhysics>,
@@ -274,6 +275,7 @@ impl MmdModel {
             is_vrm: false,
             vrm_runtime_state: None,
             model_transform: Mat4::IDENTITY,
+            model_is_gliding: false,
             physics: None,
             physics_contact_exclusions: Vec::new(),
             physics_enabled: false,
@@ -1470,10 +1472,12 @@ impl MmdModel {
     /// 设置模型全局变换
     pub fn set_model_transform(&mut self, transform: Mat4) {
         self.model_transform = transform;
+        self.model_is_gliding = false;
     }
 
     pub fn set_model_glide_transform(&mut self, rotation: Quat, position: Vec3) {
         self.model_transform = Mat4::from_rotation_translation(rotation, position);
+        self.model_is_gliding = true;
     }
 
     /// 设置模型位置和朝向（用于惯性计算）
@@ -1505,7 +1509,10 @@ impl MmdModel {
 
     /// 获取右手矩阵
     pub fn get_right_hand_matrix(&self) -> Mat4 {
-        let names = ["右手首", "右腕", "right_hand", "RightHand"];
+        let names = [
+            "右item", "右アイテム", "右持ち物", "right_item", "rightitem", "ritem", "item_r",
+            "右手首", "右腕", "right_hand", "RightHand",
+        ];
         for name in &names {
             if let Some(idx) = self.bone_manager.find_bone_by_name(name) {
                 return self.bone_manager.get_global_transform(idx);
@@ -1516,7 +1523,10 @@ impl MmdModel {
 
     /// 获取左手矩阵
     pub fn get_left_hand_matrix(&self) -> Mat4 {
-        let names = ["左手首", "左腕", "left_hand", "LeftHand"];
+        let names = [
+            "左item", "左アイテム", "左持ち物", "left_item", "leftitem", "litem", "item_l",
+            "左手首", "左腕", "left_hand", "LeftHand",
+        ];
         for name in &names {
             if let Some(idx) = self.bone_manager.find_bone_by_name(name) {
                 return self.bone_manager.get_global_transform(idx);
@@ -2459,11 +2469,13 @@ impl MmdModel {
         }
 
         let model_transform = self.model_transform;
+        let model_is_gliding = self.model_is_gliding;
 
         // 拆分借用：先取出 physics 避免同时借用 self
         let mut physics = self.physics.take().unwrap();
 
         // Advance kinematic colliders and dynamics on the same fixed clock.
+        physics.set_gliding(model_is_gliding);
         physics.advance(
             &self.physics_bone_transforms_buf,
             delta_time,
