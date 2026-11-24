@@ -156,6 +156,28 @@ void bw_world_remove_rigid_body(BW_World* w, BW_RigidBody* rb) {
     w->world->removeRigidBody(body);
 }
 
+struct BW_PenetrationCheck final : btCollisionWorld::ContactResultCallback {
+    explicit BW_PenetrationCheck(float minimum_depth) : min_depth(minimum_depth) {}
+
+    btScalar min_depth;
+    bool penetrates = false;
+
+    btScalar addSingleResult(
+        btManifoldPoint& point,
+        const btCollisionObjectWrapper*, int, int,
+        const btCollisionObjectWrapper*, int, int) override {
+        if (point.getDistance() < -min_depth) penetrates = true;
+        return btScalar(0);
+    }
+};
+
+bool bw_world_pair_has_penetration(BW_World* w, BW_RigidBody* a, BW_RigidBody* b, float min_depth) {
+    if (!w || !a || !b || a == b) return false;
+    BW_PenetrationCheck check(btMax(btScalar(0), btScalar(min_depth)));
+    w->world->contactPairTest((btCollisionObject*)a, (btCollisionObject*)b, check);
+    return check.penetrates;
+}
+
 void bw_world_add_constraint(BW_World* w, BW_Constraint* c, bool disable_collision) {
     if (!w || !c) return;
     btTypedConstraint* constraint = (btTypedConstraint*)c;

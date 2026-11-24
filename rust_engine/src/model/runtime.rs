@@ -2455,6 +2455,10 @@ impl MmdModel {
             &self.physics_bone_transforms_buf,
         );
         physics.apply_contact_exclusions(&self.physics_contact_exclusions);
+        let ignored_overlaps = physics.ignore_initial_kinematic_overlaps(0.001);
+        if ignored_overlaps > 0 {
+            log::info!("[Bullet3] Ignored {ignored_overlaps} penetrated kinematic/dynamic pairs in the initial PMX pose");
+        }
         physics.initialize(&self.physics_bone_transforms_buf);
 
         self.physics = Some(physics);

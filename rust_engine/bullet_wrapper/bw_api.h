@@ -66,6 +66,7 @@ void bw_world_reset_contacts(BW_World* world);
 void bw_world_set_gravity(BW_World* world, float x, float y, float z);
 void bw_world_add_rigid_body(BW_World* world, BW_RigidBody* rb, int group, int mask);
 void bw_world_remove_rigid_body(BW_World* world, BW_RigidBody* rb);
+bool bw_world_pair_has_penetration(BW_World* world, BW_RigidBody* a, BW_RigidBody* b, float min_depth);
 void bw_world_add_constraint(BW_World* world, BW_Constraint* c, bool disable_collision);
 void bw_world_remove_constraint(BW_World* world, BW_Constraint* c);
 void bw_rigid_body_ignore_pair(BW_RigidBody* a, BW_RigidBody* b);

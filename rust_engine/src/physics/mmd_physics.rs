@@ -82,6 +82,7 @@ pub struct MMDPhysics {
     // --- 预分配缓冲区（避免每帧堆分配） ---
     /// 动态刚体关联的骨骼索引集合（构建时计算一次）
     dynamic_bone_indices: HashSet<usize>,
+    ignored_collision_pairs: HashSet<(usize, usize)>,
     /// 动态骨骼变换结果缓冲区（复用内存）
     dynamic_bone_buf: Vec<(usize, Mat4)>,
 
@@ -122,6 +123,7 @@ impl MMDPhysics {
             fps: config.physics_fps.clamp(30.0, 120.0),
             max_substep_count: config.max_substep_count.max(1),
             dynamic_bone_indices: HashSet::new(),
+            ignored_collision_pairs: HashSet::new(),
             dynamic_bone_buf: Vec::new(),
             kinematic_targets: Vec::new(),
             target_step_start: Vec::new(),
@@ -606,10 +608,10 @@ impl MMDPhysics {
         self.world.set_gravity(x, y, z);
     }
 
-    pub(crate) fn apply_contact_exclusions(&self, pairs: &[[usize; 2]]) {
-        let mut seen = HashSet::new();
+    pub(crate) fn apply_contact_exclusions(&mut self, pairs: &[[usize; 2]]) {
         for &[left, right] in pairs {
-            if left == right || !seen.insert((left.min(right), left.max(right))) {
+            let pair = (left.min(right), left.max(right));
+            if left == right || !self.ignored_collision_pairs.insert(pair) {
                 continue;
             }
             let body = |index: usize| self.rigid_bodies.get(index)?.bullet_body.as_ref();
@@ -618,6 +620,46 @@ impl MMDPhysics {
                 _ => log::warn!("PMX collision exclusion references missing rigid bodies: {left}, {right}"),
             }
         }
+    }
+
+    pub(crate) fn ignore_initial_kinematic_overlaps(&mut self, minimum_depth: f32) -> usize {
+        let mut ignored = 0;
+        for target_index in 0..self.kinematic_targets.len() {
+            let kinematic_index = self.kinematic_targets[target_index].body_index;
+            let kinematic = &self.rigid_bodies[kinematic_index];
+            let kinematic_bit = 1u16 << kinematic.group.min(15);
+
+            for dynamic_index in 0..self.rigid_bodies.len() {
+                let dynamic = &self.rigid_bodies[dynamic_index];
+                if dynamic.physics_mode == PhysicsMode::FollowBone
+                    || (dynamic_index == kinematic_index)
+                    || (kinematic.group_mask & (1u16 << dynamic.group.min(15))) == 0
+                    || (dynamic.group_mask & kinematic_bit) == 0
+                {
+                    continue;
+                }
+
+                let pair = (kinematic_index.min(dynamic_index), kinematic_index.max(dynamic_index));
+                if self.ignored_collision_pairs.contains(&pair) {
+                    continue;
+                }
+                let (Some(kinematic_body), Some(dynamic_body)) =
+                    (&kinematic.bullet_body, &dynamic.bullet_body)
+                else {
+                    continue;
+                };
+
+                if self.world.pair_has_penetration(kinematic_body, dynamic_body, minimum_depth) {
+                    kinematic_body.ignore_pair(dynamic_body);
+                    self.ignored_collision_pairs.insert(pair);
+                    ignored += 1;
+                }
+            }
+        }
+        if ignored > 0 {
+            self.world.reset_contacts();
+        }
+        ignored
     }
 
     pub fn rigid_body_count(&self) -> usize {
@@ -1010,5 +1052,41 @@ mod tests {
         assert!(x(1) > 1.501);
         assert_eq!(x(3), 11.5);
         assert_eq!(x(5), 21.5);
+    }
+
+    #[test]
+    fn initial_follow_bone_penetrations_are_ignored_only_when_masks_allow_contact() {
+        let simulate = |dynamic_x: f32, kinematic_mask: u16| {
+            let mut physics = MMDPhysics::new().unwrap();
+            let mut kinematic = sphere(RigidBodyMode::Static, 0.0, 0, kinematic_mask);
+            kinematic.bone_index = 0;
+            physics.build_physics(
+                &[
+                    kinematic,
+                    sphere(RigidBodyMode::Dynamic, dynamic_x, 1, 1 << 0),
+                ],
+                &[],
+                &[Mat4::IDENTITY],
+            );
+            physics.apply_contact_exclusions(&[]);
+            let ignored = physics.ignore_initial_kinematic_overlaps(0.001);
+            physics.advance(&[Mat4::IDENTITY], 0.0, Mat4::IDENTITY);
+            physics.advance(&[Mat4::IDENTITY], 1.0 / 60.0, Mat4::IDENTITY);
+            let dynamic_x = physics.rigid_bodies[1]
+                .bullet_body.as_ref().unwrap().get_position().x;
+            (ignored, dynamic_x)
+        };
+
+        let (overlap_ignored, overlapping_x) = simulate(1.5, 1 << 1);
+        assert_eq!(overlap_ignored, 1);
+        assert!((overlapping_x - 1.5).abs() < 1e-4);
+
+        let (separated_ignored, separated_x) = simulate(4.0, 1 << 1);
+        assert_eq!(separated_ignored, 0);
+        assert!((separated_x - 4.0).abs() < 1e-4);
+
+        let (masked_ignored, masked_x) = simulate(1.5, 0);
+        assert_eq!(masked_ignored, 0);
+        assert!((masked_x - 1.5).abs() < 1e-4);
     }
 }

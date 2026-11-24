@@ -75,6 +75,12 @@ mod ffi {
             mask: c_int,
         );
         pub fn bw_world_remove_rigid_body(world: *mut BW_World, rb: *mut BW_RigidBody);
+        pub fn bw_world_pair_has_penetration(
+            world: *mut BW_World,
+            a: *mut BW_RigidBody,
+            b: *mut BW_RigidBody,
+            min_depth: c_float,
+        ) -> bool;
         pub fn bw_world_add_constraint(
             world: *mut BW_World,
             c: *mut BW_Constraint,
@@ -248,6 +254,15 @@ impl BulletWorld {
 
     pub fn remove_rigid_body(&self, rb: &BulletRigidBody) {
         unsafe { ffi::bw_world_remove_rigid_body(self.ptr, rb.ptr) }
+    }
+
+    pub fn pair_has_penetration(
+        &self,
+        a: &BulletRigidBody,
+        b: &BulletRigidBody,
+        min_depth: f32,
+    ) -> bool {
+        unsafe { ffi::bw_world_pair_has_penetration(self.ptr, a.ptr, b.ptr, min_depth) }
     }
 
     pub fn add_constraint(&self, constraint: &BulletConstraint, disable_collision: bool) {
