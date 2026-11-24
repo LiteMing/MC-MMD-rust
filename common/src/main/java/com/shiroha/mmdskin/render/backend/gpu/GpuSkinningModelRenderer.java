@@ -11,8 +11,10 @@ import com.shiroha.mmdskin.render.material.SubMeshDrawHelper;
 import com.shiroha.mmdskin.render.pipeline.LightingHelper;
 import com.shiroha.mmdskin.render.pipeline.RenderPerformanceProfiler;
 import com.shiroha.mmdskin.render.shader.SkinningComputeShader;
+import com.shiroha.mmdskin.render.shader.ShaderConstants;
 import com.shiroha.mmdskin.render.shader.SurfaceRain;
 import com.shiroha.mmdskin.render.shader.ToonRenderHelper;
+import com.shiroha.mmdskin.render.shader.ToonMultisampleTarget;
 import com.shiroha.mmdskin.render.shader.ToonShaderCpu;
 import com.shiroha.mmdskin.render.scene.RenderScene;
 import net.minecraft.client.Minecraft;
@@ -290,11 +292,20 @@ final class GpuSkinningModelRenderer {
     }
 
     private static void renderToon(GpuSkinningModelInstance target, float lightIntensity, SurfaceRain water) {
-        renderToonMainPass(target, lightIntensity, water, false);
-        if (GpuSkinningModelInstance.toonConfig.isOutlineEnabled()) {
-            renderOutlinePass(target);
+        boolean outline = GpuSkinningModelInstance.toonConfig.isOutlineEnabled();
+        var mainTarget = Minecraft.getInstance().getMainRenderTarget();
+        boolean multisampled = ToonMultisampleTarget.begin(mainTarget, outline, target, ShaderConstants.MAX_BONES,
+                Math.min(128, target.cachedDispatchParams.morphCount()), target.mats,
+                target.modelViewMatBuff, target.projMatBuff);
+        boolean drawn = false;
+        try {
+            renderToonMainPass(target, lightIntensity, water, false);
+            if (outline) renderOutlinePass(target);
+            renderToonMainPass(target, lightIntensity, water, true);
+            drawn = true;
+        } finally {
+            if (multisampled) ToonMultisampleTarget.end(mainTarget, drawn);
         }
-        renderToonMainPass(target, lightIntensity, water, true);
         GL46C.glUseProgram(0);
     }
 

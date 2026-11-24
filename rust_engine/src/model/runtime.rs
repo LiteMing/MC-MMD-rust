@@ -154,6 +154,8 @@ pub struct MmdModel {
     gpu_morph_offsets: Vec<f32>,
     /// Morph 权重数组（用于 GPU）
     gpu_morph_weights: Vec<f32>,
+    gpu_morph_bounds: Vec<Vec3>,
+    gpu_skin_bounds: Option<Option<super::render_bounds::GpuSkinBounds>>,
     /// 顶点 Morph 索引映射（GPU Morph 索引 -> MorphManager 索引）
     vertex_morph_indices: Vec<usize>,
     /// 顶点 Morph 数量
@@ -294,6 +296,8 @@ impl MmdModel {
             original_normals: Vec::new(),
             gpu_morph_offsets: Vec::new(),
             gpu_morph_weights: Vec::new(),
+            gpu_morph_bounds: Vec::new(),
+            gpu_skin_bounds: None,
             vertex_morph_indices: Vec::new(),
             vertex_morph_count: 0,
             gpu_morph_initialized: false,
@@ -1701,6 +1705,7 @@ impl MmdModel {
 
     /// 初始化 GPU 蒙皮数据（模型加载后调用）
     pub fn init_gpu_skinning_data(&mut self) {
+        self.gpu_skin_bounds = None;
         let vertex_count = self.vertices.len();
 
         // 初始化骨骼索引和权重缓冲区（每顶点 4 个）
@@ -1881,6 +1886,7 @@ impl MmdModel {
         let total_floats = self.vertex_morph_count * vertex_count * 3;
         self.gpu_morph_offsets = vec![0.0f32; total_floats];
         self.gpu_morph_weights = vec![0.0f32; self.vertex_morph_count];
+        self.gpu_morph_bounds = vec![Vec3::ZERO; self.vertex_morph_count];
 
         // 填充稀疏数据到密集格式
         for (morph_idx, &global_morph_idx) in self.vertex_morph_indices.iter().enumerate() {
@@ -1893,6 +1899,8 @@ impl MmdModel {
                         self.gpu_morph_offsets[idx] = offset.offset.x;
                         self.gpu_morph_offsets[idx + 1] = offset.offset.y;
                         self.gpu_morph_offsets[idx + 2] = offset.offset.z;
+                        self.gpu_morph_bounds[morph_idx] =
+                            self.gpu_morph_bounds[morph_idx].max(offset.offset.abs());
                     }
                 }
             }
@@ -1943,6 +1951,31 @@ impl MmdModel {
 
     pub fn get_vertex_morph_count(&self) -> usize {
         self.vertex_morph_count
+    }
+
+    /// CPU skinning already supplies final positions. GPU skinning uses a conservative
+    /// per-bone envelope to avoid reading the skinned vertex buffer back from the GPU.
+    pub fn render_bounds(&mut self, gpu_bones: usize, gpu_morphs: usize) -> Option<[f32; 6]> {
+        use super::render_bounds::{Bounds, GpuSkinBounds};
+
+        if gpu_bones == 0 {
+            let mut bounds = Bounds::EMPTY;
+            for position in self.update_positions_raw.chunks_exact(3) {
+                bounds.include(Vec3::from_slice(position));
+            }
+            return bounds.to_array();
+        }
+
+        let matrices = self.bone_manager.get_skinning_matrices();
+        let skin = self.gpu_skin_bounds.get_or_insert_with(|| GpuSkinBounds::new(
+            &self.vertices, &self.bone_indices, &self.bone_weights, matrices.len(), gpu_bones,
+        )).as_ref()?;
+        let morph_margin = self.gpu_morph_bounds.iter()
+            .zip(&self.gpu_morph_weights).take(gpu_morphs)
+            .fold(Vec3::ZERO, |margin, (&bounds, &weight)| {
+                margin + bounds * weight.max(0.0)
+            });
+        skin.posed(matrices, morph_margin).to_array()
     }
 
     pub fn get_gpu_morph_offsets_ptr(&self) -> *const f32 {

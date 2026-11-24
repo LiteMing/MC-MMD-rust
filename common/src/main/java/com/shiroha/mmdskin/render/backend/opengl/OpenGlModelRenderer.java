@@ -10,6 +10,7 @@ import com.shiroha.mmdskin.render.bootstrap.ClientRenderRuntime;
 import com.shiroha.mmdskin.render.shader.ToonShaderCpu;
 import com.shiroha.mmdskin.render.shader.SurfaceRain;
 import com.shiroha.mmdskin.render.shader.ToonRenderHelper;
+import com.shiroha.mmdskin.render.shader.ToonMultisampleTarget;
 import com.shiroha.mmdskin.render.scene.RenderScene;
 import com.shiroha.mmdskin.render.pipeline.LightingHelper;
 import com.shiroha.mmdskin.render.pipeline.RenderPerformanceProfiler;
@@ -448,12 +449,19 @@ final class OpenGlModelRenderer {
         SurfaceRain water = scene != null && scene.isWorldScene() && !IrisCompat.isRenderingShadows()
                 ? target.surfaceRain.update(entity, target.nativeBackendPort(), target.nativeModelHandle(), target.vertexCount,
                         target.vertexBufferObject, target.normalBufferObject, pitch, glideRotation) : null;
-        renderToonMainPass(target, lightIntensity, water, false);
-
-        if (OpenGlModelInstance.toonConfig.isOutlineEnabled()) {
-            renderOutlinePass(target);
+        boolean outline = OpenGlModelInstance.toonConfig.isOutlineEnabled();
+        var mainTarget = Minecraft.getInstance().getMainRenderTarget();
+        boolean multisampled = ToonMultisampleTarget.begin(mainTarget, outline, target, 0, 0, target.mats,
+                target.modelViewMatBuff, target.projMatBuff);
+        boolean drawn = false;
+        try {
+            renderToonMainPass(target, lightIntensity, water, false);
+            if (outline) renderOutlinePass(target);
+            renderToonMainPass(target, lightIntensity, water, true);
+            drawn = true;
+        } finally {
+            if (multisampled) ToonMultisampleTarget.end(mainTarget, drawn);
         }
-        renderToonMainPass(target, lightIntensity, water, true);
 
         GL46C.glBindBuffer(GL46C.GL_ARRAY_BUFFER, 0);
         GL46C.glBindBuffer(GL46C.GL_ELEMENT_ARRAY_BUFFER, 0);

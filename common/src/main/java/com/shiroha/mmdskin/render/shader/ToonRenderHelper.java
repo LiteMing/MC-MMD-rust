@@ -85,6 +85,19 @@ public class ToonRenderHelper {
                 (id, opacity) -> shader.bindOutlineMaterial(materials[id], opacity, width));
     }
 
+    static float outlineBoundsPadding(ModelMaterial[] materials) {
+        float scale = 0f;
+        for (ModelMaterial material : materials) {
+            if (material.pmx == null) {
+                scale = Math.max(scale, 1f);
+            } else if (material.pmx.hasEdge() && material.pmx.values()[13] > 0f) {
+                scale = Math.max(scale, material.pmx.edgeScale());
+            }
+        }
+        // Upper bound for the view-space extrusion in toon_outline_body.vert.glsl.
+        return toonConfig.getOutlineWidth() * scale * 3f;
+    }
+
     public static void setupToonUniforms(ToonShaderBase shader, float lightIntensity, Vector3f lightDirection) {
         float lightX = 0.35f;
         float lightY = 0.85f;

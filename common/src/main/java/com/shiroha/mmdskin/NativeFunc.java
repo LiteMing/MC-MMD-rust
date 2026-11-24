@@ -53,6 +53,7 @@ public class NativeFunc {
     public native boolean GetPmxRenderMaterial(long model, int index, float[] values);
 
     public native int GetFootIkPositions(long model, float[] positions);
+    public native boolean GetRenderBounds(long model, int gpuBones, int gpuMorphs, float[] bounds);
 
     public native void SetFootTerrain(long model, float[] offsets);
 

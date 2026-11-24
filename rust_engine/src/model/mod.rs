@@ -3,6 +3,7 @@
 mod loader;
 mod material;
 mod runtime;
+mod render_bounds;
 mod submesh;
 
 mod bone_mapping;

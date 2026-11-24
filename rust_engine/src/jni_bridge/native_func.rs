@@ -634,6 +634,23 @@ pub extern "system" fn Java_com_shiroha_mmdskin_NativeFunc_GetPmxRenderMaterial(
 }
 
 #[no_mangle]
+pub extern "system" fn Java_com_shiroha_mmdskin_NativeFunc_GetRenderBounds(
+    env: JNIEnv,
+    _class: JClass,
+    model: jlong,
+    gpu_bones: jint,
+    gpu_morphs: jint,
+    bounds: JFloatArray,
+) -> jboolean {
+    let models = MODELS.read().unwrap();
+    let Some(model) = models.get(&model) else { return 0 };
+    let Some(values) = model.lock().unwrap().render_bounds(
+        gpu_bones.max(0) as usize, gpu_morphs.max(0) as usize,
+    ) else { return 0 };
+    env.set_float_array_region(&bounds, 0, &values).is_ok() as jboolean
+}
+
+#[no_mangle]
 pub extern "system" fn Java_com_shiroha_mmdskin_NativeFunc_GetFootIkPositions(
     env: JNIEnv,
     _class: JClass,

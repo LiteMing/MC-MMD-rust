@@ -283,6 +283,11 @@ public final class NativeRuntimeBridge implements
     }
 
     @Override
+    public boolean getRenderBounds(long modelHandle, int gpuBones, int gpuMorphs, float[] bounds) {
+        return nativeFunc().GetRenderBounds(modelHandle, gpuBones, gpuMorphs, bounds);
+    }
+
+    @Override
     public void setFootTerrain(long modelHandle, float[] offsets) {
         nativeFunc().SetFootTerrain(modelHandle, offsets);
     }

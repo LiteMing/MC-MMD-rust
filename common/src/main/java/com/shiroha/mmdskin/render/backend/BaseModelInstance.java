@@ -57,6 +57,9 @@ public abstract class BaseModelInstance implements ModelInstance {
 
     private volatile boolean vrActive;
     protected final AtomicLong nativeUpdateRevision = new AtomicLong(0L);
+    private float[] renderBounds;
+    private long boundsRevision = Long.MIN_VALUE;
+    private boolean hasBounds;
     private boolean physicsStateInitialized = false;
     private boolean physicsEnabled = true;
 
@@ -69,6 +72,16 @@ public abstract class BaseModelInstance implements ModelInstance {
             throw new IllegalStateException("nativeRenderBackendPort has not been initialized");
         }
         return nativeRenderBackendPort;
+    }
+
+    public final float[] renderBounds(int gpuBones, int gpuMorphs) {
+        long revision = nativeUpdateRevision.get();
+        if (boundsRevision != revision) {
+            if (renderBounds == null) renderBounds = new float[6];
+            hasBounds = backendPort().getRenderBounds(model, gpuBones, gpuMorphs, renderBounds);
+            boundsRevision = revision;
+        }
+        return hasBounds ? renderBounds : null;
     }
 
     @Override
