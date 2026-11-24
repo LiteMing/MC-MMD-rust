@@ -49,7 +49,7 @@ public class ConfigData {
     public float toonShadowB = 0.94f;
     public float toonSpecularPower = 96.0f;
     public float toonSpecularIntensity = 0.015f;
-    public boolean toonOutlineEnabled = true;
+    public boolean toonOutlineEnabled = false;
     public float toonOutlineWidth = 0.0022f;
     public float toonOutlineR = 0.06f;
     public float toonOutlineG = 0.08f;

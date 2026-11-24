@@ -12,7 +12,7 @@ public interface IToonConfig {
 
     default int getToonLevels() { return 4; }
 
-    default boolean isToonOutlineEnabled() { return true; }
+    default boolean isToonOutlineEnabled() { return false; }
 
     default float getToonOutlineWidth() { return 0.0022f; }
 

@@ -236,7 +236,7 @@ public class ModConfigScreen {
             .startBooleanToggle(
                 Component.translatable("gui.mmdskin.mod_settings.toon_outline"),
                 data.toonOutlineEnabled)
-            .setDefaultValue(true)
+            .setDefaultValue(false)
             .setTooltip(Component.translatable("gui.mmdskin.mod_settings.toon_outline.tooltip"))
             .setSaveConsumer(value -> data.toonOutlineEnabled = value)
             .build());
