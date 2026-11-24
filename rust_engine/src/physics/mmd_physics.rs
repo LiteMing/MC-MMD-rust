@@ -572,9 +572,9 @@ mod tests {
             &[],
         );
         let dt = 1.0 / 60.0;
-        for (gliding, expected_contact) in [(false, false), (true, true), (false, false)] {
+        for (flight, expected_contact) in [(false, false), (true, true), (false, false)] {
             physics.reset();
-            physics.sync_bodies_with_model_velocity(&[], dt, Mat4::IDENTITY, gliding);
+            physics.sync_bodies_with_model_velocity(&[], dt, Mat4::IDENTITY, flight);
             physics.set_gravity(0.0, 0.0, 0.0);
             physics.step_simulation(dt);
             let x = |index: usize| {
