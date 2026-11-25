@@ -2,14 +2,20 @@ package com.shiroha.mmdskin.render.shader;
 
 import com.shiroha.mmdskin.bridge.runtime.NativeRenderBackendPort;
 import com.shiroha.mmdskin.config.ConfigManager;
+import com.shiroha.mmdskin.render.material.ModelMaterial;
+import com.shiroha.mmdskin.render.material.SubMeshDrawHelper;
 import com.shiroha.mmdskin.render.pipeline.RenderPerformanceProfiler;
 import com.shiroha.mmdskin.util.AssetsUtil;
+import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.Arrays;
+import java.util.function.Supplier;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.phys.shapes.CollisionContext;
 import org.joml.Quaternionfc;
 import org.joml.Vector3f;
 import org.lwjgl.opengl.GL;
@@ -24,6 +30,7 @@ public final class SurfaceRain {
     private static final int MAX_MESHES = 8;
     private static final long STEP_NANOS = 100_000_000L;
     private static final long WEATHER_SAMPLE_NANOS = 200_000_000L;
+    private static final float SHELTER_DROPLET_FADE_SECONDS = 0.72f;
     private static final double FULL_DETAIL_DISTANCE_SQUARED = 12 * 12;
     private static final double MAX_DISTANCE_SQUARED = 18 * 18;
     private static final SurfaceRain[] RESIDENT = new SurfaceRain[MAX_MESHES];
@@ -32,6 +39,9 @@ public final class SurfaceRain {
     private static int rainUniform;
     private static int deltaUniform;
     private static int pitchUniform;
+    private static int hasTopDepthUniform;
+    private static int topProjectionUniform;
+    private static int topBiasUniform;
     private static long lastAllocation;
     private static long lastPhaseUpdate;
     private static double sharedPhase;
@@ -56,9 +66,16 @@ public final class SurfaceRain {
     private boolean topologyUnsupported;
     private final BlockPos.MutableBlockPos weatherProbe = new BlockPos.MutableBlockPos();
 
+    public record OccluderMesh(int uv, int indices, int indexBytes, int indexType,
+                               ModelMaterial[] materials, ByteBuffer submeshes, int submeshCount,
+                               SubMeshDrawHelper.AlphaResolver alpha, Supplier<float[]> bounds) {}
+
     public SurfaceRain update(Entity entity, NativeRenderBackendPort backend, long handle, int vertexCount,
-                              int positions, int normals, int originalPositions, float pitch, Quaternionfc bodyRotation) {
-        if (!ConfigManager.isSurfaceRainEnabled() || entity == null) {
+                              int positions, int normals, int originalPositions, float pitch, Quaternionfc bodyRotation,
+                              OccluderMesh occluders) {
+        boolean enabled = ConfigManager.isSurfaceRainEnabled();
+        if (!enabled || entity == null) {
+            if (!enabled && program >= 0) clearShaders();
             close();
             wetness = 0;
             exposure = 0;
@@ -83,7 +100,8 @@ public final class SurfaceRain {
             exposure = sampleExposure(entity);
             lastWeatherSample = now;
         }
-        droplets = Mth.lerp(1f - (float) Math.exp(-elapsed * 4f), droplets, exposure);
+        droplets = exposure == 0f ? Math.max(0f, droplets - elapsed / SHELTER_DROPLET_FADE_SECONDS)
+                : Mth.lerp(1f - (float) Math.exp(-elapsed * 4f), droplets, exposure);
         wetness = Mth.clamp(wetness + elapsed * (0.64f * exposure * (1f - wetness)
                 - (1f - exposure) / 12f), 0f, 1f);
         if (wetness <= 0.002f) {
@@ -131,7 +149,7 @@ public final class SurfaceRain {
                         }
                     }
                 }
-                if (adjacency != 0) step(now, vertexCount, positions, normals);
+                if (adjacency != 0) step(now, vertexCount, positions, normals, occluders);
             } finally {
                 profiler.endTimer(RenderPerformanceProfiler.SECTION_SURFACE_RAIN, start);
             }
@@ -144,24 +162,36 @@ public final class SurfaceRain {
         float rain = level.getRainLevel(1.0f);
         if (rain <= 0.01f) return 0;
         var bounds = entity.getBoundingBox();
-        int y = Mth.floor(bounds.minY + bounds.getYsize() * 0.65);
-        int minX = Mth.floor(bounds.minX), maxX = Mth.floor(bounds.maxX - 1e-5);
-        int minZ = Mth.floor(bounds.minZ), maxZ = Mth.floor(bounds.maxZ - 1e-5);
-        int exposed = level.isRainingAt(weatherProbe.set(minX, y, minZ)) ? 1 : 0;
-        int samples = 1;
-        if (minX != maxX) {
-            if (level.isRainingAt(weatherProbe.set(maxX, y, minZ))) exposed++;
-            samples++;
-        }
-        if (minZ != maxZ) {
-            if (level.isRainingAt(weatherProbe.set(minX, y, maxZ))) exposed++;
-            samples++;
-            if (minX != maxX) {
-                if (level.isRainingAt(weatherProbe.set(maxX, y, maxZ))) exposed++;
-                samples++;
+        double y = bounds.maxY - Math.min(0.10, bounds.getYsize() * 0.10);
+        double insetX = Math.min(0.12, bounds.getXsize() * 0.25);
+        double insetZ = Math.min(0.12, bounds.getZsize() * 0.25);
+        double minX = bounds.minX + insetX, maxX = bounds.maxX - insetX;
+        double minZ = bounds.minZ + insetZ, maxZ = bounds.maxZ - insetZ;
+        int exposed = exposedAt(level, (minX + maxX) * 0.5, y, (minZ + maxZ) * 0.5)
+                + exposedAt(level, minX, y, minZ) + exposedAt(level, minX, y, maxZ)
+                + exposedAt(level, maxX, y, minZ) + exposedAt(level, maxX, y, maxZ);
+        return rain * exposed / 5f;
+    }
+
+    private int exposedAt(Level level, double x, double y, double z) {
+        int bx = Mth.floor(x), by = Mth.floor(y), bz = Mth.floor(z);
+        weatherProbe.set(bx, by, bz);
+        if (!level.hasChunkAt(weatherProbe) || !level.isRainingAt(weatherProbe)) return 0;
+
+        // The vanilla rain check covers the full column using MOTION_BLOCKING.
+        // Check near the head for collision geometry that the heightmap omits.
+        int scanLimit = Math.min(level.getMaxBuildHeight(), by + 12);
+        for (int scanY = Math.max(by, level.getMinBuildHeight()); scanY < scanLimit; scanY++) {
+            weatherProbe.setY(scanY);
+            var state = level.getBlockState(weatherProbe);
+            if (state.isAir()) continue;
+            var shape = state.getCollisionShape(level, weatherProbe, CollisionContext.empty());
+            for (var box : shape.toAabbs()) {
+                if (box.maxY + scanY > y && x >= bx + box.minX && x <= bx + box.maxX
+                        && z >= bz + box.minZ && z <= bz + box.maxZ) return 0;
             }
         }
-        return rain * exposed / samples;
+        return 1;
     }
 
     public int buffer() { return moisture[active]; }
@@ -186,7 +216,17 @@ public final class SurfaceRain {
         }
     }
 
-    private void step(long now, int vertexCount, int positions, int normals) {
+    private void step(long now, int vertexCount, int positions, int normals, OccluderMesh occluders) {
+        boolean hasTopDepth = exposure > 0.01f && RainTopDepth.draw(up, positions, occluders);
+        int previousTextureUnit = 0, previousTexture = 0, previousSampler = 0;
+        if (hasTopDepth) {
+            previousTextureUnit = GL43C.glGetInteger(GL43C.GL_ACTIVE_TEXTURE);
+            GL43C.glActiveTexture(GL43C.GL_TEXTURE0);
+            previousTexture = GL43C.glGetInteger(GL43C.GL_TEXTURE_BINDING_2D);
+            previousSampler = GL43C.glGetInteger(GL43C.GL_SAMPLER_BINDING);
+            GL43C.glBindSampler(0, 0);
+            GL43C.glBindTexture(GL43C.GL_TEXTURE_2D, RainTopDepth.texture());
+        }
         int target = GL43C.GL_SHADER_STORAGE_BUFFER;
         int genericBinding = GL43C.glGetInteger(GL43C.GL_SHADER_STORAGE_BUFFER_BINDING);
         int previousProgram = GL43C.glGetInteger(GL43C.GL_CURRENT_PROGRAM);
@@ -205,6 +245,8 @@ public final class SurfaceRain {
             float elapsed = lastStep == 0 ? 0.1f : Math.min(0.2f, (now - lastStep) * 1e-9f);
             GL43C.glUniform1f(deltaUniform, elapsed);
             GL43C.glUniform3f(pitchUniform, up.x, up.y, up.z);
+            GL43C.glUniform1i(hasTopDepthUniform, hasTopDepth ? 1 : 0);
+            if (hasTopDepth) RainTopDepth.uploadProjection(topProjectionUniform, topBiasUniform);
             GL43C.glDispatchCompute((vertexCount + 127) / 128, 1, 1);
             GL43C.glMemoryBarrier(GL43C.GL_VERTEX_ATTRIB_ARRAY_BARRIER_BIT | GL43C.GL_SHADER_STORAGE_BARRIER_BIT);
             active = 1 - active;
@@ -215,7 +257,18 @@ public final class SurfaceRain {
             }
             GL43C.glBindBuffer(target, genericBinding);
             GL43C.glUseProgram(previousProgram);
+            if (hasTopDepth) {
+                GL43C.glBindTexture(GL43C.GL_TEXTURE_2D, previousTexture);
+                GL43C.glBindSampler(0, previousSampler);
+                GL43C.glActiveTexture(previousTextureUnit);
+            }
         }
+    }
+
+    public static void clearShaders() {
+        RainTopDepth.clear();
+        if (program > 0) GL43C.glDeleteProgram(program);
+        program = -1;
     }
 
     public void close() {
@@ -255,6 +308,9 @@ public final class SurfaceRain {
                 rainUniform = GL43C.glGetUniformLocation(program, "RainStrength");
                 deltaUniform = GL43C.glGetUniformLocation(program, "StepSeconds");
                 pitchUniform = GL43C.glGetUniformLocation(program, "Up");
+                hasTopDepthUniform = GL43C.glGetUniformLocation(program, "HasTopDepth");
+                topProjectionUniform = GL43C.glGetUniformLocation(program, "TopProjView");
+                topBiasUniform = GL43C.glGetUniformLocation(program, "TopBias");
             }
         }
         return program > 0;

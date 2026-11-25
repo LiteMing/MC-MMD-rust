@@ -10,6 +10,27 @@ uniform int VertexCount;
 uniform float RainStrength;
 uniform float StepSeconds;
 uniform vec3 Up;
+layout(binding = 0) uniform sampler2D TopDepthMap;
+uniform bool HasTopDepth;
+uniform mat4 TopProjView;
+uniform vec2 TopBias;
+
+const ivec2 DepthOffsets[5] = ivec2[](ivec2(0), ivec2(-1, 0), ivec2(1, 0), ivec2(0, -1), ivec2(0, 1));
+
+float skyExposure(vec3 p, vec3 n) {
+    if (!HasTopDepth) return 1.0;
+    vec3 projected = (TopProjView * vec4(p + TopBias.x * (0.35 * n + Up), 1.0)).xyz * 0.5 + 0.5;
+    if (any(lessThan(projected, vec3(0.0))) || any(greaterThanEqual(projected, vec3(1.0)))) return 1.0;
+    ivec2 size = textureSize(TopDepthMap, 0);
+    ivec2 pixel = ivec2(projected.xy * vec2(size));
+    float exposure = 0.0;
+    for (int tap = 0; tap < 5; tap++) {
+        ivec2 samplePixel = clamp(pixel + DepthOffsets[tap], ivec2(0), size - 1);
+        float nearestSurface = texelFetch(TopDepthMap, samplePixel, 0).r;
+        exposure += projected.z <= nearestSurface + TopBias.y ? 1.0 : 0.0;
+    }
+    return exposure * 0.2;
+}
 
 vec3 vertexPosition(int i) {
     int k = i * 3;
@@ -20,6 +41,9 @@ void main() {
     int i = int(gl_GlobalInvocationID.x);
     if (i >= VertexCount) return;
     vec3 p = vertexPosition(i);
+    int k = i * 3;
+    vec3 n = vec3(normal[k], normal[k + 1], normal[k + 2]);
+    float skyExposed = skyExposure(p, n);
     float film = water[i];
     float transport = 0.0;
     for (int edge = 0; edge < 6; edge++) {
@@ -27,12 +51,15 @@ void main() {
         if (j < 0) break;
         vec3 stepAlongSurface = vertexPosition(j) - p;
         float slope = dot(stepAlongSurface, Up) / max(length(stepAlongSurface), 0.0001);
-        transport += max(slope, 0.0) * water[j] + min(slope, 0.0) * film;
+        // Follow the exterior downhill without feeding water into deep cover.
+        transport += max(slope, 0.0) * water[j] * skyExposed * skyExposed + min(slope, 0.0) * film;
     }
-    int k = i * 3;
-    vec3 n = vec3(normal[k], normal[k + 1], normal[k + 2]);
-    float deposition = 0.90 * RainStrength * (0.12 + 0.88 * clamp(dot(Up, n), 0.0, 1.0));
-    float evaporation = mix(0.36, 0.20, RainStrength);
+    float directHit = skyExposed * (0.08 + 0.92 * clamp(dot(Up, n), 0.0, 1.0));
+    float deposition = 0.95 * RainStrength * directHit;
+    // Existing film survives shelter. During rain, covered mesh interiors dry
+    // faster as the surrounding exposed fabric continues to collect water.
+    float shadowDrain = HasTopDepth ? 0.72 * (1.0 - smoothstep(0.08, 0.48, skyExposed)) : 0.0;
+    float evaporation = mix(0.052, 0.17, RainStrength) + shadowDrain;
     nextWater[i] = clamp(film + StepSeconds * ((1.0 - film) * deposition - evaporation * film
             + (0.72 / 6.0) * transport), 0.0, 1.0);
 }

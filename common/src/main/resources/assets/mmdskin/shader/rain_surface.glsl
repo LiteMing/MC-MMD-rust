@@ -162,7 +162,8 @@ RainSurfaceState evaluateRainSurface(vec3 normal, vec3 position, vec3 anchor, ve
                                     float surfaceWater, int faceShading) {
     RainSurfaceState rain = RainSurfaceState(0.0, vec3(0.0), 0.0, 0.0, 0.0, 0.0, 0.0);
     if (RainWetness <= 0.0 || MaterialNoRain || faceShading == 2) return rain;
-    float film = RainWetness * (HasRainMesh ? 0.84 + 0.16 * clamp(surfaceWater, 0.0, 1.0) : 0.92);
+    float localWater = clamp(surfaceWater, 0.0, 1.0);
+    float film = RainWetness * (HasRainMesh ? mix(0.10, 1.0, smoothstep(0.02, 0.45, localWater)) : 0.92);
     rain.albedoDarken = 0.14 * film;
     rain.wetFilm = film;
     if (!HasRainAtlas || !HasRainReference || RainDroplets < 0.005 || RainDropSettings.y <= 0.0) return rain;
@@ -185,7 +186,8 @@ RainSurfaceState evaluateRainSurface(vec3 normal, vec3 position, vec3 anchor, ve
     float facing = dot(normal, up);
     float distanceToEye = length(position);
     float exposed = smoothstep(-0.34, 0.06, facing);
-    float wet = RainDroplets * smoothstep(0.015, 0.64, film) * exposed;
+    float localDropletMask = HasRainMesh ? smoothstep(0.08, 0.36, localWater) : 1.0;
+    float wet = RainDroplets * smoothstep(0.015, 0.64, film) * exposed * localDropletMask;
     bool face = faceShading == 1;
     float beadDistance = face ? 1.0 - smoothstep(2.6, 4.8, distanceToEye)
                               : 1.0 - smoothstep(4.5, 8.0, distanceToEye);

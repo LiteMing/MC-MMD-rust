@@ -31,6 +31,7 @@ import com.shiroha.mmdskin.compat.vr.VRBoneDriver;
 import com.shiroha.mmdskin.debug.client.PerformanceHud;
 import com.shiroha.mmdskin.render.backend.RenderBackendRegistry;
 import com.shiroha.mmdskin.render.backend.gpu.GpuSkinningModelInstance;
+import com.shiroha.mmdskin.render.shader.SurfaceRain;
 import com.shiroha.mmdskin.render.backend.opengl.OpenGlModelInstance;
 import com.shiroha.mmdskin.render.pipeline.LivingEntityModelStateHelper;
 import com.shiroha.mmdskin.render.port.RenderBackendSettingsPort;
@@ -81,6 +82,7 @@ public final class ClientRenderRuntime {
     public static void clearToonShaders() {
         GpuSkinningModelInstance.clearToonShader();
         OpenGlModelInstance.clearToonShader();
+        SurfaceRain.clearShaders();
     }
 
     public static synchronized void initialize() {

@@ -448,7 +448,10 @@ final class OpenGlModelRenderer {
 
         SurfaceRain water = scene != null && scene.isWorldScene() && !IrisCompat.isRenderingShadows()
                 ? target.surfaceRain.update(entity, target.nativeBackendPort(), target.nativeModelHandle(), target.vertexCount,
-                        target.vertexBufferObject, target.normalBufferObject, 0, pitch, glideRotation) : null;
+                        target.vertexBufferObject, target.normalBufferObject, 0, pitch, glideRotation,
+                        new SurfaceRain.OccluderMesh(target.texcoordBufferObject, target.indexBufferObject,
+                                target.indexElementSize, target.indexType, target.mats, target.subMeshDataBuf,
+                                target.subMeshCount, target::effectiveMaterialAlpha, () -> target.renderBounds(0, 0))) : null;
         boolean outline = OpenGlModelInstance.toonConfig.isOutlineEnabled();
         var mainTarget = Minecraft.getInstance().getMainRenderTarget();
         boolean multisampled = ToonMultisampleTarget.begin(mainTarget, outline, target, 0, 0, target.mats,

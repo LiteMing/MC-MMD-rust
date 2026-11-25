@@ -88,6 +88,30 @@ public final class SubMeshDrawHelper {
         }
     }
 
+    /** Draw solid rain coverage without changing RenderSystem's cached texture or cull state. */
+    public static void drawRainOccluders(ByteBuffer meshes, int count, int indexBytes, int indexType,
+                                         TextureResolver textures, AlphaResolver alpha,
+                                         int opacityUniform, int texturedUniform) {
+        int lastTexture = -1;
+        for (int i = 0; i < count; i++) {
+            int base = i * SUB_MESH_STRIDE;
+            if (meshes.get(base + 16) == 0) continue;
+            int material = meshes.getInt(base);
+            float opacity = alpha.resolve(material, meshes.getFloat(base + 12));
+            if (opacity < 0.50f) continue;
+
+            int texture = textures.resolve(material);
+            if (texture != lastTexture) {
+                GL46C.glBindTexture(GL46C.GL_TEXTURE_2D, texture);
+                GL46C.glUniform1i(texturedUniform, texture != 0 ? 1 : 0);
+                lastTexture = texture;
+            }
+            GL46C.glUniform1f(opacityUniform, opacity);
+            GL46C.glDrawElements(GL46C.GL_TRIANGLES, meshes.getInt(base + 8), indexType,
+                    (long) meshes.getInt(base + 4) * indexBytes);
+        }
+    }
+
     public static void drawOutline(ByteBuffer subMeshDataBuf,
                                    int subMeshCount,
                                    int indexElementSize,
