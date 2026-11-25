@@ -4,34 +4,27 @@ import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.math.Axis;
 import com.shiroha.mmdskin.NativeFunc;
 import net.minecraft.client.resources.model.BakedModel;
-import net.minecraft.core.registries.BuiltInRegistries;
-import net.minecraft.core.registries.Registries;
-import net.minecraft.resources.ResourceLocation;
-import net.minecraft.tags.TagKey;
 import net.minecraft.util.Mth;
-import net.minecraft.world.item.BlockItem;
-import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemDisplayContext;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
-import net.minecraft.world.item.ShieldItem;
-import net.minecraft.world.item.TridentItem;
 import org.joml.Matrix3f;
 import org.joml.Matrix4f;
 import org.joml.Quaternionf;
 import org.joml.Vector3f;
 
 final class HeldItemTransform {
-    private enum Kind { BOW, CROSSBOW, SHIELD, TRIDENT, POLEARM, BLOCK, OTHER }
-
-    private static final TagKey<Item> POLEARMS =
-            TagKey.create(Registries.ITEM, new ResourceLocation("mmdskin", "polearms"));
     // ItemRenderer centers baked items by half a block. These pivots are in that centered space.
     private static final Vector3f BOW_GRIP = new Vector3f(-0.23f, 0.21f, 0);
     private static final Vector3f CROSSBOW_STOCK = new Vector3f(0.25f, -0.25f, 0);
     private static final Vector3f SHIELD_HANDLE = new Vector3f(-0.5f, -0.5f, -0.77f);
     private static final Vector3f TRIDENT_CARRY_GRIP = new Vector3f(-0.5f, -1.88f, -0.5f);
     private static final Vector3f TRIDENT_SHAFT = new Vector3f(-0.5f, -1.34f, -0.5f);
+
+    // The origin of the third-person item display sits just above the center of a closed hand.
+    private static final Vector3f DISPLAY_GRIP = new Vector3f(0, -0.08f, 0.085f);
+    private static final Quaternionf DISPLAY_RIGHT = displayToPalm(1);
+    private static final Quaternionf DISPLAY_LEFT = displayToPalm(-1);
 
     private static final Quaternionf BOW_CARRY = spriteRotation(new Vector3f(1, 0, 0), new Vector3f(0, 0, -1));
     private static final Quaternionf CROSSBOW_CARRY_RIGHT = crossbowRotation(false, false);
@@ -57,33 +50,6 @@ final class HeldItemTransform {
 
     private HeldItemTransform() {}
 
-    private static Kind classify(ItemStack stack) {
-        if (stack.getItem() instanceof ShieldItem) return Kind.SHIELD;
-        if (stack.getItem() instanceof TridentItem) return Kind.TRIDENT;
-        return switch (stack.getUseAnimation()) {
-            case BOW -> Kind.BOW;
-            case CROSSBOW -> Kind.CROSSBOW;
-            case BLOCK -> Kind.SHIELD;
-            case SPEAR -> Kind.POLEARM;
-            default -> {
-                if (stack.is(POLEARMS) || looksLikePolearm(BuiltInRegistries.ITEM.getKey(stack.getItem()).getPath())) {
-                    yield Kind.POLEARM;
-                }
-                yield stack.getItem() instanceof BlockItem ? Kind.BLOCK : Kind.OTHER;
-            }
-        };
-    }
-
-    private static boolean looksLikePolearm(String path) {
-        return hasName(path, "spear") || hasName(path, "polearm") || hasName(path, "pike")
-                || hasName(path, "lance") || hasName(path, "halberd") || hasName(path, "glaive");
-    }
-
-    private static boolean hasName(String path, String name) {
-        return path.equals(name) || path.startsWith(name + "_") || path.endsWith("_" + name)
-                || path.contains("_" + name + "_");
-    }
-
     static void apply(PoseStack pose, ItemStack item, BakedModel model, ItemDisplayContext context,
                       boolean left, boolean using, long avatar, Matrix4f grip, float lookYaw, float lookPitch) {
         if (item.is(Items.BOW) && !model.isCustomRenderer()) {
@@ -100,7 +66,7 @@ final class HeldItemTransform {
             recenter(pose, model, context, left, using ? TRIDENT_SHAFT : TRIDENT_CARRY_GRIP,
                     using ? relativeToPalm(grip, TRIDENT_CHARGE) : TRIDENT_CARRY);
         } else {
-            applyRelative(pose, classify(item), left, using);
+            applyDisplayFrame(pose, left);
         }
     }
 
@@ -173,16 +139,18 @@ final class HeldItemTransform {
         pose.mulPose(DISPLAY_CORRECTION);
     }
 
-    private static void applyRelative(PoseStack pose, Kind kind, boolean left, boolean using) {
-        float side = left ? -1 : 1;
-        // Modded models keep their own third-person displays and receive a small palm-relative adjustment.
-        switch (kind) {
-            case BOW -> pose.mulPose(Axis.ZP.rotationDegrees(side * (using ? 0 : 20)));
-            case CROSSBOW -> pose.mulPose(Axis.ZP.rotationDegrees(side * (using ? 0 : 15)));
-            case SHIELD -> pose.mulPose(Axis.YP.rotationDegrees(side * (using ? 0 : -15)));
-            case TRIDENT, POLEARM -> pose.mulPose(Axis.XP.rotationDegrees(using ? -35 : -12));
-            case BLOCK -> pose.translate(0, -0.055, 0.04);
-            case OTHER -> { }
-        }
+    static void applyDisplayFrame(PoseStack pose, boolean left) {
+        pose.mulPose(left ? DISPLAY_LEFT : DISPLAY_RIGHT);
+        pose.translate(-DISPLAY_GRIP.x, -DISPLAY_GRIP.y, -DISPLAY_GRIP.z);
+    }
+
+    private static Quaternionf displayToPalm(int hand) {
+        // +Y is up the held model and -Z is the forward edge. Both frames are proper rotations.
+        // The item renderer applies the model's own handed display after this change of basis.
+        Vector3f up = new Vector3f(hand * 0.46f, 0.68f, -0.57f).normalize();
+        Vector3f back = new Vector3f(0, 0, -1).fma(up.z, up).normalize();
+        return new Quaternionf().setFromNormalized(new Matrix3f()
+                .setColumn(0, up.cross(back, new Vector3f())).setColumn(1, up).setColumn(2, back))
+                .rotateX(10f * Mth.DEG_TO_RAD).normalize();
     }
 }
