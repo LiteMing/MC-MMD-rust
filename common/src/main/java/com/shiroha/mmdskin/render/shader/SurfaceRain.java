@@ -45,17 +45,22 @@ public final class SurfaceRain {
     private float exposure;
     private float wetness;
     private float drawWetness;
+    private float droplets;
+    private int referenceBuffer;
+    private int ownedReferenceBuffer;
+    private boolean referenceUnavailable;
     private float phase;
     private final Vector3f up = new Vector3f();
     private boolean topologyUnsupported;
     private final BlockPos.MutableBlockPos weatherProbe = new BlockPos.MutableBlockPos();
 
     public SurfaceRain update(Entity entity, NativeRenderBackendPort backend, long handle, int vertexCount,
-                              int positions, int normals, float pitch, Quaternionfc glideRotation) {
+                              int positions, int normals, int originalPositions, float pitch, Quaternionfc bodyRotation) {
         if (!ConfigManager.isSurfaceRainEnabled() || entity == null) {
             close();
             wetness = 0;
             exposure = 0;
+            droplets = 0;
             lastWetnessUpdate = 0;
             lastWeatherSample = 0;
             return null;
@@ -68,6 +73,7 @@ public final class SurfaceRain {
         float elapsed = lastWetnessUpdate == 0 ? 0 : (now - lastWetnessUpdate) * 1e-9f;
         if (elapsed > 1f) {
             wetness = Math.max(0, wetness - (elapsed - 0.2f) / 12f);
+            droplets = 0;
             elapsed = 0.2f;
         }
         lastWetnessUpdate = now;
@@ -75,6 +81,7 @@ public final class SurfaceRain {
             exposure = sampleExposure(entity);
             lastWeatherSample = now;
         }
+        droplets = Mth.lerp(1f - (float) Math.exp(-elapsed * 4f), droplets, exposure);
         wetness = Mth.clamp(wetness + elapsed * (0.64f * exposure * (1f - wetness)
                 - (1f - exposure) / 12f), 0f, 1f);
         if (wetness <= 0.002f) {
@@ -87,7 +94,16 @@ public final class SurfaceRain {
         phase = Math.floorMod(now, 128_000_000_000L) * 1e-9f;
         float radians = pitch * Mth.DEG_TO_RAD;
         up.set(0, Mth.cos(radians), -Mth.sin(radians));
-        if (glideRotation != null) glideRotation.transformInverse(up.set(0, 1, 0));
+        if (bodyRotation != null) bodyRotation.transformInverse(up.set(0, 1, 0));
+
+        referenceBuffer = originalPositions;
+        if (referenceBuffer == 0 && !referenceUnavailable && vertexCount > 0 && vertexCount <= MAX_VERTICES) {
+            if (ownedReferenceBuffer == 0) {
+                ownedReferenceBuffer = uploadReference(backend, handle, vertexCount);
+                referenceUnavailable = ownedReferenceBuffer == 0;
+            }
+            referenceBuffer = ownedReferenceBuffer;
+        }
 
         if ((lastStep == 0 || now - lastStep >= STEP_NANOS) && !topologyUnsupported
                 && vertexCount > 0 && vertexCount <= MAX_VERTICES
@@ -142,8 +158,25 @@ public final class SurfaceRain {
 
     public int buffer() { return moisture[active]; }
     public float wetness() { return drawWetness; }
+    public float droplets() { return droplets; }
+    public int referenceBuffer() { return referenceBuffer; }
     public float phase() { return phase; }
     public Vector3f up() { return up; }
+
+    private static int uploadReference(NativeRenderBackendPort backend, long handle, int vertices) {
+        var data = MemoryUtil.memAlloc(vertices * 3 * Float.BYTES);
+        int previous = GL43C.glGetInteger(GL43C.GL_ARRAY_BUFFER_BINDING);
+        try {
+            if (backend.copyOriginalPositionsToBuffer(handle, data, vertices) != vertices) return 0;
+            int buffer = GL43C.glGenBuffers();
+            GL43C.glBindBuffer(GL43C.GL_ARRAY_BUFFER, buffer);
+            GL43C.glBufferData(GL43C.GL_ARRAY_BUFFER, data, GL43C.GL_STATIC_DRAW);
+            return buffer;
+        } finally {
+            GL43C.glBindBuffer(GL43C.GL_ARRAY_BUFFER, previous);
+            MemoryUtil.memFree(data);
+        }
+    }
 
     private void step(long now, int vertexCount, int positions, int normals) {
         int target = GL43C.GL_SHADER_STORAGE_BUFFER;
@@ -178,6 +211,11 @@ public final class SurfaceRain {
     }
 
     public void close() {
+        if (ownedReferenceBuffer != 0) {
+            GL43C.glDeleteBuffers(ownedReferenceBuffer);
+            ownedReferenceBuffer = 0;
+        }
+        referenceBuffer = 0;
         if (adjacency == 0) return;
         GL43C.glDeleteBuffers(adjacency);
         GL43C.glDeleteBuffers(moisture);

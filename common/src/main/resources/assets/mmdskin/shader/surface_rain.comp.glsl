@@ -34,5 +34,5 @@ void main() {
     float deposition = 0.90 * RainStrength * (0.12 + 0.88 * clamp(dot(Up, n), 0.0, 1.0));
     float evaporation = mix(0.36, 0.20, RainStrength);
     nextWater[i] = clamp(film + StepSeconds * ((1.0 - film) * deposition - evaporation * film
-            + 0.72 * transport), 0.0, 1.0);
+            + (0.72 / 6.0) * transport), 0.0, 1.0);
 }

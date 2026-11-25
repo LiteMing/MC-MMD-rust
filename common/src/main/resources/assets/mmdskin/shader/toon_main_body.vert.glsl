@@ -5,6 +5,7 @@ layout(location = 1) in vec3 Normal;
 layout(location = 2) in vec2 UV0;
 layout(location = 3) in vec2 SphereUV;
 layout(location = 4) in float SurfaceWater;
+layout(location = 5) in vec3 RainReference;
 
 uniform mat4 ProjMat;
 uniform mat4 ModelViewMat;
@@ -18,8 +19,8 @@ out vec3 viewPos;
 out vec3 viewLightDir;
 out vec2 sphereUV;
 out float surfaceWater;
-out vec2 rainPosition;
-out float runoffSlope;
+out vec3 rainAnchor;
+out vec3 viewRainUp;
 
 void main() {
     vec4 viewPosition = ModelViewMat * vec4(Position, 1.0);
@@ -31,15 +32,8 @@ void main() {
     texCoord0 = UV0;
     sphereUV = SphereUV;
     surfaceWater = SurfaceWater;
-    if (RainWetness > 0.0) {
-        vec3 sideways = cross(RainUp, abs(RainUp.z) > 0.97 ? vec3(0, 1, 0) : vec3(0, 0, 1));
-        vec3 across = normalize(sideways);
-        rainPosition = vec2(dot(Position, across + cross(across, RainUp) * 0.63), dot(Position, RainUp));
-        runoffSlope = 1.0 - abs(dot(Normal, RainUp));
-    } else {
-        rainPosition = vec2(0.0);
-        runoffSlope = 0.0;
-    }
+    rainAnchor = RainReference;
+    viewRainUp = RainWetness > 0.0 ? normalize(normalMatrix * RainUp) : vec3(0, 1, 0);
 
     gl_Position = ProjMat * viewPosition;
 }

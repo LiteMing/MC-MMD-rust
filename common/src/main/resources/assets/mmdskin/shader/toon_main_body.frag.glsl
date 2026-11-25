@@ -6,8 +6,8 @@ in vec3 viewPos;
 in vec3 viewLightDir;
 in vec2 sphereUV;
 in float surfaceWater;
-in vec2 rainPosition;
-in float runoffSlope;
+in vec3 rainAnchor;
+in vec3 viewRainUp;
 
 uniform sampler2D Sampler0;
 uniform sampler2D SphereSampler;
@@ -18,6 +18,8 @@ uniform bool HasDiffuse;
 uniform bool PupilParallax;
 uniform float RainWetness;
 uniform bool HasRainMesh;
+uniform bool HasRainReference;
+uniform float RainDroplets;
 uniform float RainPhase;
 uniform int FaceShading;
 uniform bool TranslucentPass;
@@ -44,29 +46,86 @@ float saturate(float value) {
     return clamp(value, 0.0, 1.0);
 }
 
-vec2 rainStreak(vec2 position) {
-    vec2 grid = position * vec2(4.8, 1.16);
-    // Compute coverage from continuous coordinates to avoid flicker at cell boundaries.
-    float edge = max(fwidth(grid.x), 0.008);
-    float farFade = 1.0 - smoothstep(0.12, 0.45, edge);
-    float lane = floor(grid.x);
-    float seed = fract(sin(lane * 127.1 + 19.7) * 43758.5453);
-    float center = 0.18 + 0.64 * seed + 0.09 * sin(position.y * 1.7 + seed * 23.0);
-    float crossDistance = abs(fract(grid.x) - center);
-    float speed = 1.0 + floor(3.0 * seed);
-    float down = fract(grid.y + RainPhase * speed + seed * 19.3);
-    float bead = 1.0 - smoothstep(0.03, 0.16, abs(down - 0.20));
-    float trail = smoothstep(0.17, 0.30, down) * (1.0 - smoothstep(0.34, 0.83, down));
-    float width = mix(0.023, 0.067, bead);
-    float coverage = (1.0 - smoothstep(width, width + edge, crossDistance))
-            * smoothstep(0.27, 0.52, seed) * farFade;
-    return vec2(coverage * trail, coverage * bead);
+vec3 waterSeed(vec2 cell) {
+    vec3 seed = fract(vec3(cell.xyx) * vec3(0.163, 0.127, 0.119));
+    seed += dot(seed, seed.yxz + 17.41);
+    return fract((seed.xxy + seed.yzz) * seed.zyx);
+}
+
+float waterCell(vec2 anchor, vec2 flow, float falling, float chart) {
+    vec2 grid = anchor * 1.66;
+    float footprint = max(length(fwidth(grid)), 0.004);
+    float detail = 1.0 - smoothstep(0.055, 0.25, footprint);
+    vec2 cell = floor(grid) + vec2(13.0, 67.0) * chart;
+    vec3 seed = waterSeed(cell);
+    float rate = 0.75 + 0.25 * floor(4.0 * seed.z);
+    float phase = RainPhase * rate + seed.y;
+    float age = fract(phase);
+    float cycle = mod(floor(phase), 128.0 * rate);
+    vec3 event = waterSeed(cell + vec2(1.7, 3.1) * cycle);
+    float eventMask = 1.0 - step(mix(0.08, 0.34, RainDroplets), event.x);
+    float life = smoothstep(0.0, 0.16, age) * (1.0 - smoothstep(0.65, 1.0, age));
+
+    vec2 down = flow * inversesqrt(max(dot(flow, flow), 1e-8));
+    vec2 offset = fract(grid) - mix(vec2(0.31), vec2(0.69), event.yz);
+    offset -= down * (age - 0.50) * 0.30 * falling;
+    float radius = mix(0.045, 0.085, seed.x);
+    float bead = 1.0 - smoothstep(0.0, radius + footprint, length(offset));
+    float along = -dot(offset, down);
+    float side = dot(offset, vec2(-down.y, down.x));
+    side += 0.011 * sin(along * 38.0 + seed.x * 6.28) * smoothstep(0.0, 0.10, along);
+    float tail = smoothstep(0.0, 0.025, along) * (1.0 - smoothstep(0.045, 0.19, along));
+    tail *= 1.0 - smoothstep(0.009, 0.023 + footprint * 0.65, abs(side));
+    return (bead * bead + tail * falling * 0.34) * eventMask * life * detail;
+}
+
+vec3 waterReflection(vec3 normal, vec3 viewDir, vec3 halfDir, float film, float fresnel) {
+    float facing = dot(normal, normalize(viewRainUp));
+    float sheen = 0.035 * pow(saturate(dot(normal, halfDir)), 34.0) + 0.013 * fresnel * fresnel;
+    vec3 light = vec3(0.82, 0.90, 1.0) * mix(0.52, 1.0, saturate(LightIntensity));
+    if (!HasRainReference || RainDroplets < 0.005) return light * sheen * film;
+
+    vec3 dx = dFdx(viewPos);
+    vec3 dy = dFdy(viewPos);
+    vec3 ax = dFdx(rainAnchor);
+    vec3 ay = dFdy(rainAnchor);
+    vec3 perpendicularX = cross(dy, normal);
+    vec3 perpendicularY = cross(normal, dx);
+    float area = dot(dx, perpendicularX);
+    float inverseArea = sign(area) / max(abs(area), 1e-10);
+    vec3 down = -normalize(viewRainUp);
+    // Project gravity onto the posed surface and express it in the bind-pose charts.
+    vec3 flow = inverseArea * (ax * dot(perpendicularX, down) + ay * dot(perpendicularY, down));
+    vec3 weight = abs(cross(ax, ay));
+    weight /= max(max(weight.x, weight.y), max(weight.z, 1e-12));
+    weight *= weight;
+    weight *= weight;
+    weight /= max(dot(weight, vec3(1.0)), 1e-8);
+    float falling = 1.0 - smoothstep(0.37, 0.82, facing);
+    float height = weight.x * waterCell(rainAnchor.zy, flow.zy, falling, 1.0)
+                 + weight.y * waterCell(rainAnchor.xz, flow.xz, falling, 2.0)
+                 + weight.z * waterCell(rainAnchor.xy, flow.xy, falling, 3.0);
+    height *= RainDroplets * smoothstep(-0.33, 0.05, facing) * film;
+    vec3 gradient = inverseArea * (perpendicularX * dFdx(height) + perpendicularY * dFdy(height));
+    vec3 wetNormal = normalize(normal - gradient * (0.0012 / max(1.0, length(gradient) * 0.0014)));
+    float glint = pow(saturate(dot(wetNormal, halfDir)), 52.0);
+    float bounce = pow(1.0 - saturate(dot(wetNormal, viewDir)), 4.0);
+    return light * (sheen * film + height * (0.13 + 0.43 * glint + 0.11 * bounce));
 }
 
 void main() {
     vec3 normal = normalize(viewNormal);
     if (!gl_FrontFacing) normal = -normal;
     vec3 viewDir = normalize(-viewPos);
+    vec3 lightDir = normalize(viewLightDir);
+    vec3 halfDir = normalize(lightDir + viewDir);
+    float fresnel = 1.0 - saturate(dot(viewDir, normal));
+    vec3 reflectedRain = vec3(0.0);
+    if (RainWetness > 0.0 && FaceShading == 0) {
+        float film = RainWetness * (HasRainMesh ? 0.84 + 0.16 * saturate(surfaceWater) : 0.92);
+        // Evaluate screen derivatives before either alpha pass discards fragments.
+        reflectedRain = waterReflection(normal, viewDir, halfDir, film, fresnel);
+    }
     vec2 diffuseUV = texCoord0;
     if (PupilParallax) {
         vec3 dx = dFdx(viewPos), dy = dFdy(viewPos);
@@ -86,7 +145,6 @@ void main() {
     }
 
     vec3 albedo = texColor.rgb * (PmxMaterial ? MaterialDiffuse : vec3(1.0));
-    vec3 lightDir = normalize(viewLightDir);
 
     vec3 additiveSphere = vec3(0.0);
     if (SphereMode != 0 && FaceShading == 0) {
@@ -124,7 +182,6 @@ void main() {
     vec3 ambient = PmxMaterial && FaceShading == 0 ? clamp(MaterialAmbient, 0.0, 1.0) * 0.11 : vec3(0.0);
     vec3 finalColor = (albedo * mix(tone, vec3(1.0), ambient) + additiveSphere) * lightFactor;
 
-    vec3 halfDir = normalize(lightDir + viewDir);
     float specAngle = saturate(dot(normal, halfDir));
     float specular = pow(specAngle, max(SpecularPower, 1.0));
     float specThreshold = mix(0.82, 0.96, clamp(SpecularPower / 96.0, 0.0, 1.0));
@@ -136,23 +193,12 @@ void main() {
         finalColor += vec3(1.0) * specBand * SpecularIntensity * specMask * 0.5;
     }
 
-    float fresnel = 1.0 - saturate(dot(viewDir, normal));
     float rim = pow(fresnel, max(RimPower, 1.0));
     if (FaceShading == 0) {
         finalColor += albedo * rim * RimIntensity * lightFactor * 0.22;
     }
 
-    if (RainWetness > 0.0 && FaceShading == 0) {
-        float film = RainWetness * (HasRainMesh ? mix(0.36, 1.0, saturate(surfaceWater)) : 0.58);
-        vec2 runoff = rainStreak(rainPosition) * smoothstep(0.08, 0.73, runoffSlope);
-        runoff *= smoothstep(0.05, 0.52, film);
-        float reflected = pow(specAngle, mix(16.0, 44.0, film));
-        vec3 skyReflection = vec3(0.70, 0.80, 0.91) * max(LightIntensity, 0.28);
-        finalColor *= 1.0 - 0.27 * film - 0.16 * runoff.x;
-        finalColor += skyReflection * (film * (0.39 * reflected + 0.14 * fresnel)
-                + runoff.x * (0.035 + 0.09 * reflected)
-                + runoff.y * (0.11 + 0.25 * reflected + 0.13 * fresnel));
-    }
+    finalColor += reflectedRain;
 
     fragColor = vec4(finalColor, TranslucentPass ? alpha : 1.0);
     fragData1 = vec4(normal * 0.5 + 0.5, 1.0);

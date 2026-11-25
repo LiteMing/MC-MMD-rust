@@ -448,7 +448,7 @@ final class OpenGlModelRenderer {
 
         SurfaceRain water = scene != null && scene.isWorldScene() && !IrisCompat.isRenderingShadows()
                 ? target.surfaceRain.update(entity, target.nativeBackendPort(), target.nativeModelHandle(), target.vertexCount,
-                        target.vertexBufferObject, target.normalBufferObject, pitch, glideRotation) : null;
+                        target.vertexBufferObject, target.normalBufferObject, 0, pitch, glideRotation) : null;
         boolean outline = OpenGlModelInstance.toonConfig.isOutlineEnabled();
         var mainTarget = Minecraft.getInstance().getMainRenderTarget();
         boolean multisampled = ToonMultisampleTarget.begin(mainTarget, outline, target, 0, 0, target.mats,
@@ -544,6 +544,7 @@ final class OpenGlModelRenderer {
         ToonRenderHelper.drawMaterials(OpenGlModelInstance.toonShaderCpu, target.mats, target.subMeshDataBuf,
                 target.subMeshCount, target.indexElementSize, target.indexType, target::effectiveMaterialAlpha, translucent);
         GL46C.glDisableVertexAttribArray(3);
+        GL46C.glDisableVertexAttribArray(5);
         GL46C.glDisableVertexAttribArray(4);
 
         if (posLoc != -1) GL46C.glDisableVertexAttribArray(posLoc);

@@ -88,7 +88,7 @@ final class GpuSkinningModelRenderer {
             if (useToon && GpuSkinningModelInstance.toonShaderCpu != null && GpuSkinningModelInstance.toonShaderCpu.isInitialized()) {
                 SurfaceRain water = scene != null && scene.isWorldScene() && !IrisCompat.isRenderingShadows()
                         ? target.surfaceRain.update(entityIn, nativeBackend, modelHandle, target.vertexCount,
-                                target.skinnedPositionsBuffer, target.skinnedNormalsBuffer, entityPitch, glideRotation) : null;
+                                target.skinnedPositionsBuffer, target.skinnedNormalsBuffer, target.positionBufferObject, entityPitch, glideRotation) : null;
                 renderToon(target, light.intensity(), water);
             } else {
                 renderNormal(target, minecraft, light.intensity(), light.blockLight(), light.skyLight(), light.skyDarken());
@@ -341,6 +341,7 @@ final class GpuSkinningModelRenderer {
         ToonRenderHelper.drawMaterials(GpuSkinningModelInstance.toonShaderCpu, target.mats, target.subMeshDataBuf,
                 target.subMeshCount, target.indexElementSize, target.indexType, target::effectiveMaterialAlpha, translucent);
         GL46C.glDisableVertexAttribArray(3);
+        GL46C.glDisableVertexAttribArray(5);
         GL46C.glDisableVertexAttribArray(4);
 
         if (toonPosLoc != -1) GL46C.glDisableVertexAttribArray(toonPosLoc);
