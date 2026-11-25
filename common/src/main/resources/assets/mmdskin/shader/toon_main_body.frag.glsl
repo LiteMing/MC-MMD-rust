@@ -23,6 +23,7 @@ uniform bool HasRainMesh;
 uniform bool HasRainReference;
 uniform float RainDroplets;
 uniform float RainPhase;
+uniform vec2 RainDropSettings;
 uniform int FaceShading;
 uniform bool TranslucentPass;
 uniform float MaterialAlpha;
@@ -71,15 +72,23 @@ float waterPulse(float age, float rise, float fade) {
 
 const float TAU = 6.2831853;
 
+float dropProbability(float probability, float cluster) {
+    return saturate(probability * cluster * RainDropSettings.y);
+}
+
 float microBead(vec2 warped, vec2 chartId, float chartFootprint, float cluster) {
-    vec2 grid = warped * 2.40;
-    float footprint = chartFootprint * 2.40;
+    bool facialSkin = FaceShading == 1;
+    float gridScale = facialSkin ? 1.95 : 2.40;
+    vec2 grid = warped * gridScale;
+    float footprint = chartFootprint * gridScale;
     vec2 local = fract(grid) - 0.5;
     vec3 seed = waterSeed(floor(grid) + chartId);
     float age = fract(RainPhase * 0.125 + seed.z);
-    float density = step(seed.x, cluster * mix(0.25, 0.67, RainDroplets));
-    vec2 center = vec2(seed.y, seed.z) * 0.63 - 0.315;
-    float bead = waterDome(mix(0.065, 0.128, seed.x), length(local - center), footprint);
+    float probability = mix(0.25, 0.67, RainDroplets) * (facialSkin ? 0.52 : 1.0);
+    float density = step(seed.x, dropProbability(probability, cluster));
+    vec2 center = vec2(seed.y, seed.z) * 0.52 - 0.26;
+    float radius = mix(0.065, 0.128, seed.x) * RainDropSettings.x;
+    float bead = waterDome(radius, length(local - center), footprint);
     return bead * density * waterPulse(age, 0.23, 0.62) * (1.0 - smoothstep(0.15, 0.51, footprint));
 }
 
@@ -95,7 +104,7 @@ float heavyDrop(vec2 warped, vec2 chartId, float chartFootprint, float cluster,
     float phase = RainPhase * rate + seed.z;
     float age = fract(phase);
     vec3 event = waterSeed(cell + vec2(2.3, 3.7) * mod(floor(phase), 128.0 * rate));
-    float density = step(event.x, cluster * mix(0.16, 0.53, RainDroplets));
+    float density = step(event.x, dropProbability(mix(0.16, 0.53, RainDroplets), cluster));
     float dropLife = waterPulse(age, 0.13, 0.72);
     float slide = age - 0.11 * sin(TAU * age + 0.36 * sin(TAU * age));
     float sway = TAU * seed.x;
@@ -106,8 +115,8 @@ float heavyDrop(vec2 warped, vec2 chartId, float chartFootprint, float cluster,
     float progress = mix(-0.17, 0.26, slide);
     float tip = along - progress;
     float lateral = side - 0.048 * sin(progress * 9.0 + sway);
-    float radius = mix(0.079, 0.131, seed.z);
-    float width = radius * mix(0.64, 1.0, smoothstep(-0.095, 0.025, tip));
+    float radius = mix(0.079, 0.131, seed.z) * RainDropSettings.x;
+    float width = radius * mix(0.64, 1.0, smoothstep(-0.85, 0.22, tip / radius));
     vec2 shape = vec2(lateral / width, tip / (radius * mix(1.55, 0.87, step(0.0, tip))));
     float shapeDistance = length(shape);
     float body = waterDome(1.0, shapeDistance, footprint / radius);
@@ -138,7 +147,7 @@ float rivulet(vec2 warped, vec2 chartId, float chartFootprint, float cluster, ve
     float age = fract(1.125 * RainPhase - along * 1.16 + seed.x);
     float width = mix(0.008, 0.017, seed.z) * (0.86 + 0.14 * sin(18.0 * along + TAU * seed.y));
     float stream = 1.0 - smoothstep(0.36 * width, width + min(0.6 * footprint, 0.013), abs(side));
-    float density = step(seed.x, cluster * mix(0.17, 0.45, RainDroplets));
+    float density = step(seed.x, dropProbability(mix(0.17, 0.45, RainDroplets), cluster));
     return stream * waterPulse(age, 0.13, 0.48) * cellInterior(local) * density
              * (1.0 - smoothstep(0.25, 0.43, abs(along))) * (1.0 - smoothstep(0.035, 0.16, footprint));
 }
@@ -152,11 +161,11 @@ float impactSplash(vec2 warped, vec2 chartId, float chartFootprint, float cluste
     float phase = RainPhase + seed.z;
     float age = fract(phase);
     vec3 event = waterSeed(cell + vec2(1.9, 3.7) * mod(floor(phase), 128.0));
-    float density = step(event.x, cluster * mix(0.13, 0.40, RainDroplets));
+    float density = step(event.x, dropProbability(mix(0.13, 0.40, RainDroplets), cluster));
     vec2 impact = local - (event.yz - 0.5) * 0.65;
     // A rain impact on a thin film flattens within a fraction of a second.
     float flatten = smoothstep(0.04, 0.22, age);
-    float radius = mix(0.038, 0.082, flatten);
+    float radius = mix(0.038, 0.082, flatten) * RainDropSettings.x;
     float pulse = smoothstep(0.0, 0.036, age) * (1.0 - flatten);
     return waterDome(radius, length(impact), footprint) * pulse * density
          * (1.0 - smoothstep(0.09, 0.24, footprint));
@@ -189,13 +198,14 @@ vec3 waterReflection(vec3 normal, vec3 viewDir, vec3 halfDir, float film, float 
     float sheen = 0.20 * pow(saturate(dot(normal, halfDir)), 25.0)
                 + 0.115 * fresnel * fresnel + 0.044 * overhead;
     vec3 light = vec3(0.82, 0.90, 1.0) * mix(0.78, 1.0, saturate(LightIntensity));
-    // Facial skin shares the wet film while keeping the face's soft lighting.
-    if (FaceShading == 1) {
-        float softSheen = 0.14 * pow(saturate(dot(normal, halfDir)), 18.0)
-                        + 0.080 * fresnel * fresnel + 0.031 * overhead;
-        return light * softSheen * film;
+    bool facialSkin = FaceShading == 1;
+    if (facialSkin) {
+        sheen = 0.14 * pow(saturate(dot(normal, halfDir)), 18.0)
+              + 0.080 * fresnel * fresnel + 0.031 * overhead;
     }
-    if (!HasRainReference || RainDroplets < 0.005) return light * sheen * film;
+    if (!HasRainReference || RainDroplets < 0.005 || RainDropSettings.y <= 0.0) {
+        return light * sheen * film;
+    }
 
     vec3 dx = dFdx(viewPos);
     vec3 dy = dFdy(viewPos);
@@ -219,6 +229,9 @@ vec3 waterReflection(vec3 normal, vec3 viewDir, vec3 halfDir, float film, float 
         (1.0 - smoothstep(0.55, 0.88, facing)) * (1.0 - smoothstep(7.5, 12.0, distance)),
         (1.0 - smoothstep(0.29, 0.55, abs(facing))) * (1.0 - smoothstep(6.5, 11.0, distance)),
         smoothstep(0.80, 0.94, facing) * (1.0 - smoothstep(5.5, 8.5, distance)));
+    if (facialSkin) {
+        visibility = vec4(visibility.x * (1.0 - smoothstep(2.6, 4.8, distance)), 0.0, 0.0, 0.0);
+    }
     float lipX, lipY, lipZ;
     vec4 x = waterChart(rainAnchor.zy, flow.zy, visibility, 1.0, lipX);
     vec4 y = waterChart(rainAnchor.xz, flow.xz, visibility, 2.0, lipY);
@@ -242,14 +255,17 @@ vec3 waterReflection(vec3 normal, vec3 viewDir, vec3 halfDir, float film, float 
     float filmGlint = pow(specAngle, 34.0);
     float edge = saturate(dot(wetNormal - normal, halfDir) * 2.0);
     float beads = saturate(0.90 * height.x + 1.42 * sqrt(max(height.y, 0.0)));
+    // Glints on facial skin stay soft and localized.
+    if (facialSkin) beads *= 0.58;
     float lens = saturate(beads + 0.18 * height.w);
     float flash = beads * (1.00 * pinGlint + 0.13 * edge);
     float runnel = height.z * (0.48 * filmGlint + 0.18 * edge + 0.22 * skyArc + 0.09 * waterFresnel * sky);
     float splash = height.w * (0.32 * filmGlint + 0.15 * edge);
     dropShade = 0.085 * wetness * dot(weight, vec3(lipX, lipY, lipZ))
               * (0.35 + 0.65 * (1.0 - sky));
-    return light * (sheen * film + flash + runnel + splash)
-         + skyColor * (lens * (0.39 * skyArc + 0.32 * waterFresnel * sky));
+    float skyReflection = lens * (0.39 * skyArc + 0.32 * waterFresnel * sky);
+    if (facialSkin) skyReflection += 0.09 * height.x * sky;
+    return light * (sheen * film + flash + runnel + splash) + skyColor * skyReflection;
 }
 
 void main() {

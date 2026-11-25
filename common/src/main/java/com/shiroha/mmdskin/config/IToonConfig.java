@@ -10,6 +10,14 @@ public interface IToonConfig {
 
     default boolean isSurfaceRainEnabled() { return false; }
 
+    int DEFAULT_RAIN_DROP_SIZE = 70;
+    int DEFAULT_RAIN_DROP_DENSITY = 100;
+    int DEFAULT_RAIN_DROP_FREQUENCY = 100;
+
+    default int getRainDropSize() { return DEFAULT_RAIN_DROP_SIZE; }
+    default int getRainDropDensity() { return DEFAULT_RAIN_DROP_DENSITY; }
+    default int getRainDropFrequency() { return DEFAULT_RAIN_DROP_FREQUENCY; }
+
     default int getToonLevels() { return 4; }
 
     default boolean isToonOutlineEnabled() { return false; }

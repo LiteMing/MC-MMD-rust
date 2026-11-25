@@ -29,6 +29,9 @@ public abstract class AbstractMmdSkinConfig implements ConfigManager.IConfigProv
 
     @Override public boolean isToonRenderingEnabled() { return data.toonRenderingEnabled; }
     @Override public boolean isSurfaceRainEnabled() { return data.surfaceRainEnabled; }
+    @Override public int getRainDropSize() { return data.rainDropSize; }
+    @Override public int getRainDropDensity() { return data.rainDropDensity; }
+    @Override public int getRainDropFrequency() { return data.rainDropFrequency; }
     @Override public int getToonLevels() { return data.toonLevels; }
     @Override public boolean isToonOutlineEnabled() { return data.toonOutlineEnabled; }
     @Override public boolean isToonModelAntialiasingEnabled() { return data.toonModelAntialiasing; }

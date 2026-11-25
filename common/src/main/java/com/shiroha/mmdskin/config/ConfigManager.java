@@ -80,6 +80,18 @@ public class ConfigManager {
         return provider != null && provider.isSurfaceRainEnabled();
     }
 
+    public static float getRainDropSize() {
+        return 0.01f * (provider == null ? IToonConfig.DEFAULT_RAIN_DROP_SIZE : provider.getRainDropSize());
+    }
+
+    public static float getRainDropDensity() {
+        return 0.01f * (provider == null ? IToonConfig.DEFAULT_RAIN_DROP_DENSITY : provider.getRainDropDensity());
+    }
+
+    public static float getRainDropFrequency() {
+        return 0.01f * (provider == null ? IToonConfig.DEFAULT_RAIN_DROP_FREQUENCY : provider.getRainDropFrequency());
+    }
+
     public static int getToonLevels() {
         return provider != null ? provider.getToonLevels() : 4;
     }

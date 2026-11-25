@@ -1,6 +1,7 @@
 package com.shiroha.mmdskin.render.shader;
 
 import com.mojang.blaze3d.systems.RenderSystem;
+import com.shiroha.mmdskin.config.ConfigManager;
 import com.shiroha.mmdskin.render.material.ModelMaterial;
 import com.shiroha.mmdskin.util.AssetsUtil;
 import org.apache.logging.log4j.LogManager;
@@ -48,6 +49,7 @@ public abstract class ToonShaderBase {
     private int rainReferenceLocation;
     private int rainDropletsLocation;
     private int rainPhaseLocation;
+    private int rainDropSettingsLocation;
     private int rainUpLocation;
     private int faceShadingLocation;
     private int materialNoRainLocation;
@@ -139,6 +141,7 @@ public abstract class ToonShaderBase {
         rainReferenceLocation = GL46C.glGetUniformLocation(mainProgram, "HasRainReference");
         rainDropletsLocation = GL46C.glGetUniformLocation(mainProgram, "RainDroplets");
         rainPhaseLocation = GL46C.glGetUniformLocation(mainProgram, "RainPhase");
+        rainDropSettingsLocation = GL46C.glGetUniformLocation(mainProgram, "RainDropSettings");
         rainUpLocation = GL46C.glGetUniformLocation(mainProgram, "RainUp");
         faceShadingLocation = GL46C.glGetUniformLocation(mainProgram, "FaceShading");
         materialNoRainLocation = GL46C.glGetUniformLocation(mainProgram, "MaterialNoRain");
@@ -196,6 +199,7 @@ public abstract class ToonShaderBase {
         }
         GL46C.glUniform1i(rainMeshLocation, buffer == 0 ? 0 : 1);
         GL46C.glUniform1f(rainPhaseLocation, rain.phase());
+        GL46C.glUniform2f(rainDropSettingsLocation, ConfigManager.getRainDropSize(), ConfigManager.getRainDropDensity());
         var up = rain.up();
         GL46C.glUniform3f(rainUpLocation, up.x, up.y, up.z);
         if (buffer != 0) {

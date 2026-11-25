@@ -38,6 +38,9 @@ public class ConfigData {
 
     public boolean toonRenderingEnabled = true;
     public boolean surfaceRainEnabled = false;
+    public int rainDropSize = IToonConfig.DEFAULT_RAIN_DROP_SIZE;
+    public int rainDropDensity = IToonConfig.DEFAULT_RAIN_DROP_DENSITY;
+    public int rainDropFrequency = IToonConfig.DEFAULT_RAIN_DROP_FREQUENCY;
     public float thirdPersonDistance = 4f;
     public float thirdPersonYaw = 0f;
     public float thirdPersonPitch = 0f;
@@ -134,6 +137,9 @@ public class ConfigData {
         animationLodFarDistance = Math.max(animationLodMediumDistance, animationLodFarDistance);
         animationLodMediumUpdateInterval = Math.max(1, animationLodMediumUpdateInterval);
         animationLodFarUpdateInterval = Math.max(animationLodMediumUpdateInterval, animationLodFarUpdateInterval);
+        rainDropSize = Math.max(40, Math.min(120, rainDropSize));
+        rainDropDensity = Math.max(0, Math.min(150, rainDropDensity));
+        rainDropFrequency = Math.max(25, Math.min(200, rainDropFrequency));
         toonLevels = Math.max(2, Math.min(5, toonLevels));
         toonRimPower = clamp(toonRimPower, 0.1f, 10.0f);
         toonRimIntensity = clamp(toonRimIntensity, 0.0f, 1.0f);

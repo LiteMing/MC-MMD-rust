@@ -33,6 +33,8 @@ public final class SurfaceRain {
     private static int deltaUniform;
     private static int pitchUniform;
     private static long lastAllocation;
+    private static long lastPhaseUpdate;
+    private static double sharedPhase;
 
     private final int[] previousBindings = new int[5];
     private final int[] moisture = new int[2];
@@ -91,7 +93,13 @@ public final class SurfaceRain {
 
         drawWetness = wetness * (float) Mth.clamp((MAX_DISTANCE_SQUARED - distanceSquared)
                 / (MAX_DISTANCE_SQUARED - FULL_DETAIL_DISTANCE_SQUARED), 0, 1);
-        phase = Math.floorMod(now, 128_000_000_000L) * 1e-9f;
+        // Apply the rate before wrapping so all layers keep a continuous phase.
+        if (lastPhaseUpdate != 0) {
+            sharedPhase = (sharedPhase + (now - lastPhaseUpdate) * 1e-9
+                    * ConfigManager.getRainDropFrequency()) % 128.0;
+        }
+        lastPhaseUpdate = now;
+        phase = (float) sharedPhase;
         float radians = pitch * Mth.DEG_TO_RAD;
         up.set(0, Mth.cos(radians), -Mth.sin(radians));
         if (bodyRotation != null) bodyRotation.transformInverse(up.set(0, 1, 0));

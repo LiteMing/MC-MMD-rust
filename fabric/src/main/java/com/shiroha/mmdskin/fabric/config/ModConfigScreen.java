@@ -3,6 +3,7 @@ package com.shiroha.mmdskin.fabric.config;
 
 import com.shiroha.mmdskin.asset.catalog.ModelCatalogEntry;
 import com.shiroha.mmdskin.config.ConfigData;
+import com.shiroha.mmdskin.config.IToonConfig;
 import com.shiroha.mmdskin.config.PhysicsConfigSnapshot;
 import com.shiroha.mmdskin.config.UIConstants;
 import com.shiroha.mmdskin.render.bootstrap.ClientRenderRuntime;
@@ -160,6 +161,33 @@ public class ModConfigScreen {
             .setDefaultValue(false)
             .setTooltip(Component.translatable("gui.mmdskin.mod_settings.surface_rain.tooltip"))
             .setSaveConsumer(value -> data.surfaceRainEnabled = value)
+            .build());
+
+        toonCategory.addEntry(entryBuilder
+            .startIntSlider(Component.translatable("gui.mmdskin.mod_settings.rain_drop_size"),
+                data.rainDropSize, 40, 120)
+            .setDefaultValue(IToonConfig.DEFAULT_RAIN_DROP_SIZE)
+            .setTextGetter(value -> Component.literal(value + "%"))
+            .setTooltip(Component.translatable("gui.mmdskin.mod_settings.rain_drop_size.tooltip"))
+            .setSaveConsumer(value -> data.rainDropSize = value)
+            .build());
+
+        toonCategory.addEntry(entryBuilder
+            .startIntSlider(Component.translatable("gui.mmdskin.mod_settings.rain_drop_density"),
+                data.rainDropDensity, 0, 150)
+            .setDefaultValue(IToonConfig.DEFAULT_RAIN_DROP_DENSITY)
+            .setTextGetter(value -> Component.literal(value + "%"))
+            .setTooltip(Component.translatable("gui.mmdskin.mod_settings.rain_drop_density.tooltip"))
+            .setSaveConsumer(value -> data.rainDropDensity = value)
+            .build());
+
+        toonCategory.addEntry(entryBuilder
+            .startIntSlider(Component.translatable("gui.mmdskin.mod_settings.rain_drop_frequency"),
+                data.rainDropFrequency, 25, 200)
+            .setDefaultValue(IToonConfig.DEFAULT_RAIN_DROP_FREQUENCY)
+            .setTextGetter(value -> Component.literal(value + "%"))
+            .setTooltip(Component.translatable("gui.mmdskin.mod_settings.rain_drop_frequency.tooltip"))
+            .setSaveConsumer(value -> data.rainDropFrequency = value)
             .build());
 
         toonCategory.addEntry(entryBuilder
