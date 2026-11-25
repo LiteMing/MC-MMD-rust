@@ -69,15 +69,6 @@ float waterPulse(float age, float rise, float fade) {
     return smoothstep(0.0, rise, age) * (1.0 - smoothstep(fade, 1.0, age));
 }
 
-float impactRipple(vec2 point, float age, float footprint) {
-    float distance = length(point);
-    float radius = mix(0.020, 0.33, age);
-    float width = 0.017 + min(0.023, footprint * 0.55);
-    float ring = 1.0 - smoothstep(0.002, width, abs(distance - radius));
-    float crown = waterDome(0.047, distance, footprint) * (1.0 - smoothstep(0.10, 0.28, age));
-    return (0.95 * ring + crown) * waterPulse(age, 0.085, 0.45);
-}
-
 const float TAU = 6.2831853;
 
 float microBead(vec2 warped, vec2 chartId, float chartFootprint, float cluster) {
@@ -152,17 +143,23 @@ float rivulet(vec2 warped, vec2 chartId, float chartFootprint, float cluster, ve
              * (1.0 - smoothstep(0.25, 0.43, abs(along))) * (1.0 - smoothstep(0.035, 0.16, footprint));
 }
 
-float impactPair(vec2 warped, vec2 chartId, float chartFootprint, float cluster) {
-    vec2 grid = warped * 1.12;
-    float footprint = chartFootprint * 1.12;
+float impactSplash(vec2 warped, vec2 chartId, float chartFootprint, float cluster) {
+    vec2 grid = warped * 1.42;
+    float footprint = chartFootprint * 1.42;
     vec2 local = fract(grid) - 0.5;
-    vec3 seed = waterSeed(floor(grid) + chartId + 59.0);
-    float density = step(seed.x, cluster * mix(0.15, 0.42, RainDroplets));
-    float phase = RainPhase * 0.875 + seed.z;
-    vec2 impact = (seed.yz - 0.5) * 0.25;
-    return (impactRipple(local - impact, fract(phase), footprint)
-              + 0.75 * impactRipple(local + impact.yx, fract(phase + 0.51), footprint))
-             * density * cellInterior(local) * (1.0 - smoothstep(0.085, 0.32, footprint));
+    vec2 cell = floor(grid) + chartId + 59.0;
+    vec3 seed = waterSeed(cell);
+    float phase = RainPhase + seed.z;
+    float age = fract(phase);
+    vec3 event = waterSeed(cell + vec2(1.9, 3.7) * mod(floor(phase), 128.0));
+    float density = step(event.x, cluster * mix(0.13, 0.40, RainDroplets));
+    vec2 impact = local - (event.yz - 0.5) * 0.65;
+    // A rain impact on a thin film flattens within a fraction of a second.
+    float flatten = smoothstep(0.04, 0.22, age);
+    float radius = mix(0.038, 0.082, flatten);
+    float pulse = smoothstep(0.0, 0.036, age) * (1.0 - flatten);
+    return waterDome(radius, length(impact), footprint) * pulse * density
+         * (1.0 - smoothstep(0.09, 0.24, footprint));
 }
 
 vec4 waterChart(vec2 anchor, vec2 flow, vec4 visibility, float chart, out float dropLip) {
@@ -179,7 +176,7 @@ vec4 waterChart(vec2 anchor, vec2 flow, vec4 visibility, float chart, out float 
     if (visibility.x > 0.0) height.x = microBead(warped, chartId, chartFootprint, cluster);
     if (visibility.y > 0.0) height.y = heavyDrop(warped, chartId, chartFootprint, cluster, down, across, dropLip);
     if (visibility.z > 0.0) height.z = rivulet(warped, chartId, chartFootprint, cluster, down, across);
-    if (visibility.w > 0.0) height.w = impactPair(warped, chartId, chartFootprint, cluster);
+    if (visibility.w > 0.0) height.w = impactSplash(warped, chartId, chartFootprint, cluster);
     dropLip *= visibility.y;
     return height * visibility;
 }
@@ -192,6 +189,12 @@ vec3 waterReflection(vec3 normal, vec3 viewDir, vec3 halfDir, float film, float 
     float sheen = 0.20 * pow(saturate(dot(normal, halfDir)), 25.0)
                 + 0.115 * fresnel * fresnel + 0.044 * overhead;
     vec3 light = vec3(0.82, 0.90, 1.0) * mix(0.78, 1.0, saturate(LightIntensity));
+    // Facial skin shares the wet film while keeping the face's soft lighting.
+    if (FaceShading == 1) {
+        float softSheen = 0.14 * pow(saturate(dot(normal, halfDir)), 18.0)
+                        + 0.080 * fresnel * fresnel + 0.031 * overhead;
+        return light * softSheen * film;
+    }
     if (!HasRainReference || RainDroplets < 0.005) return light * sheen * film;
 
     vec3 dx = dFdx(viewPos);
@@ -213,16 +216,16 @@ vec3 waterReflection(vec3 normal, vec3 viewDir, vec3 halfDir, float film, float 
     float exposed = smoothstep(-0.34, 0.04, facing);
     vec4 visibility = exposed * vec4(
         1.0 - smoothstep(4.5, 7.0, distance),
-        (1.0 - smoothstep(0.34, 0.78, facing)) * (1.0 - smoothstep(7.5, 12.0, distance)),
+        (1.0 - smoothstep(0.55, 0.88, facing)) * (1.0 - smoothstep(7.5, 12.0, distance)),
         (1.0 - smoothstep(0.29, 0.55, abs(facing))) * (1.0 - smoothstep(6.5, 11.0, distance)),
-        smoothstep(0.42, 0.70, facing) * (1.0 - smoothstep(5.5, 8.5, distance)));
+        smoothstep(0.80, 0.94, facing) * (1.0 - smoothstep(5.5, 8.5, distance)));
     float lipX, lipY, lipZ;
     vec4 x = waterChart(rainAnchor.zy, flow.zy, visibility, 1.0, lipX);
     vec4 y = waterChart(rainAnchor.xz, flow.xz, visibility, 2.0, lipY);
     vec4 z = waterChart(rainAnchor.xy, flow.xy, visibility, 3.0, lipZ);
     float wetness = RainDroplets * smoothstep(0.015, 0.64, film);
     vec4 height = (weight.x * x + weight.y * y + weight.z * z) * wetness;
-    float relief = dot(height, vec4(0.43, 1.0, 0.36, 0.65));
+    float relief = dot(height, vec4(0.43, 1.0, 0.36, 0.48));
     vec3 gradient = inverseArea * (perpendicularX * dFdx(relief) + perpendicularY * dFdy(relief));
     vec3 bump = gradient * 0.020;
     bump *= min(1.0, 0.83 / max(length(bump), 1e-6));
@@ -239,14 +242,13 @@ vec3 waterReflection(vec3 normal, vec3 viewDir, vec3 halfDir, float film, float 
     float filmGlint = pow(specAngle, 34.0);
     float edge = saturate(dot(wetNormal - normal, halfDir) * 2.0);
     float beads = saturate(0.90 * height.x + 1.42 * sqrt(max(height.y, 0.0)));
-    float visibleRipple = saturate(height.w * 1.25);
-    float lens = saturate(beads + 0.73 * visibleRipple);
+    float lens = saturate(beads + 0.18 * height.w);
     float flash = beads * (1.00 * pinGlint + 0.13 * edge);
     float runnel = height.z * (0.48 * filmGlint + 0.18 * edge + 0.22 * skyArc + 0.09 * waterFresnel * sky);
-    float ripple = visibleRipple * (0.43 * filmGlint + 0.21 * edge);
+    float splash = height.w * (0.32 * filmGlint + 0.15 * edge);
     dropShade = 0.085 * wetness * dot(weight, vec3(lipX, lipY, lipZ))
               * (0.35 + 0.65 * (1.0 - sky));
-    return light * (sheen * film + flash + runnel + ripple)
+    return light * (sheen * film + flash + runnel + splash)
          + skyColor * (lens * (0.39 * skyArc + 0.32 * waterFresnel * sky));
 }
 
@@ -260,10 +262,12 @@ void main() {
     vec3 reflectedRain = vec3(0.0);
     float film = 0.0;
     float dropShade = 0.0;
-    if (RainWetness > 0.0 && FaceShading == 0 && !MaterialNoRain) {
+    if (RainWetness > 0.0 && !MaterialNoRain) {
         film = RainWetness * (HasRainMesh ? 0.84 + 0.16 * saturate(surfaceWater) : 0.92);
-        // Evaluate screen derivatives before either alpha pass discards fragments.
-        reflectedRain = waterReflection(normal, viewDir, halfDir, film, fresnel, dropShade);
+        if (FaceShading != 2) {
+            // Evaluate screen derivatives before either alpha pass discards fragments.
+            reflectedRain = waterReflection(normal, viewDir, halfDir, film, fresnel, dropShade);
+        }
     }
     vec2 diffuseUV = texCoord0;
     if (PupilParallax) {
@@ -296,7 +300,7 @@ void main() {
         }
     }
 
-    albedo *= 1.0 - 0.14 * film;
+    albedo *= 1.0 - (FaceShading == 2 ? 0.045 : 0.14) * film;
 
     float NdotL = dot(normal, lightDir);
     float halfLambert = NdotL * 0.5 + 0.5;
@@ -318,7 +322,7 @@ void main() {
         tone = mix(tone, ramp, 0.72);
     }
 
-    float floorLight = FaceShading == 0 ? 0.22 : 0.38;
+    float floorLight = FaceShading == 0 ? 0.22 : mix(0.38, 0.30, saturate(film));
     float lightFactor = mix(floorLight, 1.0, pow(saturate(LightIntensity), 0.72));
     vec3 ambient = PmxMaterial && FaceShading == 0 ? clamp(MaterialAmbient, 0.0, 1.0) * 0.11 : vec3(0.0);
     vec3 finalColor = (albedo * mix(tone, vec3(1.0), ambient) + additiveSphere) * lightFactor;
