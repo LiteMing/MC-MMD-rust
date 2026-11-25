@@ -126,7 +126,7 @@ void sampleRainOctave(RainChart chart, float repeatScale, vec2 shift, float spee
     }
 
     float movingBead = head * track * (0.50 + 0.50 * bakedNormal.b);
-    float trail = wetTrack * 0.34 + track * (0.58 * wake);
+    float trail = wetTrack * 0.16 + track * (0.58 * wake);
     float normalGate = max(beadVisibility * rainCoverage(tracks.a, beadProbability, footprint)
                            * smoothstep(0.015, 0.23, tracks.b),
                            max(0.18 * wetTrack, head + 0.55 * wake) * smoothstep(0.012, 0.16, tracks.r));
@@ -163,8 +163,8 @@ RainSurfaceState evaluateRainSurface(vec3 normal, vec3 position, vec3 anchor, ve
     RainSurfaceState rain = RainSurfaceState(0.0, vec3(0.0), 0.0, 0.0, 0.0, 0.0, 0.0);
     if (RainWetness <= 0.0 || MaterialNoRain || faceShading == 2) return rain;
     float localWater = clamp(surfaceWater, 0.0, 1.0);
-    float film = RainWetness * (HasRainMesh ? mix(0.10, 1.0, smoothstep(0.02, 0.45, localWater)) : 0.92);
-    rain.albedoDarken = 0.14 * film;
+    float film = RainWetness * (HasRainMesh ? mix(0.32, 1.0, smoothstep(0.02, 0.65, localWater)) : 0.92);
+    rain.albedoDarken = (faceShading == 1 ? 0.035 : 0.065) * film;
     rain.wetFilm = film;
     if (!HasRainAtlas || !HasRainReference || RainDroplets < 0.005 || RainDropSettings.y <= 0.0) return rain;
 
