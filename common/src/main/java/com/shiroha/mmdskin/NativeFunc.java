@@ -347,6 +347,7 @@ public class NativeFunc {
     public native String GetBoneNames(long model);
 
     public native boolean GetBoneTransform(long model, String boneName, float[] matrix);
+    public native boolean GetItemGripTransform(long model, boolean left, float[] matrix);
 
     public native int CopyBonePositionsToBuffer(long model, java.nio.ByteBuffer buffer);
 

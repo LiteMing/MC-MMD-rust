@@ -2,6 +2,7 @@
 package com.shiroha.mmdskin.player.render;
 
 import com.mojang.blaze3d.vertex.PoseStack;
+import com.shiroha.mmdskin.NativeFunc;
 import com.shiroha.mmdskin.bridge.runtime.NativeMatrixPort;
 import com.shiroha.mmdskin.config.ModelConfigData;
 import com.shiroha.mmdskin.model.runtime.ManagedModel;
@@ -12,8 +13,10 @@ import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.texture.OverlayTexture;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.EquipmentSlot;
+import net.minecraft.world.entity.HumanoidArm;
 import net.minecraft.world.item.ItemDisplayContext;
 import net.minecraft.world.item.ItemStack;
+import org.joml.Matrix3f;
 import org.joml.Matrix4f;
 import org.joml.Quaternionf;
 
@@ -34,6 +37,7 @@ public class ItemRenderHelper {
                                                                              heldItemScale) -> false;
 
     private static final float DEG_TO_RAD = (float) Math.PI / 180F;
+    private static final float[] GRIP_MATRIX = new float[16];
     private static final NativeMatrixPort NOOP_MATRIX_PORT = new NativeMatrixPort() {
         @Override
         public long createMatrix() {
@@ -107,12 +111,16 @@ public class ItemRenderHelper {
     }
 
     public static Matrix4f getMmdHandMatrix(ManagedModel model, InteractionHand hand) {
-        boolean isMainHand = hand == InteractionHand.MAIN_HAND;
+        return getMmdHandMatrix(model, hand == InteractionHand.MAIN_HAND ? HumanoidArm.RIGHT : HumanoidArm.LEFT);
+    }
+
+    private static Matrix4f getMmdHandMatrix(ManagedModel model, HumanoidArm arm) {
+        boolean right = arm == HumanoidArm.RIGHT;
         NativeMatrixPort runtimeBridge = matrixPort;
         long modelHandle = model.modelInstance().getModelHandle();
-        long handMat = isMainHand ? model.entityState().rightHandMat : model.entityState().leftHandMat;
+        long handMat = right ? model.entityState().rightHandMat : model.entityState().leftHandMat;
 
-        runtimeBridge.populateHandMatrix(modelHandle, handMat, isMainHand);
+        runtimeBridge.populateHandMatrix(modelHandle, handMat, right);
         return convertToMatrix4f(runtimeBridge, handMat, model.entityState().matBuffer);
     }
 
@@ -126,35 +134,35 @@ public class ItemRenderHelper {
         var slot = hand == InteractionHand.MAIN_HAND ? EquipmentSlot.MAINHAND : EquipmentSlot.OFFHAND;
         if (EquipmentAttachments.render(player, model, slot, matrixStack, packedLight, tickDelta)) return;
 
-        boolean isMainHand = (hand == InteractionHand.MAIN_HAND);
-        NativeMatrixPort runtimeBridge = matrixPort;
-        long modelHandle = model.modelInstance().getModelHandle();
-        long handMat = isMainHand ? model.entityState().rightHandMat : model.entityState().leftHandMat;
-        float itemScale = resolveItemScale(heldItemScale);
-
-        runtimeBridge.populateHandMatrix(modelHandle, handMat, isMainHand);
-
+        HumanoidArm arm = hand == InteractionHand.MAIN_HAND ? player.getMainArm() : player.getMainArm().getOpposite();
+        boolean left = arm == HumanoidArm.LEFT;
         matrixStack.pushPose();
-        matrixStack.last().pose().mul(convertToMatrix4f(runtimeBridge, handMat, model.entityState().matBuffer));
+        try {
+            long avatar = model.modelInstance().modelHandle();
+            boolean hasGrip = NativeFunc.GetInst().GetItemGripTransform(avatar, left, GRIP_MATRIX);
+            Matrix4f grip = hasGrip ? new Matrix4f().set(GRIP_MATRIX) : getMmdHandMatrix(model, arm);
+            matrixStack.mulPoseMatrix(grip);
+            matrixStack.last().normal().mul(grip.get3x3(new Matrix3f()).invert().transpose());
+            if (!hasGrip) {
+                matrixStack.mulPose(new Quaternionf().rotateX(90.0f * DEG_TO_RAD).rotateY(180.0f * DEG_TO_RAD));
+            }
+            applyConfiguredRotation(matrixStack, player, model, hand);
+            float baseScale = (hasGrip ? 7.0f : 10.0f) * resolveItemScale(heldItemScale);
+            matrixStack.scale(baseScale, baseScale, baseScale);
 
-        matrixStack.mulPose(new Quaternionf().rotateX(90.0f * DEG_TO_RAD));
-        matrixStack.mulPose(new Quaternionf().rotateY(180.0f * DEG_TO_RAD));
-
-        applyConfiguredRotation(matrixStack, player, model, hand);
-
-        float baseScale = 10.0f * itemScale;
-        matrixStack.scale(baseScale, baseScale, baseScale);
-
-        ItemDisplayContext displayCtx = isMainHand
-                ? ItemDisplayContext.THIRD_PERSON_RIGHT_HAND
-                : ItemDisplayContext.THIRD_PERSON_LEFT_HAND;
-
-        Minecraft.getInstance().getItemRenderer().renderStatic(
-            player, itemStack, displayCtx, !isMainHand,
-            matrixStack, vertexConsumers, player.level(), packedLight, OverlayTexture.NO_OVERLAY, 0
-        );
-
-        matrixStack.popPose();
+            ItemDisplayContext displayCtx = left ? ItemDisplayContext.THIRD_PERSON_LEFT_HAND
+                    : ItemDisplayContext.THIRD_PERSON_RIGHT_HAND;
+            var renderer = Minecraft.getInstance().getItemRenderer();
+            var itemModel = renderer.getModel(itemStack, player.level(), player, 0);
+            if (hasGrip) {
+                boolean using = player.isUsingItem() && player.getUsedItemHand() == hand;
+                HeldItemTransform.apply(matrixStack, itemStack, itemModel, displayCtx, left, using, avatar, grip);
+            }
+            renderer.render(itemStack, displayCtx, left, matrixStack, vertexConsumers, packedLight,
+                    OverlayTexture.NO_OVERLAY, itemModel);
+        } finally {
+            matrixStack.popPose();
+        }
     }
 
     private static void applyConfiguredRotation(PoseStack matrixStack, AbstractClientPlayer player,

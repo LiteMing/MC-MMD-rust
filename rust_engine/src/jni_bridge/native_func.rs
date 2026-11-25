@@ -3545,6 +3545,20 @@ pub extern "system" fn Java_com_shiroha_mmdskin_NativeFunc_GetBoneTransform(
 }
 
 #[no_mangle]
+pub extern "system" fn Java_com_shiroha_mmdskin_NativeFunc_GetItemGripTransform(
+    env: JNIEnv,
+    _class: JClass,
+    model: jlong,
+    left: jboolean,
+    matrix: JFloatArray,
+) -> jboolean {
+    let models = MODELS.read().unwrap();
+    let Some(model) = models.get(&model) else { return 0; };
+    let Some(transform) = model.lock().unwrap().item_grip_matrix(left != 0) else { return 0; };
+    env.set_float_array_region(&matrix, 0, &transform.to_cols_array()).is_ok() as jboolean
+}
+
+#[no_mangle]
 pub extern "system" fn Java_com_shiroha_mmdskin_NativeFunc_GetLayerFrame(
     _env: JNIEnv,
     _class: JClass,

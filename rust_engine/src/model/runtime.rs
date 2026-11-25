@@ -144,6 +144,7 @@ pub struct MmdModel {
     // 模型全局变换
     model_transform: Mat4,
     model_is_gliding: bool,
+    item_grips: [once_cell::unsync::OnceCell<Option<(usize, Mat4)>>; 2],
     neutral_pose_bones: Vec<(usize, Quat)>,
     neutral_pose_bones_ready: bool,
 
@@ -294,6 +295,7 @@ impl MmdModel {
             vrm_runtime_state: None,
             model_transform: Mat4::IDENTITY,
             model_is_gliding: false,
+            item_grips: Default::default(),
             neutral_pose_bones: Vec::new(),
             neutral_pose_bones_ready: false,
             physics: None,
@@ -1553,6 +1555,45 @@ impl MmdModel {
             }
         }
         Mat4::IDENTITY
+    }
+
+    /// Returns an animated palm frame for the vanilla item display transform.
+    pub(crate) fn item_grip_matrix(&self, left: bool) -> Option<Mat4> {
+        let grip = self.item_grips[usize::from(left)].get_or_init(|| self.derive_item_grip(left));
+        grip.map(|(bone, local)| self.bone_manager.get_global_transform(bone) * local)
+    }
+
+    fn derive_item_grip(&self, left: bool) -> Option<(usize, Mat4)> {
+        if self.is_vrm {
+            return None;
+        }
+        let (wrist, index, little, middle, anchors) = if left {
+            ("左手首", "左人指１", "左小指１", "左中指１",
+             ["left_item", "leftitem", "item_l", "litem", "左item", "左アイテム", "左持ち物"])
+        } else {
+            ("右手首", "右人指１", "右小指１", "右中指１",
+             ["right_item", "rightitem", "item_r", "ritem", "右item", "右アイテム", "右持ち物"])
+        };
+        let bones = &self.bone_manager;
+        let wrist = bones.find_bone_by_name(wrist)?;
+        let wrist_position = bones.get_bone(wrist)?.initial_position;
+        let position = |name| bones.find_bone_by_name(name)
+            .and_then(|index| bones.get_bone(index))
+            .map(|bone| bone.initial_position);
+        let index = position(index)?;
+        let little = position(little)?;
+        let knuckles = (index + little + position(middle).unwrap_or((index + little) * 0.5)) / 3.0;
+        let forward = (knuckles - wrist_position).try_normalize()?;
+        let across = if left { little - index } else { index - little };
+        let up = forward.cross(across).try_normalize()?;
+        let right = up.cross(forward);
+        let palm = wrist_position.lerp(knuckles, 0.72);
+        let anchor = anchors.iter().find_map(|name| bones.find_bone_by_name(name));
+        let bone = anchor.unwrap_or(wrist);
+        let origin = if anchor.is_some() { Vec3::ZERO } else { palm - wrist_position };
+        Some((bone, Mat4::from_cols(
+            right.extend(0.0), up.extend(0.0), forward.extend(0.0), origin.extend(1.0),
+        )))
     }
 
     /// 获取更新后的顶点位置数据指针
@@ -2968,6 +3009,33 @@ mod tests {
     use crate::skeleton::BoneLink;
     use crate::vr::{VrTrackedPose, XR_TO_MODEL_SCALE};
     use crate::vrm_runtime::{ArmIkHandCalibration, BodyTrackingCalibration};
+
+    #[test]
+    fn item_grip_uses_the_palm_and_tracks_the_animated_wrist() {
+        let mut model = MmdModel::new();
+        for (name, position) in [
+            ("右手首", Vec3::ZERO),
+            ("右人指１", Vec3::new(-1.0, 0.0, 0.25)),
+            ("右小指１", Vec3::new(-1.0, 0.0, -0.25)),
+        ] {
+            let mut bone = BoneLink::new(name.into());
+            bone.initial_position = position;
+            model.bone_manager.add_bone(bone);
+        }
+        model.bone_manager.build_hierarchy();
+
+        let grip = model.item_grip_matrix(false).unwrap();
+        assert!(grip.w_axis.truncate().abs_diff_eq(-Vec3::X * 0.72, 1e-5));
+        assert!(grip.z_axis.truncate().abs_diff_eq(-Vec3::X, 1e-5));
+        assert!((grip.determinant() - 1.0).abs() < 1e-5);
+        assert!(model.item_grip_matrix(true).is_none());
+
+        let turn = Quat::from_rotation_y(0.5);
+        model.bone_manager.set_bone_rotation(0, turn);
+        model.update_node_animation(false);
+        let animated = model.item_grip_matrix(false).unwrap();
+        assert!(animated.abs_diff_eq(Mat4::from_quat(turn) * grip, 1e-5));
+    }
 
     #[test]
     fn body_transition_blends_the_solved_pose_without_reapplying_head_tracking() {
