@@ -22,7 +22,7 @@ def periodic_relief(rng):
     relief = np.zeros((SIZE, SIZE), dtype=np.float64)
     frequencies = np.fft.fftfreq(SIZE)
     radius = np.hypot(frequencies[:, None], frequencies[None, :])
-    for scale, strength in ((30, 18.0), (10, 4.6), (3, 0.7)):
+    for scale, strength in ((30, 8.5), (10, 2.6), (3, 0.45)):
         field = np.fft.fft2(rng.normal(size=relief.shape))
         field *= np.exp(-0.5 * (radius * scale * 2.0) ** 2)
         field = np.fft.ifft2(field).real
@@ -37,25 +37,25 @@ def walk(rng, deflection, wet, start, length, closed):
     merged = None
     for step in range(1, length + 1):
         y = (y0 + step) % SIZE
-        if rng.random() < 0.038:
-            jog += rng.uniform(-1.0, 1.0)
-        jog *= 0.80
+        if rng.random() < 0.025:
+            jog += rng.uniform(-0.55, 0.55)
+        jog *= 0.72
         # Nearby wet tracks have lower resistance. Converge into one channel.
         row = wet[y]
-        lookup = round(x) + np.arange(-15, 16)
+        lookup = round(x) + np.arange(-12, 13)
         targets = row[lookup % SIZE]
         candidate = np.argmin(np.where(targets >= 0, abs(lookup - x), np.inf))
         distance = lookup[candidate] - x
         attraction = 0.0
         if not closed and targets[candidate] >= 0:
-            if abs(distance) < 1.20 and step >= 10:
+            if abs(distance) < 0.84 and step >= 10:
                 merged = (y, lookup[candidate] % SIZE)
                 positions.append(float(lookup[candidate]))
                 break
-            attraction = distance * 0.047
+            attraction = distance * 0.040
         surface = deflection[y, round(x) % SIZE]
-        velocity = np.clip(0.84 * velocity + 0.15 * surface + jog
-                           + attraction + rng.normal(0.0, 0.13), -2.25, 2.25)
+        velocity = np.clip(0.76 * velocity + 0.09 * surface + jog
+                           + attraction + rng.normal(0.0, 0.075), -1.05, 1.05)
         x += velocity
         positions.append(x)
     xs = np.array(positions)
