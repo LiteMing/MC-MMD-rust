@@ -14,6 +14,8 @@ import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.HumanoidArm;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.ShieldItem;
+import net.minecraft.world.item.TieredItem;
 import net.minecraft.world.item.UseAnim;
 
 import java.util.ArrayList;
@@ -26,14 +28,43 @@ public class AnimationStateManager {
     private static final int UPPER_BODY = 1;
     private static final int RIGHT = 2;
     private static final int LEFT = 3;
-    private static final String[] CARRY = {"carryRight", "carryLeft"};
-    private static final String[] READY = {"readyRight", "readyLeft"};
     private static final float LOCOMOTION_BLEND = 0.18f;
     private static final float ACTION_BLEND = 0.09f;
+    private static final float HOLD_BLEND = 0.17f;
     private static final float TAKEOFF_BLEND = 0.12f;
     private static final float FALL_BLEND = 0.28f;
     private static final float LAND_BLEND = 0.15f;
     static final String DRINK_ANIMATION = "Drink";
+
+    private enum HoldPose {
+        CARRY("carry"), WEAPON("ready"), SHIELD("shieldReady"), RANGED("rangedCarry"), POLEARM("polearmCarry");
+
+        private final String right;
+        private final String left;
+
+        HoldPose(String prefix) {
+            right = prefix + "Right";
+            left = prefix + "Left";
+        }
+
+        private String key(int layer) {
+            return layer == RIGHT ? right : left;
+        }
+
+        private static HoldPose resolve(ItemStack item, boolean battle) {
+            if (item.getItem() instanceof ShieldItem) return SHIELD;
+            return switch (item.getUseAnimation()) {
+                case BOW, CROSSBOW -> RANGED;
+                case SPEAR -> POLEARM;
+                default -> battle && item.getItem() instanceof TieredItem ? WEAPON : CARRY;
+            };
+        }
+    }
+
+    public static boolean isHoldingShieldPose(ManagedModel model, HumanoidArm arm) {
+        int layer = arm == HumanoidArm.RIGHT ? RIGHT : LEFT;
+        return HoldPose.SHIELD.key(layer).equals(model.entityState().layerAnimationKeys[layer]);
+    }
 
     public static void updateAnimationState(AbstractClientPlayer player, ManagedModel model) {
         var gesture = model.entityState().gesture;
@@ -259,11 +290,12 @@ public class AnimationStateManager {
         if (useLayer != UPPER_BODY) clearAction(model, UPPER_BODY);
         int swingLayer = player.swingingArm == null ? 0 : physicalHand(player, player.swingingArm);
         if (useLayer == UPPER_BODY) return;
+        boolean inBattle = BattlePoseApi.isInBattle(player);
         for (int layer = RIGHT; layer <= LEFT; layer++) {
             if (useLayer != layer) {
                 String swing = newSwing && swingLayer == layer
                         ? buildItemAnimationKey(getItemId(player.getItemInHand(player.swingingArm)), side(layer), "swinging") : null;
-                if (!updateSwing(model, layer, swing)) updateHold(player, model, layer);
+                if (!updateSwing(model, layer, swing)) updateHold(player, model, layer, inBattle);
             }
         }
     }
@@ -291,7 +323,7 @@ public class AnimationStateManager {
         return startFirstAvailable(model, layer, swingState, List.of(queued), "strike" + side(layer), false);
     }
 
-    private static void updateHold(AbstractClientPlayer player, ManagedModel model, int layer) {
+    private static void updateHold(AbstractClientPlayer player, ManagedModel model, int layer, boolean inBattle) {
         var state = model.entityState();
         InteractionHand hand = physicalHand(player, InteractionHand.MAIN_HAND) == layer
                 ? InteractionHand.MAIN_HAND : InteractionHand.OFF_HAND;
@@ -309,13 +341,18 @@ public class AnimationStateManager {
         String key = state.holdAnimationKeys[layer];
         long handle = model.animationLibrary().animationIfPresent(key);
         if (handle == 0) {
-            String[] poses = BattlePoseApi.isInBattle(player) ? READY : CARRY;
-            key = poses[layer - RIGHT];
-            handle = model.animationLibrary().animation(key);
+            key = HoldPose.resolve(item, inBattle).key(layer);
+            handle = model.animationLibrary().animationIfPresent(key);
+            if (handle == 0 && !key.equals(HoldPose.CARRY.key(layer))) {
+                key = HoldPose.CARRY.key(layer);
+                handle = model.animationLibrary().animation(key);
+            }
         }
         if (handle != 0) {
             var target = layer == RIGHT ? EntityAnimState.State.HoldRight : EntityAnimState.State.HoldLeft;
-            applyAction(model, layer, target, key, handle, true);
+            if (state.stateLayers[layer] != target || !Objects.equals(state.layerAnimationKeys[layer], key)) {
+                setLayer(model, layer, target, key, handle, true, HOLD_BLEND);
+            }
         } else {
             clearAction(model, layer);
         }

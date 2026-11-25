@@ -32,6 +32,8 @@ final class HeldItemTransform {
     private static final Quaternionf CROSSBOW_LOAD_RIGHT = crossbowRotation(false, true);
     private static final Quaternionf CROSSBOW_LOAD_LEFT = crossbowRotation(true, true);
     private static final Quaternionf SHIELD_CARRY = new Quaternionf().rotationX((float) -Math.PI / 2);
+    private static final Quaternionf SHIELD_REST_RIGHT = Axis.YP.rotationDegrees(-21).rotateZ(0.12f);
+    private static final Quaternionf SHIELD_REST_LEFT = Axis.YP.rotationDegrees(21).rotateZ(-0.12f);
     private static final Quaternionf SHIELD_BLOCK_RIGHT = Axis.YP.rotationDegrees(-14);
     private static final Quaternionf SHIELD_BLOCK_LEFT = Axis.YP.rotationDegrees(14);
     private static final Quaternionf TRIDENT_CARRY = Axis.XP.rotationDegrees(-37);
@@ -51,7 +53,7 @@ final class HeldItemTransform {
     private HeldItemTransform() {}
 
     static void apply(PoseStack pose, ItemStack item, BakedModel model, ItemDisplayContext context,
-                      boolean left, boolean using, long avatar, Matrix4f grip, float lookYaw, float lookPitch) {
+                      boolean left, boolean using, long avatar, Matrix4f grip, float lookYaw, float lookPitch, boolean shieldGuard) {
         if (item.is(Items.BOW) && !model.isCustomRenderer()) {
             recenter(pose, model, context, left, BOW_GRIP,
                     using ? bowAim(grip, lookYaw, lookPitch) : BOW_CARRY);
@@ -60,8 +62,10 @@ final class HeldItemTransform {
                     : (left ? CROSSBOW_CARRY_LEFT : CROSSBOW_CARRY_RIGHT);
             recenter(pose, model, context, left, CROSSBOW_STOCK, orientation);
         } else if (item.is(Items.SHIELD) && model.isCustomRenderer()) {
-            recenter(pose, model, context, left, SHIELD_HANDLE, using
-                    ? relativeToPalm(grip, left ? SHIELD_BLOCK_LEFT : SHIELD_BLOCK_RIGHT) : SHIELD_CARRY);
+            Quaternionf orientation = SHIELD_CARRY;
+            if (using) orientation = relativeToPalm(grip, left ? SHIELD_BLOCK_LEFT : SHIELD_BLOCK_RIGHT);
+            else if (shieldGuard) orientation = relativeToPalm(grip, left ? SHIELD_REST_LEFT : SHIELD_REST_RIGHT);
+            recenter(pose, model, context, left, SHIELD_HANDLE, orientation);
         } else if (item.is(Items.TRIDENT) && model.isCustomRenderer()) {
             recenter(pose, model, context, left, using ? TRIDENT_SHAFT : TRIDENT_CARRY_GRIP,
                     using ? relativeToPalm(grip, TRIDENT_CHARGE) : TRIDENT_CARRY);

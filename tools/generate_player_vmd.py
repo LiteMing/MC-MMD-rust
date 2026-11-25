@@ -107,7 +107,15 @@ def air_motion(name, frames):
 
 ARM_BONES = ("腕", "ひじ", "手首")
 CARRY_ARM = ((-1, 1, 6), (2, -34, 53), (-43, -4, 14))
-READY_ARM = ((2, -3, 6), (15, -70, 42), (-48, 14, -2))
+# Shoulder, elbow, wrist in VMD axes. Empty hands rest at different heights.
+WEAPON_ARM = ((11, 7, 36), (5, -37, 2), (-10, 17, 28))
+SHIELD_ARM = ((16, 10, 40), (3, -68, 9), (-5, 10, 8))
+RANGED_CARRY_ARM = ((7, 6, 42), (3, -31, 3), (-5, 10, 15))
+POLEARM_CARRY_ARM = ((8, 2, 39), (4, -50, 5), (-4, 10, -3))
+EMPTY_GUARD = {
+    "右": ((4, 5, 42), (2, -19, 3), (-4, 1, 5)),
+    "左": ((-5, -2, 47), (-2, -9, 2), (1, -2, -3)),
+}
 OVERHEAD_THROW_ARM = ((-8, 1, -59), (-33, 13, -79), (34, -22, 15))
 
 
@@ -123,23 +131,32 @@ def carry_motion(name, side, direction, rotations):
 
 
 def battle_idle():
-    # Keep the stock idle's weight shifts and leg IK, and put the forearms in front of the torso.
+    # Retain the stock idle head and shoulders while authoring the guard.
     data = (ASSETS / "idle.vmd").read_bytes()
     count, = struct.unpack_from("<I", data, 50)
-    replacements = {"上半身": (-4, -4, 0), "上半身2": (-2, 0, 0)}
+    end = 54 + count * 111
+    rotations = {"下半身": (0, -5, -2), "上半身": (-3, 11, 2), "上半身2": (-2, -3, 0)}
     for side, direction in HANDS:
-        replacements.update(arm_pose(side, direction, READY_ARM))
-        replacements.update(hand_pose(side, direction, 33))
-    names = {bone.encode("cp932") for bone in replacements}
-    keys = [data[i:i+111] for i in range(54, 54 + count * 111, 111)
+        rotations.update(arm_pose(side, direction, EMPTY_GUARD[side]))
+        rotations.update(hand_pose(side, direction, 29 if direction == 1 else 23))
+    foot_positions = {"右足ＩＫ": (-0.38, 0, 0.72), "左足ＩＫ": (0.43, 0, -0.84)}
+    translations = {"センター": (0.18, -0.47, -0.14), **foot_positions}
+    names = {bone.encode("cp932") for bone in rotations.keys() | translations.keys()}
+    keys = [data[i:i+111] for i in range(54, end, 111)
             if data[i:i+15].rstrip(b"\0") not in names]
-    keys.extend(key(bone, frame, rotation) for bone, rotation in replacements.items() for frame in (0, 60))
-    # Battle does not carry over any face morphs or non-pose tracks from idle.
+    frames = (0, 40, 80)
+    keys.extend(key(bone, frame, rotation) for bone, rotation in rotations.items() for frame in frames)
+    keys.extend(key(bone, frame, translation=position)
+                for bone, position in foot_positions.items() for frame in frames)
+    for frame, lift in zip(frames, (0, 0.065, 0)):
+        x, y, z = translations["センター"]
+        keys.append(key("センター", frame, translation=(x, y + lift, z)))
+    # Preserve the torso and leg motion without copying expressions from idle.
     write_motion(ASSETS / "idle_battle.vmd", keys)
 
 
 def trident_charge(side, direction, suffix):
-    keys = [key(bone, 0, rotation) for bone, rotation in arm_pose(side, direction, READY_ARM)]
+    keys = [key(bone, 0, rotation) for bone, rotation in arm_pose(side, direction, POLEARM_CARRY_ARM)]
     keys.extend(key(bone, frame, rotation) for bone, rotation in arm_pose(side, direction, OVERHEAD_THROW_ARM)
                 for frame in (11, 32))
     keys.extend(key(bone, 0, rotation) for bone, rotation in hand_pose(side, direction, 36))
@@ -183,7 +200,10 @@ def main():
     battle_idle()
     for (side, direction), suffix in zip(HANDS, ("Right", "Left")):
         carry_motion("carry" + suffix, side, direction, CARRY_ARM)
-        carry_motion("ready" + suffix, side, direction, READY_ARM)
+        carry_motion("ready" + suffix, side, direction, WEAPON_ARM)
+        carry_motion("shieldReady" + suffix, side, direction, SHIELD_ARM)
+        carry_motion("rangedCarry" + suffix, side, direction, RANGED_CARRY_ARM)
+        carry_motion("polearmCarry" + suffix, side, direction, POLEARM_CARRY_ARM)
         trident_charge(side, direction, suffix)
         for weapon in RANGED_POSES:
             ranged_motion(weapon, direction, suffix)

@@ -24,6 +24,14 @@ class MmdClientResourceBootstrapTest {
     }
 
     @Test
+    void upgradesThePreviousBattleAndReadyPoses() {
+        var hashes = MmdClientResourceBootstrap.loadReplacedMotionHashes();
+        assertTrue(hashes.get("idle_battle.vmd").contains("5158d86f092dd5ae719afc8722fa15973fee079e544a6a48263d7911c9b4aa85"));
+        assertTrue(hashes.get("readyRight.vmd").contains("ea76372be23e87d10e92dde7196de0539d235053bae79bd77b62906d9429552b"));
+        assertTrue(hashes.get("readyLeft.vmd").contains("91d560df2ca11d3681033ab928b2b7aa98ff7372bcb6bd5c766a755177c39e4d"));
+    }
+
+    @Test
     void replacesOnlyRecognizedStockMotions(@TempDir Path folder) throws Exception {
         Path motion = folder.resolve("jump.vmd");
         byte[] oldStock = {1, 4};

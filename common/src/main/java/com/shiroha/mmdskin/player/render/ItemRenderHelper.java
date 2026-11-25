@@ -6,6 +6,7 @@ import com.shiroha.mmdskin.NativeFunc;
 import com.shiroha.mmdskin.bridge.runtime.NativeMatrixPort;
 import com.shiroha.mmdskin.config.ModelConfigData;
 import com.shiroha.mmdskin.model.runtime.ManagedModel;
+import com.shiroha.mmdskin.player.animation.AnimationStateManager;
 import com.shiroha.mmdskin.player.runtime.FirstPersonManager;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.AbstractClientPlayer;
@@ -17,6 +18,7 @@ import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.HumanoidArm;
 import net.minecraft.world.item.ItemDisplayContext;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
 import org.joml.Matrix3f;
 import org.joml.Matrix4f;
 import org.joml.Quaternionf;
@@ -160,7 +162,8 @@ public class ItemRenderHelper {
                 float lookYaw = player.getViewYRot(tickDelta) - player.yBodyRot;
                 float lookPitch = Mth.lerp(tickDelta, player.xRotO, player.getXRot());
                 HeldItemTransform.apply(matrixStack, itemStack, itemModel, displayCtx, left, using, avatar, grip,
-                        lookYaw, lookPitch);
+                        lookYaw, lookPitch, itemStack.is(Items.SHIELD)
+                                && AnimationStateManager.isHoldingShieldPose(model, arm));
             }
             renderer.render(itemStack, displayCtx, left, matrixStack, vertexConsumers, packedLight,
                     OverlayTexture.NO_OVERLAY, itemModel);
