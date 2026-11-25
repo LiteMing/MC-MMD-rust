@@ -59,6 +59,8 @@ public interface NativeRenderBackendPort extends NativeModelPort, NativeModelLoa
 
     void initGpuSkinningData(long modelHandle);
 
+    boolean gpuMorphsFitBudget(long modelHandle);
+
     void initGpuMorphData(long modelHandle);
 
     void initGpuUvMorphData(long modelHandle);

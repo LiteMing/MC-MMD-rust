@@ -61,6 +61,7 @@ final class FabricClientRuntimeHooks {
             return;
         }
 
+        com.shiroha.mmdskin.player.sync.PresentationClient.tick();
         ClientRenderRuntime.get().modelRepository().tick();
         StageClientRuntime.get().animSyncHelper().tickPending();
         BoneSyncManager.tickLocal();

@@ -69,6 +69,31 @@ public final class MmdSkinRendererPlayerHelper {
         return true;
     }
 
+    public static boolean startPresentationAction(ManagedModel managed, String token, java.nio.file.Path motion,
+                                                    boolean loop, float elapsedFrames) {
+        var state = managed.entityState();
+        if (state.playStageAnim || state.scriptedAnimationPlaying) return false;
+        GesturePlayback gesture = GesturePlayback.decode(token);
+        if (gesture != null) {
+            long custom = motion == null ? 0 : managed.animationLibrary().externalAnimation(motion);
+            return gesture.start(managed, custom, elapsedFrames);
+        }
+        long animation = motion == null ? managed.animationLibrary().animationIfPresent(token)
+                : managed.animationLibrary().externalAnimation(motion);
+        if (animation == 0) return false;
+        float end = com.shiroha.mmdskin.NativeFunc.GetInst().GetAnimMaxFrame(animation);
+        if (!loop && elapsedFrames >= end) return true;
+        ModelInstance model = managed.modelInstance();
+        if (state.gesture != null) state.gesture.stop(managed);
+        state.playCustomAnim = true;
+        state.invalidateStateLayers();
+        model.setLayerLoop(0, loop);
+        model.transitionAnim(animation, 0, ACTION_TRANSITION_TIME);
+        clearOverlayLayers(model);
+        if (end > 0) com.shiroha.mmdskin.NativeFunc.GetInst().SeekLayer(model.modelHandle(), 0, elapsedFrames % end);
+        return true;
+    }
+
     public static void startStageAnimation(ManagedModel modelData, long animHandle) {
         if (modelData == null || modelData.modelInstance() == null || modelData.entityState() == null || animHandle == 0) return;
 

@@ -25,6 +25,8 @@ public final class PlayerMorphSyncService implements MorphSyncPort {
 
     @Override
     public void syncMorph(String morphName) {
+        PresentationClient.morph(morphName);
+        if (PresentationClient.active()) return;
         Consumer<String> sender = morphSender;
         if (sender == null) {
             return;

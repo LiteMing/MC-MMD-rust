@@ -57,7 +57,7 @@ impl<R: Read> MaterialReader<R> {
       specular_color: self.read.read_vec3::<C>()?,
       specular_strength: self.read.read_f32::<LE>()?,
       ambient_color: self.read.read_vec3::<C>()?,
-      draw_flags: BitFlags::from_bits(self.read.read_u8()?).unwrap(),
+      draw_flags: BitFlags::from_bits_truncate(self.read.read_u8()?),
       edge_color: self.read.read_vec4::<C>()?,
       edge_scale: self.read.read_f32::<LE>()?,
       texture_index: self.read.read_index(self.settings.texture_index_size)?,

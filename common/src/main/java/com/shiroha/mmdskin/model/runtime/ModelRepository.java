@@ -8,7 +8,7 @@ import com.shiroha.mmdskin.model.port.ModelRepositoryPort;
 import com.shiroha.mmdskin.model.port.ModelRuntimeAccessPort;
 import com.shiroha.mmdskin.model.runtime.cache.ModelCache;
 import com.shiroha.mmdskin.model.runtime.loading.ModelLoadCoordinator;
-import com.shiroha.mmdskin.model.runtime.loading.ModelPropertiesLoader;
+
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
@@ -27,6 +27,8 @@ public final class ModelRepository implements ModelRepositoryPort, ModelDiagnost
     private final ModelCache<ManagedModel> modelCache = new ModelCache<>("MMDModel");
     private final ModelLoadCoordinator loadCoordinator;
     private final AtomicInteger totalModelsLoaded = new AtomicInteger();
+    private record PendingGpu(ModelRequestKey key, ModelLoadCoordinator.AsyncLoadResult result) {}
+    private final java.util.Map<String, PendingGpu> pendingGpu = new java.util.LinkedHashMap<>();
 
     public ModelRepository(ModelRuntimeAccessPort runtimeAccessPort) {
         this(runtimeAccessPort, new ModelRepositoryExtensionPort() {
@@ -55,7 +57,7 @@ public final class ModelRepository implements ModelRepositoryPort, ModelDiagnost
             return cached.value;
         }
 
-        if (runtimeAccessPort.isRenderingShadows()) {
+        if (pendingGpu.containsKey(requestKey.cacheKey()) || runtimeAccessPort.isRenderingShadows()) {
             return null;
         }
 
@@ -63,7 +65,12 @@ public final class ModelRepository implements ModelRepositoryPort, ModelDiagnost
                 requestKey.cacheKey(),
                 requestKey.modelName(),
                 requestKey.subjectKind() == ModelSubjectKind.EQUIPMENT,
-                result -> finalizeLoadedModel(requestKey, result));
+                requestKey.sidecarHash(),
+                result -> {
+                    if (!requestKey.modelName().startsWith("@relay:")) return finalizeLoadedModel(requestKey, result);
+                    pendingGpu.put(requestKey.cacheKey(), new PendingGpu(requestKey, result));
+                    return null;
+                });
         if (loadedModel != null) {
             modelCache.put(requestKey.cacheKey(), loadedModel);
             totalModelsLoaded.incrementAndGet();
@@ -73,7 +80,7 @@ public final class ModelRepository implements ModelRepositoryPort, ModelDiagnost
 
     @Override
     public boolean isPending(ModelRequestKey requestKey) {
-        return requestKey != null && loadCoordinator.isPending(requestKey.cacheKey());
+        return requestKey != null && (pendingGpu.containsKey(requestKey.cacheKey()) || loadCoordinator.isPending(requestKey.cacheKey()));
     }
 
     @Override
@@ -81,6 +88,11 @@ public final class ModelRepository implements ModelRepositoryPort, ModelDiagnost
         if (modelName == null || modelName.isBlank()) {
             return;
         }
+        pendingGpu.entrySet().removeIf(entry -> {
+            if (!entry.getKey().endsWith(":" + modelName)) return false;
+            cleanupLoadedResult(entry.getValue().result());
+            return true;
+        });
         loadCoordinator.removeMatching(key -> key.endsWith(":" + modelName), this::cleanupLoadedResult);
         runtimeAccessPort.clearPreloadedTextures();
         modelCache.removeMatching(key -> key.endsWith(":" + modelName), this::disposeModel);
@@ -91,12 +103,16 @@ public final class ModelRepository implements ModelRepositoryPort, ModelDiagnost
         if (requestKey == null) {
             return;
         }
+        var pending = pendingGpu.remove(requestKey.cacheKey());
+        if (pending != null) cleanupLoadedResult(pending.result());
         loadCoordinator.removeMatching(key -> key.equals(requestKey.cacheKey()), this::cleanupLoadedResult);
         modelCache.removeMatching(key -> key.equals(requestKey.cacheKey()), this::disposeModel);
     }
 
     @Override
     public void reloadAll() {
+        pendingGpu.values().forEach(pending -> cleanupLoadedResult(pending.result()));
+        pendingGpu.clear();
         loadCoordinator.cancelAll(this::cleanupLoadedResult);
         modelCache.clear(this::disposeModel);
         extensionPort.onRepositoryReloadAll();
@@ -105,6 +121,23 @@ public final class ModelRepository implements ModelRepositoryPort, ModelDiagnost
 
     @Override
     public void tick() {
+        if (!pendingGpu.isEmpty()) {
+            var iterator = pendingGpu.entrySet().iterator();
+            var queued = iterator.next().getValue();
+            if (!com.shiroha.mmdskin.player.sync.PresentationClient.ownsCurrentModel(
+                    queued.key().subjectId(), queued.key().modelName())) {
+                iterator.remove();
+                cleanupLoadedResult(queued.result());
+            } else if (queued.result().prepareGpuSlice()) {
+                ModelRequestKey key = queued.key();
+                iterator.remove();
+                ManagedModel ready = finalizeLoadedModel(key, queued.result());
+                if (ready != null) {
+                    modelCache.put(key.cacheKey(), ready);
+                    totalModelsLoaded.incrementAndGet();
+                }
+            }
+        }
         modelCache.tick(this::disposeModel);
         runtimeAccessPort.tickTextures();
     }
@@ -145,7 +178,7 @@ public final class ModelRepository implements ModelRepositoryPort, ModelDiagnost
                 return null;
             }
 
-            ManagedModel managedModel = createManagedModel(requestKey, modelInstance);
+            ManagedModel managedModel = createManagedModel(requestKey, modelInstance, result);
             return managedModel;
         } catch (Exception e) {
             logger.error("Failed to finalize model: {}", requestKey, e);
@@ -154,27 +187,22 @@ public final class ModelRepository implements ModelRepositoryPort, ModelDiagnost
         }
     }
 
-    private ManagedModel createManagedModel(ModelRequestKey requestKey, ModelInstance modelInstance) {
+    private ManagedModel createManagedModel(ModelRequestKey requestKey, ModelInstance modelInstance, ModelLoadCoordinator.AsyncLoadResult result) {
         boolean equipment = requestKey.subjectKind() == ModelSubjectKind.EQUIPMENT;
-        Properties properties = equipment ? new Properties() : loadProperties(requestKey.modelName());
+        Properties properties = equipment ? new Properties() : result.properties;
         ManagedModel managedModel = new ManagedModel(
                 requestKey,
                 requestKey.modelName(),
                 modelInstance,
                 properties,
-                ModelRenderProperties.from(properties));
+                ModelRenderProperties.from(properties).scaled(result.sidecar.scale().multiplier()));
+        managedModel.applySidecar(result.sidecar, result.contentHash);
         if (!equipment) {
             modelInstance.resetPhysics();
             modelInstance.changeAnim(managedModel.animationLibrary().animation("idle"), 0);
             applyMaterialVisibility(modelInstance.getModelHandle(), requestKey.modelName());
         }
         return managedModel;
-    }
-
-    private Properties loadProperties(String modelName) {
-        Properties properties = new Properties();
-        ModelPropertiesLoader.load(modelName, properties);
-        return properties;
     }
 
     private void applyMaterialVisibility(long modelHandle, String modelName) {

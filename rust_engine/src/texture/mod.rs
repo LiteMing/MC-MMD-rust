@@ -2,7 +2,7 @@
 
 mod loader;
 
-pub use loader::load_texture;
+pub use loader::{encode_relay_texture, load_texture};
 
 /// 纹理数据
 #[derive(Clone)]

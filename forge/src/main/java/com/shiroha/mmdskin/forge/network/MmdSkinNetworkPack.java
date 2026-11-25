@@ -89,7 +89,7 @@ public class MmdSkinNetworkPack {
         if (opCode == NetworkOpCode.BONE_SYNC) {
             animId = "";
             arg0 = 0;
-            binaryPayload = buffer.readByteArray();
+            binaryPayload = buffer.readByteArray(64 * 1024);
         } else if (NetworkOpCode.isStringPayload(opCode)) {
             animId = buffer.readUtf();
             arg0 = 0;
@@ -216,4 +216,3 @@ public class MmdSkinNetworkPack {
         }
     }
 }
-

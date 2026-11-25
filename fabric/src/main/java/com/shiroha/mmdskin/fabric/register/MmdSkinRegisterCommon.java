@@ -26,6 +26,7 @@ public class MmdSkinRegisterCommon {
     public static ResourceLocation SKIN_S2C = new ResourceLocation("3d-skin", "network_s2c");
 
     public static void Register() {
+        com.shiroha.mmdskin.fabric.network.PresentationNetwork.register();
         ServerPlayNetworking.registerGlobalReceiver(SKIN_C2S, (server, player, handler, buf, responseSender) -> {
             int opCode = buf.readInt();
             UUID claimedUUID = buf.readUUID();
@@ -41,7 +42,7 @@ public class MmdSkinRegisterCommon {
             int intArg = 0;
 
             if (opCode == NetworkOpCode.BONE_SYNC) {
-                binaryData = buf.readByteArray();
+                binaryData = buf.readByteArray(64 * 1024);
             } else if (NetworkOpCode.isStringPayload(opCode)) {
                 strData = buf.readUtf();
             } else if (NetworkOpCode.isEntityStringPayload(opCode)) {
@@ -111,4 +112,3 @@ public class MmdSkinRegisterCommon {
                 });
     }
 }
-

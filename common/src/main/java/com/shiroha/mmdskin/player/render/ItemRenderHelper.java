@@ -144,11 +144,15 @@ public class ItemRenderHelper {
             long avatar = model.modelInstance().modelHandle();
             boolean hasGrip = NativeFunc.GetInst().GetItemGripTransform(avatar, left, GRIP_MATRIX);
             Matrix4f grip = hasGrip ? new Matrix4f().set(GRIP_MATRIX) : getMmdHandMatrix(model, arm);
+            var socket = model.sidecar().sockets().get(left ? "leftHand" : "rightHand");
+            if (socket != null && !socket.bone().isEmpty()
+                    && NativeFunc.GetInst().GetBoneTransform(avatar, socket.bone(), GRIP_MATRIX)) grip.set(GRIP_MATRIX);
             matrixStack.mulPoseMatrix(grip);
             matrixStack.last().normal().mul(grip.get3x3(new Matrix3f()).invert().transpose());
             if (!hasGrip) {
                 matrixStack.mulPose(new Quaternionf().rotateX(90.0f * DEG_TO_RAD).rotateY(180.0f * DEG_TO_RAD));
             }
+            if (socket != null) socket.apply(matrixStack);
             applyConfiguredRotation(matrixStack, player, model, hand);
             float baseScale = (hasGrip ? 7.0f : 10.0f) * resolveItemScale(heldItemScale);
             matrixStack.scale(baseScale, baseScale, baseScale);

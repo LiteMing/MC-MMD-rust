@@ -30,6 +30,8 @@ public final class PlayerActionSyncService implements ActionSyncPort {
 
     @Override
     public void syncAction(String animId) {
+        PresentationClient.action(animId);
+        if (PresentationClient.active()) return;
         Consumer<String> sender = actionSender;
         if (sender == null) {
             return;
@@ -44,6 +46,8 @@ public final class PlayerActionSyncService implements ActionSyncPort {
 
     @Override
     public void syncAnimStop() {
+        PresentationClient.action("");
+        if (PresentationClient.active()) return;
         Runnable sender = animStopSender;
         if (sender == null) {
             return;

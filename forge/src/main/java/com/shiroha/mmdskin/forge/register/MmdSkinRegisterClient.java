@@ -82,6 +82,7 @@ public class MmdSkinRegisterClient {
         new ForgeClientRuntimeHooks(keyConfigWheel, keyMaidConfigWheel, keyActionWheel, keyQuickModels);
 
     public static void Register() {
+        com.shiroha.mmdskin.forge.network.PresentationNetwork.bindClient();
         KeyMappingUtil.setBoundKeyGetter(k -> k.getKey());
         MinecraftForge.EVENT_BUS.register(ForgeEventHandler.class);
         ConfigWheelScreen.setModSettingsScreenFactory(() -> ModConfigScreen.create(null));

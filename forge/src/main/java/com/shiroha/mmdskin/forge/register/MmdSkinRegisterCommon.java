@@ -30,6 +30,7 @@ public class MmdSkinRegisterCommon {
                 MmdSkinNetworkPack::pack, MmdSkinNetworkPack::new, MmdSkinNetworkPack::handle);
 
         ModelStateNetwork.register();
+        com.shiroha.mmdskin.forge.network.PresentationNetwork.register();
         MinecraftForge.EVENT_BUS.addListener(ModelStateCommands::register);
 
         MinecraftForge.EVENT_BUS.addListener((PlayerEvent.PlayerLoggedOutEvent event) -> {
@@ -41,4 +42,3 @@ public class MmdSkinRegisterCommon {
         });
     }
 }
-

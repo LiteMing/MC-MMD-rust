@@ -51,6 +51,7 @@ public interface ModelInstance {
 
     default void stopPlayerRagdoll() { }
 
+    default void applySidecar(com.shiroha.mmdskin.asset.catalog.ModelSidecar sidecar) { }
     default float modelSpaceScale() { return 1.0f; }
 
     void resetPhysics();

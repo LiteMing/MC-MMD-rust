@@ -148,10 +148,27 @@ public final class EquipmentAttachments {
         boolean stowed = hand && shouldStow(player, attachment);
         if (!resolveBone(nativeFunc, handle, player, slot, attachment.bone)) return false;
         Matrix4f boneTransform = new Matrix4f().set(BONE_MATRIX);
+        String socketName = switch (slot) {
+            case MAINHAND, OFFHAND -> {
+                HumanoidArm arm = slot == EquipmentSlot.MAINHAND ? player.getMainArm() : player.getMainArm().getOpposite();
+                yield arm == HumanoidArm.LEFT ? "leftHand" : "rightHand";
+            }
+            case CHEST -> "back";
+            case LEGS, FEET -> "waist";
+            default -> "";
+        };
+        var socket = avatar.sidecar().sockets().get(socketName);
+        if (attachment.bone.isEmpty() && socket != null && !socket.bone().isEmpty()
+                && findBone(nativeFunc, handle, socket.bone())) boneTransform.set(BONE_MATRIX);
         if (hand && attachment.stow) {
             float blend = stowBlend(avatar, slot, stowed);
             if (blend > 0 && findBone(nativeFunc, handle, "上半身2", "上半身", "Chest", "Spine", "J_Bip_C_Chest")) {
-                Matrix4f back = new Matrix4f().set(BONE_MATRIX).translate(0, 0, -1.8f);
+                var backSocket = avatar.sidecar().sockets().get("back");
+                if (backSocket != null && !backSocket.bone().isEmpty()) {
+                    findBone(nativeFunc, handle, backSocket.bone());
+                }
+                Matrix4f back = new Matrix4f().set(BONE_MATRIX);
+                if (backSocket == null) back.translate(0, 0, -1.8f);
                 Quaternionf rotation = boneTransform.getNormalizedRotation(new Quaternionf())
                         .slerp(back.getNormalizedRotation(new Quaternionf()), blend);
                 Vector3f position = boneTransform.getTranslation(new Vector3f())
@@ -166,6 +183,8 @@ public final class EquipmentAttachments {
         try {
             stack.mulPoseMatrix(boneTransform);
             stack.last().normal().mul(boneTransform.get3x3(new org.joml.Matrix3f()));
+            var activeSocket = stowed ? avatar.sidecar().sockets().get("back") : socket;
+            if (activeSocket != null) activeSocket.apply(stack);
             stack.translate(attachment.x, attachment.y, attachment.z);
             if (editing) {
                 previewTransform = new Matrix4f(RenderSystem.getProjectionMatrix()).mul(InventoryRenderHelper.modelView(stack.last().pose()));

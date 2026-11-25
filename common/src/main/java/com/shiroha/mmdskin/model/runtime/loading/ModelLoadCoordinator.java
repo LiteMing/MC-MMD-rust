@@ -1,6 +1,7 @@
 package com.shiroha.mmdskin.model.runtime.loading;
 
 import com.shiroha.mmdskin.asset.catalog.ModelCatalogEntry;
+import com.shiroha.mmdskin.asset.catalog.ModelSidecar;
 import com.shiroha.mmdskin.model.port.ModelRuntimeAccessPort;
 import com.shiroha.mmdskin.model.runtime.ManagedModel;
 import java.util.Set;
@@ -30,13 +31,33 @@ public final class ModelLoadCoordinator {
         public final long modelHandle;
         public final ModelCatalogEntry modelInfo;
         public final String modelName;
+        public final ModelSidecar sidecar;
+        public final java.util.Properties properties;
+        public final java.util.List<PreparedTexture> textures;
+        public final String contentHash;
+        private int textureCursor;
 
-        AsyncLoadResult(long modelHandle, ModelCatalogEntry modelInfo, String modelName) {
+        public boolean prepareGpuSlice() {
+            int budget = 2;
+            while (textureCursor < textures.size() && budget-- > 0) {
+                var texture = textures.get(textureCursor++);
+                com.shiroha.mmdskin.texture.runtime.TextureRepository.uploadPrepared(texture.path, texture.diffuse);
+            }
+            return textureCursor == textures.size();
+        }
+
+        AsyncLoadResult(long modelHandle, ModelCatalogEntry modelInfo, String modelName, ModelSidecar sidecar, java.util.Properties properties, java.util.List<PreparedTexture> textures, String contentHash) {
             this.modelHandle = modelHandle;
             this.modelInfo = modelInfo;
             this.modelName = modelName;
+            this.sidecar = sidecar;
+            this.properties = properties;
+            this.textures = textures;
+            this.contentHash = contentHash;
         }
     }
+
+    public record PreparedTexture(String path, boolean diffuse) {}
 
     private static final class PendingLoad {
         private final AtomicBoolean cancelled = new AtomicBoolean();
@@ -88,6 +109,7 @@ public final class ModelLoadCoordinator {
     public ManagedModel resolveOrQueue(String fullCacheKey,
                                        String modelName,
                                        boolean equipment,
+                                       String sidecarHash,
                                        Function<AsyncLoadResult, ManagedModel> finalizer) {
         PendingLoad pendingLoad = pendingLoads.get(fullCacheKey);
         if (pendingLoad != null) {
@@ -114,7 +136,7 @@ public final class ModelLoadCoordinator {
             return null;
         }
 
-        startBackgroundLoad(fullCacheKey, modelInfo, modelName);
+        startBackgroundLoad(fullCacheKey, modelInfo, modelName, sidecarHash);
         return null;
     }
 
@@ -153,12 +175,12 @@ public final class ModelLoadCoordinator {
         failedLoads.clear();
     }
 
-    private void startBackgroundLoad(String fullCacheKey, ModelCatalogEntry modelInfo, String modelName) {
+    private void startBackgroundLoad(String fullCacheKey, ModelCatalogEntry modelInfo, String modelName, String sidecarHash) {
         long startTime = System.currentTimeMillis();
 
         PendingLoad pendingLoad = new PendingLoad();
         FutureTask<AsyncLoadResult> future = new FutureTask<>(
-                () -> loadModelHandle(fullCacheKey, modelInfo, modelName, startTime, pendingLoad));
+                () -> loadModelHandle(fullCacheKey, modelInfo, modelName, sidecarHash, startTime, pendingLoad));
         pendingLoad.attach(future);
         if (pendingLoads.putIfAbsent(fullCacheKey, pendingLoad) != null) {
             return;
@@ -177,10 +199,28 @@ public final class ModelLoadCoordinator {
     private AsyncLoadResult loadModelHandle(String fullCacheKey,
                                             ModelCatalogEntry modelInfo,
                                             String modelName,
+                                            String sidecarHash,
                                             long startTime,
                                             PendingLoad pendingLoad) {
         long handle = 0;
         try {
+            ModelSidecar sidecar = ModelSidecar.EMPTY;
+            String contentHash = "";
+            if (!equipmentLike(fullCacheKey) && !modelName.startsWith("@relay:")) {
+                try {
+                    contentHash = com.shiroha.mmdskin.asset.catalog.ModelContent.inspect(modelInfo).hash();
+                } catch (java.io.IOException invalid) {
+                    logger.debug("Could not fingerprint model {}", modelName, invalid);
+                }
+            }
+            var properties = new java.util.Properties();
+            ModelPropertiesLoader.load(modelInfo, properties);
+            try {
+                sidecar = ModelSidecar.parse(ModelSidecar.read(java.nio.file.Path.of(modelInfo.getFolderPath())));
+            } catch (java.io.IOException | RuntimeException invalid) {
+                logger.warn("Invalid sidecar for {}: {}", modelName, invalid.getMessage());
+            }
+            sidecar = com.shiroha.mmdskin.player.sync.PresentationClient.resolveSidecar(sidecarHash, sidecar);
             handle = loadNativeModel(modelInfo);
 
             long elapsed = System.currentTimeMillis() - startTime;
@@ -196,7 +236,17 @@ public final class ModelLoadCoordinator {
             }
 
             logger.info("[异步加载] 模型解析完成 ({}ms)，开始预解码纹理: {}", elapsed, modelName);
-            preloadModelTextures(handle, modelInfo.getFolderPath());
+            if (sidecar.physics().customized() && !modelInfo.isVRM() && !modelInfo.isPMD()) {
+                var physics = sidecar.physics();
+                com.shiroha.mmdskin.NativeFunc.GetInst().ApplyModelPhysicsSidecar(handle, physics.exclusions(),
+                        physics.damping(), physics.inertia());
+            }
+            if (modelName.startsWith("@relay:") && com.shiroha.mmdskin.config.ConfigManager.isGpuSkinningEnabled()) {
+                var nativeFunc = com.shiroha.mmdskin.NativeFunc.GetInst();
+                nativeFunc.InitGpuMorphData(handle);
+                nativeFunc.InitGpuUvMorphData(handle);
+            }
+            var textures = preloadModelTextures(handle, modelInfo.getFolderPath());
 
             if (shouldDiscardLoadedHandle(fullCacheKey, pendingLoad)) {
                 logger.info("[异步加载] 后台任务已被取消（纹理预解码后），释放句柄: {}", modelName);
@@ -206,7 +256,7 @@ public final class ModelLoadCoordinator {
 
             long totalElapsed = System.currentTimeMillis() - startTime;
             logger.info("[异步加载] 后台加载全部完成 ({}ms): {}", totalElapsed, modelName);
-            return new AsyncLoadResult(handle, modelInfo, modelName);
+            return new AsyncLoadResult(handle, modelInfo, modelName, sidecar, properties, textures, contentHash);
         } catch (Exception e) {
             long elapsed = System.currentTimeMillis() - startTime;
             logger.error("[异步加载] 后台加载异常 ({}ms): {}", elapsed, modelName, e);
@@ -221,6 +271,10 @@ public final class ModelLoadCoordinator {
         }
     }
 
+    private static boolean equipmentLike(String key) {
+        return key.startsWith("EQUIPMENT:");
+    }
+
     private long loadNativeModel(ModelCatalogEntry modelInfo) {
         if (modelInfo.isVRM()) {
             return runtimeAccessPort.loadVrmModel(modelInfo.getModelFilePath(), modelInfo.getFolderPath(), 3);
@@ -231,20 +285,29 @@ public final class ModelLoadCoordinator {
         return runtimeAccessPort.loadPmxModel(modelInfo.getModelFilePath(), modelInfo.getFolderPath(), 3);
     }
 
-    private void preloadModelTextures(long modelHandle, String modelDir) {
+    private java.util.List<PreparedTexture> preloadModelTextures(long modelHandle, String modelDir) {
+        var textures = new java.util.LinkedHashMap<String, Boolean>();
         try {
             int materialCount = runtimeAccessPort.getMaterialCount(modelHandle);
             for (int i = 0; i < materialCount; i++) {
                 String texturePath = runtimeAccessPort.getMaterialTexturePath(modelHandle, i);
-                if (texturePath == null || texturePath.isEmpty()) {
-                    continue;
-                }
-                runtimeAccessPort.preloadTexture(texturePath);
+                addTexture(textures, texturePath, true);
+                var nativeFunc = com.shiroha.mmdskin.NativeFunc.GetInst();
+                addTexture(textures, nativeFunc.GetMaterialSpTex(modelHandle, i), false);
+                addTexture(textures, nativeFunc.GetMaterialToonTex(modelHandle, i), false);
             }
-            runtimeAccessPort.preloadTexture(modelDir + "/lightMap.png");
+            if (java.nio.file.Files.isRegularFile(java.nio.file.Path.of(modelDir, "lightMap.png"))) {
+                addTexture(textures, modelDir + "/lightMap.png", false);
+            }
+            for (String path : textures.keySet()) runtimeAccessPort.preloadTexture(path);
         } catch (Exception e) {
             logger.warn("[异步加载] 纹理预解码部分失败（不影响后续加载）", e);
         }
+        return textures.entrySet().stream().map(entry -> new PreparedTexture(entry.getKey(), entry.getValue())).toList();
+    }
+
+    private static void addTexture(java.util.Map<String, Boolean> textures, String path, boolean diffuse) {
+        if (path != null && !path.isEmpty()) textures.merge(path, diffuse, (first, second) -> first || second);
     }
 
     private ManagedModel finalizeCompletedLoad(String fullCacheKey,
@@ -271,7 +334,7 @@ public final class ModelLoadCoordinator {
 
             ManagedModel model = finalizer.apply(result);
             if (model == null) {
-                if (!pendingLoad.isCancelled()) {
+                if (!pendingLoad.isCancelled() && !result.modelName.startsWith("@relay:")) {
                     markFailed(fullCacheKey);
                 }
                 return null;

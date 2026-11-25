@@ -82,6 +82,21 @@ public final class ManagedModel {
     public final Properties properties;
     private volatile ModelRenderProperties renderProperties;
 
+    private String contentHash = "";
+
+    public String contentHash() { return contentHash; }
+
+    private com.shiroha.mmdskin.asset.catalog.ModelSidecar sidecar =
+            com.shiroha.mmdskin.asset.catalog.ModelSidecar.EMPTY;
+
+    public com.shiroha.mmdskin.asset.catalog.ModelSidecar sidecar() { return sidecar; }
+
+    void applySidecar(com.shiroha.mmdskin.asset.catalog.ModelSidecar value, String sourceHash) {
+        contentHash = sourceHash;
+        sidecar = value;
+        modelInstance.applySidecar(value);
+    }
+
     public ManagedModel(
             ModelRequestKey requestKey,
             String modelName,

@@ -74,6 +74,9 @@ public class EntityAnimState {
     public final PlayerLocomotion locomotion = new PlayerLocomotion();
     public final CreativeFlightLean flightLean = new CreativeFlightLean();
     public boolean ragdollAttempted;
+    public String presentationAnimation;
+    public int presentationClockTick;
+    public String presentationMorph;
     public WorldClothTerrain worldClothTerrain;
     public int lastSwingTime = -1;
     public int gaitTick = Integer.MIN_VALUE;

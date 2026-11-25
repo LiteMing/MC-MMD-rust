@@ -396,6 +396,11 @@ public final class NativeRuntimeBridge implements
     }
 
     @Override
+    public boolean gpuMorphsFitBudget(long modelHandle) {
+        return nativeFunc().GpuMorphsFitBudget(modelHandle);
+    }
+
+    @Override
     public void initGpuMorphData(long modelHandle) {
         nativeFunc().InitGpuMorphData(modelHandle);
     }

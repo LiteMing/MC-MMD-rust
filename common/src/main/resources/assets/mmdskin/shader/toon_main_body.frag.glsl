@@ -17,6 +17,8 @@ uniform bool HasToon;
 uniform bool HasDiffuse;
 uniform bool PupilParallax;
 uniform float RainWetness;
+uniform bool MaterialNoRain;
+uniform bool MaterialEmissive;
 uniform bool HasRainMesh;
 uniform bool HasRainReference;
 uniform float RainDroplets;
@@ -138,7 +140,7 @@ void main() {
     float fresnel = 1.0 - saturate(dot(viewDir, normal));
     vec3 reflectedRain = vec3(0.0);
     float film = 0.0;
-    if (RainWetness > 0.0 && FaceShading == 0) {
+    if (RainWetness > 0.0 && FaceShading == 0 && !MaterialNoRain) {
         film = RainWetness * (HasRainMesh ? 0.84 + 0.16 * saturate(surfaceWater) : 0.92);
         // Evaluate screen derivatives before either alpha pass discards fragments.
         reflectedRain = waterReflection(normal, viewDir, halfDir, film, fresnel);
@@ -217,6 +219,7 @@ void main() {
         finalColor += albedo * rim * RimIntensity * lightFactor * 0.22;
     }
 
+    if (MaterialEmissive) finalColor = max(finalColor, albedo);
     finalColor += reflectedRain;
 
     fragColor = vec4(finalColor, TranslucentPass ? alpha : 1.0);

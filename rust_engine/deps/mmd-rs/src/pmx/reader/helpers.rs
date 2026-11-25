@@ -7,6 +7,9 @@ use std::io::Read;
 pub(crate) trait ReadHelpers: Read {
   fn read_text(&mut self, encoding: TextEncoding) -> Result<String> {
     let size = self.read_i32::<LE>()?;
+    if !(0..=1_048_576).contains(&size) {
+      return Err(Error::Data("PMX text exceeds byte limit".into()));
+    }
     let mut buf = Vec::with_capacity(size as usize);
     buf.resize(size as usize, 0u8);
     self.read_exact(&mut buf)?;

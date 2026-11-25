@@ -90,6 +90,30 @@ public final class AnimationLibrary {
         invalidate();
     }
 
+    public long externalAnimation(java.nio.file.Path path) {
+        return com.shiroha.mmdskin.player.sync.PresentationClient.motionHandle(path);
+    }
+
+    public static java.nio.file.Path customVmd(String directory, String name) {
+        var root = java.nio.file.Path.of(directory);
+        String mapped = ModelAnimConfig.getMappedFile(directory, name);
+        if (mapped != null && mapped.toLowerCase(java.util.Locale.ROOT).endsWith(".vmd")
+                && !mapped.contains("..") && !mapped.contains("/") && !mapped.contains("\\")) {
+            for (var candidate : java.util.List.of(root.resolve("anims").resolve(mapped), root.resolve(mapped))) {
+                if (Files.isRegularFile(candidate)) return candidate;
+            }
+        }
+        for (var parent : java.util.List.of(root.resolve("anims"), root, PathConstants.getCustomAnimDir().toPath(),
+                PathConstants.getDefaultAnimDir().toPath())) {
+            var candidate = parent.resolve(name + ".vmd");
+            if (Files.isRegularFile(candidate)
+                    && (!parent.equals(PathConstants.getDefaultAnimDir().toPath()) || hasReplacedDefaultAnimation(name))) {
+                return candidate;
+            }
+        }
+        return null;
+    }
+
     private long loadAnimation(String animationName) {
         String modelDir = modelInstance.modelDir();
         long animationHandle = 0L;

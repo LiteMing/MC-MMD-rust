@@ -149,6 +149,7 @@ public class NativeFunc {
     public native void GetLeftHandMat(long model, long mat);
 
     public native long LoadTexture(String filename);
+    public native byte[] EncodeRelayTexture(String filename, int maxDimension);
 
     public native void DeleteTexture(long tex);
 
@@ -211,6 +212,7 @@ public class NativeFunc {
     public native void SetBlinkParams(long model, float interval, float duration);
 
     public native boolean InitPhysics(long model);
+    public native void ApplyModelPhysicsSidecar(long model, int[] exclusions, float damping, float inertia);
 
     public native void ResetPhysics(long model);
 
@@ -262,6 +264,7 @@ public class NativeFunc {
 
     public native void InitGpuSkinningData(long model);
 
+    public native boolean GpuMorphsFitBudget(long model);
     public native void InitGpuMorphData(long model);
 
     public native int GetVertexMorphCount(long model);

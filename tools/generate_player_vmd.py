@@ -192,7 +192,18 @@ def ranged_motion(weapon, direction, suffix):
         write_motion(ASSETS / "itemActive_minecraft.bow_Left_using.vmd", keys)
 
 
+def wave_motion():
+    keys = []
+    for frame, bend in ((0, -8), (6, -20), (12, 17), (18, -20), (24, 17), (30, -20), (36, -8)):
+        keys.append(key("右腕", frame, (-6, 14, -35)))
+        keys.append(key("右ひじ", frame, (-8, -54, -25)))
+        keys.append(key("右手首", frame, (bend, 8, -5)))
+        keys.extend(key(bone, frame, rotation) for bone, rotation in hand_pose("右", 1, 6))
+    write_motion(ASSETS / "wave.vmd", keys)
+
+
 def main():
+    wave_motion()
     for path in sorted(ASSETS.glob("gait*.vmd")):
         complete_tracks(path)
     for name, frames in (("jump", HOP), ("air", FALL), ("land", LAND)):

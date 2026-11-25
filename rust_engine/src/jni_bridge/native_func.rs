@@ -1,7 +1,7 @@
 //! JNI 原生函数实现
 
 use jni::objects::{JByteBuffer, JClass, JFloatArray, JIntArray, JString};
-use jni::sys::{jboolean, jbyte, jfloat, jint, jlong, jstring};
+use jni::sys::{jboolean, jbyte, jbyteArray, jfloat, jint, jlong, jstring};
 use jni::JNIEnv;
 use std::ptr;
 use std::sync::Arc;
@@ -135,6 +135,23 @@ pub extern "system" fn Java_com_shiroha_mmdskin_NativeFunc_LoadModelPMX(
             log::error!("Failed to load PMX: {}", e);
             0
         }
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_shiroha_mmdskin_NativeFunc_ApplyModelPhysicsSidecar(
+    env: JNIEnv, _class: JClass, model: jlong, exclusions: JIntArray, damping: f32, inertia: f32,
+) {
+    if !damping.is_finite() || !inertia.is_finite() { return; }
+    let Ok(size) = env.get_array_length(&exclusions) else { return; };
+    if size > 512 || size % 2 != 0 { return; }
+    let mut values = vec![0; size as usize];
+    if env.get_int_array_region(&exclusions, 0, &mut values).is_err() { return; }
+    let pairs: Vec<_> = values.chunks_exact(2).filter(|pair| pair[0] >= 0 && pair[1] >= 0)
+        .map(|pair| [pair[0] as usize, pair[1] as usize]).collect();
+    let models = MODELS.read().unwrap();
+    if let Some(model) = models.get(&model) {
+        model.lock().unwrap().apply_physics_sidecar(&pairs, damping.clamp(0.0, 3.0), inertia.clamp(0.0, 3.0));
     }
 }
 
@@ -1827,6 +1844,23 @@ pub extern "system" fn Java_com_shiroha_mmdskin_NativeFunc_LoadTexture(
     }
 }
 
+#[no_mangle]
+pub extern "system" fn Java_com_shiroha_mmdskin_NativeFunc_EncodeRelayTexture(
+    mut env: JNIEnv,
+    _class: JClass,
+    filename: JString,
+    limit: jint,
+) -> jbyteArray {
+    let Ok(filename) = env.get_string(&filename) else { return ptr::null_mut(); };
+    let filename: String = filename.into();
+    let Ok(bytes) = crate::texture::encode_relay_texture(
+        std::path::Path::new(&filename), limit.clamp(1, 2048) as u32,
+    ) else { return ptr::null_mut(); };
+    env.byte_array_from_slice(&bytes)
+        .map(|array| array.into_raw())
+        .unwrap_or(ptr::null_mut())
+}
+
 /// 删除纹理
 #[no_mangle]
 pub extern "system" fn Java_com_shiroha_mmdskin_NativeFunc_DeleteTexture(
@@ -2662,6 +2696,17 @@ pub extern "system" fn Java_com_shiroha_mmdskin_NativeFunc_InitGpuSkinningData(
 // ============================================================================
 // GPU Morph 相关函数
 // ============================================================================
+
+#[no_mangle]
+pub extern "system" fn Java_com_shiroha_mmdskin_NativeFunc_GpuMorphsFitBudget(
+    _env: JNIEnv,
+    _class: JClass,
+    model: jlong,
+) -> jboolean {
+    let models = MODELS.read().unwrap();
+    models.get(&model)
+        .is_some_and(|m| m.lock().unwrap().gpu_morphs_fit_budget()) as jboolean
+}
 
 /// 初始化 GPU Morph 数据
 #[no_mangle]

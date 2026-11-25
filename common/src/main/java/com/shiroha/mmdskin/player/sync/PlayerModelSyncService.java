@@ -25,6 +25,7 @@ public final class PlayerModelSyncService {
     }
 
     public static void broadcastLocalModelSelection(UUID playerUUID, String modelName) {
+        PresentationClient.select(modelName == null ? "" : modelName);
         BiConsumer<UUID, String> broadcaster = networkBroadcaster;
         if (broadcaster != null) {
             broadcaster.accept(playerUUID, modelName);
@@ -46,6 +47,8 @@ public final class PlayerModelSyncService {
             return ModelSelectorConfig.getInstance().getPlayerModel(playerName);
         }
 
+        String presentation = PresentationClient.model(playerUUID);
+        if (presentation != null) return presentation;
         String cachedModel = REMOTE_PLAYER_MODELS.get(playerUUID);
         if (cachedModel != null) {
             return cachedModel;
@@ -61,6 +64,7 @@ public final class PlayerModelSyncService {
 
     public static void onDisconnect() {
         REMOTE_PLAYER_MODELS.clear();
+        PresentationClient.disconnect();
         ScriptedModelStateClient.clear();
     }
 

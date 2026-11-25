@@ -58,6 +58,9 @@ final class PlayerModelRenderCoordinator {
         boolean isFirstPerson = !isVr && selection.isLocalPlayer() && FirstPersonManager.isActive();
 
         boolean scripted = ScriptedModelStateClient.updateAnimation(player, modelData, !isVr && !player.isSleeping());
+        if (!selection.isLocalPlayer() && !scripted) {
+            com.shiroha.mmdskin.player.sync.PresentationClient.apply(player, modelData);
+        }
         if (!isVr && !scripted) {
             AnimationStateManager.updateAnimationState(player, modelData);
         }

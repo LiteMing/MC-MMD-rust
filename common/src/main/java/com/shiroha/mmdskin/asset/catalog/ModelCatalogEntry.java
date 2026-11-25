@@ -16,6 +16,23 @@ public class ModelCatalogEntry {
     private record CacheSnapshot(List<ModelCatalogEntry> models, long timestamp) {}
     private static volatile CacheSnapshot cache = null;
     private static final long CACHE_TTL = 5000;
+    private static volatile java.util.Map<ModelSidecar.Height, ModelCatalogEntry> fallbacks = java.util.Map.of();
+
+    public static ModelCatalogEntry findFallback(ModelSidecar.Height height) { return fallbacks.get(height); }
+
+    public static void loadFallbacks() {
+        var result = new java.util.EnumMap<ModelSidecar.Height, ModelCatalogEntry>(ModelSidecar.Height.class);
+        var directory = PathConstants.getSkinRootDir().toPath().resolve("public-fallback");
+        for (var height : ModelSidecar.Height.values()) {
+            String key = "@fallback:" + height.name();
+            var entry = scanModelFolder(directory.resolve(height.name().toLowerCase(java.util.Locale.ROOT)).toFile());
+            if (entry != null && !entry.isVRM() && !entry.isPMD()) {
+                result.put(height, new ModelCatalogEntry(key, entry.folderPath, entry.modelFilePath,
+                        entry.modelFileName, false, false, entry.fileSize));
+            }
+        }
+        fallbacks = java.util.Map.copyOf(result);
+    }
 
     private final String folderName;
     private final String folderPath;
@@ -141,6 +158,11 @@ public class ModelCatalogEntry {
     }
 
     public static ModelCatalogEntry findByFolderName(String folderName) {
+        if (folderName.startsWith("@relay:")) return com.shiroha.mmdskin.player.sync.PresentationClient.relayEntry(folderName);
+        if (folderName.startsWith("@fallback:")) {
+            try { return findFallback(ModelSidecar.Height.valueOf(folderName.substring(10))); }
+            catch (IllegalArgumentException e) { return null; }
+        }
         List<ModelCatalogEntry> models = scanModels();
         for (ModelCatalogEntry info : models) {
             if (info.getFolderName().equals(folderName)) {

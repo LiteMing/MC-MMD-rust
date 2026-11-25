@@ -102,6 +102,7 @@ pub struct MMDPhysics {
     step_remainder: f64,
     render_fraction: f32,
     local_gravity: Vec3,
+    inertia_multiplier: f32,
 }
 
 impl MMDPhysics {
@@ -123,6 +124,7 @@ impl MMDPhysics {
             rigid_bodies: Vec::new(),
             world,
             cloth_terrain: None,
+            inertia_multiplier: 1.0,
             fps: config.physics_fps.clamp(30.0, 120.0),
             max_substep_count: config.max_substep_count.max(1),
             dynamic_bone_indices: HashSet::new(),
@@ -296,6 +298,18 @@ impl MMDPhysics {
     /// Latch a discontinuity. The next evaluated animation pose supplies the reset transforms.
     pub fn request_reset(&mut self) {
         self.previous_model_pose = None;
+    }
+
+    pub(crate) fn apply_sidecar(&mut self, pairs: &[[usize; 2]], damping: f32, inertia: f32,
+                                 original: &[PmxRigidBody]) {
+        self.apply_contact_exclusions(pairs);
+        self.inertia_multiplier = inertia;
+        for (runtime, source) in self.rigid_bodies.iter().zip(original) {
+            if let Some(body) = &runtime.bullet_body {
+                body.set_damping((source.move_attenuation * damping).clamp(0.0, 1.0),
+                                 (source.rotation_attenuation * damping).clamp(0.0, 1.0));
+            }
+        }
     }
 
     pub fn set_gliding(&mut self, is_gliding: bool) {
@@ -542,7 +556,7 @@ impl MMDPhysics {
         } else {
             Vec3::ZERO
         };
-        let force_per_mass = inertia_force + glide_drag;
+        let force_per_mass = (inertia_force + glide_drag) * self.inertia_multiplier;
         if force_per_mass.length_squared() <= 1e-8 {
             return;
         }

@@ -78,6 +78,25 @@ public class MmdSkinRegisterClient {
 
         ConfigWheelScreen.setModSettingsScreenFactory(() -> ModConfigScreen.create(null));
         ConfigWheelScreen.setCameraScreenFactory(() -> new ThirdPersonCameraScreen(MmdSkinConfig.getData(), MmdSkinConfig::save));
+        var control = com.shiroha.mmdskin.fabric.network.PresentationNetwork.CONTROL;
+        var assets = com.shiroha.mmdskin.fabric.network.PresentationNetwork.ASSETS;
+        ClientPlayNetworking.registerGlobalReceiver(control, (client, handler, in, response) -> {
+            var packet = com.shiroha.mmdskin.player.sync.PresentationPacket.read(in);
+            client.execute(() -> com.shiroha.mmdskin.player.sync.PresentationClient.receive(packet));
+        });
+        ClientPlayNetworking.registerGlobalReceiver(assets, (client, handler, in, response) -> {
+            var packet = com.shiroha.mmdskin.player.sync.PresentationAssetPacket.read(in);
+            client.execute(() -> com.shiroha.mmdskin.player.sync.PresentationClient.receive(packet));
+        });
+        com.shiroha.mmdskin.player.sync.PresentationClient.bind(packet -> {
+            var out = net.fabricmc.fabric.api.networking.v1.PacketByteBufs.create();
+            packet.write(out);
+            ClientPlayNetworking.send(control, out);
+        }, packet -> {
+            var out = net.fabricmc.fabric.api.networking.v1.PacketByteBufs.create();
+            packet.write(out);
+            ClientPlayNetworking.send(assets, out);
+        });
         NETWORK_BINDINGS.register(MCinstance);
         RUNTIME_HOOKS.register(MCinstance);
 

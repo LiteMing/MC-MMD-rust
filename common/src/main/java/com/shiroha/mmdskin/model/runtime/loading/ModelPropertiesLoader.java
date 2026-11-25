@@ -26,12 +26,16 @@ public final class ModelPropertiesLoader {
             return;
         }
 
+        load(info, properties);
+    }
+
+    public static void load(ModelCatalogEntry info, Properties properties) {
         String pathToProperties = info.getFolderPath() + "/model.properties";
         try (InputStream stream = new FileInputStream(pathToProperties)) {
             properties.load(stream);
-            logger.debug("模型属性加载成功: {}", modelName);
+            logger.debug("模型属性加载成功: {}", info.getFolderName());
         } catch (IOException e) {
-            logger.debug("模型属性文件未找到: {}", modelName);
+            logger.debug("模型属性文件未找到: {}", info.getFolderName());
         }
     }
 }

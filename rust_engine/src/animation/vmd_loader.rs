@@ -74,6 +74,7 @@ impl VmdFile {
             MmdError::VmdParse(format!("Failed to read bone keyframe count: {}", e))
         })?;
 
+        validate_section_count(bone_keyframe_count)?;
         for _ in 0..bone_keyframe_count {
             let (name, keyframe) = read_bone_keyframe(reader)?;
             motion.insert_bone_keyframe(&name, keyframe);
@@ -84,6 +85,7 @@ impl VmdFile {
             MmdError::VmdParse(format!("Failed to read morph keyframe count: {}", e))
         })?;
 
+        validate_section_count(morph_keyframe_count)?;
         for _ in 0..morph_keyframe_count {
             let (name, keyframe) = read_morph_keyframe(reader)?;
             motion.insert_morph_keyframe(&name, keyframe);
@@ -92,37 +94,29 @@ impl VmdFile {
         // 尝试读取相机、光照、阴影和 IK 数据
         // 这些数据可能不存在（较老的 VMD 文件）
         if let Ok(camera_count) = reader.read_u32::<LittleEndian>() {
-            // 解析相机关键帧 (每个 61 字节)
+            validate_section_count(camera_count)?;
             for _ in 0..camera_count {
-                if let Ok(keyframe) = read_camera_keyframe(reader) {
-                    motion.insert_camera_keyframe(keyframe);
-                }
+                motion.insert_camera_keyframe(read_camera_keyframe(reader)?);
             }
 
-            // 尝试读取光照数据
             if let Ok(light_count) = reader.read_u32::<LittleEndian>() {
-                // 跳过光照数据 (每个 28 字节)
+                validate_section_count(light_count)?;
                 for _ in 0..light_count {
-                    let mut buf = [0u8; 28];
-                    let _ = reader.read_exact(&mut buf);
+                    reader.read_exact(&mut [0u8; 28])?;
                 }
 
-                // 尝试读取阴影数据（可能不存在）
                 if let Ok(shadow_count) = reader.read_u32::<LittleEndian>() {
-                    // 跳过阴影数据 (每个 9 字节)
+                    validate_section_count(shadow_count)?;
                     for _ in 0..shadow_count {
-                        let mut buf = [0u8; 9];
-                        let _ = reader.read_exact(&mut buf);
+                        reader.read_exact(&mut [0u8; 9])?;
                     }
 
-                    // 尝试读取 IK 数据
                     if let Ok(ik_count) = reader.read_u32::<LittleEndian>() {
+                        validate_section_count(ik_count)?;
                         for _ in 0..ik_count {
-                            if let Ok(ik_keyframes) = read_ik_keyframe(reader) {
-                                for keyframe in ik_keyframes {
-                                    let ik_name = keyframe.ik_name.clone();
-                                    motion.insert_ik_keyframe(&ik_name, keyframe);
-                                }
+                            for keyframe in read_ik_keyframe(reader)? {
+                                let ik_name = keyframe.ik_name.clone();
+                                motion.insert_ik_keyframe(&ik_name, keyframe);
                             }
                         }
                     }
@@ -137,6 +131,13 @@ impl VmdFile {
     pub fn max_frame(&self) -> u32 {
         self.motion.duration()
     }
+}
+
+fn validate_section_count(count: u32) -> Result<()> {
+    if count > 1_000_000 {
+        return Err(MmdError::VmdParse("VMD section exceeds frame limit".into()));
+    }
+    Ok(())
 }
 
 /// 读取骨骼关键帧
@@ -275,6 +276,7 @@ fn read_ik_keyframe<R: Read>(reader: &mut R) -> Result<Vec<IkKeyframe>> {
         .read_u32::<LittleEndian>()
         .map_err(|e| MmdError::VmdParse(format!("Failed to read IK info count: {}", e)))?;
 
+    if ik_info_count > 4096 { return Err(MmdError::VmdParse("VMD IK exceeds entry limit".into())); }
     let mut keyframes = Vec::with_capacity(ik_info_count as usize);
 
     for _ in 0..ik_info_count {

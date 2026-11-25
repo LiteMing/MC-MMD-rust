@@ -54,7 +54,7 @@ impl<R: Read> BoneReader<R> {
     let position = self.read.read_vec3::<C>()?;
     let parent = self.read.read_index(self.settings.bone_index_size)?;
     let transform_level = self.read.read_i32::<LE>()?;
-    let bone_flags = BitFlags::from_bits(self.read.read_u16::<LE>()?).unwrap();
+    let bone_flags = BitFlags::from_bits_truncate(self.read.read_u16::<LE>()?);
 
     let connection = bone_flags
       .contains(BoneFlags::Connection)
@@ -100,6 +100,9 @@ impl<R: Read> BoneReader<R> {
       let iterations = self.read.read_u32::<LE>()?;
       let limit_angle = self.read.read_f32::<LE>()?;
       let link_count = self.read.read_u32::<LE>()? as usize;
+      if link_count > 256 || iterations > 512 {
+        return Err(Error::Data("PMX IK exceeds work limit".into()));
+      }
       let mut links = Vec::with_capacity(link_count);
       for _i in 0..link_count {
         let ik_bone = self

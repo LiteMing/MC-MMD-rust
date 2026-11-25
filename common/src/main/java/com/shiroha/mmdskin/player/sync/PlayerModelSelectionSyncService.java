@@ -23,6 +23,7 @@ public final class PlayerModelSelectionSyncService {
     }
 
     public void syncModelSelection(String modelName) {
+        PresentationClient.select(modelName == null ? "" : modelName);
         Consumer<String> sender = modelSelectionSender;
         if (sender == null) {
             return;

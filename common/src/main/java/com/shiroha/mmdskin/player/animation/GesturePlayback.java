@@ -33,15 +33,19 @@ public record GesturePlayback(String animation, boolean upperBody, boolean loop,
         }
     }
 
-    public boolean start(ManagedModel model) {
+    public boolean start(ManagedModel model) { return start(model, 0, 0); }
+
+    public boolean start(ManagedModel model, long externalHandle, float elapsedFrames) {
         var data = model.entityState();
         var instance = model.modelInstance();
         var nativeFunc = NativeFunc.GetInst();
-        long handle = model.animationLibrary().animation(animation);
+        long handle = externalHandle != 0 ? externalHandle : model.animationLibrary().animation(animation);
         if (handle == 0 || (upperBody && !AnimationStateManager.initializeMasks(model))) return false;
         int maxFrame = Math.round(nativeFunc.GetAnimMaxFrame(handle));
         if (start > maxFrame) return false;
         int last = Math.min(end, maxFrame);
+        float span = last - start;
+        if (elapsedFrames > 0 && (!loop && elapsedFrames >= span || span <= 0)) return true;
         int layer = upperBody ? 1 : 0;
         if (data.gesture != null) data.gesture.stop(model);
         if (!upperBody) {
@@ -61,7 +65,7 @@ public record GesturePlayback(String animation, boolean upperBody, boolean loop,
         data.playCustomAnim = !upperBody;
         instance.setLayerLoop(layer, data.gesture.loop);
         instance.transitionAnim(handle, layer, fadeMillis / 1000f);
-        nativeFunc.SeekLayer(instance.modelHandle(), layer, start);
+        nativeFunc.SeekLayer(instance.modelHandle(), layer, start + (span > 0 ? elapsedFrames % span : 0));
         return true;
     }
 

@@ -65,6 +65,15 @@ public class TextureRepository {
         }
     }
 
+    public static void uploadPrepared(String filename, boolean diffuse) {
+        var slots = textureSlots;
+        var slot = slots == null ? null : slots.get(filename);
+        if (slot == null) return;
+        synchronized (slot) {
+            if (slot.texture != null || slot.predecoded != null) getTexture(filename, diffuse);
+        }
+    }
+
     public static void clearPreloaded() {
         Map<String, TextureSlot> localSlots = textureSlots;
         if (localSlots == null) return;

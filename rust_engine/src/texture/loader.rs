@@ -16,16 +16,43 @@ pub fn load_texture<P: AsRef<Path>>(path: P) -> Result<Texture> {
             return Ok(ramp);
         }
     }
-    let img = match path.extension().and_then(|ext| ext.to_str()) {
-        Some(ext) if ext.eq_ignore_ascii_case("spa") || ext.eq_ignore_ascii_case("sph") => {
-            let bytes = std::fs::read(path)?;
-            image::load_from_memory(&bytes)
-        }
-        _ => image::open(path),
-    }
-        .map_err(|e| MmdError::Texture(format!("Failed to load texture: {}", e)))?;
+    Ok(texture_from_image(decode_texture(path)?))
+}
 
-    Ok(texture_from_image(img))
+pub fn encode_relay_texture(path: &Path, limit: u32) -> Result<Vec<u8>> {
+    let image = decode_texture(path)?;
+    let image = if image.width().max(image.height()) > limit {
+        image.resize(limit, limit, image::imageops::FilterType::Triangle)
+    } else {
+        image
+    };
+    let mut output = std::io::Cursor::new(Vec::new());
+    image.write_to(&mut output, image::ImageFormat::Png)
+        .map_err(|err| MmdError::Texture(format!("Could not encode relay texture: {err}")))?;
+    Ok(output.into_inner())
+}
+
+fn decode_texture(path: &Path) -> Result<DynamicImage> {
+    let file = std::fs::File::open(path)?;
+    if file.metadata()?.len() > 64 * 1024 * 1024 {
+        return Err(MmdError::Texture("Encoded texture exceeds byte budget".into()));
+    }
+    let mut reader = image::ImageReader::new(std::io::BufReader::new(file)).with_guessed_format()?;
+    if reader.format().is_none() {
+        if let Some(format) = path.extension().and_then(image::ImageFormat::from_extension) {
+            reader.set_format(format);
+        }
+    }
+    reader.limits(texture_limits());
+    reader.decode().map_err(|e| MmdError::Texture(format!("Failed to load texture: {e}")))
+}
+
+fn texture_limits() -> image::Limits {
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(8192);
+    limits.max_image_height = Some(8192);
+    limits.max_alloc = Some(128 * 1024 * 1024);
+    limits
 }
 
 /// Original shared Toon ramps. Rows are stored in OpenGL order, dark to light.
@@ -93,7 +120,9 @@ fn has_alpha_channel(img: &DynamicImage) -> bool {
 /// 从内存加载纹理
 #[allow(dead_code)]
 pub fn load_texture_from_memory(data: &[u8]) -> Result<Texture> {
-    let img = image::load_from_memory(data)
+    let mut reader = image::ImageReader::new(std::io::Cursor::new(data)).with_guessed_format()?;
+    reader.limits(texture_limits());
+    let img = reader.decode()
         .map_err(|e| MmdError::Texture(format!("Failed to load texture from memory: {}", e)))?;
 
     Ok(texture_from_image(img))

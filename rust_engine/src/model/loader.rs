@@ -21,6 +21,7 @@ use super::{MmdMaterial, MmdModel, RuntimeVertex, SubMesh, VertexWeight};
 /// 从 PMX 文件加载模型
 pub fn load_pmx<P: AsRef<Path>>(path: P) -> Result<MmdModel> {
     let file = File::open(path.as_ref()).map_err(|e| MmdError::Io(e))?;
+    bounded("model bytes", file.metadata()?.len() as i64, 64 * 1024 * 1024)?;
     let mut reader = BufReader::new(file);
 
     // 获取模型所在目录（用于组合纹理路径）
@@ -37,8 +38,12 @@ pub fn load_pmx<P: AsRef<Path>>(path: P) -> Result<MmdModel> {
     let model_name = header_reader.model_local_name.clone();
 
     // 读取顶点
+    if header_reader.settings.additional_vec4_count > 4 {
+        return Err(MmdError::PmxParse("Invalid PMX additional UV count".into()));
+    }
     let mut vertex_reader = VertexReader::new(header_reader)
         .map_err(|e| MmdError::PmxParse(format!("Vertex reader error: {:?}", e)))?;
+    bounded("vertices", i64::from(vertex_reader.count), 600000)?;
 
     let mut vertices = Vec::new();
     let mut weights = Vec::new();
@@ -50,6 +55,10 @@ pub fn load_pmx<P: AsRef<Path>>(path: P) -> Result<MmdModel> {
     {
         // MMD使用左手坐标系，翻转Z轴转换为右手坐标系
         // UV坐标：与C++一致 glm::vec2 uv = glm::vec2(v.m_uv.x, 1.0f - v.m_uv.y)
+        if !v.position.iter().chain(v.normal.iter()).chain(v.uv.iter()).all(|f| f.is_finite())
+            || v.position.iter().any(|f| f.abs() > 10_000.0) {
+            return Err(MmdError::PmxParse("Invalid PMX vertex".into()));
+        }
         vertices.push(RuntimeVertex {
             position: Vec3::new(v.position[0], v.position[1], -v.position[2]),
             normal: Vec3::new(v.normal[0], v.normal[1], -v.normal[2]),
@@ -65,6 +74,7 @@ pub fn load_pmx<P: AsRef<Path>>(path: P) -> Result<MmdModel> {
     // 读取面
     let mut surface_reader = SurfaceReader::new(vertex_reader)
         .map_err(|e| MmdError::PmxParse(format!("Surface reader error: {:?}", e)))?;
+    bounded("indices", i64::from(surface_reader.count), 3600000)?;
 
     let mut indices: Vec<u32> = Vec::new();
     while let Some(triangle) = surface_reader
@@ -73,6 +83,9 @@ pub fn load_pmx<P: AsRef<Path>>(path: P) -> Result<MmdModel> {
     {
         // 与C++一致：face.m_vertices[3 - i - 1] 即 [2,1,0] 顺序
         // 翻转Z轴后需要反转三角形顺序以保持正确的面朝向
+        if triangle.iter().any(|index| *index as usize >= vertices.len()) {
+            return Err(MmdError::PmxParse("PMX triangle index out of bounds".into()));
+        }
         indices.push(triangle[2] as u32);
         indices.push(triangle[1] as u32);
         indices.push(triangle[0] as u32);
@@ -81,6 +94,7 @@ pub fn load_pmx<P: AsRef<Path>>(path: P) -> Result<MmdModel> {
     // 读取纹理（与C++版本一致，组合为完整路径）
     let mut texture_reader = TextureReader::new(surface_reader)
         .map_err(|e| MmdError::PmxParse(format!("Texture reader error: {:?}", e)))?;
+    bounded("textures", i64::from(texture_reader.count), 1024)?;
 
     let mut texture_paths = Vec::new();
     while let Some(tex_path) = texture_reader
@@ -88,7 +102,21 @@ pub fn load_pmx<P: AsRef<Path>>(path: P) -> Result<MmdModel> {
         .map_err(|e| MmdError::PmxParse(format!("Texture error: {:?}", e)))?
     {
         // 将相对路径与模型目录组合，并规范化路径分隔符
-        let full_path = model_dir.join(&tex_path);
+        let texture_name = tex_path.replace('\\', "/");
+        let relative = Path::new(&texture_name);
+        let portable = !texture_name.starts_with('/') && !texture_name.contains(':')
+            && relative.components().all(|part| matches!(part, std::path::Component::Normal(_) | std::path::Component::CurDir));
+        let mut full_path = model_dir.join(relative);
+        if portable && !full_path.exists() {
+            if let Some(actual) = case_insensitive_texture(&model_dir, relative) {
+                full_path = actual;
+            }
+        }
+        if !portable || full_path.canonicalize().ok().zip(model_dir.canonicalize().ok())
+            .is_some_and(|(path, root)| !path.starts_with(root))
+        {
+            full_path.clear();
+        }
         let normalized = normalize_path(&full_path);
         texture_paths.push(normalized);
     }
@@ -96,6 +124,7 @@ pub fn load_pmx<P: AsRef<Path>>(path: P) -> Result<MmdModel> {
     // 读取材质
     let mut material_reader = MaterialReader::new(texture_reader)
         .map_err(|e| MmdError::PmxParse(format!("Material reader error: {:?}", e)))?;
+    bounded("materials", i64::from(material_reader.count), 4096)?;
 
     let mut materials = Vec::new();
     let mut submeshes = Vec::new();
@@ -106,6 +135,9 @@ pub fn load_pmx<P: AsRef<Path>>(path: P) -> Result<MmdModel> {
         .map_err(|e| MmdError::PmxParse(format!("Material error: {:?}", e)))?
     {
         let surface_count = mat.surface_count as u32;
+        if surface_count % 3 != 0 || u64::from(index_offset) + u64::from(surface_count) > indices.len() as u64 {
+            return Err(MmdError::PmxParse("Invalid PMX material index range".into()));
+        }
 
         submeshes.push(SubMesh {
             begin_index: index_offset,
@@ -141,6 +173,7 @@ pub fn load_pmx<P: AsRef<Path>>(path: P) -> Result<MmdModel> {
     // 读取骨骼
     let mut bone_reader = BoneReader::new(material_reader)
         .map_err(|e| MmdError::PmxParse(format!("Bone reader error: {:?}", e)))?;
+    bounded("bones", i64::from(bone_reader.count), 4096)?;
 
     let mut bone_manager = crate::skeleton::BoneManager::new();
 
@@ -148,14 +181,28 @@ pub fn load_pmx<P: AsRef<Path>>(path: P) -> Result<MmdModel> {
         .next::<DefaultConfig>()
         .map_err(|e| MmdError::PmxParse(format!("Bone error: {:?}", e)))?
     {
+        if !bone.position.iter().all(|f| f.is_finite() && f.abs() <= 10_000.0) {
+            return Err(MmdError::PmxParse("Invalid PMX bone position".into()));
+        }
         bone_manager.add_bone(Bone::from_pmx_bone(&bone));
     }
 
+    for index in 0..bone_manager.bone_count() {
+        let mut next = Some(index);
+        for depth in 0..=256 {
+            let Some(parent) = next else { break; };
+            next = bone_manager.get_bone(parent).and_then(|bone| bone.parent_id());
+            if depth == 256 {
+                return Err(MmdError::PmxParse("Cyclic or excessively deep PMX bone hierarchy".into()));
+            }
+        }
+    }
     bone_manager.build_hierarchy();
 
     // 读取变形
     let mut morph_reader = MorphReader::new(bone_reader)
         .map_err(|e| MmdError::PmxParse(format!("Morph reader error: {:?}", e)))?;
+    bounded("morphs", i64::from(morph_reader.count), 2048)?;
 
     let mut morph_manager = crate::morph::MorphManager::new();
 
@@ -172,6 +219,7 @@ pub fn load_pmx<P: AsRef<Path>>(path: P) -> Result<MmdModel> {
     // 读取显示帧（跳过）
     let mut display_frame_reader = DisplayFrameReader::new(morph_reader)
         .map_err(|e| MmdError::PmxParse(format!("DisplayFrame reader error: {:?}", e)))?;
+    bounded("display frames", i64::from(display_frame_reader.count), 2048)?;
     while display_frame_reader
         .next::<DefaultConfig>()
         .map_err(|e| MmdError::PmxParse(format!("DisplayFrame error: {:?}", e)))?
@@ -181,17 +229,25 @@ pub fn load_pmx<P: AsRef<Path>>(path: P) -> Result<MmdModel> {
     // 读取刚体
     let mut rigid_body_reader = RigidBodyReader::new(display_frame_reader)
         .map_err(|e| MmdError::PmxParse(format!("RigidBody reader error: {:?}", e)))?;
+    bounded("rigid bodies", i64::from(rigid_body_reader.count), 2048)?;
     let mut rigid_bodies = Vec::new();
     while let Some(rb) = rigid_body_reader
         .next::<DefaultConfig>()
         .map_err(|e| MmdError::PmxParse(format!("RigidBody error: {:?}", e)))?
     {
+        if !rb.position.iter().chain(&rb.rotation).chain(&rb.size).all(|f| f.is_finite() && f.abs() <= 10_000.0)
+            || ![rb.mass, rb.friction, rb.repulsion, rb.move_attenuation, rb.rotation_attenuation]
+                .iter().all(|f| f.is_finite())
+        {
+            return Err(MmdError::PmxParse("Invalid PMX rigid body".into()));
+        }
         rigid_bodies.push(rb);
     }
 
     // 读取关节
     let mut joint_reader = JointReader::new(rigid_body_reader)
         .map_err(|e| MmdError::PmxParse(format!("Joint reader error: {:?}", e)))?;
+    bounded("joints", i64::from(joint_reader.count), 4096)?;
     let mut joints = Vec::new();
     while let Some(j) = joint_reader
         .next::<DefaultConfig>()
@@ -248,6 +304,24 @@ pub fn load_pmx<P: AsRef<Path>>(path: P) -> Result<MmdModel> {
     model.update();
 
     Ok(model)
+}
+
+fn case_insensitive_texture(root: &Path, relative: &Path) -> Option<std::path::PathBuf> {
+    let mut current = root.to_path_buf();
+    for component in relative.components() {
+        let std::path::Component::Normal(name) = component else { continue; };
+        let wanted = name.to_string_lossy().to_lowercase();
+        current = std::fs::read_dir(&current).ok()?.filter_map(std::result::Result::ok)
+            .find(|entry| entry.file_name().to_string_lossy().to_lowercase() == wanted)?.path();
+    }
+    Some(current)
+}
+
+fn bounded(section: &str, count: i64, maximum: i64) -> Result<()> {
+    if count < 0 || count > maximum {
+        return Err(MmdError::PmxParse(format!("PMX {section} exceeds limit: {count}")));
+    }
+    Ok(())
 }
 
 #[allow(dead_code)]

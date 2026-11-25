@@ -49,6 +49,9 @@ impl<R: Read> DisplayFrameReader<R> {
     let special_flag = self.read.read_u8()?;
     let element_count = self.read.read_i32::<LE>()?;
 
+    if !(0..=8192).contains(&element_count) {
+      return Err(Error::Data("PMX display frame exceeds element limit".into()));
+    }
     let mut elements = Vec::with_capacity(element_count as usize);
     for _ in 0..element_count {
       let target_type = self.read.read_u8()?;

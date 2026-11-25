@@ -183,6 +183,20 @@ public abstract class BaseModelInstance implements ModelInstance {
     }
 
     @Override
+    public void applySidecar(com.shiroha.mmdskin.asset.catalog.ModelSidecar sidecar) {
+        if (sidecar.materials().isEmpty()) return;
+        var materials = sidecarMaterials();
+        for (int i = 0; i < materials.length; i++) {
+            var material = materials[i];
+            var flags = sidecar.materials().get(Integer.toString(i));
+            if (flags == null) flags = sidecar.materials().get(material.name);
+            if (flags != null) material.applySidecar(flags);
+        }
+    }
+
+    protected abstract com.shiroha.mmdskin.render.material.ModelMaterial[] sidecarMaterials();
+
+    @Override
     public float modelSpaceScale() {
         return getModelScale();
     }

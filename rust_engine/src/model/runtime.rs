@@ -1840,9 +1840,23 @@ impl MmdModel {
 
     // ========== GPU Morph ==========
 
+    /// Both dense buffers must fit before the renderer commits to GPU skinning.
+    pub fn gpu_morphs_fit_budget(&self) -> bool {
+        use crate::morph::MorphType;
+        let components: usize = (0..self.morph_manager.morph_count())
+            .filter_map(|i| self.morph_manager.get_morph(i))
+            .map(|morph| match morph.morph_type {
+                MorphType::Vertex if !morph.vertex_offsets.is_empty() => 3,
+                MorphType::Uv | MorphType::AdditionalUv1 if !morph.uv_offsets.is_empty() => 2,
+                _ => 0,
+            })
+            .sum();
+        dense_morphs_fit_budget(self.vertices.len(), components)
+    }
+
     /// 初始化 GPU 顶点 Morph 数据（稀疏→密集格式）
     pub fn init_gpu_morph_data(&mut self) {
-        if self.gpu_morph_initialized {
+        if self.gpu_morph_initialized || !self.gpu_morphs_fit_budget() {
             return;
         }
 
@@ -1986,7 +2000,7 @@ impl MmdModel {
 
     /// 初始化 GPU UV Morph 数据（稀疏→密集格式）
     pub fn init_gpu_uv_morph_data(&mut self) {
-        if self.gpu_uv_morph_initialized {
+        if self.gpu_uv_morph_initialized || !self.gpu_morphs_fit_budget() {
             return;
         }
 
@@ -2612,6 +2626,12 @@ impl MmdModel {
         }
     }
 
+    pub(crate) fn apply_physics_sidecar(&mut self, exclusions: &[[usize; 2]], damping: f32, inertia: f32) {
+        if let Some(physics) = &mut self.physics {
+            physics.apply_sidecar(exclusions, damping, inertia, &self.rigid_bodies);
+        }
+    }
+
     pub fn init_physics(&mut self) -> bool {
         if self.rigid_bodies.is_empty() {
             log::debug!("模型没有刚体数据，跳过物理初始化");
@@ -3129,6 +3149,13 @@ fn java_tracked_pose_from_slice(values: &[f32]) -> TrackedPose {
     }
 }
 
+fn dense_morphs_fit_budget(vertices: usize, components: usize) -> bool {
+    const DENSE_OFFSETS_LIMIT_BYTES: usize = 128 * 1024 * 1024;
+    vertices.checked_mul(components)
+        .and_then(|floats| floats.checked_mul(std::mem::size_of::<f32>()))
+        .is_some_and(|bytes| bytes <= DENSE_OFFSETS_LIMIT_BYTES)
+}
+
 impl Default for MmdModel {
     fn default() -> Self {
         Self::new()
@@ -3149,6 +3176,13 @@ fn normalized_material_visibility(source: &[bool], material_count: usize) -> Vec
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn bounds_combined_dense_gpu_morph_buffers() {
+        assert!(super::dense_morphs_fit_budget(100_000, 300));
+        assert!(!super::dense_morphs_fit_budget(100_000, 400));
+        assert!(!super::dense_morphs_fit_budget(usize::MAX, 3));
+    }
+
     use super::*;
     use crate::skeleton::BoneLink;
     use crate::vr::{VrTrackedPose, XR_TO_MODEL_SCALE};

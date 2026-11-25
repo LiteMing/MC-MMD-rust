@@ -27,9 +27,13 @@ public final class MorphSyncHelper {
             return;
         }
 
+        applyRemoteMorph(resolved.model(), resolved.playerName(), morphName);
+    }
+
+    static void applyRemoteMorph(com.shiroha.mmdskin.model.runtime.ManagedModel model, String playerName, String morphName) {
         ExpressionSelection selection = ExpressionSelectionCodec.decode(morphName);
         if (selection.type() == ExpressionSelection.Type.FILE) {
-            String filePath = findVpdFile(selection.value(), resolved.model().modelInstance().getModelName());
+            String filePath = findVpdFile(selection.value(), model.modelName());
             if (filePath == null) {
                 logger.warn("[MorphSync] Local VPD file not found: {}", selection.value());
                 return;
@@ -37,9 +41,9 @@ public final class MorphSyncHelper {
             selection = ExpressionSelection.file(filePath);
         }
         ExpressionApplicationService.apply(
-                resolved.model().modelInstance().getModelHandle(),
+                model.modelInstance().getModelHandle(),
                 selection,
-                resolved.playerName());
+                playerName);
     }
 
     private static String findVpdFile(String morphName, String modelName) {

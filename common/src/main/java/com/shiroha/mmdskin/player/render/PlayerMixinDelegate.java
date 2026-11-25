@@ -34,6 +34,7 @@ public final class PlayerMixinDelegate {
 
         if (modelData == null) {
             if (InventoryRenderHelper.isRenderingPreview()) return PlayerRenderAction.FALLTHROUGH;
+            if (selection.selectedModel().startsWith("@relay:")) return PlayerRenderAction.SUPER_RENDER;
             if (ClientRenderRuntime.get().modelRepository().isPending(requestKey)) {
                 return PlayerRenderAction.CANCEL;
             }

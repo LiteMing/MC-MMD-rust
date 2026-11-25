@@ -90,6 +90,11 @@ public class GpuSkinningModelInstance extends BaseModelInstance {
     int indexElementSize;
     int indexType;
     ModelMaterial[] mats;
+
+    @Override
+    protected ModelMaterial[] sidecarMaterials() {
+        return mats;
+    }
     ModelMaterial lightMapMaterial;
 
     final Vector3f light0Direction = new Vector3f();
@@ -151,6 +156,11 @@ public class GpuSkinningModelInstance extends BaseModelInstance {
                                                             long model,
                                                             String modelDir) {
         if (!ensureComputeShaderInitialized()) {
+            return null;
+        }
+
+        if (!nativeBackend.gpuMorphsFitBudget(model)) {
+            logger.info("Using CPU skinning for a model whose dense GPU morphs exceed the memory budget");
             return null;
         }
 

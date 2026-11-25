@@ -25,6 +25,20 @@ public class ModelMaterial {
     public int toonTexture;
     public boolean pupilParallax;
     public PmxParameters pmx;
+    public boolean noRain;
+    public boolean emissive;
+    private Boolean explicitFace;
+
+    public void applySidecar(com.shiroha.mmdskin.asset.catalog.ModelSidecar.Material flags) {
+        explicitFace = flags.face();
+        if (explicitFace != null) faceShading = explicitFace ? 1 : 0;
+        if (Boolean.TRUE.equals(flags.pupil()) && !Boolean.FALSE.equals(explicitFace)) faceShading = 2;
+        if (flags.pupil() != null) pupilParallax = flags.pupil() && tex != 0;
+        if (flags.alphaHair() != null) cachedIsAlphaHair = flags.alphaHair();
+        cachedIsFacialFeature = explicitFace;
+        noRain = Boolean.TRUE.equals(flags.noRain());
+        emissive = Boolean.TRUE.equals(flags.emissive());
+    }
 
     public record PmxParameters(float[] values) {
         public float edgeScale() { return values[14]; }

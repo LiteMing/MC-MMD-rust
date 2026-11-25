@@ -50,6 +50,8 @@ public abstract class ToonShaderBase {
     private int rainPhaseLocation;
     private int rainUpLocation;
     private int faceShadingLocation;
+    private int materialNoRainLocation;
+    private int materialEmissiveLocation;
     private int translucentPassLocation;
     private int materialAlphaLocation;
     private int pmxMaterialLocation;
@@ -139,6 +141,8 @@ public abstract class ToonShaderBase {
         rainPhaseLocation = GL46C.glGetUniformLocation(mainProgram, "RainPhase");
         rainUpLocation = GL46C.glGetUniformLocation(mainProgram, "RainUp");
         faceShadingLocation = GL46C.glGetUniformLocation(mainProgram, "FaceShading");
+        materialNoRainLocation = GL46C.glGetUniformLocation(mainProgram, "MaterialNoRain");
+        materialEmissiveLocation = GL46C.glGetUniformLocation(mainProgram, "MaterialEmissive");
         translucentPassLocation = GL46C.glGetUniformLocation(mainProgram, "TranslucentPass");
         materialAlphaLocation = GL46C.glGetUniformLocation(mainProgram, "MaterialAlpha");
         pmxMaterialLocation = GL46C.glGetUniformLocation(mainProgram, "PmxMaterial");
@@ -203,6 +207,8 @@ public abstract class ToonShaderBase {
 
     public void bindMaterial(ModelMaterial material, float alpha) {
         GL46C.glUniform1i(faceShadingLocation, material.faceShading());
+        GL46C.glUniform1i(materialNoRainLocation, material.noRain ? 1 : 0);
+        GL46C.glUniform1i(materialEmissiveLocation, material.emissive ? 1 : 0);
         GL46C.glUniform1f(materialAlphaLocation, alpha);
         GL46C.glUniform1i(pmxMaterialLocation, material.pmx == null ? 0 : 1);
         if (material.pmx != null) {

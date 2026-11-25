@@ -54,6 +54,9 @@ impl<R: Read> MorphReader<R> {
     let panel = Panel::from(self.read.read_u8()?);
     let morph_type = self.read.read_u8()?;
     let morph_count = self.read.read_u32::<LE>()?;
+    if morph_count > 600_000 {
+      return Err(Error::Data("PMX morph exceeds offset limit".into()));
+    }
 
     let offsets = match morph_type {
       0 => Offsets::Group(self.next_morph_offsets(morph_count)?),

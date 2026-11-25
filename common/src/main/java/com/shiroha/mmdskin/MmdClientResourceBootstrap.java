@@ -42,7 +42,7 @@ final class MmdClientResourceBootstrap {
             "lieDown.vmd", "onClimbable.vmd", "onClimbableDown.vmd", "onClimbableUp.vmd",
             "onHorse.vmd", "ride.vmd", "sleep.vmd", "sneak.vmd",
             "sprint.vmd", "swim.vmd", "swingLeft.vmd", "swingRight.vmd", "walk.vmd",
-            "air.vmd", "jump.vmd", "land.vmd", "sneakIdle.vmd", "sneakWalk.vmd",
+            "air.vmd", "jump.vmd", "land.vmd", "sneakIdle.vmd", "sneakWalk.vmd", "wave.vmd",
             "blockLeft.vmd", "blockRight.vmd", "bowLeft.vmd", "bowRight.vmd",
             "crossbowLeft.vmd", "crossbowRight.vmd", "drinkLeft.vmd", "drinkRight.vmd",
             "eatLeft.vmd", "eatRight.vmd", "holdLeft.vmd", "holdRight.vmd", "carryLeft.vmd", "carryRight.vmd",

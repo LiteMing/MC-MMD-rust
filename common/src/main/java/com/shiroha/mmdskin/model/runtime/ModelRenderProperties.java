@@ -55,6 +55,12 @@ public record ModelRenderProperties(
                 getVector(properties, "crawlingTrans"));
     }
 
+    public ModelRenderProperties scaled(float multiplier) {
+        return new ModelRenderProperties(modelScale * multiplier, inventoryScale * multiplier,
+                sleepingPitch, sleepingTranslation, flyingPitch, flyingTranslation,
+                swimmingPitch, swimmingTranslation, crawlingPitch, crawlingTranslation);
+    }
+
     private static float getFloat(Properties properties, String key, float defaultValue) {
         String value = properties.getProperty(key);
         if (value == null) {

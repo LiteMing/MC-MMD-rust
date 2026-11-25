@@ -79,6 +79,11 @@ public class OpenGlModelInstance extends BaseModelInstance {
     int indexElementSize;
     int indexType;
     ModelMaterial[] mats;
+
+    @Override
+    protected ModelMaterial[] sidecarMaterials() {
+        return mats;
+    }
     ModelMaterial lightMapMaterial;
     final Vector3f light0Direction = new Vector3f();
     final Vector3f light1Direction = new Vector3f();

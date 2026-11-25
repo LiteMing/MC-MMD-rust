@@ -6,7 +6,11 @@ import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.player.Player;
 
 /** 文件职责：为模型仓储提供强类型请求键，替代旧的字符串拼接缓存键。 */
-public record ModelRequestKey(ModelSubjectKind subjectKind, String subjectId, String modelName) {
+public record ModelRequestKey(ModelSubjectKind subjectKind, String subjectId, String modelName, String sidecarHash) {
+    public ModelRequestKey(ModelSubjectKind subjectKind, String subjectId, String modelName) {
+        this(subjectKind, subjectId, modelName, subjectKind == ModelSubjectKind.PLAYER
+                ? com.shiroha.mmdskin.player.sync.PresentationClient.sidecarRevision(subjectId, modelName) : "");
+    }
 
     public ModelRequestKey {
         subjectKind = Objects.requireNonNull(subjectKind, "subjectKind");
@@ -31,7 +35,7 @@ public record ModelRequestKey(ModelSubjectKind subjectKind, String subjectId, St
     }
 
     public String cacheKey() {
-        return subjectKind.name() + ":" + subjectId + ":" + modelName;
+        return subjectKind.name() + ":" + subjectId + ":" + sidecarHash + ":" + modelName;
     }
 
     private static String playerSubjectId(Player player) {
