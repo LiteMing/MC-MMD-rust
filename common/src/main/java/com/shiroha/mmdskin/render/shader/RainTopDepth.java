@@ -23,6 +23,7 @@ final class RainTopDepth {
     private static final Matrix4f PROJECTION = new Matrix4f();
     private static final Vector3f ACROSS = new Vector3f();
     private static final Vector3f ALONG = new Vector3f();
+    private static final Vector3f CENTER = new Vector3f();
     private static int program;
     private static int framebuffer;
     private static int depthTexture;
@@ -33,6 +34,7 @@ final class RainTopDepth {
     private static boolean unavailable;
     private static float surfaceBias;
     private static float depthBias;
+    private static float normalProbeDistance;
 
     private RainTopDepth() {}
 
@@ -133,6 +135,7 @@ final class RainTopDepth {
         float cx = (bounds[0] + bounds[3]) * 0.5f;
         float cy = (bounds[1] + bounds[4]) * 0.5f;
         float cz = (bounds[2] + bounds[5]) * 0.5f;
+        CENTER.set(cx, cy, cz);
         float hx = (bounds[3] - bounds[0]) * 0.5f;
         float hy = (bounds[4] - bounds[1]) * 0.5f;
         float hz = (bounds[5] - bounds[2]) * 0.5f;
@@ -150,6 +153,7 @@ final class RainTopDepth {
                 up.dot(cx, cy, cz) / depth, 1);
         surfaceBias = Math.max(0.002f, 0.35f * Math.min(width, height) * 2 / SIZE);
         depthBias = Math.max(0.00002f, surfaceBias * 0.25f / depth);
+        normalProbeDistance = Math.max(0.025f, 0.04f * depth * 2.0f);
         return true;
     }
 
@@ -162,11 +166,14 @@ final class RainTopDepth {
         return depthTexture;
     }
 
-    static void uploadProjection(int matrixUniform, int biasUniform) {
+    static void uploadProjection(int matrixUniform, int biasUniform,
+                                 int centerUniform, int normalProbeUniform) {
         try (MemoryStack stack = MemoryStack.stackPush()) {
             glUniformMatrix4fv(matrixUniform, false, PROJECTION.get(stack.mallocFloat(16)));
         }
         glUniform2f(biasUniform, surfaceBias, depthBias);
+        glUniform3f(centerUniform, CENTER.x, CENTER.y, CENTER.z);
+        glUniform1f(normalProbeUniform, normalProbeDistance);
     }
 
     private static boolean ensureTarget() {

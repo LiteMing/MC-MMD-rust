@@ -17,15 +17,20 @@ import static org.lwjgl.opengl.GL33C.*;
 /** Rasterizes the surface and its outline against the same multisampled depth buffer. */
 public final class ToonMultisampleTarget {
     private static final ToonMultisampleTarget INSTANCE = new ToonMultisampleTarget();
-    private static final int COPY_MASK = GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT;
+    private static final int COLOR_DEPTH_MASK = GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT;
+    private static boolean warnedUnsupported;
 
     private int sourceColor;
     private int sourceDepth;
+    private int sourceStencil;
+    private int sourceStencilBits;
     private int width;
     private int height;
     private int framebuffer;
     private int colorBuffer;
     private int depthBuffer;
+    private int depthAttachment = GL_DEPTH_ATTACHMENT;
+    private int copyMask = COLOR_DEPTH_MASK;
     private int previousReadFramebuffer;
     private boolean previousMultisample;
     private int left;
@@ -119,7 +124,13 @@ public final class ToonMultisampleTarget {
 
     private boolean begin(int source, int color, int depth, int newWidth, int newHeight) {
         previousReadFramebuffer = glGetInteger(GL_READ_FRAMEBUFFER_BINDING);
-        if (sourceColor != color || sourceDepth != depth || width != newWidth || height != newHeight) {
+        int stencilObject = attachmentProperty(GL_STENCIL_ATTACHMENT, GL_FRAMEBUFFER_ATTACHMENT_OBJECT_TYPE);
+        int stencil = stencilObject == GL_NONE ? 0
+                : attachmentProperty(GL_STENCIL_ATTACHMENT, GL_FRAMEBUFFER_ATTACHMENT_OBJECT_NAME);
+        int stencilBits = stencilObject == GL_NONE ? 0
+                : attachmentProperty(GL_STENCIL_ATTACHMENT, GL_FRAMEBUFFER_ATTACHMENT_STENCIL_SIZE);
+        if (sourceColor != color || sourceDepth != depth || sourceStencil != stencil
+                || sourceStencilBits != stencilBits || width != newWidth || height != newHeight) {
             rebuild(source, color, depth, newWidth, newHeight);
         }
         if (framebuffer == 0) return false;
@@ -153,26 +164,54 @@ public final class ToonMultisampleTarget {
         release();
         sourceColor = color;
         sourceDepth = depth;
+        sourceStencil = attachmentProperty(GL_STENCIL_ATTACHMENT, GL_FRAMEBUFFER_ATTACHMENT_OBJECT_TYPE) == GL_NONE
+                ? 0 : attachmentProperty(GL_STENCIL_ATTACHMENT, GL_FRAMEBUFFER_ATTACHMENT_OBJECT_NAME);
+        sourceStencilBits = sourceStencil == 0 ? 0
+                : attachmentProperty(GL_STENCIL_ATTACHMENT, GL_FRAMEBUFFER_ATTACHMENT_STENCIL_SIZE);
         width = newWidth;
         height = newHeight;
 
-        // Match the main target exactly. Depth blits require identical depth formats.
-        int depthFormat = depthFormat();
+        int depthObject = attachmentProperty(GL_DEPTH_ATTACHMENT, GL_FRAMEBUFFER_ATTACHMENT_OBJECT_TYPE);
+        int depthBits = depthObject == GL_NONE ? 0
+                : attachmentProperty(GL_DEPTH_ATTACHMENT, GL_FRAMEBUFFER_ATTACHMENT_DEPTH_SIZE);
+        int depthType = depthObject == GL_NONE ? 0
+                : attachmentProperty(GL_DEPTH_ATTACHMENT, GL_FRAMEBUFFER_ATTACHMENT_COMPONENT_TYPE);
+        int stencilObject = attachmentProperty(GL_STENCIL_ATTACHMENT, GL_FRAMEBUFFER_ATTACHMENT_OBJECT_TYPE);
+        int stencilBits = stencilObject == GL_NONE ? 0
+                : attachmentProperty(GL_STENCIL_ATTACHMENT, GL_FRAMEBUFFER_ATTACHMENT_STENCIL_SIZE);
+        int colorObject = attachmentProperty(GL_COLOR_ATTACHMENT0, GL_FRAMEBUFFER_ATTACHMENT_OBJECT_TYPE);
+        int colorType = colorObject == GL_NONE ? 0
+                : attachmentProperty(GL_COLOR_ATTACHMENT0, GL_FRAMEBUFFER_ATTACHMENT_COMPONENT_TYPE);
+        int colorEncoding = colorObject == GL_NONE ? 0
+                : attachmentProperty(GL_COLOR_ATTACHMENT0, GL_FRAMEBUFFER_ATTACHMENT_COLOR_ENCODING);
+        int colorBits = colorObject == GL_NONE ? 0
+                : attachmentProperty(GL_COLOR_ATTACHMENT0, GL_FRAMEBUFFER_ATTACHMENT_RED_SIZE)
+                + attachmentProperty(GL_COLOR_ATTACHMENT0, GL_FRAMEBUFFER_ATTACHMENT_GREEN_SIZE)
+                + attachmentProperty(GL_COLOR_ATTACHMENT0, GL_FRAMEBUFFER_ATTACHMENT_BLUE_SIZE)
+                + attachmentProperty(GL_COLOR_ATTACHMENT0, GL_FRAMEBUFFER_ATTACHMENT_ALPHA_SIZE);
+        int depthFormat = depthFormat(depthBits, depthType, stencilObject != GL_NONE, stencilBits);
         int samples = Math.min(4, glGetInteger(GL_MAX_SAMPLES));
-        if (samples < 2 || glGetInteger(GL_SAMPLE_BUFFERS) != 0 || depthFormat == 0
-                || attachmentProperty(GL_STENCIL_ATTACHMENT, GL_FRAMEBUFFER_ATTACHMENT_OBJECT_TYPE) != GL_NONE
-                || !hasRgba8Color()) {
+        int sampleBuffers = glGetInteger(GL_SAMPLE_BUFFERS);
+        boolean hasColor = hasRgba8Color();
+        if (samples < 2 || sampleBuffers != 0 || depthFormat == 0 || !hasColor) {
+            warnUnsupported(depthBits, depthType, stencilBits, colorType, colorEncoding,
+                    colorBits, samples, sampleBuffers);
             return;
         }
 
+        depthAttachment = stencilObject == GL_NONE ? GL_DEPTH_ATTACHMENT : GL_DEPTH_STENCIL_ATTACHMENT;
+        copyMask = stencilObject == GL_NONE ? COLOR_DEPTH_MASK
+                : COLOR_DEPTH_MASK | GL_STENCIL_BUFFER_BIT;
         int previousRenderbuffer = glGetInteger(GL_RENDERBUFFER_BINDING);
         try {
             framebuffer = glGenFramebuffers();
             glBindFramebuffer(GL_DRAW_FRAMEBUFFER, framebuffer);
             colorBuffer = createBuffer(samples, GL_RGBA8, GL_COLOR_ATTACHMENT0);
-            depthBuffer = createBuffer(samples, depthFormat, GL_DEPTH_ATTACHMENT);
-            if (glCheckFramebufferStatus(GL_DRAW_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
-                LogManager.getLogger().warn("MMDskin could not create the multisampled Toon framebuffer");
+            depthBuffer = createBuffer(samples, depthFormat, depthAttachment);
+            int status = glCheckFramebufferStatus(GL_DRAW_FRAMEBUFFER);
+            if (status != GL_FRAMEBUFFER_COMPLETE) {
+                warnUnsupported(depthBits, depthType, stencilBits, colorType, colorEncoding,
+                        colorBits, samples, sampleBuffers);
                 release();
             } else {
                 LogManager.getLogger().info("Created {}x multisampled Toon target at {}x{}", samples, width, height);
@@ -191,16 +230,33 @@ public final class ToonMultisampleTarget {
         return buffer;
     }
 
-    private static int depthFormat() {
-        if (attachmentProperty(GL_DEPTH_ATTACHMENT, GL_FRAMEBUFFER_ATTACHMENT_OBJECT_TYPE) == GL_NONE) return 0;
-        int type = attachmentProperty(GL_DEPTH_ATTACHMENT, GL_FRAMEBUFFER_ATTACHMENT_COMPONENT_TYPE);
-        int depth = attachmentProperty(GL_DEPTH_ATTACHMENT, GL_FRAMEBUFFER_ATTACHMENT_DEPTH_SIZE);
-        return switch (depth) {
+    static int depthFormat(int depthBits, int componentType, boolean stencilAttached, int stencilBits) {
+        if (stencilAttached) {
+            if (stencilBits != 8) return 0;
+            if (depthBits == 24) return GL_DEPTH24_STENCIL8;
+            if (depthBits == 32 && componentType == GL_FLOAT) return GL_DEPTH32F_STENCIL8;
+            return 0;
+        }
+        return switch (depthBits) {
             case 16 -> GL_DEPTH_COMPONENT16;
             case 24 -> GL_DEPTH_COMPONENT24;
-            case 32 -> type == GL_FLOAT ? GL_DEPTH_COMPONENT32F : GL_DEPTH_COMPONENT32;
+            case 32 -> componentType == GL_FLOAT ? GL_DEPTH_COMPONENT32F : GL_DEPTH_COMPONENT32;
             default -> 0;
         };
+    }
+
+    static int blitMask(boolean stencilAttached) {
+        return stencilAttached ? COLOR_DEPTH_MASK | GL_STENCIL_BUFFER_BIT : COLOR_DEPTH_MASK;
+    }
+
+    private void warnUnsupported(int depthBits, int depthType, int stencilBits, int colorType,
+                                 int colorEncoding, int colorBits, int samples, int sampleBuffers) {
+        if (warnedUnsupported) return;
+        warnedUnsupported = true;
+        LogManager.getLogger().warn(
+                "MMDskin skipped multisampled Toon target: depth={}b/type={}, stencil={}b, color={}b/type={}/encoding={}, samples={}, sampleBuffers={}, size={}x{}",
+                depthBits, depthType, stencilBits, colorBits, colorType, colorEncoding,
+                samples, sampleBuffers, width, height);
     }
 
     private static boolean hasRgba8Color() {
@@ -221,7 +277,7 @@ public final class ToonMultisampleTarget {
     private void copy(int from, int to) {
         glBindFramebuffer(GL_READ_FRAMEBUFFER, from);
         glBindFramebuffer(GL_DRAW_FRAMEBUFFER, to);
-        glBlitFramebuffer(left, bottom, right, top, left, bottom, right, top, COPY_MASK, GL_NEAREST);
+        glBlitFramebuffer(left, bottom, right, top, left, bottom, right, top, copyMask, GL_NEAREST);
     }
 
     private void release() {

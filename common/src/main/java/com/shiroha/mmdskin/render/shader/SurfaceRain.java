@@ -42,6 +42,8 @@ public final class SurfaceRain {
     private static int hasTopDepthUniform;
     private static int topProjectionUniform;
     private static int topBiasUniform;
+    private static int topCenterUniform;
+    private static int topProbeUniform;
     private static long lastAllocation;
     private static long lastPhaseUpdate;
     private static double sharedPhase;
@@ -246,7 +248,8 @@ public final class SurfaceRain {
             GL43C.glUniform1f(deltaUniform, elapsed);
             GL43C.glUniform3f(pitchUniform, up.x, up.y, up.z);
             GL43C.glUniform1i(hasTopDepthUniform, hasTopDepth ? 1 : 0);
-            if (hasTopDepth) RainTopDepth.uploadProjection(topProjectionUniform, topBiasUniform);
+            if (hasTopDepth) RainTopDepth.uploadProjection(
+                    topProjectionUniform, topBiasUniform, topCenterUniform, topProbeUniform);
             GL43C.glDispatchCompute((vertexCount + 127) / 128, 1, 1);
             GL43C.glMemoryBarrier(GL43C.GL_VERTEX_ATTRIB_ARRAY_BARRIER_BIT | GL43C.GL_SHADER_STORAGE_BARRIER_BIT);
             active = 1 - active;
@@ -311,6 +314,8 @@ public final class SurfaceRain {
                 hasTopDepthUniform = GL43C.glGetUniformLocation(program, "HasTopDepth");
                 topProjectionUniform = GL43C.glGetUniformLocation(program, "TopProjView");
                 topBiasUniform = GL43C.glGetUniformLocation(program, "TopBias");
+                topCenterUniform = GL43C.glGetUniformLocation(program, "TopCenter");
+                topProbeUniform = GL43C.glGetUniformLocation(program, "TopProbeDistance");
             }
         }
         return program > 0;
