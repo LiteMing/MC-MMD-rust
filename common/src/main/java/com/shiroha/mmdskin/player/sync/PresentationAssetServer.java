@@ -10,6 +10,7 @@ import java.util.Map;
 import java.util.Properties;
 import java.util.UUID;
 import java.util.function.BiConsumer;
+import java.util.function.Consumer;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.level.storage.LevelResource;
@@ -32,7 +33,7 @@ public final class PresentationAssetServer {
         if (sender == null || sender.getServer() == null || !packet.valid()
                 || packet.kind() == PresentationAssetPacket.Kind.MODEL && !settings.enabled) return;
         var queued = QUEUED.computeIfAbsent(sender.getUUID(), id -> new java.util.concurrent.atomic.AtomicInteger());
-        if (queued.incrementAndGet() > 24) {
+        if (queued.incrementAndGet() > 64) {
             queued.decrementAndGet();
             return;
         }
@@ -137,7 +138,7 @@ public final class PresentationAssetServer {
             byte[] bytes = CACHE.get(new Key(packet));
             if (bytes != null) DOWNLOADS.put(observer, new Download(packet, bytes));
             else if (outbound != null && activeGrant(server, owner, tick) == null) {
-                UPLOAD_GRANTS.put(owner.getUUID(), new Grant(observer, new Key(packet), tick + 800));
+                grantUpload(observer, packet, tick);
                 outbound.accept(owner, packet);
             }
             return;
@@ -146,17 +147,35 @@ public final class PresentationAssetServer {
         UUID owner = sender.getUUID();
         if (!owner.equals(packet.owner()) || packet.kind() == PresentationAssetPacket.Kind.MODEL
                 && packet.total() > settings.maxModelBytes) return;
+        if (activeGrant(server, sender, tick) == null) return;
+        acceptUploadChunk(packet, tick, cancel -> {
+            if (outbound != null) outbound.accept(sender, cancel);
+        });
+    }
+
+    static void grantUpload(UUID observer, PresentationAssetPacket request, int tick) {
+        UPLOAD_GRANTS.put(request.owner(), new Grant(observer, new Key(request), tick + 800));
+    }
+
+    // The caller has verified player identity, visibility and the configured model size.
+    static void acceptUploadChunk(PresentationAssetPacket packet, int tick, Consumer<PresentationAssetPacket> reply) {
+        UUID owner = packet.owner();
         Key key = new Key(packet);
-        var grant = activeGrant(server, sender, tick);
-        if (grant == null || !grant.key.equals(key) || CACHE.containsKey(key)
-                || !UPLOAD_BUDGETS.computeIfAbsent(owner, id -> new UploadBudget()).consume(tick, packet.bytes().length)) return;
+        var grant = UPLOAD_GRANTS.get(owner);
+        if (grant == null || !grant.key.equals(key) || CACHE.containsKey(key)) return;
         Upload upload = UPLOADS.get(owner);
+        int expectedOffset = upload == null ? 0 : upload.length;
+        if (expectedOffset != packet.offset()
+                || upload != null && (!upload.key.equals(key) || upload.bytes.length != packet.total())
+                || upload == null && UPLOADS.size() >= MAX_CONCURRENT
+                || !UPLOAD_BUDGETS.computeIfAbsent(owner, id -> new UploadBudget()).consume(tick, packet.bytes().length)) {
+            cancelUpload(owner, reply);
+            return;
+        }
         if (upload == null) {
-            if (packet.offset() != 0 || UPLOADS.size() >= MAX_CONCURRENT) return;
             upload = new Upload(key, packet.total(), tick);
             UPLOADS.put(owner, upload);
         }
-        if (!upload.key.equals(key) || upload.length != packet.offset() || upload.bytes.length != packet.total()) return;
         upload.lastTick = tick;
         System.arraycopy(packet.bytes(), 0, upload.bytes, upload.length, packet.bytes().length);
         upload.digest.update(packet.bytes());
@@ -177,13 +196,23 @@ public final class PresentationAssetServer {
         }
     }
 
+    private static void cancelUpload(UUID owner, Consumer<PresentationAssetPacket> reply) {
+        UPLOADS.remove(owner);
+        var grant = UPLOAD_GRANTS.remove(owner);
+        if (grant != null) reply.accept(PresentationAssetPacket.cancel(grant.key.kind, owner, grant.key.hash));
+    }
+
     public static void tick(MinecraftServer server, BiConsumer<ServerPlayer, PresentationAssetPacket> send) {
-        if (!UPLOADS.isEmpty()) {
-            UPLOADS.entrySet().removeIf(entry -> {
-                if (server.getTickCount() - entry.getValue().lastTick <= 80) return false;
-                UPLOAD_GRANTS.remove(entry.getKey());
-                return true;
-            });
+        var uploads = UPLOADS.entrySet().iterator();
+        while (uploads.hasNext()) {
+            var entry = uploads.next();
+            if (server.getTickCount() - entry.getValue().lastTick <= 80) continue;
+            uploads.remove();
+            var grant = UPLOAD_GRANTS.remove(entry.getKey());
+            var owner = server.getPlayerList().getPlayer(entry.getKey());
+            if (grant != null && owner != null) {
+                send.accept(owner, PresentationAssetPacket.cancel(grant.key.kind, grant.key.owner, grant.key.hash));
+            }
         }
         if (!UPLOAD_GRANTS.isEmpty()) UPLOAD_GRANTS.values().removeIf(grant -> grant.expires < server.getTickCount());
         if (DOWNLOADS.isEmpty()) return;
@@ -233,9 +262,9 @@ public final class PresentationAssetServer {
     static void stopTracking(ServerPlayer observer, ServerPlayer owner) {
         var grant = UPLOAD_GRANTS.get(owner.getUUID());
         if (grant != null && grant.observer.equals(observer.getUUID())) {
-            UPLOAD_GRANTS.remove(owner.getUUID());
-            if (outbound != null) outbound.accept(owner, PresentationAssetPacket.cancel(grant.key.kind, grant.key.owner, grant.key.hash));
-            UPLOADS.remove(owner.getUUID());
+            cancelUpload(owner.getUUID(), cancel -> {
+                if (outbound != null) outbound.accept(owner, cancel);
+            });
         }
         var transfer = DOWNLOADS.get(observer.getUUID());
         if (transfer != null && transfer.request.owner().equals(owner.getUUID())) DOWNLOADS.remove(observer.getUUID());
