@@ -116,6 +116,35 @@ def carry_motion(side, direction, suffix):
     write_motion(ASSETS / ("carry" + suffix + ".vmd"), keys)
 
 
+# Both weapons use a mirrored pair of arm poses. The bow hand extends while the other
+# hand draws back near the cheek. The crossbow keeps both hands closer to the chest.
+RANGED_POSES = {
+    "bow": (
+        ((36, -30, -28), (20, -25, -11), (0, 0, -18)),
+        ((66, 37, 51), (168, 32, 112), (0, -10, 6)),
+    ),
+    "crossbow": (
+        ((15, -22, 12), (23, -85, 38), (0, 14, -8)),
+        ((36, 61, -20), (9, 22, -18), (0, -8, -12)),
+    ),
+}
+
+
+def ranged_motion(weapon, direction, suffix):
+    keys = [key("上半身2", 0)]
+    for side, pose in zip(("右", "左") if direction == 1 else ("左", "右"), RANGED_POSES[weapon]):
+        hand_direction = 1 if side == "右" else -1
+        for bone, (x, y, z), ready in zip(("腕", "ひじ", "手首"), pose,
+                                          ((-14, 9, 50), (0, -39, 0), (-4, 0, 5))):
+            keys.append(key(side + bone, 0, (ready[0], hand_direction * ready[1], hand_direction * ready[2])))
+            for frame in (12, 30):
+                keys.append(key(side + bone, frame, (x, direction * y, direction * z)))
+        keys.extend(key(bone, 0, rotation) for bone, rotation in hand_pose(side, hand_direction, 24))
+    write_motion(ASSETS / (weapon + suffix + ".vmd"), keys)
+    if weapon == "bow" and direction == -1:
+        write_motion(ASSETS / "itemActive_minecraft.bow_Left_using.vmd", keys)
+
+
 def main():
     for path in sorted(ASSETS.glob("gait*.vmd")):
         complete_tracks(path)
@@ -123,6 +152,8 @@ def main():
         air_motion(name, frames)
     for (side, direction), suffix in zip(HANDS, ("Right", "Left")):
         carry_motion(side, direction, suffix)
+        for weapon in RANGED_POSES:
+            ranged_motion(weapon, direction, suffix)
 
 
 if __name__ == "__main__":
