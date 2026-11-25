@@ -62,10 +62,15 @@ public abstract class BaseModelInstance implements ModelInstance {
     private boolean hasBounds;
     private boolean physicsStateInitialized = false;
     private boolean physicsEnabled = true;
+    private boolean neckFaceBlendResolved;
 
     public void setVrActive(boolean active) { this.vrActive = active; }
 
     public boolean isVrActive() { return vrActive; }
+
+    public final boolean isNeckFaceBlendResolved() { return neckFaceBlendResolved; }
+
+    public final void markNeckFaceBlendResolved() { neckFaceBlendResolved = true; }
 
     protected final NativeRenderBackendPort backendPort() {
         if (nativeRenderBackendPort == null) {
@@ -185,6 +190,7 @@ public abstract class BaseModelInstance implements ModelInstance {
     @Override
     public void applySidecar(com.shiroha.mmdskin.asset.catalog.ModelSidecar sidecar) {
         if (sidecar.materials().isEmpty()) return;
+        neckFaceBlendResolved = false;
         var materials = sidecarMaterials();
         for (int i = 0; i < materials.length; i++) {
             var material = materials[i];

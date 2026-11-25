@@ -3,13 +3,14 @@
 //! 移植自 babylon-mmd 的关节构建逻辑。
 //! 使用 Bullet3 btGeneric6DofSpringConstraint。
 
-use glam::{Mat4, Quat, Vec3};
+use glam::{Mat4, Vec3};
 
 use mmd::pmx::joint::Joint as PmxJoint;
 
 use super::bullet_ffi::{
     BulletConstraint, BulletRigidBody, BT_CONSTRAINT_STOP_CFM, BT_CONSTRAINT_STOP_ERP,
 };
+use super::mmd_rigid_body::pmx_rotation;
 
 fn sanitize_limits(lower: [f32; 3], upper: [f32; 3]) -> ([f32; 3], [f32; 3]) {
     let mut safe_lower = lower;
@@ -40,13 +41,13 @@ impl MmdJointData {
     /// 从 PMX 关节数据创建 Bullet3 6DOF 弹簧约束
     ///
     /// 移植自 babylon-mmd buildPhysics() 关节部分。
-    /// 欧拉角使用 XYZ intrinsic（等价 saba btMatrix3x3::setEulerZYX）。
     pub fn from_pmx(
         pmx_joint: &PmxJoint,
         rb_a: &BulletRigidBody,
         rb_b: &BulletRigidBody,
         rb_a_initial_transform: Mat4,
         rb_b_initial_transform: Mat4,
+        initially_touching: bool,
     ) -> Self {
         let position = Vec3::new(
             pmx_joint.position[0],
@@ -54,13 +55,7 @@ impl MmdJointData {
             pmx_joint.position[2],
         );
 
-        // XYZ intrinsic 欧拉角（与 saba btMatrix3x3::setEulerZYX 一致）
-        let rotation = Quat::from_euler(
-            glam::EulerRot::XYZ,
-            pmx_joint.rotation[0], // X
-            pmx_joint.rotation[1], // Y
-            pmx_joint.rotation[2], // Z
-        );
+        let rotation = pmx_rotation(pmx_joint.rotation);
 
         let joint_transform = Mat4::from_rotation_translation(rotation, position);
 
@@ -76,9 +71,13 @@ impl MmdJointData {
 
         let constraint = BulletConstraint::new_6dof_spring(rb_a, rb_b, frame_a, frame_b, true);
         if let Some(ref c) = constraint {
-            for axis in 0..6 {
-                c.set_param(BT_CONSTRAINT_STOP_ERP, 0.24, axis);
-                c.set_param(BT_CONSTRAINT_STOP_CFM, 0.01, axis);
+            let spans = linear_min.into_iter().zip(linear_max)
+                .chain(angular_min.into_iter().zip(angular_max));
+            for (axis, (lower, upper)) in spans.enumerate() {
+                let narrow = (0.0..0.001).contains(&(upper - lower));
+                let cfm = if initially_touching && narrow { 0.02 } else { 0.01 };
+                c.set_param(BT_CONSTRAINT_STOP_ERP, 0.24, axis as i32);
+                c.set_param(BT_CONSTRAINT_STOP_CFM, cfm, axis as i32);
             }
 
             c.set_linear_lower_limit(linear_min[0], linear_min[1], linear_min[2]);

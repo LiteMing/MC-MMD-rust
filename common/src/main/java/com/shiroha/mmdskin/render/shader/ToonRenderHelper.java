@@ -11,19 +11,24 @@ import net.minecraft.client.renderer.texture.TextureManager;
 import org.joml.Vector3f;
 import org.lwjgl.opengl.GL46C;
 import org.lwjgl.system.MemoryUtil;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
 import com.shiroha.mmdskin.render.material.ModelMaterial;
 import com.shiroha.mmdskin.render.backend.BaseModelInstance;
 import com.shiroha.mmdskin.render.scene.RenderScene;
 import net.minecraft.world.entity.Entity;
 import org.joml.Matrix4f;
 import com.shiroha.mmdskin.render.material.SubMeshDrawHelper;
+import com.shiroha.mmdskin.render.material.NeckFaceBlendDetector;
 import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 
 /**
  * Toon 渲染辅助类。
  */
 public class ToonRenderHelper {
 
+    private static final Logger logger = LogManager.getLogger();
     private static final ToonConfig toonConfig = ToonConfig.getInstance();
     private static final float ALPHA_CUTOFF = 1.0f / 255.0f;
 
@@ -46,32 +51,91 @@ public class ToonRenderHelper {
         boolean firstPerson = minecraft.options.getCameraType().isFirstPerson();
         if (scene.isFirstPerson() && firstPerson) {
             float pitch = Math.max(0.0f, minecraft.gameRenderer.getMainCamera().getXRot());
-            float downLook = smoothstep(45.0f, 75.0f, pitch);
-            return new CameraFadeParams(lerp(0.26f, 0.34f, downLook),
-                    lerp(0.10f, 0.14f, downLook), 1.0f);
+            float fadeEnd = ConfigManager.getFirstPersonFadeEndPitchDegrees();
+            float fadeStart = fadeEnd - ConfigManager.getFirstPersonFadeTransitionDegrees();
+            float fadeAlpha = 1.0f - Math.max(0.0f, Math.min(1.0f,
+                    (pitch - fadeStart) / (fadeEnd - fadeStart)));
+            return new CameraFadeParams(0.0f, 0.0f, fadeAlpha);
         }
 
         if (firstPerson) return CameraFadeParams.DISABLED;
         float[] bounds = model.renderBounds(gpuBones, gpuMorphs);
         if (bounds == null) return CameraFadeParams.DISABLED;
 
-        float centerX = (bounds[0] + bounds[3]) * 0.5f;
-        float centerY = bounds[1] + (bounds[4] - bounds[1]) * 0.55f;
-        float centerZ = (bounds[2] + bounds[5]) * 0.5f;
-        var view = new Matrix4f().set(modelView.duplicate().position(0));
-        var viewCenter = view.transformPosition(centerX, centerY, centerZ, new org.joml.Vector3f());
-        float torsoDistance = viewCenter.length();
-        float entityAlpha = smoothstep(0.28f, 0.90f, torsoDistance);
-        return new CameraFadeParams(0.08f, 0.025f, entityAlpha);
-    }
+        var inverseModelView = new Matrix4f().set(modelView.duplicate().position(0)).invert();
+        var cameraInModel = inverseModelView.transformPosition(0.0f, 0.0f, 0.0f, new Vector3f());
+        if (cameraInModel.x < bounds[0] || cameraInModel.x > bounds[3]
+                || cameraInModel.y < bounds[1] || cameraInModel.y > bounds[4]
+                || cameraInModel.z < bounds[2] || cameraInModel.z > bounds[5]) {
+            return CameraFadeParams.DISABLED;
+        }
 
-    private static float lerp(float from, float to, float amount) {
-        return from + (to - from) * amount;
+        float insideDepth = Math.min(Math.min(cameraInModel.x - bounds[0], bounds[3] - cameraInModel.x),
+                Math.min(Math.min(cameraInModel.y - bounds[1], bounds[4] - cameraInModel.y),
+                        Math.min(cameraInModel.z - bounds[2], bounds[5] - cameraInModel.z)));
+        float entityAlpha = 1.0f - smoothstep(0.0f, 0.35f, insideDepth);
+        return new CameraFadeParams(0.0f, 0.0f, entityAlpha);
     }
 
     private static float smoothstep(float edge0, float edge1, float value) {
         float t = Math.max(0.0f, Math.min(1.0f, (value - edge0) / (edge1 - edge0)));
         return t * t * (3.0f - 2.0f * t);
+    }
+
+    public static void resolveNeckFaceBlend(BaseModelInstance model, NativeRenderBackendPort backend,
+                                            long modelHandle, int vertexCount, ModelMaterial[] materials,
+                                            ByteBuffer submeshes, int submeshCount, SurfaceRain surfaceRain) {
+        if (model.isNeckFaceBlendResolved()) return;
+        model.markNeckFaceBlendResolved();
+        if (vertexCount <= 0 || vertexCount > 1_000_000 || submeshCount <= 0
+                || java.util.Arrays.stream(materials).noneMatch(material -> material.faceShading() == 1)) {
+            return;
+        }
+
+        surfaceRain.ensureReferenceBuffer(backend, modelHandle, vertexCount, 0);
+
+        long indexCount = backend.getIndexCount(modelHandle);
+        int indexSize = backend.getIndexElementSize(modelHandle);
+        if (indexCount <= 0 || indexCount > 3_600_000 || indexSize < 1 || indexSize > 4) return;
+
+        ByteBuffer positions = null;
+        ByteBuffer indices = null;
+        try {
+            positions = MemoryUtil.memAlloc(Math.multiplyExact(vertexCount, 3 * Float.BYTES))
+                    .order(ByteOrder.LITTLE_ENDIAN);
+            indices = MemoryUtil.memAlloc(Math.toIntExact(Math.multiplyExact(indexCount, indexSize)))
+                    .order(ByteOrder.LITTLE_ENDIAN);
+            if (backend.copyOriginalPositionsToBuffer(modelHandle, positions, vertexCount) != vertexCount) return;
+            long indexAddress = backend.getIndexDataAddress(modelHandle);
+            if (indexAddress == 0) return;
+            backend.copyNativeDataToBuffer(indices, indexAddress, indices.capacity());
+            positions.position(0);
+            indices.position(0);
+            NeckFaceBlendDetector.apply(materials, submeshes, submeshCount,
+                    positions, indices, indexSize, vertexCount,
+                    neckFaceBlendBandHeight(modelHandle));
+        } catch (RuntimeException e) {
+            logger.warn("Unable to resolve face-to-neck shading blend for this model", e);
+        } finally {
+            if (positions != null) MemoryUtil.memFree(positions);
+            if (indices != null) MemoryUtil.memFree(indices);
+        }
+    }
+
+    private static float neckFaceBlendBandHeight(long modelHandle) {
+        float headY = NativeFunc.GetInst().GetHeadBonePositionY(modelHandle);
+        float[] position = new float[3];
+        String[] neckNames = { "首", "neck", "Neck" };
+        for (String name : neckNames) {
+            if (NativeFunc.GetInst().GetBoneRestPosition(modelHandle, name, position)) {
+                float distance = Math.abs(headY - position[1]);
+                if (Float.isFinite(distance) && distance >= 0.25f && distance <= 1.3f) {
+                    return distance * 2.1f;
+                }
+                break;
+            }
+        }
+        return 1.4f;
     }
 
     public static int uploadSphereUv(NativeRenderBackendPort backend, long model, int vertexCount) {

@@ -26,6 +26,7 @@ import org.lwjgl.system.MemoryUtil;
 public final class SurfaceRain {
     private static final int NEIGHBORS = 6;
     private static final int MAX_VERTICES = 96_000;
+    private static final int MAX_REFERENCE_VERTICES = 1_000_000;
     private static final int MAX_INDICES = 720_000;
     private static final int MAX_MESHES = 8;
     private static final long STEP_NANOS = 100_000_000L;
@@ -68,6 +69,22 @@ public final class SurfaceRain {
     private boolean topologyUnsupported;
     private final BlockPos.MutableBlockPos weatherProbe = new BlockPos.MutableBlockPos();
 
+    public int ensureReferenceBuffer(NativeRenderBackendPort backend, long handle, int vertexCount,
+                                     int originalPositions) {
+        if (originalPositions != 0) {
+            referenceBuffer = originalPositions;
+            return referenceBuffer;
+        }
+        if (referenceBuffer != 0) return referenceBuffer;
+        if (referenceUnavailable || vertexCount <= 0 || vertexCount > MAX_REFERENCE_VERTICES) return 0;
+        if (ownedReferenceBuffer == 0) {
+            ownedReferenceBuffer = uploadReference(backend, handle, vertexCount);
+            referenceUnavailable = ownedReferenceBuffer == 0;
+        }
+        referenceBuffer = ownedReferenceBuffer;
+        return referenceBuffer;
+    }
+
     public record OccluderMesh(int uv, int indices, int indexBytes, int indexType,
                                ModelMaterial[] materials, ByteBuffer submeshes, int submeshCount,
                                SubMeshDrawHelper.AlphaResolver alpha, Supplier<float[]> bounds) {}
@@ -76,9 +93,12 @@ public final class SurfaceRain {
                               int positions, int normals, int originalPositions, float pitch, Quaternionfc bodyRotation,
                               OccluderMesh occluders) {
         boolean enabled = ConfigManager.isSurfaceRainEnabled();
+        if (enabled && entity != null && vertexCount <= MAX_VERTICES) {
+            ensureReferenceBuffer(backend, handle, vertexCount, originalPositions);
+        }
         if (!enabled || entity == null) {
             if (!enabled && program >= 0) clearShaders();
-            close();
+            clearWetSurface();
             wetness = 0;
             exposure = 0;
             droplets = 0;
@@ -107,7 +127,7 @@ public final class SurfaceRain {
         wetness = Mth.clamp(wetness + elapsed * (0.64f * exposure * (1f - wetness)
                 - (1f - exposure) / 12f), 0f, 1f);
         if (wetness <= 0.002f) {
-            close();
+            clearWetSurface();
             return null;
         }
 
@@ -123,15 +143,6 @@ public final class SurfaceRain {
         float radians = pitch * Mth.DEG_TO_RAD;
         up.set(0, Mth.cos(radians), -Mth.sin(radians));
         if (bodyRotation != null) bodyRotation.transformInverse(up.set(0, 1, 0));
-
-        referenceBuffer = originalPositions;
-        if (referenceBuffer == 0 && !referenceUnavailable && vertexCount > 0 && vertexCount <= MAX_VERTICES) {
-            if (ownedReferenceBuffer == 0) {
-                ownedReferenceBuffer = uploadReference(backend, handle, vertexCount);
-                referenceUnavailable = ownedReferenceBuffer == 0;
-            }
-            referenceBuffer = ownedReferenceBuffer;
-        }
 
         if ((lastStep == 0 || now - lastStep >= STEP_NANOS) && !topologyUnsupported
                 && vertexCount > 0 && vertexCount <= MAX_VERTICES
@@ -275,17 +286,25 @@ public final class SurfaceRain {
     }
 
     public void close() {
+        clearWetSurface();
         if (ownedReferenceBuffer != 0) {
             GL43C.glDeleteBuffers(ownedReferenceBuffer);
             ownedReferenceBuffer = 0;
         }
         referenceBuffer = 0;
-        if (adjacency == 0) return;
-        GL43C.glDeleteBuffers(adjacency);
-        GL43C.glDeleteBuffers(moisture);
-        Arrays.fill(moisture, 0);
-        RESIDENT[residencySlot] = null;
-        adjacency = 0;
+        referenceUnavailable = false;
+    }
+
+    private void clearWetSurface() {
+        if (adjacency != 0) {
+            GL43C.glDeleteBuffers(adjacency);
+            GL43C.glDeleteBuffers(moisture);
+            Arrays.fill(moisture, 0);
+            adjacency = 0;
+        }
+        if (residencySlot >= 0 && RESIDENT[residencySlot] == this) {
+            RESIDENT[residencySlot] = null;
+        }
         active = 0;
         residencySlot = -1;
         lastStep = 0;
@@ -296,7 +315,7 @@ public final class SurfaceRain {
             SurfaceRain surface = RESIDENT[i];
             if (surface == null) return i;
             if (now - surface.lastStep > 2_000_000_000L) {
-                surface.close();
+                surface.clearWetSurface();
                 return i;
             }
         }

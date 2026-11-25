@@ -361,6 +361,12 @@ impl BoneSet {
         }
     }
 
+    /// Evaluate the current late-deform pose before Bullet samples its recovery
+    /// targets. Physics bones are clear of the simulation mask at this point.
+    pub fn refresh_pose_for_physics(&mut self) {
+        self.update_transforms(true);
+    }
+
     /// 递归更新全局变换
     ///
     /// 类似 nphysics Multibody::update_kinematics

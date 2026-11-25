@@ -159,12 +159,12 @@ void impactSplash(RainChart chart, float visibility, inout RainSurfaceState rain
 }
 
 RainSurfaceState evaluateRainSurface(vec3 normal, vec3 position, vec3 anchor, vec3 rainUp,
-                                    float surfaceWater, int faceShading) {
+                                    float surfaceWater, int faceShading, float faceWeight) {
     RainSurfaceState rain = RainSurfaceState(0.0, vec3(0.0), 0.0, 0.0, 0.0, 0.0, 0.0);
     if (RainWetness <= 0.0 || MaterialNoRain || faceShading == 2) return rain;
     float localWater = clamp(surfaceWater, 0.0, 1.0);
     float film = RainWetness * (HasRainMesh ? mix(0.32, 1.0, smoothstep(0.02, 0.65, localWater)) : 0.92);
-    rain.albedoDarken = (faceShading == 1 ? 0.035 : 0.065) * film;
+    rain.albedoDarken = mix(0.065, 0.035, faceWeight) * film;
     rain.wetFilm = film;
     if (!HasRainAtlas || !HasRainReference || RainDroplets < 0.005 || RainDropSettings.y <= 0.0) return rain;
 

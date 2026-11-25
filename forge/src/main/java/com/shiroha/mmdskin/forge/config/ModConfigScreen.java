@@ -279,6 +279,24 @@ public class ModConfigScreen {
             .build());
 
         toonCategory.addEntry(entryBuilder
+            .startIntSlider(
+                Component.translatable("gui.mmdskin.mod_settings.first_person_fade_end_pitch"),
+                data.firstPersonFadeEndPitchDegrees, 30, 90)
+            .setDefaultValue(70)
+            .setTooltip(Component.translatable("gui.mmdskin.mod_settings.first_person_fade_end_pitch.tooltip"))
+            .setSaveConsumer(value -> data.firstPersonFadeEndPitchDegrees = value)
+            .build());
+
+        toonCategory.addEntry(entryBuilder
+            .startIntSlider(
+                Component.translatable("gui.mmdskin.mod_settings.first_person_fade_transition"),
+                data.firstPersonFadeTransitionDegrees, 1, 30)
+            .setDefaultValue(10)
+            .setTooltip(Component.translatable("gui.mmdskin.mod_settings.first_person_fade_transition.tooltip"))
+            .setSaveConsumer(value -> data.firstPersonFadeTransitionDegrees = value)
+            .build());
+
+        toonCategory.addEntry(entryBuilder
             .startBooleanToggle(
                 Component.translatable("gui.mmdskin.mod_settings.toon_outline"),
                 data.toonOutlineEnabled)

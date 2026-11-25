@@ -77,6 +77,7 @@ public abstract class ToonShaderBase {
     private int outlineHasDiffuseLocation;
     private int cameraFadeLocation;
     private int outlineCameraFadeLocation;
+    private int faceBlendRangeLocation;
 
     protected int outlineProjMatLocation = -1;
     protected int outlineModelViewMatLocation = -1;
@@ -186,6 +187,7 @@ public abstract class ToonShaderBase {
         outlineHasDiffuseLocation = GL46C.glGetUniformLocation(outlineProgram, "HasDiffuse");
         cameraFadeLocation = GL46C.glGetUniformLocation(mainProgram, "CameraFadeParams");
         outlineCameraFadeLocation = GL46C.glGetUniformLocation(outlineProgram, "CameraFadeParams");
+        faceBlendRangeLocation = GL46C.glGetUniformLocation(mainProgram, "FaceBlendRange");
     }
 
     private void initCommonAttributes() {
@@ -221,14 +223,7 @@ public abstract class ToonShaderBase {
         GL46C.glUniform1i(rainAtlasLocation, sampleRainAtlas ? 1 : 0);
         if (rain == null) return;
         int buffer = rain.buffer();
-        int reference = rain.referenceBuffer();
-        GL46C.glUniform1i(rainReferenceLocation, reference == 0 ? 0 : 1);
         GL46C.glUniform1f(rainDropletsLocation, rain.droplets());
-        if (reference != 0) {
-            GL46C.glBindBuffer(GL46C.GL_ARRAY_BUFFER, reference);
-            GL46C.glVertexAttribPointer(5, 3, GL46C.GL_FLOAT, false, 0, 0);
-            GL46C.glEnableVertexAttribArray(5);
-        }
         GL46C.glUniform1i(rainMeshLocation, buffer == 0 ? 0 : 1);
         GL46C.glUniform1f(rainPhaseLocation, rain.phase());
         GL46C.glUniform2f(rainDropSettingsLocation, ConfigManager.getRainDropSize(), density);
@@ -261,7 +256,19 @@ public abstract class ToonShaderBase {
         GL46C.glUniform1i(hasToonLocation, material.toonTexture == 0 ? 0 : 1);
         GL46C.glUniform1i(hasDiffuseLocation, material.tex == 0 ? 0 : 1);
         GL46C.glUniform1i(parallaxLocation, material.pupilParallax ? 1 : 0);
+        GL46C.glUniform2f(faceBlendRangeLocation, material.faceBlendLowerY(), material.faceBlendUpperY());
         bindAuxiliaryTextures(material.sphereTexture, material.toonTexture);
+    }
+
+    public void bindRainReference(int referenceBuffer) {
+        GL46C.glUniform1i(rainReferenceLocation, referenceBuffer == 0 ? 0 : 1);
+        if (referenceBuffer == 0) {
+            GL46C.glDisableVertexAttribArray(5);
+            return;
+        }
+        GL46C.glBindBuffer(GL46C.GL_ARRAY_BUFFER, referenceBuffer);
+        GL46C.glVertexAttribPointer(5, 3, GL46C.GL_FLOAT, false, 0, 0);
+        GL46C.glEnableVertexAttribArray(5);
     }
 
     public void setCameraFadeParams(float nearStart, float nearEnd, float entityAlpha) {

@@ -446,6 +446,8 @@ final class OpenGlModelRenderer {
         RenderSystem.getProjectionMatrix().get(target.projMatBuff);
         GL46C.glBindBuffer(GL46C.GL_ELEMENT_ARRAY_BUFFER, target.indexBufferObject);
 
+        ToonRenderHelper.resolveNeckFaceBlend(target, target.nativeBackendPort(), target.nativeModelHandle(),
+                target.vertexCount, target.mats, target.subMeshDataBuf, target.subMeshCount, target.surfaceRain);
         SurfaceRain water = scene != null && scene.isWorldScene() && !IrisCompat.isRenderingShadows()
                 ? target.surfaceRain.update(entity, target.nativeBackendPort(), target.nativeModelHandle(), target.vertexCount,
                         target.vertexBufferObject, target.normalBufferObject, 0, pitch, glideRotation,
@@ -552,6 +554,7 @@ final class OpenGlModelRenderer {
 
         ToonRenderHelper.bindSphereUv(target.sphereUvBuffer);
         OpenGlModelInstance.toonShaderCpu.bindSurfaceRain(water);
+        OpenGlModelInstance.toonShaderCpu.bindRainReference(target.surfaceRain.referenceBuffer());
         ToonRenderHelper.drawMaterials(OpenGlModelInstance.toonShaderCpu, target.mats, target.subMeshDataBuf,
                 target.subMeshCount, target.indexElementSize, target.indexType, target::effectiveMaterialAlpha, translucent);
         GL46C.glDisableVertexAttribArray(3);

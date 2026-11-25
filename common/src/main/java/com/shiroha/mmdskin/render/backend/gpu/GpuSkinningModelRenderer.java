@@ -64,9 +64,13 @@ final class GpuSkinningModelRenderer {
         float baseScale = target.modelScaleValue();
         deliverStack.scale(baseScale, baseScale, baseScale);
 
+        boolean useToon = !IrisCompat.isIrisShaderActive() && initializeToonShaderIfNeeded();
         updateGpuStateIfDirty(target, nativeBackend, modelHandle);
 
-        boolean useToon = !IrisCompat.isIrisShaderActive() && initializeToonShaderIfNeeded();
+        if (useToon) {
+            ToonRenderHelper.resolveNeckFaceBlend(target, nativeBackend, modelHandle, target.vertexCount,
+                    target.mats, target.subMeshDataBuf, target.subMeshCount, target.surfaceRain);
+        }
 
         BufferUploader.reset();
         GL46C.glBindVertexArray(target.vertexArrayObject);
@@ -352,6 +356,7 @@ final class GpuSkinningModelRenderer {
 
         ToonRenderHelper.bindSphereUv(target.sphereUvBuffer);
         GpuSkinningModelInstance.toonShaderCpu.bindSurfaceRain(water);
+        GpuSkinningModelInstance.toonShaderCpu.bindRainReference(target.surfaceRain.referenceBuffer());
         ToonRenderHelper.drawMaterials(GpuSkinningModelInstance.toonShaderCpu, target.mats, target.subMeshDataBuf,
                 target.subMeshCount, target.indexElementSize, target.indexType, target::effectiveMaterialAlpha, translucent);
         GL46C.glDisableVertexAttribArray(3);

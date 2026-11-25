@@ -9,6 +9,10 @@ use mmd::pmx::rigid_body::{RigidBody as PmxRigidBody, RigidBodyMode, RigidBodySh
 
 use super::bullet_ffi::{BulletRigidBody, BulletShape, RigidBodyInfo};
 
+pub(super) fn pmx_rotation([x, y, z]: [f32; 3]) -> Quat {
+    Quat::from_euler(glam::EulerRot::YXZ, y, x, z)
+}
+
 /// 物理模式（对应 babylon-mmd 的 PhysicsMode）
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PhysicsMode {
@@ -68,12 +72,7 @@ impl MmdRigidBodyData {
         let physics_mode = PhysicsMode::from(pmx_rb.mode);
 
         // 欧拉角 → 四元数（Y-X-Z 顺序，与 babylon-mmd FromEulerAngles 一致）
-        let rotation = Quat::from_euler(
-            glam::EulerRot::YXZ,
-            pmx_rb.rotation[1], // Y
-            pmx_rb.rotation[0], // X
-            pmx_rb.rotation[2], // Z
-        );
+        let rotation = pmx_rotation(pmx_rb.rotation);
 
         let position = Vec3::new(pmx_rb.position[0], pmx_rb.position[1], pmx_rb.position[2]);
 

@@ -2673,7 +2673,7 @@ impl MmdModel {
         if ignored_overlaps > 0 {
             log::info!("[Bullet3] Ignored {ignored_overlaps} penetrated kinematic/dynamic pairs in the initial PMX pose");
         }
-        let ignored_dynamic_overlaps = physics.ignore_initial_dynamic_overlaps(0.05);
+        let ignored_dynamic_overlaps = physics.ignore_initial_dynamic_overlaps(0.02);
         if ignored_dynamic_overlaps > 0 {
             log::info!("[Bullet3] Ignored {ignored_dynamic_overlaps} deeply overlapped, unjointed dynamic pairs in the initial PMX pose");
         }
@@ -2721,6 +2721,8 @@ impl MmdModel {
         {
             return;
         }
+
+        self.bone_manager.refresh_pose_for_physics();
 
         // 收集骨骼变换（复用缓冲区，resize + 索引赋值避免 push 分支开销）
         let bone_count = self.bone_manager.bone_count();

@@ -36,6 +36,8 @@ public abstract class AbstractMmdSkinConfig implements ConfigManager.IConfigProv
     @Override public boolean isToonOutlineEnabled() { return data.toonOutlineEnabled; }
     @Override public boolean isToonModelAntialiasingEnabled() { return data.toonModelAntialiasing; }
     @Override public boolean isCameraProximityFadeEnabled() { return data.cameraProximityFadeEnabled; }
+    @Override public int getFirstPersonFadeEndPitchDegrees() { return data.firstPersonFadeEndPitchDegrees; }
+    @Override public int getFirstPersonFadeTransitionDegrees() { return data.firstPersonFadeTransitionDegrees; }
     @Override public float getToonOutlineWidth() { return data.toonOutlineWidth; }
     @Override public float getToonRimPower() { return data.toonRimPower; }
     @Override public float getToonRimIntensity() { return data.toonRimIntensity; }

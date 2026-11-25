@@ -3634,6 +3634,25 @@ pub extern "system" fn Java_com_shiroha_mmdskin_NativeFunc_GetBoneTransform(
 }
 
 #[no_mangle]
+pub extern "system" fn Java_com_shiroha_mmdskin_NativeFunc_GetBoneRestPosition(
+    mut env: JNIEnv,
+    _class: JClass,
+    model: jlong,
+    bone_name: JString,
+    position: JFloatArray,
+) -> jboolean {
+    let Ok(name) = env.get_string(&bone_name) else { return 0; };
+    let name = name.to_string_lossy();
+    let models = MODELS.read().unwrap();
+    let Some(model) = models.get(&model) else { return 0; };
+    let model = model.lock().unwrap();
+    let Some(index) = model.bone_manager.find_bone_by_name(&name) else { return 0; };
+    let Some(bone) = model.bone_manager.get_bone(index) else { return 0; };
+    let rest = bone.initial_position.to_array();
+    env.set_float_array_region(&position, 0, &rest).is_ok() as jboolean
+}
+
+#[no_mangle]
 pub extern "system" fn Java_com_shiroha_mmdskin_NativeFunc_GetItemGripTransform(
     env: JNIEnv,
     _class: JClass,

@@ -28,6 +28,8 @@ public class ModelMaterial {
     public boolean noRain;
     public boolean emissive;
     private Boolean explicitFace;
+    private float faceBlendLowerY = 1.0e9f;
+    private float faceBlendUpperY = 1.0e9f;
 
     public void applySidecar(com.shiroha.mmdskin.asset.catalog.ModelSidecar.Material flags) {
         explicitFace = flags.face();
@@ -103,6 +105,21 @@ public class ModelMaterial {
             faceShading = containsFacialToken(materialName) ? 2 : face ? 1 : 0;
         }
         return faceShading;
+    }
+
+    public void setFaceBlendRange(float lowerY, float upperY) {
+        if (Float.isFinite(lowerY) && Float.isFinite(upperY) && lowerY < upperY) {
+            faceBlendLowerY = lowerY;
+            faceBlendUpperY = upperY;
+        }
+    }
+
+    public float faceBlendLowerY() {
+        return faceBlendLowerY;
+    }
+
+    public float faceBlendUpperY() {
+        return faceBlendUpperY;
     }
 
     public boolean isFacialFeature() {

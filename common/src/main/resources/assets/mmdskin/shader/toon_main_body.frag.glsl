@@ -40,6 +40,7 @@ layout(location = 3) out vec4 fragData3;
 
 
 uniform vec3 CameraFadeParams;
+uniform vec2 FaceBlendRange;
 
 const float BAYER4[16] = float[16](
      0.0,  8.0,  2.0, 10.0,
@@ -66,14 +67,16 @@ float saturate(float value) {
 
 /* MMD_RAIN_SURFACE */
 
-vec3 rainClearcoat(RainSurfaceState rain, vec3 normal, vec3 viewDir, vec3 halfDir, float fresnel) {
+vec3 rainClearcoat(RainSurfaceState rain, vec3 normal, vec3 viewDir, vec3 halfDir,
+                   float fresnel, float faceWeight) {
     if (rain.wetFilm <= 0.0) return vec3(0.0);
     vec3 up = normalize(viewRainUp);
-    bool face = FaceShading == 1;
     float overhead = smoothstep(0.35, 0.92, dot(normal, up));
-    float sheen = face
-        ? 0.06 * pow(saturate(dot(normal, halfDir)), 42.0) + 0.035 * fresnel * fresnel + 0.010 * overhead
-        : 0.11 * pow(saturate(dot(normal, halfDir)), 52.0) + 0.055 * fresnel * fresnel + 0.016 * overhead;
+    float bodySheen = 0.11 * pow(saturate(dot(normal, halfDir)), 52.0)
+            + 0.055 * fresnel * fresnel + 0.016 * overhead;
+    float faceSheen = 0.06 * pow(saturate(dot(normal, halfDir)), 42.0)
+            + 0.035 * fresnel * fresnel + 0.010 * overhead;
+    float sheen = mix(bodySheen, faceSheen, faceWeight);
     vec3 light = vec3(0.90, 0.94, 1.0) * mix(0.78, 1.0, saturate(LightIntensity));
     if (rain.beadMask + rain.trailMask + rain.splashMask <= 0.0) return light * sheen * rain.wetFilm;
 
@@ -88,13 +91,13 @@ vec3 rainClearcoat(RainSurfaceState rain, vec3 normal, vec3 viewDir, vec3 halfDi
     float pinGlint = pow(specAngle, 108.0);
     float filmGlint = pow(specAngle, 72.0);
     float edge = saturate(dot(wetNormal - normal, halfDir) * 2.0);
-    float beads = rain.beadMask * (face ? 0.58 : 1.0);
+    float beads = rain.beadMask * mix(1.0, 0.58, faceWeight);
     float lens = saturate(beads + 0.18 * rain.splashMask);
     float flash = beads * (0.92 * pinGlint + 0.16 * edge);
     float runnel = rain.trailMask * (0.52 * filmGlint + 0.14 * edge + 0.22 * skyArc + 0.006 * sky);
     float splash = rain.splashMask * (0.32 * filmGlint + 0.15 * edge);
     float skyReflection = lens * (0.39 * skyArc + 0.32 * waterFresnel * sky);
-    if (face) skyReflection += 0.09 * rain.beadMask * sky;
+    skyReflection += 0.09 * faceWeight * rain.beadMask * sky;
     return light * (sheen * rain.wetFilm + flash + runnel + splash) + skyColor * skyReflection;
 }
 
@@ -105,8 +108,13 @@ void main() {
     vec3 lightDir = normalize(viewLightDir);
     vec3 halfDir = normalize(lightDir + viewDir);
     float fresnel = 1.0 - saturate(dot(viewDir, normal));
+    float faceWeight = FaceShading == 1 ? 1.0 : 0.0;
+    if (FaceShading == 0 && HasRainReference && FaceBlendRange.x < FaceBlendRange.y) {
+        faceWeight = smoothstep(FaceBlendRange.x, FaceBlendRange.y, rainAnchor.y);
+    }
     // Chart derivatives are evaluated before either alpha pass discards fragments.
-    RainSurfaceState rain = evaluateRainSurface(normal, viewPos, rainAnchor, viewRainUp, surfaceWater, FaceShading);
+    RainSurfaceState rain = evaluateRainSurface(normal, viewPos, rainAnchor, viewRainUp,
+            surfaceWater, FaceShading, faceWeight);
     vec2 diffuseUV = texCoord0;
     if (PupilParallax) {
         vec3 dx = dFdx(viewPos), dy = dFdy(viewPos);
@@ -128,13 +136,14 @@ void main() {
     vec3 albedo = texColor.rgb * (PmxMaterial ? MaterialDiffuse : vec3(1.0));
 
     vec3 additiveSphere = vec3(0.0);
-    if (SphereMode != 0 && FaceShading == 0) {
+    if (SphereMode != 0 && FaceShading != 2 && faceWeight < 1.0) {
         vec2 uv = SphereMode == 3 ? sphereUV : clamp(normal.xy * 0.5 + 0.5, vec2(0.001), vec2(0.999));
         vec4 sphere = texture(SphereSampler, uv);
+        float sphereWeight = 1.0 - faceWeight;
         if (SphereMode == 2) {
-            additiveSphere = sphere.rgb * sphere.a;
+            additiveSphere = sphere.rgb * sphere.a * sphereWeight;
         } else {
-            albedo *= mix(vec3(1.0), sphere.rgb, sphere.a);
+            albedo *= mix(vec3(1.0), sphere.rgb, sphere.a * sphereWeight);
         }
     }
 
@@ -145,24 +154,27 @@ void main() {
 
     float width = mix(0.14, 0.23, saturate((float(ToonLevels) - 2.0) / 3.0));
     float toonRamp = smoothstep(0.50 - width, 0.50 + width, halfLambert);
-    vec3 tone = mix(ShadowColor, vec3(1.0), toonRamp);
-    if (FaceShading != 0) {
-        float amount = FaceShading == 1 ? 0.30 : 0.12;
-        float faceShadow = 1.0 - smoothstep(0.14, 0.85, halfLambert);
-        tone = mix(vec3(1.0), vec3(0.94, 0.84, 0.87), faceShadow * amount);
-    } else if (HasToon) {
+    vec3 bodyTone = mix(ShadowColor, vec3(1.0), toonRamp);
+    if (HasToon && FaceShading != 2 && faceWeight < 1.0) {
         float height = float(textureSize(ToonSampler, 0).y);
         float texel = 0.5 / height;
         float y = mix(texel, 1.0 - texel, saturate(halfLambert));
         vec3 ramp = textureLod(ToonSampler, vec2(0.5, y), 0.0).rgb * 0.4;
         ramp += textureLod(ToonSampler, vec2(0.5, max(texel, y - width * 0.40)), 0.0).rgb * 0.3;
         ramp += textureLod(ToonSampler, vec2(0.5, min(1.0 - texel, y + width * 0.40)), 0.0).rgb * 0.3;
-        tone = mix(tone, ramp, 0.72);
+        bodyTone = mix(bodyTone, ramp, 0.72);
     }
 
-    float floorLight = FaceShading == 0 ? 0.22 : mix(0.38, 0.36, rain.wetFilm);
+    float faceShadow = 1.0 - smoothstep(0.14, 0.85, halfLambert);
+    vec3 faceTone = mix(vec3(1.0), vec3(0.94, 0.84, 0.87), faceShadow * 0.30);
+    vec3 featureTone = mix(vec3(1.0), vec3(0.94, 0.84, 0.87), faceShadow * 0.12);
+    vec3 tone = FaceShading == 2 ? featureTone : mix(bodyTone, faceTone, faceWeight);
+
+    float faceFloorLight = mix(0.38, 0.36, rain.wetFilm);
+    float floorLight = FaceShading == 2 ? faceFloorLight : mix(0.22, faceFloorLight, faceWeight);
     float lightFactor = mix(floorLight, 1.0, pow(saturate(LightIntensity), 0.72));
-    vec3 ambient = PmxMaterial && FaceShading == 0 ? clamp(MaterialAmbient, 0.0, 1.0) * 0.11 : vec3(0.0);
+    vec3 ambient = PmxMaterial && FaceShading != 2
+            ? clamp(MaterialAmbient, 0.0, 1.0) * 0.11 * (1.0 - faceWeight) : vec3(0.0);
     vec3 finalColor = (albedo * mix(tone, vec3(1.0), ambient) + additiveSphere) * lightFactor;
 
     float specAngle = saturate(dot(normal, halfDir));
@@ -170,19 +182,20 @@ void main() {
     float specThreshold = mix(0.82, 0.96, clamp(SpecularPower / 96.0, 0.0, 1.0));
     float specBand = smoothstep(specThreshold - 0.02, specThreshold + 0.02, specular);
     float specMask = smoothstep(0.36, 0.72, halfLambert);
-    if (PmxMaterial && FaceShading == 0) {
-        finalColor += MaterialSpecular.rgb * pow(specAngle, max(MaterialSpecular.a, 1.0)) * specMask * lightFactor;
+    if (PmxMaterial && FaceShading != 2) {
+        finalColor += MaterialSpecular.rgb * pow(specAngle, max(MaterialSpecular.a, 1.0))
+                * specMask * lightFactor * (1.0 - faceWeight);
     } else if (!PmxMaterial) {
         finalColor += vec3(1.0) * specBand * SpecularIntensity * specMask * 0.5;
     }
 
     float rim = pow(fresnel, max(RimPower, 1.0));
-    if (FaceShading == 0) {
-        finalColor += albedo * rim * RimIntensity * lightFactor * 0.22;
-    }
+    float rimWeight = FaceShading == 2 ? 0.0 : 1.0 - faceWeight;
+    finalColor += albedo * rim * RimIntensity * lightFactor * 0.22 * rimWeight;
 
     if (MaterialEmissive) finalColor = max(finalColor, albedo);
-    finalColor = finalColor * (1.0 - rain.dropLip) + rainClearcoat(rain, normal, viewDir, halfDir, fresnel);
+    finalColor = finalColor * (1.0 - rain.dropLip)
+            + rainClearcoat(rain, normal, viewDir, halfDir, fresnel, faceWeight);
 
     float cameraCoverage = cameraFadeCoverage(length(viewPos));
     if (cameraCoverage <= bayerThreshold(ivec2(gl_FragCoord.xy))) discard;

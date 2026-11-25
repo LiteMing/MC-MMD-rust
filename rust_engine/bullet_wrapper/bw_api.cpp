@@ -219,7 +219,9 @@ struct BW_PenetrationCheck final : btCollisionWorld::ContactResultCallback {
 
 bool bw_world_pair_has_penetration(BW_World* w, BW_RigidBody* a, BW_RigidBody* b, float min_depth) {
     if (!w || !a || !b || a == b) return false;
-    BW_PenetrationCheck check(btMax(btScalar(0), btScalar(min_depth)));
+    // A negative depth tolerance lets callers include near-touching contact
+    // points, which is useful when choosing softer joint stop compliance.
+    BW_PenetrationCheck check{btScalar(min_depth)};
     w->world->contactPairTest((btCollisionObject*)a, (btCollisionObject*)b, check);
     return check.penetrates;
 }

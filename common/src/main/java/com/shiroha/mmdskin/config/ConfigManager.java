@@ -108,6 +108,16 @@ public class ConfigManager {
         return provider == null || provider.isCameraProximityFadeEnabled();
     }
 
+    public static int getFirstPersonFadeEndPitchDegrees() {
+        int angle = provider == null ? 70 : provider.getFirstPersonFadeEndPitchDegrees();
+        return Math.max(30, Math.min(90, angle));
+    }
+
+    public static int getFirstPersonFadeTransitionDegrees() {
+        int range = provider == null ? 10 : provider.getFirstPersonFadeTransitionDegrees();
+        return Math.max(1, Math.min(30, range));
+    }
+
     public static float getToonOutlineWidth() {
         return provider != null ? provider.getToonOutlineWidth() : 0.0022f;
     }

@@ -55,6 +55,8 @@ public class ConfigData {
     public boolean toonOutlineEnabled = false;
     public boolean toonModelAntialiasing = true;
     public boolean cameraProximityFadeEnabled = true;
+    public int firstPersonFadeEndPitchDegrees = 70;
+    public int firstPersonFadeTransitionDegrees = 10;
     public float toonOutlineWidth = 0.0022f;
     public float toonOutlineR = 0.06f;
     public float toonOutlineG = 0.08f;

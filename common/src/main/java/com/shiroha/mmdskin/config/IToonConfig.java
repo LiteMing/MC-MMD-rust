@@ -26,6 +26,10 @@ public interface IToonConfig {
 
     default boolean isCameraProximityFadeEnabled() { return true; }
 
+    default int getFirstPersonFadeEndPitchDegrees() { return 70; }
+
+    default int getFirstPersonFadeTransitionDegrees() { return 10; }
+
     default float getToonOutlineWidth() { return 0.0022f; }
 
     default float getToonRimPower() { return 5.6f; }
