@@ -223,6 +223,6 @@ RainSurfaceState evaluateRainSurface(vec3 normal, vec3 position, vec3 anchor, ve
     rain.beadMask = clamp(rain.beadMask * wet, 0.0, 1.0);
     rain.trailMask = clamp(rain.trailMask * wet, 0.0, 1.0);
     rain.splashMask = clamp(rain.splashMask * wet, 0.0, 1.0);
-    rain.dropLip = min(0.085, rain.dropLip * wet);
+    rain.dropLip = min(0.075, rain.dropLip * wet);
     return rain;
 }

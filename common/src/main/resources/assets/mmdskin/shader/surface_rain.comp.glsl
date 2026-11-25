@@ -36,7 +36,8 @@ float depthExposureAt(vec3 p, vec3 n) {
 float skyExposure(vec3 p, vec3 n) {
     if (!HasTopDepth) return 1.0;
     float surfaceExposure = depthExposureAt(p, n);
-    if (surfaceExposure >= 0.8 || abs(dot(n, Up)) >= 0.72) return surfaceExposure;
+    float sideProbeWeight = 1.0 - smoothstep(0.55, 0.85, abs(dot(n, Up)));
+    if (surfaceExposure >= 0.8 || sideProbeWeight <= 0.001) return surfaceExposure;
 
     // A radial outward probe distinguishes the rain-facing shell from inward
     // surfaces whose top-down ray is covered by the skirt or sleeve shell.
@@ -51,7 +52,8 @@ float skyExposure(vec3 p, vec3 n) {
     if (outwardness <= 0.05) return surfaceExposure;
 
     float outsideExposure = depthExposureAt(p + n * TopProbeDistance, n);
-    return max(surfaceExposure, outsideExposure * smoothstep(0.05, 0.35, outwardness));
+    return max(surfaceExposure,
+        outsideExposure * smoothstep(0.05, 0.35, outwardness) * sideProbeWeight);
 }
 vec3 vertexPosition(int i) {
     int k = i * 3;
@@ -67,21 +69,27 @@ void main() {
     float skyExposed = skyExposure(p, n);
     float film = water[i];
     float transport = 0.0;
+    float neighborWater = 0.0;
+    float deg = 0.0;
+    float flowAccess = smoothstep(0.05, 0.35, skyExposed);
     for (int edge = 0; edge < 6; edge++) {
         int j = neighbor[i * 6 + edge];
         if (j < 0) break;
         vec3 stepAlongSurface = vertexPosition(j) - p;
         float slope = dot(stepAlongSurface, Up) / max(length(stepAlongSurface), 0.0001);
+        neighborWater += water[j];
+        deg += 1.0;
         // Let exposed vertical surfaces carry runoff while closing fully covered interiors.
-        float flowAccess = smoothstep(0.05, 0.35, skyExposed);
         transport += (max(slope, 0.0) * water[j] + min(slope, 0.0) * film) * flowAccess;
     }
+    float neighborAvg = deg > 0.0 ? neighborWater / deg : film;
+    float diffusion = (neighborAvg - film) * mix(0.25, 0.55, flowAccess);
     float directHit = skyExposed * (0.08 + 0.92 * clamp(dot(Up, n), 0.0, 1.0));
     float deposition = 0.95 * RainStrength * directHit;
     // Existing film survives shelter. During rain, covered mesh interiors dry
     // faster as the surrounding exposed fabric continues to collect water.
-    float shadowDrain = HasTopDepth ? 0.45 * (1.0 - smoothstep(0.0, 0.15, skyExposed)) : 0.0;
+    float shadowDrain = HasTopDepth ? 0.45 * (1.0 - smoothstep(0.0, 0.35, skyExposed)) : 0.0;
     float evaporation = mix(0.052, 0.17, RainStrength) + shadowDrain;
     nextWater[i] = clamp(film + StepSeconds * ((1.0 - film) * deposition - evaporation * film
-            + (0.72 / 6.0) * transport), 0.0, 1.0);
+            + (0.72 / 6.0) * transport + diffusion), 0.0, 1.0);
 }

@@ -94,7 +94,7 @@ impl MmdJointData {
                 };
                 if stiffness.is_finite() && stiffness > 1e-6 {
                     c.set_stiffness(i as i32, stiffness);
-                    c.set_damping(i as i32, 0.35);
+                    c.set_damping(i as i32, 0.95);
                     c.enable_spring(i as i32, true);
                 } else {
                     c.enable_spring(i as i32, false);

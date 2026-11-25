@@ -50,9 +50,9 @@ vec3 rainClearcoat(RainSurfaceState rain, vec3 normal, vec3 viewDir, vec3 halfDi
     bool face = FaceShading == 1;
     float overhead = smoothstep(0.35, 0.92, dot(normal, up));
     float sheen = face
-        ? 0.14 * pow(saturate(dot(normal, halfDir)), 18.0) + 0.080 * fresnel * fresnel + 0.031 * overhead
-        : 0.20 * pow(saturate(dot(normal, halfDir)), 25.0) + 0.115 * fresnel * fresnel + 0.044 * overhead;
-    vec3 light = vec3(0.82, 0.90, 1.0) * mix(0.78, 1.0, saturate(LightIntensity));
+        ? 0.06 * pow(saturate(dot(normal, halfDir)), 42.0) + 0.035 * fresnel * fresnel + 0.010 * overhead
+        : 0.11 * pow(saturate(dot(normal, halfDir)), 52.0) + 0.055 * fresnel * fresnel + 0.016 * overhead;
+    vec3 light = vec3(0.90, 0.94, 1.0) * mix(0.78, 1.0, saturate(LightIntensity));
     if (rain.beadMask + rain.trailMask + rain.splashMask <= 0.0) return light * sheen * rain.wetFilm;
 
     vec3 wetNormal = normalize(normal + rain.normalOffset);
@@ -64,12 +64,12 @@ vec3 rainClearcoat(RainSurfaceState rain, vec3 normal, vec3 viewDir, vec3 halfDi
     vec3 skyColor = mix(vec3(0.23, 0.25, 0.27), vec3(0.80, 0.93, 1.0), sky);
     float specAngle = saturate(dot(wetNormal, halfDir));
     float pinGlint = pow(specAngle, 108.0);
-    float filmGlint = pow(specAngle, 34.0);
+    float filmGlint = pow(specAngle, 72.0);
     float edge = saturate(dot(wetNormal - normal, halfDir) * 2.0);
     float beads = rain.beadMask * (face ? 0.58 : 1.0);
     float lens = saturate(beads + 0.18 * rain.splashMask);
     float flash = beads * (0.92 * pinGlint + 0.16 * edge);
-    float runnel = rain.trailMask * (0.44 * filmGlint + 0.16 * edge + 0.25 * skyArc + 0.045 * sky);
+    float runnel = rain.trailMask * (0.52 * filmGlint + 0.14 * edge + 0.22 * skyArc + 0.006 * sky);
     float splash = rain.splashMask * (0.32 * filmGlint + 0.15 * edge);
     float skyReflection = lens * (0.39 * skyArc + 0.32 * waterFresnel * sky);
     if (face) skyReflection += 0.09 * rain.beadMask * sky;
@@ -138,7 +138,7 @@ void main() {
         tone = mix(tone, ramp, 0.72);
     }
 
-    float floorLight = FaceShading == 0 ? 0.22 : mix(0.38, 0.30, rain.wetFilm);
+    float floorLight = FaceShading == 0 ? 0.22 : mix(0.38, 0.36, rain.wetFilm);
     float lightFactor = mix(floorLight, 1.0, pow(saturate(LightIntensity), 0.72));
     vec3 ambient = PmxMaterial && FaceShading == 0 ? clamp(MaterialAmbient, 0.0, 1.0) * 0.11 : vec3(0.0);
     vec3 finalColor = (albedo * mix(tone, vec3(1.0), ambient) + additiveSphere) * lightFactor;

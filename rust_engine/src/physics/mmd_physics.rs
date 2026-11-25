@@ -407,7 +407,16 @@ impl MMDPhysics {
         elapsed: f32,
         model_transform: Mat4,
     ) {
-        let config = get_config();
+        self.advance_with_config(bone_transforms, elapsed, model_transform, get_config());
+    }
+
+    fn advance_with_config(
+        &mut self,
+        bone_transforms: &[Mat4],
+        elapsed: f32,
+        model_transform: Mat4,
+        config: PhysicsConfig,
+    ) {
         let configured_fps = if config.physics_fps.is_finite() {
             config.physics_fps.clamp(30.0, 120.0)
         } else {
@@ -507,7 +516,7 @@ impl MMDPhysics {
                 let bone = super::inv_z(bone_transforms[target.bone_index]);
                 let rb = &self.rigid_bodies[target.body_index];
                 let pose = Pose::from_matrix(rb.compute_body_matrix(bone));
-                target.previous = target.current;
+                target.previous = pose;
                 target.current = pose;
                 self.world.anchor_rigid_body_position(rb.bullet_body.as_ref().unwrap(), pose.position);
             }
@@ -1112,6 +1121,30 @@ mod tests {
         assert_eq!(physics.ignore_initial_dynamic_overlaps(0.05), 1);
         assert!(physics.ignored_collision_pairs.contains(&(0,1)));
         assert!(!physics.ignored_collision_pairs.contains(&(2,3)));
+    }
+
+    #[test]
+    fn follow_frame_rate_anchors_physics_with_bone_at_the_current_pose() {
+        let mut physics = MMDPhysics::new().unwrap();
+        let mut cloth = sphere(RigidBodyMode::DynamicWithBonePosition, 0.0, 1, 0);
+        cloth.bone_index = 0;
+        let mut config = get_config();
+        config.follow_frame_rate = true;
+        let initial_bone = Mat4::IDENTITY;
+        physics.build_physics(&[cloth], &[], &[initial_bone]);
+
+        physics.advance_with_config(&[initial_bone], 0.0, Mat4::IDENTITY, config.clone());
+        let body = physics.rigid_bodies[0].bullet_body.as_ref().unwrap();
+        body.set_angular_velocity(0.0, 0.0, 1.5);
+
+        let current_bone = Mat4::from_translation(Vec3::new(1.25, 2.0, -0.5));
+        physics.advance_with_config(&[current_bone], 1.0 / 60.0, Mat4::IDENTITY, config);
+
+        let body = physics.rigid_bodies[0].bullet_body.as_ref().unwrap();
+        let position = body.get_position();
+        assert!(position.abs_diff_eq(Vec3::new(1.25, 2.0, 0.5), 1e-4), "{position:?}");
+        assert!(body.get_angular_velocity().length() > 0.1);
+        assert_eq!(body.get_linear_velocity(), Vec3::ZERO);
     }
 
     #[test]
