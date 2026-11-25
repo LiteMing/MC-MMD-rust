@@ -36,7 +36,10 @@ public class MmdSkinForgeClient {
 
     @SubscribeEvent
     public static void onRegisterReloadListeners(RegisterClientReloadListenersEvent event) {
-        event.registerReloadListener((ResourceManagerReloadListener) manager -> VisualTerrainCache.clear());
+        event.registerReloadListener((ResourceManagerReloadListener) manager -> {
+            VisualTerrainCache.clear();
+            ClientRenderRuntime.clearToonShaders();
+        });
     }
 
     @SubscribeEvent

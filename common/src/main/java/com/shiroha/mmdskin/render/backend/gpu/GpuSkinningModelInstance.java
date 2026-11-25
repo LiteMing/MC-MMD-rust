@@ -31,6 +31,13 @@ import org.lwjgl.system.MemoryUtil;
 public class GpuSkinningModelInstance extends BaseModelInstance {
     static volatile SkinningComputeShader computeShader;
     static volatile ToonShaderCpu toonShaderCpu;
+
+    public static void clearToonShader() {
+        if (toonShaderCpu != null) {
+            toonShaderCpu.cleanup();
+            toonShaderCpu = null;
+        }
+    }
     static final ToonConfig toonConfig = ToonConfig.getInstance();
     final SurfaceRain surfaceRain = new SurfaceRain();
 

@@ -22,7 +22,10 @@ public class MmdSkinFabricClient implements ClientModInitializer {
     public void onInitializeClient() {
         ResourceManagerHelper.get(PackType.CLIENT_RESOURCES).registerReloadListener(new SimpleSynchronousResourceReloadListener() {
             @Override public ResourceLocation getFabricId() { return new ResourceLocation("mmdskin", "visual_terrain"); }
-            @Override public void onResourceManagerReload(ResourceManager manager) { VisualTerrainCache.clear(); }
+            @Override public void onResourceManagerReload(ResourceManager manager) {
+                VisualTerrainCache.clear();
+                ClientRenderRuntime.clearToonShaders();
+            }
         });
         MmdSkinConfig.init();
         MmdSkinClient.initClient();

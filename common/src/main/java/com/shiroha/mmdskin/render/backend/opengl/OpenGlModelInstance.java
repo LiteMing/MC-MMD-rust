@@ -24,6 +24,13 @@ public class OpenGlModelInstance extends BaseModelInstance {
     static volatile boolean isShaderInited = false;
     static volatile int MMDShaderProgram;
     static volatile ToonShaderCpu toonShaderCpu;
+
+    public static void clearToonShader() {
+        if (toonShaderCpu != null) {
+            toonShaderCpu.cleanup();
+            toonShaderCpu = null;
+        }
+    }
     static final ToonConfig toonConfig = ToonConfig.getInstance();
     final SurfaceRain surfaceRain = new SurfaceRain();
 

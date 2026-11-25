@@ -20,8 +20,16 @@ public abstract class ToonShaderBase {
     protected int outlineProgram = 0;
     protected boolean initialized = false;
 
-    protected static final String MAIN_FRAGMENT_SHADER_BODY =
-            AssetsUtil.getAssetsAsString("shader/toon_main_body.frag.glsl");
+    private static final String RAIN_SURFACE_MARKER = "/* MMD_RAIN_SURFACE */";
+
+    private static String mainFragmentSource() {
+        String body = AssetsUtil.getAssetsAsString("shader/toon_main_body.frag.glsl");
+        String rainSurface = AssetsUtil.getAssetsAsString("shader/rain_surface.glsl");
+        if (body == null || rainSurface == null || !body.contains(RAIN_SURFACE_MARKER)) {
+            throw new IllegalStateException("Missing Toon fragment shader or rain material modifier");
+        }
+        return body.replace(RAIN_SURFACE_MARKER, rainSurface);
+    }
 
     protected static final String OUTLINE_FRAGMENT_SHADER_BODY =
             AssetsUtil.getAssetsAsString("shader/toon_outline_body.frag.glsl");
@@ -50,6 +58,11 @@ public abstract class ToonShaderBase {
     private int rainDropletsLocation;
     private int rainPhaseLocation;
     private int rainDropSettingsLocation;
+    private int rainTrailSamplerLocation;
+    private int rainNormalSamplerLocation;
+    private int rainAtlasLocation;
+    private RainAtlas rainAtlas;
+    private boolean sampleRainAtlas;
     private int rainUpLocation;
     private int faceShadingLocation;
     private int materialNoRainLocation;
@@ -89,7 +102,7 @@ public abstract class ToonShaderBase {
 
         try {
 
-            mainProgram = compileProgram(getMainVertexShader(), MAIN_FRAGMENT_SHADER_BODY,
+            mainProgram = compileProgram(getMainVertexShader(), mainFragmentSource(),
                                         getShaderName() + "主着色器");
             if (mainProgram == 0) return false;
 
@@ -106,11 +119,17 @@ public abstract class ToonShaderBase {
             initCommonAttributes();
 
             onInitialized();
+            try {
+                rainAtlas = RainAtlas.load();
+            } catch (java.io.IOException | RuntimeException e) {
+                logger.warn("Rain atlas unavailable; using uniform surface wetness", e);
+            }
 
             initialized = true;
             return true;
 
         } catch (Exception e) {
+            cleanup();
             logger.error("{} 初始化异常", getShaderName(), e);
             return false;
         }
@@ -142,6 +161,9 @@ public abstract class ToonShaderBase {
         rainDropletsLocation = GL46C.glGetUniformLocation(mainProgram, "RainDroplets");
         rainPhaseLocation = GL46C.glGetUniformLocation(mainProgram, "RainPhase");
         rainDropSettingsLocation = GL46C.glGetUniformLocation(mainProgram, "RainDropSettings");
+        rainTrailSamplerLocation = GL46C.glGetUniformLocation(mainProgram, "RainTrailSampler");
+        rainNormalSamplerLocation = GL46C.glGetUniformLocation(mainProgram, "RainNormalSampler");
+        rainAtlasLocation = GL46C.glGetUniformLocation(mainProgram, "HasRainAtlas");
         rainUpLocation = GL46C.glGetUniformLocation(mainProgram, "RainUp");
         faceShadingLocation = GL46C.glGetUniformLocation(mainProgram, "FaceShading");
         materialNoRainLocation = GL46C.glGetUniformLocation(mainProgram, "MaterialNoRain");
@@ -182,11 +204,17 @@ public abstract class ToonShaderBase {
             GL46C.glUseProgram(mainProgram);
             GL46C.glUniform1i(sphereSamplerLocation, 3);
             GL46C.glUniform1i(toonSamplerLocation, 4);
+            GL46C.glUniform1i(rainTrailSamplerLocation, 5);
+            GL46C.glUniform1i(rainNormalSamplerLocation, 6);
         }
     }
 
     public void bindSurfaceRain(SurfaceRain rain) {
         GL46C.glUniform1f(surfaceRainLocation, rain == null ? 0f : rain.wetness());
+        float density = ConfigManager.getRainDropDensity();
+        sampleRainAtlas = rainAtlas != null && rain != null && rain.referenceBuffer() != 0
+                && rain.droplets() >= 0.005f && density > 0f;
+        GL46C.glUniform1i(rainAtlasLocation, sampleRainAtlas ? 1 : 0);
         if (rain == null) return;
         int buffer = rain.buffer();
         int reference = rain.referenceBuffer();
@@ -199,7 +227,7 @@ public abstract class ToonShaderBase {
         }
         GL46C.glUniform1i(rainMeshLocation, buffer == 0 ? 0 : 1);
         GL46C.glUniform1f(rainPhaseLocation, rain.phase());
-        GL46C.glUniform2f(rainDropSettingsLocation, ConfigManager.getRainDropSize(), ConfigManager.getRainDropDensity());
+        GL46C.glUniform2f(rainDropSettingsLocation, ConfigManager.getRainDropSize(), density);
         var up = rain.up();
         GL46C.glUniform3f(rainUpLocation, up.x, up.y, up.z);
         if (buffer != 0) {
@@ -207,6 +235,10 @@ public abstract class ToonShaderBase {
             GL46C.glVertexAttribPointer(4, 1, GL46C.GL_FLOAT, false, 0, 0);
             GL46C.glEnableVertexAttribArray(4);
         }
+    }
+
+    RainAtlas sampledRainAtlas() {
+        return sampleRainAtlas ? rainAtlas : null;
     }
 
     public void bindMaterial(ModelMaterial material, float alpha) {
@@ -373,6 +405,11 @@ public abstract class ToonShaderBase {
     public boolean isInitialized() { return initialized; }
 
     public void cleanup() {
+        sampleRainAtlas = false;
+        if (rainAtlas != null) {
+            rainAtlas.close();
+            rainAtlas = null;
+        }
         if (mainProgram > 0) {
             GL46C.glDeleteProgram(mainProgram);
             mainProgram = 0;

@@ -52,19 +52,47 @@ public class ToonRenderHelper {
     public static void drawMaterials(ToonShaderBase shader, ModelMaterial[] materials, ByteBuffer meshes,
                                      int count, int indexSize, int indexType, SubMeshDrawHelper.AlphaResolver alpha,
                                      boolean translucent) {
+        int previousActive = GL46C.glGetInteger(GL46C.GL_ACTIVE_TEXTURE);
         RenderSystem.activeTexture(GL46C.GL_TEXTURE3);
         int previousSphere = GL46C.glGetInteger(GL46C.GL_TEXTURE_BINDING_2D);
         RenderSystem.activeTexture(GL46C.GL_TEXTURE4);
         int previousToon = GL46C.glGetInteger(GL46C.GL_TEXTURE_BINDING_2D);
-        shader.setTranslucentPass(translucent);
-        RenderSystem.depthMask(!translucent);
+        RainAtlas atlas = shader.sampledRainAtlas();
+        int previousTrails = 0, previousNormals = 0, previousTrailSampler = 0, previousNormalSampler = 0;
+        if (atlas != null) {
+            // Keep transient atlas binds outside Mojang's per-unit cache.
+            GL46C.glActiveTexture(GL46C.GL_TEXTURE5);
+            previousTrails = GL46C.glGetInteger(GL46C.GL_TEXTURE_BINDING_2D);
+            previousTrailSampler = GL46C.glGetInteger(GL46C.GL_SAMPLER_BINDING);
+            GL46C.glActiveTexture(GL46C.GL_TEXTURE6);
+            previousNormals = GL46C.glGetInteger(GL46C.GL_TEXTURE_BINDING_2D);
+            previousNormalSampler = GL46C.glGetInteger(GL46C.GL_SAMPLER_BINDING);
+            GL46C.glActiveTexture(GL46C.GL_TEXTURE4);
+        }
         try {
+            if (atlas != null) {
+                atlas.bind();
+                GL46C.glActiveTexture(GL46C.GL_TEXTURE4);
+            }
+            shader.setTranslucentPass(translucent);
+            RenderSystem.depthMask(!translucent);
             SubMeshDrawHelper.draw(meshes, count, indexSize, indexType, id -> materials[id].tex, alpha,
                     (id, opacity) -> shader.bindMaterial(materials[id], opacity),
                     (id, opacity) -> translucent ? opacity < 0.99f || materials[id].hasAlpha : opacity >= 0.99f);
         } finally {
+            if (atlas != null) {
+                int drawActive = GL46C.glGetInteger(GL46C.GL_ACTIVE_TEXTURE);
+                GL46C.glActiveTexture(GL46C.GL_TEXTURE5);
+                GL46C.glBindTexture(GL46C.GL_TEXTURE_2D, previousTrails);
+                GL46C.glBindSampler(5, previousTrailSampler);
+                GL46C.glActiveTexture(GL46C.GL_TEXTURE6);
+                GL46C.glBindTexture(GL46C.GL_TEXTURE_2D, previousNormals);
+                GL46C.glBindSampler(6, previousNormalSampler);
+                GL46C.glActiveTexture(drawActive);
+            }
             RenderSystem.depthMask(true);
             ToonShaderBase.bindAuxiliaryTextures(previousSphere, previousToon);
+            RenderSystem.activeTexture(previousActive);
         }
     }
 

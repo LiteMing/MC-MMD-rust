@@ -1,0 +1,226 @@
+// Shared rain material modifier. Values are scene-linear; normalOffset is view-space.
+uniform sampler2D RainTrailSampler;
+uniform sampler2D RainNormalSampler;
+uniform bool HasRainAtlas;
+uniform bool HasRainReference;
+uniform bool HasRainMesh;
+uniform bool MaterialNoRain;
+uniform float RainWetness;
+uniform float RainDroplets;
+uniform float RainPhase;
+uniform vec2 RainDropSettings;
+
+struct RainSurfaceState {
+    float albedoDarken;
+    vec3 normalOffset;
+    float wetFilm;
+    float beadMask;
+    float trailMask;
+    float splashMask;
+    float dropLip;
+};
+
+struct RainChart {
+    vec2 uv;
+    vec2 dx;
+    vec2 dy;
+    vec3 slopeU;
+    vec3 slopeV;
+    float gravity;
+};
+
+const float RAIN_TAU = 6.283185307;
+const int RAIN_ATLAS_SIZE = 512;
+
+vec3 rainSeed(vec2 cell) {
+    vec3 seed = fract(vec3(cell.xyx) * vec3(0.163, 0.127, 0.119));
+    seed += dot(seed, seed.yxz + 17.41);
+    return fract((seed.xxy + seed.yzz) * seed.zyx);
+}
+
+RainChart rainChart(vec2 uv, vec2 ax, vec2 ay, vec3 screenX, vec3 screenY, vec3 down) {
+    // Apply the inverse-transpose chart Jacobian to the pre-baked slopes.
+    // Keeping signed gradients preserves the handedness of XY, ZY and XZ.
+    vec3 gu = ax.x * screenX + ay.x * screenY;
+    vec3 gv = ax.y * screenX + ay.y * screenY;
+    float scale = inversesqrt(max(max(dot(gu, gu), dot(gv, gv)), 1e-12));
+    vec3 tu = gu * inversesqrt(max(dot(gu, gu), 1e-12));
+    vec3 bv = gv - tu * dot(tu, gv);
+    bv *= inversesqrt(max(dot(bv, bv), 1e-12));
+    return RainChart(uv, ax, ay, gu * scale, gv * scale, dot(bv, down));
+}
+
+float rainCoverage(float seed, float density, float footprint) {
+    float width = mix(0.012, 0.12, smoothstep(1.0, 6.0, footprint));
+    return smoothstep(seed - width, seed + width, density);
+}
+
+vec4 rainPhaseTexel(ivec2 pixel) {
+    return texelFetch(RainTrailSampler, pixel & ivec2(RAIN_ATLAS_SIZE - 1), 0);
+}
+
+vec2 rainTrackPhase(vec2 uv, out float support) {
+    // The G channel stores one turn per closed path. Bilinear interpolation in
+    // scalar space would create a false droplet at the 0/1 seam.
+    vec2 pixel = uv * float(RAIN_ATLAS_SIZE) - 0.5;
+    ivec2 base = ivec2(floor(pixel));
+    vec2 f = fract(pixel);
+    vec4 a = rainPhaseTexel(base);
+    vec4 b = rainPhaseTexel(base + ivec2(1, 0));
+    vec4 c = rainPhaseTexel(base + ivec2(0, 1));
+    vec4 d = rainPhaseTexel(base + ivec2(1, 1));
+    vec4 coverage = vec4(a.r, b.r, c.r, d.r)
+                  * vec4((1.0 - f.x) * (1.0 - f.y), f.x * (1.0 - f.y), (1.0 - f.x) * f.y, f.x * f.y);
+    vec4 owner = coverage.x >= coverage.y ? a : b;
+    if (max(coverage.z, coverage.w) > max(coverage.x, coverage.y)) owner = coverage.z >= coverage.w ? c : d;
+    vec4 phases = vec4(a.g, b.g, c.g, d.g);
+    vec4 relative = fract(phases - owner.g + 0.5) - 0.5;
+    // Avoid blending unrelated crossing branches. Wrapped offsets are local to the dominant track.
+    coverage *= vec4(1.0) - smoothstep(vec4(0.022), vec4(0.075), abs(relative));
+    support = dot(coverage, vec4(1.0));
+    float phase = owner.g + dot(relative, coverage) / max(support, 1e-5);
+    return vec2(phase, owner.a);
+}
+
+void sampleRainOctave(RainChart chart, float repeatScale, vec2 shift, float speed, float chartWeight,
+                      float trailVisibility, float beadVisibility, bool face,
+                      inout RainSurfaceState rain) {
+    vec2 uv = chart.uv * repeatScale + shift;
+    vec2 ax = chart.dx * repeatScale;
+    vec2 ay = chart.dy * repeatScale;
+    float footprint = float(RAIN_ATLAS_SIZE) * max(length(ax), length(ay));
+    vec4 tracks = textureGrad(RainTrailSampler, uv, ax, ay);
+    vec4 bakedNormal = textureGrad(RainNormalSampler, uv, ax, ay);
+    vec2 slopes = (bakedNormal.rg * 255.0 - 128.0) / 127.0;
+
+    float density = RainDroplets * RainDropSettings.y;
+    float beadProbability = (face ? 0.43 : 0.76) * density;
+    // Static beads and the wet track residue share the atlas, but only drops affect the lip.
+    float pinned = pow(tracks.b, 0.66) * beadVisibility * rainCoverage(tracks.a, beadProbability, footprint);
+    float trailCoverage = rainCoverage(tracks.a, density * 0.67, footprint);
+    float falling = trailVisibility * smoothstep(0.12, 0.72, chart.gravity);
+    float track = sqrt(tracks.r);
+    float wetTrack = track * bakedNormal.a * falling * trailCoverage;
+    float head = 0.0;
+    float wake = 0.0;
+    if (falling > 0.001 && tracks.r > 0.001 && footprint < 13.0) {
+        float support;
+        vec2 phaseSeed = rainTrackPhase(uv, support);
+        // The base speed closes at the 128-second phase wrap. The oscillation
+        // adds a brief hold per cycle without making the droplet reverse.
+        float rate = step(0.49, phaseSeed.y) * (3.0 / 128.0);
+        float motion = RainPhase * (speed + rate);
+        float eventPhase = fract(motion + phaseSeed.y * 0.17 + shift.y);
+        float advance = motion - 0.141 * sin(RAIN_TAU * eventPhase);
+        float travel = fract(advance - phaseSeed.x + 0.012);
+        float radius = 0.021 * RainDropSettings.x;
+        float filterWidth = min(0.014, footprint * 0.0018);
+        float headPulse = 1.0 - smoothstep(radius * 0.27, radius + filterWidth,
+                                          min(travel, 1.0 - travel));
+        float tailPulse = 1.0 - smoothstep(radius, radius * 5.8, travel);
+        float confidence = smoothstep(0.015, 0.22, support) * (1.0 - smoothstep(5.0, 13.0, footprint));
+        float dropActive = rainCoverage(phaseSeed.y, density * 0.72, footprint) * falling * confidence;
+        head = headPulse * dropActive;
+        wake = max(0.0, tailPulse - headPulse * 0.48) * dropActive;
+        rain.dropLip += 0.062 * chartWeight * head * bakedNormal.b * smoothstep(0.07, 0.30, slopes.y);
+    }
+
+    float movingBead = head * track * (0.50 + 0.50 * bakedNormal.b);
+    float trail = wetTrack * 0.34 + track * (0.58 * wake);
+    float normalGate = max(beadVisibility * rainCoverage(tracks.a, beadProbability, footprint)
+                           * smoothstep(0.015, 0.23, tracks.b),
+                           max(0.18 * wetTrack, head + 0.55 * wake) * smoothstep(0.012, 0.16, tracks.r));
+    float normalDetail = 1.0 - smoothstep(6.0, 19.0, footprint);
+    rain.normalOffset += (slopes.x * chart.slopeU + slopes.y * chart.slopeV) * chartWeight
+                       * normalGate * normalDetail * (face ? 0.52 : 1.1);
+    rain.beadMask += chartWeight * (pinned * 0.80 + movingBead * 1.27);
+    rain.trailMask += chartWeight * trail;
+}
+
+void impactSplash(RainChart chart, float visibility, inout RainSurfaceState rain) {
+    vec2 grid = chart.uv * 1.42;
+    vec2 cell = floor(grid);
+    vec3 seed = rainSeed(cell);
+    float phase = RainPhase + seed.z;
+    float age = fract(phase);
+    if (age >= 0.22) return;
+    vec3 event = rainSeed(cell + vec2(1.9, 3.7) * mod(floor(phase), 128.0));
+    float density = rainCoverage(event.x, 0.34 * RainDroplets * RainDropSettings.y, 0.0);
+    float flatten = smoothstep(0.04, 0.22, age);
+    float radius = mix(0.038, 0.082, flatten) * RainDropSettings.x;
+    float footprint = 1.42 * max(length(chart.dx), length(chart.dy));
+    radius += min(0.45 * radius, 0.5 * footprint);
+    vec2 offset = (fract(grid) - 0.5 - (event.yz - 0.5) * 0.65) / radius;
+    float profile = max(0.0, 1.0 - dot(offset, offset));
+    float amplitude = density * visibility * smoothstep(0.0, 0.036, age) * (1.0 - flatten)
+                    * (1.0 - smoothstep(0.09, 0.24, footprint));
+    rain.splashMask += profile * profile * amplitude;
+    rain.normalOffset += 1.6 * amplitude * profile * (offset.x * chart.slopeU + offset.y * chart.slopeV);
+}
+
+RainSurfaceState evaluateRainSurface(vec3 normal, vec3 position, vec3 anchor, vec3 rainUp,
+                                    float surfaceWater, int faceShading) {
+    RainSurfaceState rain = RainSurfaceState(0.0, vec3(0.0), 0.0, 0.0, 0.0, 0.0, 0.0);
+    if (RainWetness <= 0.0 || MaterialNoRain || faceShading == 2) return rain;
+    float film = RainWetness * (HasRainMesh ? 0.84 + 0.16 * clamp(surfaceWater, 0.0, 1.0) : 0.92);
+    rain.albedoDarken = 0.14 * film;
+    rain.wetFilm = film;
+    if (!HasRainAtlas || !HasRainReference || RainDroplets < 0.005 || RainDropSettings.y <= 0.0) return rain;
+
+    vec3 dx = dFdx(position), dy = dFdy(position);
+    vec3 ax = dFdx(anchor), ay = dFdy(anchor);
+    vec3 perpendicularX = cross(dy, normal), perpendicularY = cross(normal, dx);
+    float area = dot(dx, perpendicularX);
+    float geometricArea = length(cross(dx, dy));
+    if (abs(area) < max(1e-12, geometricArea * 0.035)) return rain;
+    vec3 screenX = perpendicularX / area, screenY = perpendicularY / area;
+    vec3 weight = abs(cross(ax, ay));
+    weight /= max(max(weight.x, max(weight.y, weight.z)), 1e-12);
+    weight *= weight;
+    weight *= weight;
+    weight /= max(dot(weight, vec3(1.0)), 1e-8);
+    weight *= smoothstep(vec3(0.002), vec3(0.012), weight);
+
+    vec3 up = normalize(rainUp);
+    float facing = dot(normal, up);
+    float distanceToEye = length(position);
+    float exposed = smoothstep(-0.34, 0.06, facing);
+    float wet = RainDroplets * smoothstep(0.015, 0.64, film) * exposed;
+    bool face = faceShading == 1;
+    float beadDistance = face ? 1.0 - smoothstep(2.6, 4.8, distanceToEye)
+                              : 1.0 - smoothstep(4.5, 8.0, distanceToEye);
+    float trailDistance = face ? 0.0 : 1.0 - smoothstep(7.3, 12.2, distanceToEye);
+    float vertical = 1.0 - smoothstep(0.65, 0.85, facing);
+    float splashVisibility = face ? 0.0 : smoothstep(0.80, 0.94, facing)
+                                           * (1.0 - smoothstep(5.5, 8.5, distanceToEye));
+    if (wet < 0.001 || beadDistance + trailDistance + splashVisibility < 0.001) return rain;
+
+    float scale = 0.087 * inversesqrt(max(0.30, RainDropSettings.x));
+    RainChart x = rainChart(vec2(anchor.z, -anchor.y), vec2(ax.z, -ax.y), vec2(ay.z, -ay.y), screenX, screenY, -up);
+    RainChart z = rainChart(vec2(anchor.x, -anchor.y), vec2(ax.x, -ax.y), vec2(ay.x, -ay.y), screenX, screenY, -up);
+    RainChart y = rainChart(anchor.xz, ax.xz, ay.xz, screenX, screenY, -up);
+    if (weight.x > 0.0) {
+        sampleRainOctave(x, scale, vec2(0.08, 0.47), 0.2421875, weight.x,
+                         trailDistance * vertical, beadDistance, face, rain);
+        if (!face) sampleRainOctave(x, scale * 1.78, vec2(0.43, 0.73), 0.4140625, 0.47 * weight.x,
+                                    trailDistance * vertical, beadDistance * 0.73, face, rain);
+    }
+    if (weight.z > 0.0) {
+        sampleRainOctave(z, scale, vec2(0.63, 0.19), 0.2421875, weight.z,
+                         trailDistance * vertical, beadDistance, face, rain);
+        if (!face) sampleRainOctave(z, scale * 1.78, vec2(0.27, 0.84), 0.4140625, 0.47 * weight.z,
+                                    trailDistance * vertical, beadDistance * 0.73, face, rain);
+    }
+    if (weight.y > 0.0) {
+        sampleRainOctave(y, scale * 1.27, vec2(0.31, 0.57), 0.0, weight.y,
+                         0.0, beadDistance, face, rain);
+        if (splashVisibility > 0.0) impactSplash(y, weight.y * splashVisibility, rain);
+    }
+
+    rain.normalOffset *= wet * min(1.0, 0.83 / max(length(rain.normalOffset), 1e-6));
+    rain.beadMask = clamp(rain.beadMask * wet, 0.0, 1.0);
+    rain.trailMask = clamp(rain.trailMask * wet, 0.0, 1.0);
+    rain.splashMask = clamp(rain.splashMask * wet, 0.0, 1.0);
+    rain.dropLip = min(0.085, rain.dropLip * wet);
+    return rain;
+}
