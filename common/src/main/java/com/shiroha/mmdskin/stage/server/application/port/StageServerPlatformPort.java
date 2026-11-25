@@ -11,5 +11,7 @@ public interface StageServerPlatformPort {
 
     List<StageServerPlayer> getOnlinePlayers();
 
+    default long worldTime(UUID playerId) { return 0; }
+
     void sendPacket(UUID targetPlayerId, UUID sourcePlayerId, StagePacket packet);
 }

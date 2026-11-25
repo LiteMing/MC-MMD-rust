@@ -27,6 +27,7 @@ public final class StageServerSessionService {
     private static final StageServerSessionService INSTANCE = new StageServerSessionService();
 
     private final Map<UUID, StageServerSession> sessions = new ConcurrentHashMap<>();
+    private final Map<UUID, StagePacket> remotePlayback = new ConcurrentHashMap<>();
     private final Map<UUID, UUID> playerSessions = new ConcurrentHashMap<>();
     private final StageSessionPermissionGuard guard = new StageSessionPermissionGuard(sessions, playerSessions);
 
@@ -62,6 +63,7 @@ public final class StageServerSessionService {
     }
 
     public synchronized void onPlayerDisconnect(StageServerPlatformPort platform, UUID playerUUID) {
+        remotePlayback.remove(playerUUID);
         UUID sessionId = playerSessions.remove(playerUUID);
         if (sessionId == null) return;
 
@@ -118,23 +120,18 @@ public final class StageServerSessionService {
         StageServerSession session = sessions.get(sessionId);
         if (session == null || !session.getHostId().equals(hostUUID)) return;
 
-        StageServerSessionMember member = session.getMembers().computeIfAbsent(sender.getUuid(),
-                uuid -> new StageServerSessionMember(uuid, sender.getName(), StageMemberState.INVITED, StageCameraMode.HOST_CAMERA));
+        StageServerSessionMember member = session.getMembers().get(sender.getUuid());
+        if (member == null || member.getState() != StageMemberState.INVITED) return;
 
         switch (packet.inviteDecision) {
             case ACCEPT -> {
+                if (playerSessions.containsKey(sender.getUuid())) return;
                 member.setState(StageMemberState.ACCEPTED);
                 member.setCameraMode(StageCameraMode.HOST_CAMERA);
                 playerSessions.put(sender.getUuid(), sessionId);
             }
-            case DECLINE -> {
-                member.setState(StageMemberState.DECLINED);
-                playerSessions.remove(sender.getUuid());
-            }
-            case BUSY -> {
-                member.setState(StageMemberState.BUSY);
-                playerSessions.remove(sender.getUuid());
-            }
+            case DECLINE -> member.setState(StageMemberState.DECLINED);
+            case BUSY -> member.setState(StageMemberState.BUSY);
         }
         broadcastSessionState(platform, session);
     }
@@ -173,6 +170,7 @@ public final class StageServerSessionService {
         StageServerSession session = guard.requireHostSession(sender.getUuid(), guard.parseUUID(packet.sessionId));
         if (session == null || packet.descriptor == null || !packet.descriptor.isValid()) return;
 
+        packet.playbackServerGameTime = platform.worldTime(sender.getUuid());
         UUID targetUUID = guard.parseUUID(packet.targetPlayerId);
         if (targetUUID != null) {
             StageServerSessionMember member = session.getMembers().get(targetUUID);
@@ -214,12 +212,15 @@ public final class StageServerSessionService {
     private void handleRemoteStageStart(StageServerPlatformPort platform, StageServerPlayer sender, StagePacket packet) {
         StageServerSession session = guard.requireActiveSessionParticipant(sender.getUuid(), guard.parseUUID(packet.sessionId));
         if (session == null || packet.descriptor == null || !packet.descriptor.isValid()) return;
+        packet.playbackServerGameTime = platform.worldTime(sender.getUuid());
+        remotePlayback.put(sender.getUuid(), copyPacket(packet));
         broadcastRemotePacket(platform, sender.getUuid(), packet);
     }
 
     private void handleRemoteStageStop(StageServerPlatformPort platform, StageServerPlayer sender, StagePacket packet) {
         StageServerSession session = guard.requireActiveSessionParticipant(sender.getUuid(), guard.parseUUID(packet.sessionId));
         if (session == null) return;
+        remotePlayback.remove(sender.getUuid());
         broadcastRemotePacket(platform, sender.getUuid(), packet);
     }
 
@@ -300,6 +301,7 @@ public final class StageServerSessionService {
         }
         for (StageServerSessionMember member : session.getMembers().values()) {
             playerSessions.remove(member.getUuid());
+            remotePlayback.remove(member.getUuid());
         }
         sessions.remove(session.getSessionId());
     }
@@ -310,6 +312,16 @@ public final class StageServerSessionService {
         if (!hasGuest) {
             sessions.remove(session.getSessionId());
             playerSessions.remove(session.getHostId());
+        }
+    }
+
+    public synchronized void replayTrackedPlayer(StageServerPlatformPort platform, UUID viewer, UUID target) {
+        var packet = remotePlayback.get(target);
+        if (packet == null) return;
+        UUID session = guard.parseUUID(packet.sessionId);
+        if (guard.requireActiveSessionParticipant(target, session) != null
+                && guard.requireActiveSessionParticipant(viewer, session) != null) {
+            platform.sendPacket(viewer, target, packet);
         }
     }
 
@@ -341,6 +353,7 @@ public final class StageServerSessionService {
         copy.ready = source.ready;
         copy.cameraMode = source.cameraMode;
         copy.frame = source.frame;
+        copy.playbackServerGameTime = source.playbackServerGameTime;
         copy.heightOffset = source.heightOffset;
         copy.descriptor = source.descriptor != null ? source.descriptor.copy() : null;
         copy.motionPackName = source.motionPackName;

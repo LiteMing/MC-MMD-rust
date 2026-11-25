@@ -34,6 +34,10 @@ public final class ForgeStageSessionRegistry {
         service.onPlayerDisconnect(new ForgePlatformPort(server), player.getUUID());
     }
 
+    public synchronized void onTracking(MinecraftServer server, ServerPlayer viewer, ServerPlayer target) {
+        service.replayTrackedPlayer(new ForgePlatformPort(server), viewer.getUUID(), target.getUUID());
+    }
+
     private StageServerPlayer toStageServerPlayer(ServerPlayer player) {
         return new StageServerPlayer(player.getUUID(), player.getGameProfile().getName());
     }
@@ -59,6 +63,12 @@ public final class ForgeStageSessionRegistry {
             return server.getPlayerList().getPlayers().stream()
                     .map(player -> new StageServerPlayer(player.getUUID(), player.getGameProfile().getName()))
                     .toList();
+        }
+
+        @Override
+        public long worldTime(UUID playerId) {
+            ServerPlayer player = server.getPlayerList().getPlayer(playerId);
+            return player == null ? 0 : player.level().getGameTime();
         }
 
         @Override

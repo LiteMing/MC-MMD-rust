@@ -119,6 +119,30 @@ class StageServerSessionServiceTest {
         assertEquals(baselinePackets, platform.remotePackets().size());
     }
 
+    @Test
+    void mustBeInvitedBeforeAcceptingAndStartingRemotePlayback() {
+        UUID host = UUID.randomUUID();
+        UUID member = UUID.randomUUID();
+        UUID outsider = UUID.randomUUID();
+        UUID session = UUID.randomUUID();
+        FakePlatform platform = new FakePlatform(player(host, "Host"), player(member, "Member"),
+                player(outsider, "Outsider"));
+        establishAcceptedSession(platform, host, member, session);
+
+        StagePacket accept = new StagePacket(StagePacketType.INVITE_RESPONSE);
+        accept.sessionId = session.toString();
+        accept.targetPlayerId = host.toString();
+        accept.inviteDecision = StageInviteDecision.ACCEPT;
+        service.handlePacket(platform, platform.findPlayer(outsider), encode(accept));
+
+        StagePacket start = new StagePacket(StagePacketType.REMOTE_STAGE_START);
+        start.sessionId = session.toString();
+        start.descriptor = new StageDescriptor("pack_a", List.of("dance.vmd"), null, null);
+        service.handlePacket(platform, platform.findPlayer(outsider), encode(start));
+
+        assertTrue(platform.remotePackets().isEmpty());
+    }
+
     private void establishAcceptedSession(FakePlatform platform, UUID hostId, UUID memberId, UUID sessionId) {
         StagePacket invite = new StagePacket(StagePacketType.INVITE_REQUEST);
         invite.sessionId = sessionId.toString();

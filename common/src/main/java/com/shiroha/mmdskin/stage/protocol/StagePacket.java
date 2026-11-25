@@ -16,6 +16,7 @@ public final class StagePacket {
     public Boolean ready;
     public StageCameraMode cameraMode;
     public Float frame;
+    public Long playbackServerGameTime;
     public Float heightOffset;
     public StageDescriptor descriptor;
     public String motionPackName;

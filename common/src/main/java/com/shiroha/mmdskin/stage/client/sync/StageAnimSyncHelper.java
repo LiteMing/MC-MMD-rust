@@ -33,9 +33,9 @@ public final class StageAnimSyncHelper {
     private final StageFrameQueryPort frameQueryPort;
     private final NativeAnimationPort animationPort;
 
-    private record PendingStageAnim(UUID playerUUID, StageDescriptor descriptor, int ticksWaited) {
+    private record PendingStageAnim(UUID playerUUID, StageDescriptor descriptor, int ticksWaited, Long startTime) {
         private PendingStageAnim nextTick() {
-            return new PendingStageAnim(playerUUID, descriptor, ticksWaited + 1);
+            return new PendingStageAnim(playerUUID, descriptor, ticksWaited + 1, startTime);
         }
     }
 
@@ -72,20 +72,28 @@ public final class StageAnimSyncHelper {
         getInstance().disconnect();
     }
 
-    public void start(Player player, StageDescriptor descriptor) {
+    public void start(Player player, StageDescriptor descriptor) { start(player, descriptor, null); }
+
+    public void start(Player player, StageDescriptor descriptor, Long startTime) {
         if (player == null || descriptor == null || !descriptor.isValid()) {
             return;
         }
 
         PlayerModelResolver.Result resolved = PlayerModelResolver.resolve(player);
         if (resolved == null) {
-            pendingAnims.put(player.getUUID(), new PendingStageAnim(player.getUUID(), descriptor.copy(), 0));
+            pendingAnims.put(player.getUUID(), new PendingStageAnim(player.getUUID(), descriptor.copy(), 0, startTime));
             LOGGER.info("[StageSync] Player model still loading for {}", player.getName().getString());
             return;
         }
 
         pendingAnims.remove(player.getUUID());
-        applyStageAnim(player.getUUID(), resolved, descriptor);
+        applyStageAnim(player.getUUID(), resolved, descriptor, startTime);
+    }
+
+    public void remember(UUID owner, StageDescriptor descriptor, Long startTime) {
+        if (descriptor != null && descriptor.isValid()) {
+            pendingAnims.put(owner, new PendingStageAnim(owner, descriptor.copy(), 0, startTime));
+        }
     }
 
     public void end(Player player) {
@@ -131,14 +139,14 @@ public final class StageAnimSyncHelper {
 
             Player player = minecraft.level.getPlayerByUUID(pending.playerUUID());
             if (player == null) {
-                iterator.remove();
+                pendingAnims.put(pending.playerUUID(), next);
                 continue;
             }
 
             PlayerModelResolver.Result resolved = PlayerModelResolver.resolve(player);
             if (resolved != null) {
                 iterator.remove();
-                applyStageAnim(pending.playerUUID(), resolved, pending.descriptor());
+                applyStageAnim(pending.playerUUID(), resolved, pending.descriptor(), pending.startTime());
             } else {
                 pendingAnims.put(pending.playerUUID(), next);
             }
@@ -187,7 +195,7 @@ public final class StageAnimSyncHelper {
         remoteStageAnims.clear();
     }
 
-    private void applyStageAnim(UUID playerUUID, PlayerModelResolver.Result resolved, StageDescriptor descriptor) {
+    private void applyStageAnim(UUID playerUUID, PlayerModelResolver.Result resolved, StageDescriptor descriptor, Long startTime) {
         cleanupRemoteStageAnim(playerUUID);
 
         File stageDir = new File(PathConstants.getStageAnimDir(), descriptor.getPackName());
@@ -212,6 +220,10 @@ public final class StageAnimSyncHelper {
 
         if (frameQueryPort.isStagePresentationActive()) {
             animationPort.seekLayer(modelHandle, 0, frameQueryPort.getCurrentFrame());
+        } else if (startTime != null && Minecraft.getInstance().level != null) {
+            float frame = Math.max(0, Minecraft.getInstance().level.getGameTime() - startTime) * 1.5f;
+            float end = animationPort.getAnimationMaxFrame(mergedAnim);
+            if (end > 0) animationPort.seekLayer(modelHandle, 0, frame % end);
         }
     }
 

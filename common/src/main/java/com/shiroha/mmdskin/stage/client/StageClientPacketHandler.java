@@ -85,7 +85,9 @@ public final class StageClientPacketHandler {
                 }
                 Player target = minecraft.level.getPlayerByUUID(senderUUID);
                 if (target != null) {
-                    animSyncHelper.startStageAnim(target, packet.descriptor);
+                    animSyncHelper.start(target, packet.descriptor, packet.playbackServerGameTime);
+                } else {
+                    animSyncHelper.remember(senderUUID, packet.descriptor, packet.playbackServerGameTime);
                 }
             }
             case REMOTE_STAGE_STOP -> {
