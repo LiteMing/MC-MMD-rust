@@ -105,6 +105,7 @@ mod ffi {
         pub fn bw_rigid_body_create(info: *const BW_RigidBodyInfo) -> *mut BW_RigidBody;
         pub fn bw_rigid_body_destroy(rb: *mut BW_RigidBody);
         pub fn bw_rigid_body_get_transform(rb: *mut BW_RigidBody, matrix4x4: *mut c_float);
+        pub fn bw_rigid_body_get_simulated_transform(rb: *mut BW_RigidBody, matrix4x4: *mut c_float);
         pub fn bw_rigid_body_set_transform(rb: *mut BW_RigidBody, matrix4x4: *const c_float);
         pub fn bw_rigid_body_set_kinematic_transform(rb: *mut BW_RigidBody, matrix4x4: *const c_float);
         pub fn bw_rigid_body_reset_transform(rb: *mut BW_RigidBody, matrix4x4: *const c_float);
@@ -392,14 +393,20 @@ impl BulletRigidBody {
         Some(Self { ptr })
     }
 
-    /// 获取世界变换（4x4 列主序矩阵）
+    /// 从 Bullet MotionState 获取渲染变换（4x4 列主序矩阵）
     pub fn get_transform(&self) -> Mat4 {
         let mut m = [0.0f32; 16];
         unsafe { ffi::bw_rigid_body_get_transform(self.ptr, m.as_mut_ptr()) }
         col_major_to_mat4(m)
     }
 
-    /// 设置世界变换
+    /// 获取上一个求解步的精确世界变换，供外部插值使用。
+    pub fn get_simulated_transform(&self) -> Mat4 {
+        let mut matrix = [0.0f32; 16];
+        unsafe { ffi::bw_rigid_body_get_simulated_transform(self.ptr, matrix.as_mut_ptr()) }
+        col_major_to_mat4(matrix)
+    }
+
     pub fn ignore_pair(&self, other: &Self) {
         unsafe { ffi::bw_rigid_body_ignore_pair(self.ptr, other.ptr) }
     }

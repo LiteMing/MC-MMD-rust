@@ -313,6 +313,12 @@ void bw_rigid_body_get_transform(BW_RigidBody* rb, float* matrix4x4) {
     bt_to_mat4(t, matrix4x4);
 }
 
+void bw_rigid_body_get_simulated_transform(BW_RigidBody* rb, float* matrix4x4) {
+    if (!rb || !matrix4x4) return;
+    auto* body = (btRigidBody*)rb;
+    bt_to_mat4(body->getWorldTransform(), matrix4x4);
+}
+
 void bw_rigid_body_set_transform(BW_RigidBody* rb, const float* matrix4x4) {
     bw_rigid_body_reset_transform(rb, matrix4x4);
 }

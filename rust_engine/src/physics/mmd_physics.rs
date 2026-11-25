@@ -520,7 +520,9 @@ impl MMDPhysics {
         for (index, rb) in self.rigid_bodies.iter().enumerate() {
             if rb.physics_mode == PhysicsMode::FollowBone { continue; }
             if let Some(body) = &rb.bullet_body {
-                let pose = Pose::from_matrix(body.get_transform());
+                // Rust interpolates these samples for rendering. Bullet's MotionState
+                // is already interpolated on its own timeline.
+                let pose = Pose::from_matrix(body.get_simulated_transform());
                 if self.render_previous_dynamic_pose[index].is_none() {
                     self.render_previous_dynamic_pose[index] = Some(pose);
                 }
@@ -973,7 +975,10 @@ mod tests {
         let latest = physics.render_current_dynamic_pose[0].unwrap();
         let body = physics.rigid_bodies[0].bullet_body.as_ref().unwrap();
         assert!(latest.position.y < previous.position.y);
-        assert!((latest.position.y - body.get_position().y).abs() < 1e-5);
+        let solved = Pose::from_matrix(body.get_simulated_transform());
+        assert!((solved.position.y - body.get_position().y).abs() > 0.001);
+        assert!(latest.position.abs_diff_eq(solved.position, 1e-5),
+                "captured={:?}, solved={:?}", latest.position, solved.position);
     }
 
     #[test]
