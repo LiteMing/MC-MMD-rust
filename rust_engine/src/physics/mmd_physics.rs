@@ -5,13 +5,14 @@
 
 use std::collections::HashSet;
 
-use glam::{Mat4, Quat, Vec3};
+use glam::{DVec3, Mat4, Quat, Vec3};
 
 use mmd::pmx::joint::Joint as PmxJoint;
 use mmd::pmx::rigid_body::RigidBody as PmxRigidBody;
 
 use super::bullet_ffi::{self, BulletWorld};
 use super::config::{get_config, PhysicsConfig};
+use super::cloth_terrain::{ClothTerrain, RenderFrame, TERRAIN_FILTER_BIT};
 use super::mmd_joint::MmdJointData;
 use super::mmd_rigid_body::{MmdRigidBodyData, PhysicsMode};
 
@@ -74,6 +75,7 @@ pub struct MMDPhysics {
     pub rigid_bodies: Vec<MmdRigidBodyData>,
     /// Bullet3 物理世界
     world: BulletWorld,
+    cloth_terrain: Option<ClothTerrain>,
     /// 物理 FPS
     fps: f32,
     /// 最大子步数
@@ -120,6 +122,7 @@ impl MMDPhysics {
             joints: Vec::new(),
             rigid_bodies: Vec::new(),
             world,
+            cloth_terrain: None,
             fps: config.physics_fps.clamp(30.0, 120.0),
             max_substep_count: config.max_substep_count.max(1),
             dynamic_bone_indices: HashSet::new(),
@@ -187,7 +190,12 @@ impl MMDPhysics {
         for rb_data in &self.rigid_bodies {
             if let Some(ref body) = rb_data.bullet_body {
                 let group = 1i32 << (rb_data.group.min(15) as i32);
-                let mask = rb_data.group_mask as i32;
+                let terrain = if rb_data.physics_mode != PhysicsMode::FollowBone && rb_data.mass > 0.0 {
+                    TERRAIN_FILTER_BIT
+                } else {
+                    0
+                };
+                let mask = rb_data.group_mask as i32 | terrain;
                 self.world.add_rigid_body(body, group, mask);
             }
         }
@@ -294,6 +302,20 @@ impl MMDPhysics {
         self.is_gliding = is_gliding;
     }
 
+    pub(crate) fn set_cloth_terrain(&mut self, frame: RenderFrame, anchor: DVec3, boxes: Option<&[f32]>) {
+        let terrain = self.cloth_terrain.get_or_insert_with(ClothTerrain::new);
+        terrain.set_frame(frame);
+        if let Some(boxes) = boxes {
+            terrain.replace_boxes(&self.world, anchor, boxes);
+        }
+    }
+
+    pub(crate) fn clear_cloth_terrain(&mut self) {
+        if let Some(terrain) = &mut self.cloth_terrain {
+            terrain.clear(&self.world);
+        }
+    }
+
     pub fn advance(
         &mut self,
         bone_transforms: &[Mat4],
@@ -339,6 +361,7 @@ impl MMDPhysics {
                 && previous.position.distance_squared(current_model.position) < 2.25_f32.powi(2)
         }) else {
             self.initialize(bone_transforms);
+            if let Some(terrain) = &mut self.cloth_terrain { terrain.reset(&self.world); }
             self.world.reset_contacts();
             self.render_previous_dynamic_pose.fill(None);
             self.render_current_dynamic_pose.fill(None);
@@ -381,6 +404,7 @@ impl MMDPhysics {
             let previous_model = self.simulated_model_pose.unwrap_or(previous_render_model);
             self.last_step_position = previous_model.position;
             self.smoothed_velocity = Vec3::ZERO;
+            if let Some(terrain) = &mut self.cloth_terrain { terrain.reset(&self.world); }
             self.step_physics(current_model, step, &config);
             self.capture_dynamic_poses();
             self.simulated_model_pose = Some(current_model);
@@ -425,6 +449,7 @@ impl MMDPhysics {
                 let rebased = self.target_step_start[index]
                     .interpolate(self.target_sampled[index], rebase_fraction);
                 target.previous = rebased;
+                self.target_step_start[index] = rebased;
                 self.rigid_bodies[target.body_index].bullet_body.as_ref().unwrap()
                     .reset_transform(rebased.matrix());
             }
@@ -433,6 +458,7 @@ impl MMDPhysics {
             self.smoothed_velocity = Vec3::ZERO;
         }
 
+        let terrain_frames = self.cloth_terrain.as_ref().and_then(ClothTerrain::start_frame);
         for step_index in 0..schedule.steps {
             let tick_time = (schedule.dropped + step_index + 1) as f64 * interval;
             let fraction = ((tick_time - discarded_time) / retained_time).clamp(0.0, 1.0) as f32;
@@ -444,6 +470,10 @@ impl MMDPhysics {
                 target.previous = target_pose;
             }
             self.render_previous_dynamic_pose.clone_from(&self.render_current_dynamic_pose);
+            if let (Some(terrain), Some((previous, current))) = (&mut self.cloth_terrain, terrain_frames) {
+                let terrain_fraction = rebase_fraction + (1.0 - rebase_fraction) * fraction;
+                terrain.sync(&self.world, previous.interpolate(current, terrain_fraction));
+            }
             self.step_physics(model_pose, interval as f32, &config);
             self.capture_dynamic_poses();
             self.simulated_model_pose = Some(model_pose);
@@ -724,6 +754,7 @@ impl MMDPhysics {
 
 impl Drop for MMDPhysics {
     fn drop(&mut self) {
+        self.clear_cloth_terrain();
         // Bullet3 要求：必须在 destroy 对象前先从世界中移除。
         // Rust 默认按声明顺序 drop 字段（joints → rigid_bodies → world），
         // 如果不先移除，bw_world_destroy 会访问已释放的指针导致崩溃。

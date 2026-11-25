@@ -98,7 +98,12 @@ pub struct MmdModel {
     pub update_normals_raw: Vec<f32>,
     pub update_uvs_raw: Vec<f32>,
     pub sphere_uvs: Vec<f32>,
-    pub foot_terrain_targets: [Vec3; 2],
+    foot_terrain_targets: [Vec3; 2],
+    foot_terrain_normals: [Vec3; 2],
+    foot_terrain_slopes: [glam::Vec2; 2],
+    foot_terrain_grounded: [bool; 2],
+    foot_terrain_pelvis_allowed: bool,
+    foot_terrain_pelvis: f32,
     player_ragdoll: Option<PlayerRagdoll>,
     foot_terrain_offsets: [Vec3; 2],
     foot_terrain_applied: [Vec3; 2],
@@ -265,6 +270,11 @@ impl MmdModel {
             update_uvs_raw: Vec::new(),
             sphere_uvs: Vec::new(),
             foot_terrain_targets: [Vec3::ZERO; 2],
+            foot_terrain_normals: [Vec3::Y; 2],
+            foot_terrain_slopes: [glam::Vec2::ZERO; 2],
+            foot_terrain_grounded: [false; 2],
+            foot_terrain_pelvis_allowed: false,
+            foot_terrain_pelvis: 0.0,
             player_ragdoll: None,
             foot_terrain_offsets: [Vec3::ZERO; 2],
             foot_terrain_applied: [Vec3::ZERO; 2],
@@ -2347,8 +2357,9 @@ impl MmdModel {
             self.sync_gpu_uv_morph_weights_from_cache();
         }
 
-        self.apply_foot_terrain(elapsed);
+        let slope_ankles = self.apply_foot_terrain(elapsed);
         self.update_node_animation(false);
+        self.apply_ankle_slopes(slope_ankles);
 
         if self.vr_enabled {
             let strength = self.vr_ik_strength;
@@ -2424,7 +2435,7 @@ impl MmdModel {
         }
         self.player_ragdoll = PlayerRagdoll::new(&self.bone_manager, yaw, scale, velocity, boxes);
         if self.player_ragdoll.is_some() {
-            self.foot_terrain_targets = [Vec3::ZERO; 2];
+            self.set_foot_terrain(&[0.0; 13]);
         }
         self.player_ragdoll.is_some()
     }
@@ -2448,26 +2459,155 @@ impl MmdModel {
         })
     }
 
-    fn apply_foot_terrain(&mut self, elapsed: f32) {
-        let blend = 1.0 - (-18.0 * elapsed).exp();
+    /// Per foot: model-space translation and normal. A zero normal clears contact.
+    pub fn set_foot_terrain(&mut self, values: &[f32; 13]) {
+        let value = |v: f32| if v.is_finite() { v.clamp(-8.0, 8.0) } else { 0.0 };
         for side in 0..2 {
-            let target = if self.vr_enabled { Vec3::ZERO } else { self.foot_terrain_targets[side] };
-            let offset = self.foot_terrain_offsets[side].lerp(target, blend);
-            self.foot_terrain_offsets[side] = offset;
+            let i = side * 6;
+            self.foot_terrain_targets[side] =
+                Vec3::new(value(values[i]), value(values[i + 1]), value(values[i + 2]));
+            let normal = Vec3::from_slice(&values[i + 3..i + 6]).normalize_or_zero();
+            self.foot_terrain_grounded[side] = normal.y > 0.35;
+            self.foot_terrain_normals[side] = if self.foot_terrain_grounded[side] { normal } else { Vec3::Y };
+        }
+        self.foot_terrain_pelvis_allowed = values[12] > 0.0;
+    }
+
+    fn apply_foot_terrain(&mut self, elapsed: f32) -> [Option<usize>; 2] {
+        let mut ankles = [None; 2];
+        if !self.foot_terrain_grounded.iter().any(|&grounded| grounded)
+            && self.foot_terrain_offsets.iter().all(|offset| *offset == Vec3::ZERO)
+            && self.foot_terrain_slopes.iter().all(|slope| *slope == glam::Vec2::ZERO)
+            && self.foot_terrain_pelvis == 0.0
+        {
+            return ankles;
+        }
+
+        let blend = 1.0 - (-18.0 * elapsed).exp();
+        let active = !self.vr_enabled && self.player_ragdoll.is_none();
+        let mut feet = [None; 2];
+        let mut leg_reaches = [0.0; 2];
+        let mut contact = [0.0; 2];
+        for side in 0..2 {
             self.foot_terrain_applied[side] = Vec3::ZERO;
-            let Some(index) = self.foot_ik_index(side) else { continue };
-            let Some(foot) = self.bone_manager.get_bone(index) else { continue };
-            let Some(ankle) = foot.ik_config.as_ref()
-                .and_then(|config| self.bone_manager.get_bone(config.target_bone as usize)) else { continue };
-            let leg_height = ankle.initial_position.y.max(1.0);
-            let lift = foot.animation_translate.y.max(0.0) / leg_height;
-            self.foot_lift[side] = lift;
-            let contact = (1.0 - lift / 0.16).clamp(0.0, 1.0);
-            let applied = offset * contact;
-            let correction = foot.parent_to_world.inverse().transform_vector3(applied);
+            let mut target_offset = Vec3::ZERO;
+            let mut target_slope = glam::Vec2::ZERO;
+            if let Some(index) = self.foot_ik_index(side) {
+                let foot = self.bone_manager.get_bone(index).unwrap();
+                let chain = foot.ik_config.as_ref().unwrap();
+                let ankle_index = chain.target_bone as usize;
+                if let Some(ankle) = self.bone_manager.get_bone(ankle_index) {
+                    feet[side] = Some(index);
+                    let upper_leg_height = chain.links.iter()
+                        .filter_map(|link| self.bone_manager.get_bone(link.bone_index as usize))
+                        .map(|bone| bone.initial_position.y)
+                        .fold(ankle.initial_position.y, f32::max);
+                    leg_reaches[side] = (upper_leg_height - ankle.initial_position.y).max(1.0);
+                    let lift = foot.animation_translate.y.max(0.0) / ankle.initial_position.y.max(1.0);
+                    self.foot_lift[side] = lift;
+                    if active && self.bone_manager.ik_enabled_for_bone(index) {
+                        ankles[side] = Some(ankle_index);
+                        contact[side] = (1.0 - lift / 0.16).clamp(0.0, 1.0);
+                        if self.foot_terrain_grounded[side] {
+                            target_offset = self.foot_terrain_targets[side] * contact[side];
+                            let normal = self.foot_terrain_normals[side];
+                            let limit = 30.0_f32.to_radians();
+                            target_slope = glam::Vec2::new(
+                                normal.z.atan2(normal.y).clamp(-limit, limit),
+                                (-normal.x).atan2(normal.y).clamp(-limit, limit),
+                            ) * contact[side];
+                        }
+                    }
+                }
+            }
+            let offset = self.foot_terrain_offsets[side].lerp(target_offset, blend);
+            self.foot_terrain_offsets[side] = if offset.length_squared() > 1e-8 { offset } else { Vec3::ZERO };
+            let slope = self.foot_terrain_slopes[side].lerp(target_slope, blend);
+            self.foot_terrain_slopes[side] = if slope.length_squared() > 1e-8 { slope } else { glam::Vec2::ZERO };
+        }
+
+        let [left, right] = self.foot_terrain_offsets;
+        let reach = leg_reaches[0].min(leg_reaches[1]);
+        let target_pelvis = if active && self.foot_terrain_pelvis_allowed
+            && self.foot_terrain_grounded == [true, true]
+            && (left.y - right.y).abs() > 0.015 * reach
+        {
+            left.y.min(right.y).clamp(-0.22 * reach, 0.0) * contact[0].min(contact[1])
+        } else {
+            0.0
+        };
+        self.foot_terrain_pelvis += (target_pelvis - self.foot_terrain_pelvis) * blend;
+        if self.foot_terrain_pelvis.abs() < 1e-4 { self.foot_terrain_pelvis = 0.0; }
+        let mut pelvis = None;
+        let mut drop = Vec3::ZERO;
+        if active && self.foot_terrain_pelvis != 0.0 {
+            if let [Some(left_ankle), Some(right_ankle)] = ankles {
+                pelvis = ["センター", "Center", "center"].into_iter()
+                    .filter_map(|name| self.bone_manager.find_bone_by_name(name))
+                    .find(|&center| {
+                        self.bone_descends_from(left_ankle, center) && self.bone_descends_from(right_ankle, center)
+                    });
+            }
+            if let Some(center) = pelvis {
+                let bone = self.bone_manager.get_bone(center).unwrap();
+                drop = Vec3::Y * self.foot_terrain_pelvis;
+                let correction = bone.parent_to_world.inverse().transform_vector3(drop);
+                self.bone_manager.set_bone_translation(center, bone.animation_translate + correction);
+            }
+        }
+
+        for side in 0..2 {
+            let Some(index) = feet[side].filter(|_| ankles[side].is_some()) else { continue };
+            let foot = self.bone_manager.get_bone(index).unwrap();
+            let inherited = if pelvis.is_some_and(|center| self.bone_descends_from(index, center)) {
+                drop
+            } else {
+                Vec3::ZERO
+            };
+            let applied = self.foot_terrain_offsets[side];
+            let correction = foot.parent_to_world.inverse().transform_vector3(applied - inherited);
             if correction.is_finite() {
                 self.bone_manager.set_bone_translation(index, foot.animation_translate + correction);
                 self.foot_terrain_applied[side] = applied;
+            }
+        }
+        ankles
+    }
+
+    fn bone_descends_from(&self, index: usize, ancestor: usize) -> bool {
+        let mut child = index;
+        for _ in 0..self.bone_manager.bone_count() {
+            let Some(parent) = self.bone_manager.get_bone(child).and_then(|bone| bone.parent_id()) else { break };
+            if parent == ancestor { return true; }
+            child = parent;
+        }
+        false
+    }
+
+    fn apply_ankle_slopes(&mut self, ankles: [Option<usize>; 2]) {
+        for (side, index) in ankles.into_iter().enumerate() {
+            let Some(index) = index else { continue };
+            let slope = self.foot_terrain_slopes[side];
+            if slope == glam::Vec2::ZERO { continue; }
+            let transform = self.bone_manager.get_global_transform(index);
+            let (scale, rotation, position) = transform.to_scale_rotation_translation();
+            let tilt = Quat::from_rotation_x(slope.x) * Quat::from_rotation_z(slope.y);
+            let target = Mat4::from_scale_rotation_translation(scale, tilt * rotation, position);
+            self.bone_manager.apply_world_rotation(index, target);
+        }
+    }
+
+    pub(crate) fn set_world_cloth_terrain(
+        &mut self,
+        frame: Option<crate::physics::cloth_terrain::RenderFrame>,
+        anchor: glam::DVec3,
+        boxes: Option<&[f32]>,
+    ) {
+        if let Some(physics) = &mut self.physics {
+            if let Some(frame) = frame {
+                physics.set_cloth_terrain(frame, anchor, boxes);
+            } else {
+                physics.clear_cloth_terrain();
             }
         }
     }
@@ -3013,6 +3153,54 @@ mod tests {
     use crate::skeleton::BoneLink;
     use crate::vr::{VrTrackedPose, XR_TO_MODEL_SCALE};
     use crate::vrm_runtime::{ArmIkHandCalibration, BodyTrackingCalibration};
+
+    #[test]
+    fn terrain_smooths_ankle_tilt_and_compensates_foot_targets_under_the_pelvis() {
+        use crate::skeleton::{BoneFlags, IkConfig, IkLink};
+
+        let mut model = MmdModel::new();
+        let mut add = |name: &str, parent: i32, position: Vec3| {
+            let mut bone = BoneLink::new(name.into());
+            bone.parent_index = parent;
+            bone.initial_position = position;
+            model.bone_manager.add_bone(bone);
+        };
+        add("センター", -1, Vec3::ZERO);
+        for (side, x, first) in [("左", 1.0, 1), ("右", -1.0, 5)] {
+            add(&format!("{side}足"), 0, Vec3::new(x, 7.0, 0.0));
+            add(&format!("{side}ひざ"), first, Vec3::new(x, 4.0, -0.25));
+            add(&format!("{side}足首"), first + 1, Vec3::new(x, 1.0, 0.0));
+            add(&format!("{side}足ＩＫ"), 0, Vec3::new(x, 1.0, 0.0));
+        }
+        for (controller, ankle, knee, thigh) in [(4, 3, 2, 1), (8, 7, 6, 5)] {
+            let bone = model.bone_manager.get_bone_mut(controller).unwrap();
+            bone.flags.insert(BoneFlags::IK);
+            bone.ik_config = Some(IkConfig {
+                target_bone: ankle,
+                iterations: 16,
+                limit_angle: 1.0,
+                links: [knee, thigh].into_iter().map(|bone_index| IkLink {
+                    bone_index, has_limits: false, limit_min: Vec3::ZERO, limit_max: Vec3::ZERO,
+                }).collect(),
+            });
+        }
+        model.bone_manager.build_hierarchy();
+        let angle = 22.5_f32.to_radians();
+        model.set_foot_terrain(&[0.0, -0.6, 0.0, 0.0, angle.cos(), angle.sin(),
+            0.0, 0.2, 0.0, 0.0, angle.cos(), angle.sin(), 1.0]);
+        model.tick_animation_no_skinning(1.0 / 60.0);
+        assert!(model.foot_terrain_slopes[0].x > 0.0 && model.foot_terrain_slopes[0].x < angle);
+        for _ in 0..120 { model.tick_animation_no_skinning(1.0 / 60.0); }
+        assert!((model.bone_manager.get_global_transform(0).w_axis.y + 0.6).abs() < 1e-4);
+        assert!((model.bone_manager.get_global_transform(4).w_axis.y - 0.4).abs() < 1e-4);
+        assert!((model.bone_manager.get_global_transform(8).w_axis.y - 1.2).abs() < 1e-4);
+        assert!(model.bone_manager.get_global_transform(3).y_axis.z.abs() > 0.25);
+
+        model.set_foot_terrain(&[0.0; 13]);
+        for _ in 0..120 { model.tick_animation_no_skinning(1.0 / 60.0); }
+        assert_eq!(model.foot_terrain_pelvis, 0.0);
+        assert_eq!(model.foot_terrain_slopes, [glam::Vec2::ZERO; 2]);
+    }
 
     #[test]
     fn item_grip_uses_the_palm_and_tracks_the_animated_wrist() {

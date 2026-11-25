@@ -6,6 +6,7 @@ import com.shiroha.mmdskin.model.runtime.ModelRenderProperties;
 import com.shiroha.mmdskin.player.runtime.FirstPersonManager;
 import com.shiroha.mmdskin.player.runtime.EntityAnimState;
 import com.shiroha.mmdskin.render.scene.MutableRenderPose;
+import com.shiroha.mmdskin.render.terrain.VisualTerrainCache;
 import net.minecraft.client.player.AbstractClientPlayer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.util.Mth;
@@ -81,7 +82,8 @@ public final class PlayerRenderHelper {
     static void updateFootTerrain(AbstractClientPlayer player, ManagedModel managed, float size, float yaw, float tickDelta) {
         var model = managed.modelInstance();
         var data = managed.entityState();
-        boolean grounded = switch (data.stateLayers[0] == null ? EntityAnimState.State.Air : data.stateLayers[0]) {
+        var state = data.stateLayers[0];
+        boolean grounded = switch (state == null ? EntityAnimState.State.Air : state) {
             case Idle, Walk, Sprint, Sneak, SneakWalk, Land -> true;
             default -> false;
         };
@@ -92,7 +94,10 @@ public final class PlayerRenderHelper {
         }
         float[] feet = data.footIkPositions;
         int mask = model.getFootIkPositions(feet);
-        if (mask == 0) return;
+        if (mask == 0) {
+            clearFootTerrain(managed);
+            return;
+        }
 
         double angle = Math.toRadians(yaw);
         double sin = Math.sin(angle);
@@ -105,30 +110,55 @@ public final class PlayerRenderHelper {
             default -> false;
         };
         float[] offsets = data.footTerrainOffsets;
+        var context = CollisionContext.of(player);
+        var pos = new BlockPos.MutableBlockPos();
         java.util.Arrays.fill(offsets, 0f);
+        offsets[12] = feet[2] <= 0.12f && feet[5] <= 0.12f && mask == 3 && state != EntityAnimState.State.Sprint
+                && state != EntityAnimState.State.Land
+                && Math.hypot(player.getX() - player.xo, player.getZ() - player.zo) < 0.13
+                ? 1f : 0f;
         for (int side = 0; side < 2; side++) {
             if ((mask & (1 << side)) == 0) continue;
             int index = side * 3;
             double footX = x + scale * (cos * feet[index] - sin * feet[index + 1]);
             double footZ = z + scale * (sin * feet[index] + cos * feet[index + 1]);
-            offsets[index + 1] = groundOffset(player, footX, y, footZ, scale);
-
-            if (!walking || feet[index + 2] > 0.045f) {
+            double dx = 0, dz = 0;
+            if (walking && feet[index + 2] <= 0.045f) {
+                if (!data.footInContact[side] || Math.abs(Mth.wrapDegrees(yaw - data.footAnchorYaw[side])) > 30f) {
+                    data.footInContact[side] = true;
+                    data.footAnchorX[side] = footX;
+                    data.footAnchorZ[side] = footZ;
+                    data.footAnchorYaw[side] = yaw;
+                }
+                dx = data.footAnchorX[side] - footX;
+                dz = data.footAnchorZ[side] - footZ;
+                // Give back the correction when the stride exceeds the leg's useful reach.
+                double influence = 1.0 - Mth.clamp((Math.hypot(dx, dz) - 0.11) / 0.17, 0.0, 1.0);
+                dx *= influence;
+                dz *= influence;
+            } else {
                 data.footInContact[side] = false;
+            }
+
+            var hit = data.footGroundHit;
+            groundOffset(player, footX + dx, y, footZ + dz, context, pos, hit);
+            if (!Double.isFinite(hit.y) && (dx != 0 || dz != 0)) {
+                data.footInContact[side] = false;
+                dx = dz = 0;
+                groundOffset(player, footX, y, footZ, context, pos, hit);
+            }
+            if (!Double.isFinite(hit.y)) {
+                data.footInContact[side] = false;
+                offsets[12] = 0;
                 continue;
             }
-            if (!data.footInContact[side]) {
-                data.footInContact[side] = true;
-                data.footAnchorX[side] = footX;
-                data.footAnchorZ[side] = footZ;
-            }
-            double dx = data.footAnchorX[side] - footX;
-            double dz = data.footAnchorZ[side] - footZ;
-            double distance = Math.hypot(dx, dz);
-            // Give back the correction when the stride exceeds the leg's useful reach.
-            double influence = 1.0 - Mth.clamp((distance - 0.11) / 0.17, 0.0, 1.0);
-            offsets[index] = (float) ((cos * dx + sin * dz) * influence / scale);
-            offsets[index + 2] = (float) ((cos * dz - sin * dx) * influence / scale);
+            int terrain = side * 6;
+            offsets[terrain] = (float) ((cos * dx + sin * dz) / scale);
+            offsets[terrain + 1] = (float) ((hit.y - y) / scale);
+            offsets[terrain + 2] = (float) ((cos * dz - sin * dx) / scale);
+            offsets[terrain + 3] = (float) (cos * hit.nx + sin * hit.nz);
+            offsets[terrain + 4] = hit.ny;
+            offsets[terrain + 5] = (float) (cos * hit.nz - sin * hit.nx);
         }
         model.setFootTerrain(offsets);
     }
@@ -140,24 +170,30 @@ public final class PlayerRenderHelper {
         managed.modelInstance().setFootTerrain(null);
     }
 
-    private static float groundOffset(AbstractClientPlayer player, double x, double y, double z, float scale) {
-        int columnX = Mth.floor(x);
-        int columnZ = Mth.floor(z);
-        double localX = x - columnX;
-        double localZ = z - columnZ;
-        double highest = Double.NEGATIVE_INFINITY;
+    private static void groundOffset(AbstractClientPlayer player, double x, double y, double z,
+                                     CollisionContext context, BlockPos.MutableBlockPos pos, VisualTerrainCache.GroundHit hit) {
+        hit.reset();
         var level = player.level();
-        var context = CollisionContext.of(player);
-        for (int height = Mth.floor(y - 0.6); height <= Mth.floor(y + 0.35); height++) {
-            BlockPos pos = new BlockPos(columnX, height, columnZ);
-            for (var box : level.getBlockState(pos).getCollisionShape(level, pos, context).toAabbs()) {
-                double surface = height + box.maxY;
-                if (surface >= y - 0.6 && surface <= y + 0.35
-                        && localX >= box.minX && localX <= box.maxX && localZ >= box.minZ && localZ <= box.maxZ) {
-                    highest = Math.max(highest, surface);
+        double bottom = y - 0.60, top = y + 0.45;
+        // Tall collision shapes (fences) and baked models can extend above their own cell.
+        int minY = Mth.floor(bottom) - 1;
+        int maxY = Mth.floor(top);
+        int minX = Mth.floor(x - 0.25), maxX = Mth.floor(x + 0.25);
+        int minZ = Mth.floor(z - 0.25), maxZ = Mth.floor(z + 0.25);
+        for (int bx = minX; bx <= maxX; bx++) {
+            for (int bz = minZ; bz <= maxZ; bz++) {
+                for (int by = minY; by <= maxY; by++) {
+                    pos.set(bx, by, bz);
+                    var state = level.getBlockState(pos);
+                    var shape = state.getCollisionShape(level, pos, context);
+                    var surface = VisualTerrainCache.surface(state, shape);
+                    if (surface != null) {
+                        var offset = state.getOffset(level, pos);
+                        surface.sample(shape, x - bx, z - bz, by,
+                                offset, bottom, top, hit);
+                    }
                 }
             }
         }
-        return Double.isFinite(highest) ? (float) ((highest - y) / scale) : 0.0f;
     }
 }

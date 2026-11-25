@@ -7,6 +7,12 @@ import com.shiroha.mmdskin.fabric.register.MmdSkinRegisterClient;
 import com.shiroha.mmdskin.render.bootstrap.ClientRenderRuntime;
 
 import net.fabricmc.api.ClientModInitializer;
+import net.fabricmc.fabric.api.resource.ResourceManagerHelper;
+import net.fabricmc.fabric.api.resource.SimpleSynchronousResourceReloadListener;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.server.packs.PackType;
+import net.minecraft.server.packs.resources.ResourceManager;
+import com.shiroha.mmdskin.render.terrain.VisualTerrainCache;
 
 /**
  * Fabric 客户端初始化
@@ -14,6 +20,10 @@ import net.fabricmc.api.ClientModInitializer;
 public class MmdSkinFabricClient implements ClientModInitializer {
     @Override
     public void onInitializeClient() {
+        ResourceManagerHelper.get(PackType.CLIENT_RESOURCES).registerReloadListener(new SimpleSynchronousResourceReloadListener() {
+            @Override public ResourceLocation getFabricId() { return new ResourceLocation("mmdskin", "visual_terrain"); }
+            @Override public void onResourceManagerReload(ResourceManager manager) { VisualTerrainCache.clear(); }
+        });
         MmdSkinConfig.init();
         MmdSkinClient.initClient();
         MmdSkinRegisterClient.Register();

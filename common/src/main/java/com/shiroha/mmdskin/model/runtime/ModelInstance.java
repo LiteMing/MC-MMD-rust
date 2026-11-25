@@ -42,6 +42,8 @@ public interface ModelInstance {
     default int getFootIkPositions(float[] positions) { return 0; }
 
     default void setFootTerrain(float[] offsets) { }
+    default void setWorldClothTerrain(float[] boxes, int count, double x, double y, double z,
+                                      int originX, int originY, int originZ, float scale, org.joml.Quaternionfc rotation) { }
 
     default boolean startPlayerRagdoll(float yaw, float scale, float vx, float vy, float vz, float[] boxes, int count) {
         return false;

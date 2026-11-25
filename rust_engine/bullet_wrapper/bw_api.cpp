@@ -147,13 +147,33 @@ void bw_world_set_gravity(BW_World* w, float x, float y, float z) {
 void bw_world_add_rigid_body(BW_World* w, BW_RigidBody* rb, int group, int mask) {
     if (!w || !rb) return;
     btRigidBody* body = (btRigidBody*)rb;
-    w->world->addRigidBody(body, (short)group, (short)mask);
+    w->world->addRigidBody(body, group, mask);
 }
 
 void bw_world_remove_rigid_body(BW_World* w, BW_RigidBody* rb) {
     if (!w || !rb) return;
     btRigidBody* body = (btRigidBody*)rb;
     w->world->removeRigidBody(body);
+}
+
+void bw_world_set_static_box(BW_World* w, BW_RigidBody* rb, const float* matrix4x4,
+                             float hx, float hy, float hz, bool update_size, bool in_world) {
+    auto* body = (btRigidBody*)rb;
+    if (update_size) {
+        auto* box = static_cast<btBoxShape*>(body->getCollisionShape());
+        box->setLocalScaling(btVector3(hx, hy, hz));
+        box->setMargin(btMin(btScalar(0.02), btMin(hx, btMin(hy, hz)) * btScalar(0.1)));
+    }
+    // Static terrain has no velocity even as its coordinates change with the model's local frame.
+    bw_rigid_body_reset_transform(rb, matrix4x4);
+    body->forceActivationState(ISLAND_SLEEPING);
+    if (in_world) w->world->updateSingleAabb(body);
+}
+
+bool bw_world_has_broadphase_pair(BW_World* w, BW_RigidBody* a, BW_RigidBody* b) {
+    auto* left = ((btRigidBody*)a)->getBroadphaseHandle();
+    auto* right = ((btRigidBody*)b)->getBroadphaseHandle();
+    return left && right && w->broadphase->getOverlappingPairCache()->findPair(left, right) != nullptr;
 }
 
 struct BW_PenetrationCheck final : btCollisionWorld::ContactResultCallback {

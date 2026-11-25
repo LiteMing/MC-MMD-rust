@@ -1,5 +1,7 @@
 package com.shiroha.mmdskin.player.runtime;
 
+import com.shiroha.mmdskin.render.terrain.VisualTerrainCache;
+import com.shiroha.mmdskin.render.terrain.WorldClothTerrain;
 import com.shiroha.mmdskin.api.ModelStateApi;
 import com.shiroha.mmdskin.player.animation.GesturePlayback;
 import com.shiroha.mmdskin.player.animation.PlayerLocomotion;
@@ -72,6 +74,7 @@ public class EntityAnimState {
     public final PlayerLocomotion locomotion = new PlayerLocomotion();
     public final CreativeFlightLean flightLean = new CreativeFlightLean();
     public boolean ragdollAttempted;
+    public WorldClothTerrain worldClothTerrain;
     public int lastSwingTime = -1;
     public int gaitTick = Integer.MIN_VALUE;
     public double gaitSide;
@@ -80,7 +83,10 @@ public class EntityAnimState {
     public final Item[] heldItems = new Item[4];
     public final String[] holdAnimationKeys = new String[4];
     public final float[] footIkPositions = new float[6];
-    public final float[] footTerrainOffsets = new float[6];
+    public final float[] footTerrainOffsets = new float[13];
+    public final VisualTerrainCache.GroundHit footGroundHit =
+            new VisualTerrainCache.GroundHit();
+    public final float[] footAnchorYaw = new float[2];
     public final double[] footAnchorX = new double[2];
     public final double[] footAnchorZ = new double[2];
     public final boolean[] footInContact = new boolean[2];

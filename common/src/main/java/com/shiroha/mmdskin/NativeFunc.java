@@ -56,6 +56,9 @@ public class NativeFunc {
     public native boolean GetRenderBounds(long model, int gpuBones, int gpuMorphs, float[] bounds);
 
     public native void SetFootTerrain(long model, float[] offsets);
+    public native void SetWorldClothTerrain(long model, float[] boxes, int count, double x, double y, double z,
+                                           int originX, int originY, int originZ, float scale,
+                                           float qx, float qy, float qz, float qw);
 
     public native boolean StartPlayerRagdoll(long model, float yaw, float scale, float vx, float vy, float vz, float[] boxes, int count);
 

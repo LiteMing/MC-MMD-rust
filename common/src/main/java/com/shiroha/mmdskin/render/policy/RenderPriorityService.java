@@ -1,6 +1,7 @@
 package com.shiroha.mmdskin.render.policy;
 
 import com.shiroha.mmdskin.config.UIConstants;
+import com.shiroha.mmdskin.config.ConfigManager;
 import com.shiroha.mmdskin.player.sync.PlayerModelSyncService;
 import com.shiroha.mmdskin.render.entity.MobReplacementService;
 import com.shiroha.mmdskin.render.pipeline.RenderPerformanceProfiler;
@@ -25,6 +26,8 @@ public final class RenderPriorityService {
     private final ConcurrentMap<Long, Long> lastAnimationUpdateFrameByModel = new ConcurrentHashMap<>();
     private final Set<UUID> prioritizedVisibleEntities = new HashSet<>();
     private final Set<UUID> prioritizedPhysicsEntities = new HashSet<>();
+
+    private final Set<UUID> clothCollisionPlayers = new HashSet<>();
 
     private long currentFrameKey = Long.MIN_VALUE;
     private long currentFrameIndex = 0L;
@@ -103,6 +106,11 @@ public final class RenderPriorityService {
         return entity != null && prioritizedPhysicsEntities.contains(entity.getUUID());
     }
 
+    public synchronized boolean shouldUseWorldClothCollision(AbstractClientPlayer player) {
+        beginWorldFrame();
+        return clothCollisionPlayers.contains(player.getUUID());
+    }
+
     public double distanceSqToCamera(Entity entity, boolean localPlayer) {
         if (entity == null || localPlayer) {
             return 0.0d;
@@ -142,6 +150,7 @@ public final class RenderPriorityService {
     private void rebuildPrioritySets() {
         prioritizedVisibleEntities.clear();
         prioritizedPhysicsEntities.clear();
+        clothCollisionPlayers.clear();
         visibleModelsThisFrame = 0;
         physicsModelsThisFrame = 0;
 
@@ -196,6 +205,19 @@ public final class RenderPriorityService {
             }
             if (physicsCap <= 0 || prioritizedPhysicsEntities.size() < physicsCap) {
                 prioritizedPhysicsEntities.add(uuid);
+            }
+        }
+
+        if (ConfigManager.isWorldClothCollisionEnabled()) {
+            var camera = minecraft.gameRenderer.getMainCamera().getPosition();
+            for (PrioritizedEntity candidate : candidates) {
+                Entity entity = candidate.entity();
+                if (!(entity instanceof AbstractClientPlayer) || !entity.isAlive() || clothCollisionPlayers.size() >= 3) continue;
+                UUID id = entity.getUUID();
+                if (candidate.localPlayer() || (entity.distanceToSqr(camera) < 64.0
+                        && prioritizedVisibleEntities.contains(id) && prioritizedPhysicsEntities.contains(id))) {
+                    clothCollisionPlayers.add(id);
+                }
             }
         }
 

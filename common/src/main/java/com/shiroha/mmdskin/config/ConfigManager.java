@@ -144,6 +144,10 @@ public class ConfigManager {
         return provider != null && provider.isPhysicsEnabled() && provider.isPlayerRagdollEnabled();
     }
 
+    public static boolean isWorldClothCollisionEnabled() {
+        return provider != null && provider.isPhysicsEnabled() && provider.isWorldClothCollisionEnabled();
+    }
+
     public static float getPhysicsGravityY() {
         return provider != null ? provider.getPhysicsGravityY() : -98.0f;
     }

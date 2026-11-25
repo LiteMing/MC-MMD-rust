@@ -47,6 +47,7 @@ public abstract class AbstractMmdSkinConfig implements ConfigManager.IConfigProv
     @Override public float getPhysicsGravityY() { return data.physicsGravityY; }
     @Override public boolean isPlayerRagdollEnabled() { return data.playerRagdollEnabled; }
     @Override public float getPhysicsFps() { return data.physicsFps; }
+    @Override public boolean isWorldClothCollisionEnabled() { return data.worldClothCollisionEnabled; }
     @Override public boolean isPhysicsFollowFrameRate() { return data.physicsFollowFrameRate; }
     @Override public int getPhysicsMaxSubstepCount() { return data.physicsMaxSubstepCount; }
     @Override public float getPhysicsInertiaStrength() { return data.physicsInertiaStrength; }

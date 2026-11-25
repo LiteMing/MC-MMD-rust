@@ -3,7 +3,7 @@
 //! 将 C Wrapper (bw_api.h) 的原始指针封装为 Rust 安全类型，
 //! 所有类型实现 Drop 自动释放资源。
 
-use glam::Mat4;
+use glam::{Mat4, Vec3};
 
 // ===== C FFI 声明 =====
 #[allow(non_camel_case_types, dead_code)]
@@ -75,6 +75,12 @@ mod ffi {
             mask: c_int,
         );
         pub fn bw_world_remove_rigid_body(world: *mut BW_World, rb: *mut BW_RigidBody);
+        pub fn bw_world_set_static_box(
+            world: *mut BW_World, rb: *mut BW_RigidBody, matrix: *const c_float,
+            hx: c_float, hy: c_float, hz: c_float, update_size: bool, in_world: bool,
+        );
+        #[cfg(test)]
+        pub fn bw_world_has_broadphase_pair(world: *mut BW_World, a: *mut BW_RigidBody, b: *mut BW_RigidBody) -> bool;
         pub fn bw_world_pair_has_penetration(
             world: *mut BW_World,
             a: *mut BW_RigidBody,
@@ -254,6 +260,21 @@ impl BulletWorld {
 
     pub fn remove_rigid_body(&self, rb: &BulletRigidBody) {
         unsafe { ffi::bw_world_remove_rigid_body(self.ptr, rb.ptr) }
+    }
+
+    pub(crate) fn set_static_box(
+        &self, body: &BulletRigidBody, transform: Mat4, half: Vec3, update_size: bool, in_world: bool,
+    ) {
+        let matrix = transform.to_cols_array();
+        unsafe {
+            ffi::bw_world_set_static_box(self.ptr, body.ptr, matrix.as_ptr(),
+                half.x, half.y, half.z, update_size, in_world);
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn has_broadphase_pair(&self, a: &BulletRigidBody, b: &BulletRigidBody) -> bool {
+        unsafe { ffi::bw_world_has_broadphase_pair(self.ptr, a.ptr, b.ptr) }
     }
 
     pub fn pair_has_penetration(

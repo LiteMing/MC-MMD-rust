@@ -37,6 +37,8 @@
   "gui.mmdskin.camera.distance": "Distance %s",
   "gui.mmdskin.camera.yaw": "Yaw %s°",
   "gui.mmdskin.camera.pitch": "Pitch %s°",
+  "gui.mmdskin.mod_settings.world_cloth_collision": "Cloth Collision with Blocks",
+  "gui.mmdskin.mod_settings.world_cloth_collision.tooltip": "Lets clothing and hair on nearby player models collide with terrain. Increases physics cost.",
   "gui.mmdskin.mod_settings.player_ragdoll": "Player Death Ragdoll",
   "gui.mmdskin.mod_settings.surface_rain": "Surface Rain",
   "gui.mmdskin.mod_settings.surface_rain.tooltip": "Simulates rain on nearby models in Toon mode",

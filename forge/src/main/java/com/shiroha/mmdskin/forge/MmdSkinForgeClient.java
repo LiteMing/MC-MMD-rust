@@ -11,6 +11,10 @@ import com.shiroha.mmdskin.render.bootstrap.ClientRenderRuntime;
 import net.minecraftforge.api.distmarker.Dist;
 import net.minecraftforge.client.event.EntityRenderersEvent;
 import net.minecraftforge.client.event.RegisterKeyMappingsEvent;
+import net.minecraftforge.client.event.RegisterClientReloadListenersEvent;
+import com.shiroha.mmdskin.render.terrain.VisualTerrainCache;
+import net.minecraft.server.packs.resources.ResourceManagerReloadListener;
+import net.minecraftforge.client.model.data.ModelData;
 import net.minecraftforge.common.MinecraftForge;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;
@@ -31,7 +35,14 @@ public class MmdSkinForgeClient {
     }
 
     @SubscribeEvent
+    public static void onRegisterReloadListeners(RegisterClientReloadListenersEvent event) {
+        event.registerReloadListener((ResourceManagerReloadListener) manager -> VisualTerrainCache.clear());
+    }
+
+    @SubscribeEvent
     public static void clientSetup(FMLClientSetupEvent event) {
+        VisualTerrainCache.setQuadSource((model, state, side, random) ->
+                model.getQuads(state, side, random, ModelData.EMPTY, null));
         MmdSkinConfig.init();
         MmdSkinClient.initClient();
         MmdSkinRegisterClient.Register();

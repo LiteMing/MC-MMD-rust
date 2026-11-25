@@ -40,6 +40,8 @@ public interface NativeRenderBackendPort extends NativeModelPort, NativeModelLoa
     int getFootIkPositions(long modelHandle, float[] positions);
     boolean getRenderBounds(long modelHandle, int gpuBones, int gpuMorphs, float[] bounds);
     void setFootTerrain(long modelHandle, float[] offsets);
+    void setWorldClothTerrain(long modelHandle, float[] boxes, int count, double x, double y, double z,
+                              int originX, int originY, int originZ, float scale, org.joml.Quaternionfc rotation);
     boolean startPlayerRagdoll(long modelHandle, float yaw, float scale, float vx, float vy, float vz, float[] boxes, int count);
     void stopPlayerRagdoll(long modelHandle);
 

@@ -294,6 +294,13 @@ public final class NativeRuntimeBridge implements
     }
 
     @Override
+    public void setWorldClothTerrain(long modelHandle, float[] boxes, int count, double x, double y, double z,
+                                    int originX, int originY, int originZ, float scale, Quaternionfc rotation) {
+        nativeFunc().SetWorldClothTerrain(modelHandle, boxes, count, x, y, z, originX, originY, originZ,
+                scale, rotation.x(), rotation.y(), rotation.z(), rotation.w());
+    }
+
+    @Override
     public boolean startPlayerRagdoll(long modelHandle, float yaw, float scale, float vx, float vy, float vz, float[] boxes, int count) {
         return nativeFunc().StartPlayerRagdoll(modelHandle, yaw, scale, vx, vy, vz, boxes, count);
     }

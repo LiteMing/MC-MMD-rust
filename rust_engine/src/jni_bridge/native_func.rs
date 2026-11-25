@@ -678,17 +678,54 @@ pub extern "system" fn Java_com_shiroha_mmdskin_NativeFunc_SetFootTerrain(
     model: jlong,
     offsets: JFloatArray,
 ) {
-    let mut values = [0.0; 6];
+    let mut values = [0.0; 13];
     if !offsets.is_null() && env.get_float_array_region(&offsets, 0, &mut values).is_err() {
         return;
     }
-    let value = |value: f32| if value.is_finite() { value.clamp(-8.0, 8.0) } else { 0.0 };
     let models = MODELS.read().unwrap();
     if let Some(model) = models.get(&model) {
-        model.lock().unwrap().foot_terrain_targets = [
-            glam::Vec3::new(value(values[0]), value(values[1]), value(values[2])),
-            glam::Vec3::new(value(values[3]), value(values[4]), value(values[5])),
-        ];
+        model.lock().unwrap().set_foot_terrain(&values);
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_shiroha_mmdskin_NativeFunc_SetWorldClothTerrain(
+    env: JNIEnv,
+    _class: JClass,
+    model: jlong,
+    boxes: JFloatArray,
+    count: jint,
+    x: f64,
+    y: f64,
+    z: f64,
+    origin_x: jint,
+    origin_y: jint,
+    origin_z: jint,
+    scale: f32,
+    qx: f32,
+    qy: f32,
+    qz: f32,
+    qw: f32,
+) {
+    use crate::physics::cloth_terrain::{RenderFrame, BOX_STRIDE, MAX_BOXES};
+    let anchor = glam::DVec3::new(origin_x.into(), origin_y.into(), origin_z.into());
+    let origin = anchor + glam::DVec3::new(x, y, z);
+    let rotation = glam::Quat::from_xyzw(qx, qy, qz, qw);
+    let frame = (count > 0 && origin.is_finite() && rotation.is_finite()
+        && rotation.length_squared() > 0.5 && scale.is_finite() && scale >= 0.001)
+        .then(|| RenderFrame { origin, rotation: rotation.normalize(), scale });
+    if count < 0 || count as usize > MAX_BOXES { return; }
+    let mut data = [0.0; MAX_BOXES * BOX_STRIDE];
+    let values = if frame.is_some() && !boxes.is_null() {
+        let data = &mut data[..count as usize * BOX_STRIDE];
+        if env.get_float_array_region(&boxes, 0, data).is_err() { return; }
+        Some(&data[..])
+    } else {
+        None
+    };
+    let models = MODELS.read().unwrap();
+    if let Some(model) = models.get(&model) {
+        model.lock().unwrap().set_world_cloth_terrain(frame, anchor, values);
     }
 }
 

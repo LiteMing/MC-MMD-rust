@@ -501,6 +501,10 @@ impl BoneSet {
     }
 
     /// 设置 IK 启用状态（按索引）
+    pub fn ik_enabled_for_bone(&self, index: usize) -> bool {
+        self.ik_solvers.iter().any(|solver| solver.bone_index == index && solver.enabled)
+    }
+
     pub fn set_ik_enabled(&mut self, solver_index: usize, enabled: bool) {
         if let Some(solver) = self.ik_solvers.get_mut(solver_index) {
             solver.enabled = enabled;
@@ -544,6 +548,20 @@ impl BoneSet {
         self.links[index].animation_translate = translation - self.links[index].body_shift;
 
         self.update_children_global_transform(index);
+    }
+
+    /// Edit a solved joint and retain its authored animation for subsequent append evaluation.
+    pub(crate) fn apply_world_rotation(&mut self, index: usize, target: Mat4) {
+        let bone = &self.links[index];
+        let local = bone.parent_to_world.inverse() * target;
+        let (_, rotation, _) = local.to_scale_rotation_translation();
+        let bone = &mut self.links[index];
+        let p = bone.parent_rest_rotation;
+        let ik = if bone.enable_ik() { bone.ik_rotate } else { Quat::IDENTITY };
+        bone.animation_rotate =
+            p * (ik.inverse() * rotation * bone.append_rotate.inverse()) * bone.rest_rotation.inverse() * p.inverse();
+        bone.compute_local_transform();
+        self.update_global_transform_recursive(index);
     }
 
     /// 设置全局变换（物理专用，不递归更新子骨骼）

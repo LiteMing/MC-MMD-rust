@@ -303,6 +303,14 @@ public class ModConfigScreen {
             .build());
 
         physicsCategory.addEntry(entryBuilder
+            .startBooleanToggle(Component.translatable("gui.mmdskin.mod_settings.world_cloth_collision"),
+                data.worldClothCollisionEnabled)
+            .setDefaultValue(false)
+            .setTooltip(Component.translatable("gui.mmdskin.mod_settings.world_cloth_collision.tooltip"))
+            .setSaveConsumer(value -> data.worldClothCollisionEnabled = value)
+            .build());
+
+        physicsCategory.addEntry(entryBuilder
             .startIntSlider(
                 Component.translatable("gui.mmdskin.mod_settings.physics_gravity"),
                 (int) (data.physicsGravityY * -1), 10, 200)

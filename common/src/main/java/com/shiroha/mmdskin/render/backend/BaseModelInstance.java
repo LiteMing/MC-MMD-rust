@@ -176,6 +176,13 @@ public abstract class BaseModelInstance implements ModelInstance {
     }
 
     @Override
+    public void setWorldClothTerrain(float[] boxes, int count, double x, double y, double z,
+                                    int originX, int originY, int originZ, float scale, Quaternionfc rotation) {
+        if (model != 0) backendPort().setWorldClothTerrain(model, boxes, count, x, y, z,
+                originX, originY, originZ, scale, rotation);
+    }
+
+    @Override
     public float modelSpaceScale() {
         return getModelScale();
     }

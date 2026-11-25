@@ -58,6 +58,7 @@ public class ConfigData {
 
     public boolean physicsEnabled = true;
     public boolean playerRagdollEnabled = false;
+    public boolean worldClothCollisionEnabled = false;
     public float physicsGravityY = -98.0f;
     public float physicsFps = 60.0f;
     public boolean physicsFollowFrameRate = false;

@@ -4,6 +4,9 @@ package com.shiroha.mmdskin.player.render;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.shiroha.mmdskin.config.ModelConfigManager;
+import com.shiroha.mmdskin.config.ConfigManager;
+import com.shiroha.mmdskin.render.policy.RenderPriorityService;
+import com.shiroha.mmdskin.render.terrain.WorldClothTerrain;
 import com.shiroha.mmdskin.config.RuntimeConfigPortHolder;
 import com.shiroha.mmdskin.config.ModelConfigData;
 import com.shiroha.mmdskin.model.runtime.ManagedModel;
@@ -68,6 +71,14 @@ final class PlayerModelRenderCoordinator {
         } else {
             PlayerRenderHelper.updateFootTerrain(player, modelData, size[0], params.bodyYaw, tickDelta);
         }
+        var state = modelData.entityState();
+        if (!isVr && ConfigManager.isWorldClothCollisionEnabled()
+                && RenderPriorityService.get().shouldUseWorldClothCollision(player)) {
+            if (state.worldClothTerrain == null) state.worldClothTerrain = new WorldClothTerrain();
+            state.worldClothTerrain.update(player, model, params, size[0], tickDelta);
+        } else if (state.worldClothTerrain != null) {
+            state.worldClothTerrain.clear(model);
+        }
         boolean needsPostRenderSync = selection.isLocalPlayer();
 
         matrixStack.pushPose();
@@ -107,6 +118,8 @@ final class PlayerModelRenderCoordinator {
     private static PlayerRenderAction renderInventory(AbstractClientPlayer player, float tickDelta, PoseStack stack,
                                                        MultiBufferSource buffers, int packedLight, ManagedModel managed) {
         ModelInstance model = managed.modelInstance();
+        if (managed.entityState().worldClothTerrain != null) managed.entityState().worldClothTerrain.clear(model);
+        PlayerRenderHelper.clearFootTerrain(managed);
         if (!InventoryRenderHelper.applyAction(managed)
                 && !ScriptedModelStateClient.updateAnimation(player, managed, !player.isSleeping())
                 && !managed.entityState().playCustomAnim) {
