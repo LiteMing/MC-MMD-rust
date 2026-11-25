@@ -11,6 +11,7 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.AbstractClientPlayer;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.texture.OverlayTexture;
+import net.minecraft.util.Mth;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.HumanoidArm;
@@ -156,7 +157,10 @@ public class ItemRenderHelper {
             var itemModel = renderer.getModel(itemStack, player.level(), player, 0);
             if (hasGrip) {
                 boolean using = player.isUsingItem() && player.getUsedItemHand() == hand;
-                HeldItemTransform.apply(matrixStack, itemStack, itemModel, displayCtx, left, using, avatar, grip);
+                float lookYaw = player.getViewYRot(tickDelta) - player.yBodyRot;
+                float lookPitch = Mth.lerp(tickDelta, player.xRotO, player.getXRot());
+                HeldItemTransform.apply(matrixStack, itemStack, itemModel, displayCtx, left, using, avatar, grip,
+                        lookYaw, lookPitch);
             }
             renderer.render(itemStack, displayCtx, left, matrixStack, vertexConsumers, packedLight,
                     OverlayTexture.NO_OVERLAY, itemModel);

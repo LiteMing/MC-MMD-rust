@@ -8,6 +8,7 @@ import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.tags.TagKey;
+import net.minecraft.util.Mth;
 import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemDisplayContext;
@@ -33,8 +34,6 @@ final class HeldItemTransform {
     private static final Vector3f TRIDENT_SHAFT = new Vector3f(-0.5f, -1.34f, -0.5f);
 
     private static final Quaternionf BOW_CARRY = spriteRotation(new Vector3f(1, 0, 0), new Vector3f(0, 0, -1));
-    private static final Quaternionf BOW_DRAW_RIGHT = spriteRotation(new Vector3f(0, 1, 0), new Vector3f(-1, 0, 0));
-    private static final Quaternionf BOW_DRAW_LEFT = spriteRotation(new Vector3f(0, -1, 0), new Vector3f(-1, 0, 0));
     private static final Quaternionf CROSSBOW_CARRY_RIGHT = crossbowRotation(false, false);
     private static final Quaternionf CROSSBOW_CARRY_LEFT = crossbowRotation(true, false);
     private static final Quaternionf CROSSBOW_LOAD_RIGHT = crossbowRotation(false, true);
@@ -43,7 +42,7 @@ final class HeldItemTransform {
     private static final Quaternionf SHIELD_BLOCK_RIGHT = Axis.YP.rotationDegrees(-14);
     private static final Quaternionf SHIELD_BLOCK_LEFT = Axis.YP.rotationDegrees(14);
     private static final Quaternionf TRIDENT_CARRY = Axis.XP.rotationDegrees(-37);
-    private static final Quaternionf TRIDENT_CHARGE = Axis.XP.rotationDegrees(65);
+    private static final Quaternionf TRIDENT_CHARGE = Axis.XP.rotationDegrees(90);
 
     // All callers run on the render thread.
     private static final PoseStack DISPLAY = new PoseStack();
@@ -86,12 +85,12 @@ final class HeldItemTransform {
     }
 
     static void apply(PoseStack pose, ItemStack item, BakedModel model, ItemDisplayContext context,
-                      boolean left, boolean using, long avatar, Matrix4f grip) {
+                      boolean left, boolean using, long avatar, Matrix4f grip, float lookYaw, float lookPitch) {
         if (item.is(Items.BOW) && !model.isCustomRenderer()) {
             recenter(pose, model, context, left, BOW_GRIP,
-                    using ? twoHandAim(avatar, left, grip, true) : BOW_CARRY);
+                    using ? bowAim(grip, lookYaw, lookPitch) : BOW_CARRY);
         } else if (item.is(Items.CROSSBOW) && !model.isCustomRenderer()) {
-            Quaternionf orientation = using ? twoHandAim(avatar, left, grip, false)
+            Quaternionf orientation = using ? crossbowAim(avatar, left, grip)
                     : (left ? CROSSBOW_CARRY_LEFT : CROSSBOW_CARRY_RIGHT);
             recenter(pose, model, context, left, CROSSBOW_STOCK, orientation);
         } else if (item.is(Items.SHIELD) && model.isCustomRenderer()) {
@@ -110,23 +109,30 @@ final class HeldItemTransform {
         return grip.getUnnormalizedRotation(PALM_ROTATION).normalize().conjugate().mul(modelRotation);
     }
 
-    private static Quaternionf twoHandAim(long avatar, boolean left, Matrix4f grip, boolean bow) {
-        Quaternionf fallback = bow ? (left ? BOW_DRAW_LEFT : BOW_DRAW_RIGHT)
-                : (left ? CROSSBOW_LOAD_LEFT : CROSSBOW_LOAD_RIGHT);
+    private static Quaternionf bowAim(Matrix4f grip, float lookYaw, float lookPitch) {
+        // The draw hand may move behind or across the bow. Use the actual aim for the arrow's point.
+        float yaw = -Mth.clamp(Mth.wrapDegrees(lookYaw), -65f, 65f) * Mth.DEG_TO_RAD;
+        float pitch = Mth.clamp(lookPitch, -80f, 80f) * Mth.DEG_TO_RAD;
+        SHOT.set(Mth.sin(yaw) * Mth.cos(pitch), -Mth.sin(pitch), Mth.cos(yaw) * Mth.cos(pitch));
+        LIMBS.set(Mth.sin(yaw) * Mth.sin(pitch), Mth.cos(pitch), Mth.cos(yaw) * Mth.sin(pitch));
+        return aimRelativeToPalm(grip);
+    }
+
+    private static Quaternionf crossbowAim(long avatar, boolean left, Matrix4f grip) {
+        Quaternionf fallback = left ? CROSSBOW_LOAD_LEFT : CROSSBOW_LOAD_RIGHT;
         if (!NativeFunc.GetInst().GetItemGripTransform(avatar, !left, OTHER_HAND)) return fallback;
 
-        // The bow aims away from the string hand. The crossbow points toward its support hand.
-        SHOT.set(grip.m30() - OTHER_HAND[12], grip.m31() - OTHER_HAND[13], grip.m32() - OTHER_HAND[14]);
-        if (!bow) SHOT.negate();
+        // The crossbow points from its stock toward the support hand.
+        SHOT.set(OTHER_HAND[12] - grip.m30(), OTHER_HAND[13] - grip.m31(), OTHER_HAND[14] - grip.m32());
         float horizontal = (float) Math.sqrt(SHOT.x * SHOT.x + SHOT.z * SHOT.z);
         if (horizontal < 0.2f) return fallback;
-        SHOT.y = Math.max(-horizontal, Math.min(horizontal, SHOT.y));
+        SHOT.y = Mth.clamp(SHOT.y, -horizontal, horizontal);
         SHOT.normalize();
-        if (bow) {
-            LIMBS.set(-SHOT.x * SHOT.y, 1 - SHOT.y * SHOT.y, -SHOT.z * SHOT.y).normalize();
-        } else {
-            LIMBS.set(SHOT.z, 0, -SHOT.x).normalize();
-        }
+        LIMBS.set(SHOT.z, 0, -SHOT.x).normalize();
+        return aimRelativeToPalm(grip);
+    }
+
+    private static Quaternionf aimRelativeToPalm(Matrix4f grip) {
         grip.get3x3(AIM_BASIS).transpose();
         AIM_BASIS.transform(SHOT);
         AIM_BASIS.transform(LIMBS);
