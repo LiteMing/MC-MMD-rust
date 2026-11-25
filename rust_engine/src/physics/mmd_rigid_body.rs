@@ -121,6 +121,7 @@ impl MmdRigidBodyData {
         &self,
         pmx_rb: &PmxRigidBody,
         shape: &BulletShape,
+        mass: f32,
     ) -> Option<BulletRigidBody> {
         let is_kinematic = self.physics_mode == PhysicsMode::FollowBone;
 
@@ -133,12 +134,29 @@ impl MmdRigidBodyData {
             RigidBodyShape::Capsule => pmx_rb.size[0] <= 0.0 || pmx_rb.size[1] <= 0.0,
         };
 
+        let is_dynamic = self.physics_mode != PhysicsMode::FollowBone;
+        let finite_or =
+            |value: f32, fallback: f32| if value.is_finite() { value } else { fallback };
+        let linear_damping = finite_or(pmx_rb.move_attenuation, 0.0).clamp(0.0, 1.0);
+        let angular_damping = finite_or(pmx_rb.rotation_attenuation, 0.0).clamp(0.0, 1.0);
         let info = RigidBodyInfo {
-            mass: pmx_rb.mass,
-            linear_damping: pmx_rb.move_attenuation,
-            angular_damping: pmx_rb.rotation_attenuation,
-            friction: pmx_rb.friction,
-            restitution: pmx_rb.repulsion,
+            mass: if is_dynamic { mass } else { pmx_rb.mass },
+            linear_damping: if is_dynamic {
+                linear_damping.max(0.01)
+            } else {
+                linear_damping
+            },
+            angular_damping: if is_dynamic {
+                angular_damping.max(0.04)
+            } else {
+                angular_damping
+            },
+            friction: finite_or(pmx_rb.friction, 0.5).clamp(0.0, 2.0),
+            restitution: if is_dynamic {
+                finite_or(pmx_rb.repulsion, 0.0).clamp(0.0, 0.15)
+            } else {
+                finite_or(pmx_rb.repulsion, 0.0).clamp(0.0, 1.0)
+            },
             additional_damping: true,
             is_kinematic,
             disable_deactivation: true,

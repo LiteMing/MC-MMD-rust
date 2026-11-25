@@ -105,6 +105,16 @@ BW_World* bw_world_create(float gravity_x, float gravity_y, float gravity_z) {
     w->solver     = new btSequentialImpulseConstraintSolver();
     w->world      = new btDiscreteDynamicsWorld(
         w->dispatcher, w->broadphase, w->solver, w->config);
+    btContactSolverInfo& solverInfo = w->world->getSolverInfo();
+    solverInfo.m_splitImpulse = 1;
+    solverInfo.m_splitImpulsePenetrationThreshold = btScalar(-0.015);
+    solverInfo.m_splitImpulseTurnErp = btScalar(0.1);
+    solverInfo.m_numIterations = 24;
+    solverInfo.m_erp = btScalar(0.2);
+    solverInfo.m_erp2 = btScalar(0.2);
+    solverInfo.m_globalCfm = btScalar(1e-4);
+    solverInfo.m_solverMode |= SOLVER_USE_WARMSTARTING
+        | SOLVER_USE_2_FRICTION_DIRECTIONS | SOLVER_SIMD;
     w->world->setGravity(btVector3(gravity_x, gravity_y, gravity_z));
     g_alloc_worlds.fetch_add(1, std::memory_order_relaxed);
     return w;
@@ -154,6 +164,22 @@ void bw_world_remove_rigid_body(BW_World* w, BW_RigidBody* rb) {
     if (!w || !rb) return;
     btRigidBody* body = (btRigidBody*)rb;
     w->world->removeRigidBody(body);
+}
+
+void bw_world_anchor_rigid_body_position(BW_World* w, BW_RigidBody* rb,
+                                         float x, float y, float z) {
+    if (!w || !rb) return;
+    btRigidBody* body = (btRigidBody*)rb;
+    btTransform transform = body->getWorldTransform();
+    transform.setOrigin(btVector3(x, y, z));
+    body->setCenterOfMassTransform(transform);
+    body->setInterpolationWorldTransform(transform);
+    body->setLinearVelocity(btVector3(0, 0, 0));
+    body->setInterpolationLinearVelocity(btVector3(0, 0, 0));
+    body->setInterpolationAngularVelocity(body->getAngularVelocity());
+    body->getMotionState()->setWorldTransform(transform);
+    body->activate(true);
+    w->world->updateSingleAabb(body);
 }
 
 void bw_world_set_static_box(BW_World* w, BW_RigidBody* rb, const float* matrix4x4,

@@ -7,7 +7,22 @@ use glam::{Mat4, Quat, Vec3};
 
 use mmd::pmx::joint::Joint as PmxJoint;
 
-use super::bullet_ffi::{BulletConstraint, BulletRigidBody, BT_CONSTRAINT_STOP_ERP};
+use super::bullet_ffi::{
+    BulletConstraint, BulletRigidBody, BT_CONSTRAINT_STOP_CFM, BT_CONSTRAINT_STOP_ERP,
+};
+
+fn sanitize_limits(lower: [f32; 3], upper: [f32; 3]) -> ([f32; 3], [f32; 3]) {
+    let mut safe_lower = lower;
+    let mut safe_upper = upper;
+    for axis in 0..3 {
+        if !safe_lower[axis].is_finite() || !safe_upper[axis].is_finite() {
+            // Bullet represents an unrestricted axis with lower > upper.
+            safe_lower[axis] = 1.0;
+            safe_upper[axis] = -1.0;
+        }
+    }
+    (safe_lower, safe_upper)
+}
 
 /// MMD 关节数据
 pub struct MmdJointData {
@@ -54,50 +69,36 @@ impl MmdJointData {
         let frame_a = rb_a_initial_transform.inverse() * joint_transform;
         let frame_b = rb_b_initial_transform.inverse() * joint_transform;
 
-        // 创建 Bullet3 6DOF 弹簧约束
-        let constraint = BulletConstraint::new_6dof_spring(rb_a, rb_b, frame_a, frame_b, true);
+        let (linear_min, linear_max) =
+            sanitize_limits(pmx_joint.position_min, pmx_joint.position_max);
+        let (angular_min, angular_max) =
+            sanitize_limits(pmx_joint.rotation_min, pmx_joint.rotation_max);
 
-        // 配置约束参数（仅在创建成功时）
+        let constraint = BulletConstraint::new_6dof_spring(rb_a, rb_b, frame_a, frame_b, true);
         if let Some(ref c) = constraint {
             for axis in 0..6 {
-                c.set_param(BT_CONSTRAINT_STOP_ERP, 0.475, axis);
+                c.set_param(BT_CONSTRAINT_STOP_ERP, 0.24, axis);
+                c.set_param(BT_CONSTRAINT_STOP_CFM, 0.01, axis);
             }
 
-            c.set_linear_lower_limit(
-                pmx_joint.position_min[0],
-                pmx_joint.position_min[1],
-                pmx_joint.position_min[2],
-            );
-            c.set_linear_upper_limit(
-                pmx_joint.position_max[0],
-                pmx_joint.position_max[1],
-                pmx_joint.position_max[2],
-            );
-            c.set_angular_lower_limit(
-                pmx_joint.rotation_min[0],
-                pmx_joint.rotation_min[1],
-                pmx_joint.rotation_min[2],
-            );
-            c.set_angular_upper_limit(
-                pmx_joint.rotation_max[0],
-                pmx_joint.rotation_max[1],
-                pmx_joint.rotation_max[2],
-            );
+            c.set_linear_lower_limit(linear_min[0], linear_min[1], linear_min[2]);
+            c.set_linear_upper_limit(linear_max[0], linear_max[1], linear_max[2]);
+            c.set_angular_lower_limit(angular_min[0], angular_min[1], angular_min[2]);
+            c.set_angular_upper_limit(angular_max[0], angular_max[1], angular_max[2]);
 
-            for i in 0..3 {
-                let stiffness = pmx_joint.position_spring[i];
-                if stiffness.abs() > 1e-6 {
+            for i in 0..6 {
+                let stiffness = if i < 3 {
+                    pmx_joint.position_spring[i]
+                } else {
+                    pmx_joint.rotation_spring[i - 3]
+                };
+                if stiffness.is_finite() && stiffness > 1e-6 {
                     c.set_stiffness(i as i32, stiffness);
+                    c.set_damping(i as i32, 0.35);
                     c.enable_spring(i as i32, true);
                 } else {
                     c.enable_spring(i as i32, false);
                 }
-            }
-
-            for i in 0..3 {
-                let stiffness = pmx_joint.rotation_spring[i];
-                c.set_stiffness(i as i32 + 3, stiffness);
-                c.enable_spring(i as i32 + 3, true);
             }
         }
 
@@ -107,5 +108,17 @@ impl MmdJointData {
             rigid_body_b_index: pmx_joint.rigid_body_b_index,
             constraint,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::sanitize_limits;
+
+    #[test]
+    fn reversed_limits_remain_unrestricted_bullet_axes() {
+        let (lower, upper) = sanitize_limits([0.5, f32::NAN, -0.25], [-0.5, 1.0, 0.25]);
+        assert_eq!(lower, [0.5, 1.0, -0.25]);
+        assert_eq!(upper, [-0.5, -1.0, 0.25]);
     }
 }

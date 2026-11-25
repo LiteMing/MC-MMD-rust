@@ -75,12 +75,29 @@ mod ffi {
             mask: c_int,
         );
         pub fn bw_world_remove_rigid_body(world: *mut BW_World, rb: *mut BW_RigidBody);
+        pub fn bw_world_anchor_rigid_body_position(
+            world: *mut BW_World,
+            rb: *mut BW_RigidBody,
+            x: c_float,
+            y: c_float,
+            z: c_float,
+        );
         pub fn bw_world_set_static_box(
-            world: *mut BW_World, rb: *mut BW_RigidBody, matrix: *const c_float,
-            hx: c_float, hy: c_float, hz: c_float, update_size: bool, in_world: bool,
+            world: *mut BW_World,
+            rb: *mut BW_RigidBody,
+            matrix: *const c_float,
+            hx: c_float,
+            hy: c_float,
+            hz: c_float,
+            update_size: bool,
+            in_world: bool,
         );
         #[cfg(test)]
-        pub fn bw_world_has_broadphase_pair(world: *mut BW_World, a: *mut BW_RigidBody, b: *mut BW_RigidBody) -> bool;
+        pub fn bw_world_has_broadphase_pair(
+            world: *mut BW_World,
+            a: *mut BW_RigidBody,
+            b: *mut BW_RigidBody,
+        ) -> bool;
         pub fn bw_world_pair_has_penetration(
             world: *mut BW_World,
             a: *mut BW_RigidBody,
@@ -105,9 +122,15 @@ mod ffi {
         pub fn bw_rigid_body_create(info: *const BW_RigidBodyInfo) -> *mut BW_RigidBody;
         pub fn bw_rigid_body_destroy(rb: *mut BW_RigidBody);
         pub fn bw_rigid_body_get_transform(rb: *mut BW_RigidBody, matrix4x4: *mut c_float);
-        pub fn bw_rigid_body_get_simulated_transform(rb: *mut BW_RigidBody, matrix4x4: *mut c_float);
+        pub fn bw_rigid_body_get_simulated_transform(
+            rb: *mut BW_RigidBody,
+            matrix4x4: *mut c_float,
+        );
         pub fn bw_rigid_body_set_transform(rb: *mut BW_RigidBody, matrix4x4: *const c_float);
-        pub fn bw_rigid_body_set_kinematic_transform(rb: *mut BW_RigidBody, matrix4x4: *const c_float);
+        pub fn bw_rigid_body_set_kinematic_transform(
+            rb: *mut BW_RigidBody,
+            matrix4x4: *const c_float,
+        );
         pub fn bw_rigid_body_reset_transform(rb: *mut BW_RigidBody, matrix4x4: *const c_float);
         pub fn bw_rigid_body_get_position(
             rb: *mut BW_RigidBody,
@@ -263,13 +286,34 @@ impl BulletWorld {
         unsafe { ffi::bw_world_remove_rigid_body(self.ptr, rb.ptr) }
     }
 
+    pub fn anchor_rigid_body_position(&self, rb: &BulletRigidBody, position: glam::Vec3) {
+        unsafe {
+            ffi::bw_world_anchor_rigid_body_position(
+                self.ptr, rb.ptr, position.x, position.y, position.z,
+            )
+        }
+    }
+
     pub(crate) fn set_static_box(
-        &self, body: &BulletRigidBody, transform: Mat4, half: Vec3, update_size: bool, in_world: bool,
+        &self,
+        body: &BulletRigidBody,
+        transform: Mat4,
+        half: Vec3,
+        update_size: bool,
+        in_world: bool,
     ) {
         let matrix = transform.to_cols_array();
         unsafe {
-            ffi::bw_world_set_static_box(self.ptr, body.ptr, matrix.as_ptr(),
-                half.x, half.y, half.z, update_size, in_world);
+            ffi::bw_world_set_static_box(
+                self.ptr,
+                body.ptr,
+                matrix.as_ptr(),
+                half.x,
+                half.y,
+                half.z,
+                update_size,
+                in_world,
+            );
         }
     }
 
@@ -294,7 +338,6 @@ impl BulletWorld {
     pub fn remove_constraint(&self, constraint: &BulletConstraint) {
         unsafe { ffi::bw_world_remove_constraint(self.ptr, constraint.ptr) }
     }
-
 }
 
 impl Drop for BulletWorld {
