@@ -60,7 +60,8 @@ final class PlayerModelRenderCoordinator {
         }
         consumePendingSignals(player, modelData, selection.isLocalPlayer());
 
-        MutableRenderPose params = PlayerRenderHelper.calculateMutableRenderPose(player, modelData, tickDelta);
+        MutableRenderPose params = PlayerRenderHelper.calculateMutableRenderPose(player, modelData, tickDelta,
+                !isVr && !isFirstPerson);
         PlayerRagdollRender.apply(player, modelData, params, size[0], tickDelta, !isVr && !isFirstPerson);
         if (isVr || isFirstPerson) {
             PlayerRenderHelper.clearFootTerrain(modelData);
@@ -75,7 +76,7 @@ final class PlayerModelRenderCoordinator {
             RenderSystem.setShader(GameRenderer::getRendertypeEntityTranslucentShader);
             RenderScene context = isFirstPerson ? RenderScene.FIRST_PERSON : RenderScene.WORLD;
             model.render(player, params.bodyYaw, params.bodyPitch, params.translation, tickDelta, matrixStack, packedLight,
-                    context, params.glideRotation);
+                    context, params.rotation());
 
             if (needsPostRenderSync) {
                 FirstPersonManager.postRender(modelHandle, player, tickDelta);

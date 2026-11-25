@@ -8,12 +8,18 @@ public final class MutableRenderPose {
     public float bodyYaw;
     public float bodyPitch;
     public Quaternionf glideRotation;
+    public Quaternionf bodyRotation;
     public final Vector3f translation = new Vector3f();
+
+    public Quaternionf rotation() {
+        return glideRotation != null ? glideRotation : bodyRotation;
+    }
 
     public void reset() {
         bodyYaw = 0.0f;
         bodyPitch = 0.0f;
         glideRotation = null;
+        bodyRotation = null;
         translation.zero();
     }
 }

@@ -18,12 +18,22 @@ public final class PlayerRenderHelper {
     private PlayerRenderHelper() {}
 
     public static MutableRenderPose calculateMutableRenderPose(AbstractClientPlayer player, ManagedModel modelData, float tickDelta) {
+        return calculateMutableRenderPose(player, modelData, tickDelta, true);
+    }
+
+    static MutableRenderPose calculateMutableRenderPose(AbstractClientPlayer player, ManagedModel modelData,
+                                                        float tickDelta, boolean allowFlightLean) {
         MutableRenderPose params = new MutableRenderPose();
         ModelRenderProperties renderProperties = modelData.renderProperties();
         float vrBodyYaw = FirstPersonManager.vrRuntime().getBodyYawDegrees(player, tickDelta);
         params.bodyYaw = Float.isFinite(vrBodyYaw) ? vrBodyYaw : player.yBodyRot;
         params.bodyPitch = 0.0f;
         params.translation.zero();
+
+        var flightLean = modelData.entityState().flightLean;
+        boolean leanAllowed = allowFlightLean && player.isAlive() && !modelData.entityState().playStageAnim
+                && !player.isPassenger() && !player.isSleeping() && !player.isSwimming() && !player.isVisuallyCrawling();
+        if (!leanAllowed || player.isFallFlying()) flightLean.reset();
 
         if (player.isFallFlying()) {
             float duration = player.getFallFlyingTicks() + tickDelta;
@@ -53,6 +63,9 @@ public final class PlayerRenderHelper {
         } else if (player.isVisuallyCrawling()) {
             params.bodyPitch = renderProperties.crawlingPitch();
             params.translation.set(renderProperties.crawlingTranslation());
+        } else if (leanAllowed) {
+            flightLean.apply(params, player.getAbilities().flying, player.tickCount, tickDelta,
+                    player.getX() - player.xo, player.getZ() - player.zo);
         }
 
         return params;

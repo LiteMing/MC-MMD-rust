@@ -56,7 +56,7 @@ public final class LivingEntityModelStateHelper {
                                       String modelName,
                                       boolean stagePlaying,
                                       boolean vrActive,
-                                      Quaternionfc glideRotation) {
+                                      Quaternionfc bodyRotation) {
         if (stagePlaying) {
             scenePort.setHeadAngle(modelHandle, 0.0f, 0.0f, 0.0f, context.isWorldScene());
         } else if (!vrActive) {
@@ -78,14 +78,18 @@ public final class LivingEntityModelStateHelper {
         float posX = (float) (renderOrigin.x * MODEL_SCALE);
         float posY = (float) (renderOrigin.y * MODEL_SCALE);
         float posZ = (float) (renderOrigin.z * MODEL_SCALE);
-        if (glideRotation == null) {
+        if (bodyRotation == null) {
             float bodyYaw = entity instanceof Player player
                     ? resolveBodyYaw(player, tickDelta)
                     : Mth.rotLerp(tickDelta, entity.yBodyRotO, entity.yBodyRot) * Mth.DEG_TO_RAD;
             scenePort.setModelPositionAndYaw(modelHandle, posX, posY, posZ, bodyYaw);
         } else {
-            Quaternionf modelToWorld = new Quaternionf().rotationY(-entityYaw * Mth.DEG_TO_RAD).mul(glideRotation);
-            scenePort.setModelGlideTransform(modelHandle, posX, posY, posZ, modelToWorld);
+            Quaternionf modelToWorld = new Quaternionf().rotationY(-entityYaw * Mth.DEG_TO_RAD).mul(bodyRotation);
+            if (entity.isFallFlying()) {
+                scenePort.setModelGlideTransform(modelHandle, posX, posY, posZ, modelToWorld);
+            } else {
+                scenePort.setModelOrientation(modelHandle, posX, posY, posZ, modelToWorld);
+            }
         }
     }
 

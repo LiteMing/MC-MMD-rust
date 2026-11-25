@@ -72,6 +72,7 @@ final class PlayerRagdollRender {
             pose.bodyYaw = fall.yaw;
             pose.bodyPitch = 0;
             pose.glideRotation = null;
+            pose.bodyRotation = null;
             pose.translation.set((float) offset.x, (float) offset.y, (float) offset.z);
         }
     }

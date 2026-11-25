@@ -9,6 +9,8 @@ public interface NativeScenePort {
 
     void setModelPositionAndYaw(long modelHandle, float x, float y, float z, float yawRadians);
 
+    default void setModelOrientation(long modelHandle, float x, float y, float z, Quaternionfc rotation) {
+    }
     default void setModelGlideTransform(long modelHandle, float x, float y, float z, Quaternionfc rotation) {
     }
 

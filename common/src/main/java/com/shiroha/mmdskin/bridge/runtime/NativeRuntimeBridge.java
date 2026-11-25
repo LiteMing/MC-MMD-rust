@@ -6,6 +6,7 @@ import com.shiroha.mmdskin.config.PhysicsConfigSnapshot;
 import java.nio.ByteBuffer;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
+import org.joml.Matrix3f;
 import org.joml.Quaternionfc;
 
 /** 文件职责：集中封装渲染运行时需要的 native 调用。 */
@@ -504,6 +505,16 @@ public final class NativeRuntimeBridge implements
     @Override
     public void setModelPositionAndYaw(long modelHandle, float x, float y, float z, float yawRadians) {
         nativeFunc().SetModelPositionAndYaw(modelHandle, x, y, z, yawRadians);
+    }
+
+    @Override
+    public void setModelOrientation(long modelHandle, float x, float y, float z, Quaternionfc rotation) {
+        Matrix3f basis = rotation.get(new Matrix3f());
+        nativeFunc().SetModelTransform(modelHandle,
+                basis.m00(), basis.m01(), basis.m02(), 0f,
+                basis.m10(), basis.m11(), basis.m12(), 0f,
+                basis.m20(), basis.m21(), basis.m22(), 0f,
+                x, y, z, 1f);
     }
 
     @Override

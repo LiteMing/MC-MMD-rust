@@ -3,6 +3,7 @@ package com.shiroha.mmdskin.player.runtime;
 import com.shiroha.mmdskin.api.ModelStateApi;
 import com.shiroha.mmdskin.player.animation.GesturePlayback;
 import com.shiroha.mmdskin.player.animation.PlayerLocomotion;
+import com.shiroha.mmdskin.player.render.CreativeFlightLean;
 import com.shiroha.mmdskin.bridge.runtime.NativeMatrixPort;
 import java.nio.ByteBuffer;
 import net.minecraft.world.item.Item;
@@ -69,6 +70,7 @@ public class EntityAnimState {
     public boolean[] actionMasks = new boolean[4];
     public boolean actionMasksInitialized;
     public final PlayerLocomotion locomotion = new PlayerLocomotion();
+    public final CreativeFlightLean flightLean = new CreativeFlightLean();
     public boolean ragdollAttempted;
     public int lastSwingTime = -1;
     public int gaitTick = Integer.MIN_VALUE;
@@ -103,6 +105,7 @@ public class EntityAnimState {
 
     public void invalidateStateLayers() {
         locomotion.reset();
+        flightLean.reset();
         lastSwingTime = -1;
         gaitTick = Integer.MIN_VALUE;
         gaitSide = 0;
