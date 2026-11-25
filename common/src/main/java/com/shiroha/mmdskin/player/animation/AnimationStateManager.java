@@ -26,6 +26,8 @@ public class AnimationStateManager {
     private static final int UPPER_BODY = 1;
     private static final int RIGHT = 2;
     private static final int LEFT = 3;
+    private static final String[] CARRY = {"carryRight", "carryLeft"};
+    private static final String[] READY = {"readyRight", "readyLeft"};
     private static final float LOCOMOTION_BLEND = 0.18f;
     private static final float ACTION_BLEND = 0.09f;
     private static final float TAKEOFF_BLEND = 0.12f;
@@ -307,7 +309,8 @@ public class AnimationStateManager {
         String key = state.holdAnimationKeys[layer];
         long handle = model.animationLibrary().animationIfPresent(key);
         if (handle == 0) {
-            key = layer == RIGHT ? "carryRight" : "carryLeft";
+            String[] poses = BattlePoseApi.isInBattle(player) ? READY : CARRY;
+            key = poses[layer - RIGHT];
             handle = model.animationLibrary().animation(key);
         }
         if (handle != 0) {

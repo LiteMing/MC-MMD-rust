@@ -105,15 +105,45 @@ def air_motion(name, frames):
     write_motion(ASSETS / (name + ".vmd"), [record for frames in tracks.values() for record in frames])
 
 
-def carry_motion(side, direction, suffix):
-    pose = [
-        (side + "腕", (-14, 9 * direction, 50 * direction)),
-        (side + "ひじ", (0, -39 * direction, 0)),
-        (side + "手首", (-4, 0, 5 * direction)),
-        *hand_pose(side, direction, 22),
-    ]
+ARM_BONES = ("腕", "ひじ", "手首")
+CARRY_ARM = ((-1, 1, 6), (2, -34, 53), (-43, -4, 14))
+READY_ARM = ((2, -3, 6), (15, -70, 42), (-48, 14, -2))
+OVERHEAD_THROW_ARM = ((-8, 1, -59), (-33, 13, -79), (34, -22, 15))
+
+
+def arm_pose(side, direction, rotations):
+    for bone, (x, y, z) in zip(ARM_BONES, rotations):
+        yield side + bone, (x, y * direction, z * direction)
+
+
+def carry_motion(name, side, direction, rotations):
+    pose = [*arm_pose(side, direction, rotations), *hand_pose(side, direction, 30)]
     keys = [key(bone, frame, rotation) for bone, rotation in pose for frame in (0, 30)]
-    write_motion(ASSETS / ("carry" + suffix + ".vmd"), keys)
+    write_motion(ASSETS / (name + ".vmd"), keys)
+
+
+def battle_idle():
+    # Keep the stock idle's weight shifts and leg IK, and put the forearms in front of the torso.
+    data = (ASSETS / "idle.vmd").read_bytes()
+    count, = struct.unpack_from("<I", data, 50)
+    replacements = {"上半身": (-4, -4, 0), "上半身2": (-2, 0, 0)}
+    for side, direction in HANDS:
+        replacements.update(arm_pose(side, direction, READY_ARM))
+        replacements.update(hand_pose(side, direction, 33))
+    names = {bone.encode("cp932") for bone in replacements}
+    keys = [data[i:i+111] for i in range(54, 54 + count * 111, 111)
+            if data[i:i+15].rstrip(b"\0") not in names]
+    keys.extend(key(bone, frame, rotation) for bone, rotation in replacements.items() for frame in (0, 60))
+    # Battle does not carry over any face morphs or non-pose tracks from idle.
+    write_motion(ASSETS / "idle_battle.vmd", keys)
+
+
+def trident_charge(side, direction, suffix):
+    keys = [key(bone, 0, rotation) for bone, rotation in arm_pose(side, direction, READY_ARM)]
+    keys.extend(key(bone, frame, rotation) for bone, rotation in arm_pose(side, direction, OVERHEAD_THROW_ARM)
+                for frame in (11, 32))
+    keys.extend(key(bone, 0, rotation) for bone, rotation in hand_pose(side, direction, 36))
+    write_motion(ASSETS / ("itemActive_minecraft.trident_" + suffix + "_using.vmd"), keys)
 
 
 # Both weapons use a mirrored pair of arm poses. The bow hand extends while the other
@@ -134,8 +164,8 @@ def ranged_motion(weapon, direction, suffix):
     keys = [key("上半身2", 0)]
     for side, pose in zip(("右", "左") if direction == 1 else ("左", "右"), RANGED_POSES[weapon]):
         hand_direction = 1 if side == "右" else -1
-        for bone, (x, y, z), ready in zip(("腕", "ひじ", "手首"), pose,
-                                          ((-14, 9, 50), (0, -39, 0), (-4, 0, 5))):
+        for bone, (x, y, z), ready in zip(ARM_BONES, pose,
+                                          CARRY_ARM):
             keys.append(key(side + bone, 0, (ready[0], hand_direction * ready[1], hand_direction * ready[2])))
             for frame in (12, 30):
                 keys.append(key(side + bone, frame, (x, direction * y, direction * z)))
@@ -150,8 +180,11 @@ def main():
         complete_tracks(path)
     for name, frames in (("jump", HOP), ("air", FALL), ("land", LAND)):
         air_motion(name, frames)
+    battle_idle()
     for (side, direction), suffix in zip(HANDS, ("Right", "Left")):
-        carry_motion(side, direction, suffix)
+        carry_motion("carry" + suffix, side, direction, CARRY_ARM)
+        carry_motion("ready" + suffix, side, direction, READY_ARM)
+        trident_charge(side, direction, suffix)
         for weapon in RANGED_POSES:
             ranged_motion(weapon, direction, suffix)
 
