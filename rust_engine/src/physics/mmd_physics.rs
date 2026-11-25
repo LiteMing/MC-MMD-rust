@@ -19,11 +19,6 @@ use super::mmd_rigid_body::{MmdRigidBodyData, PhysicsMode};
 const GLIDE_GRAVITY_SCALE: f32 = 0.15;
 const GLIDE_DRAG_COEFFICIENT: f32 = 12.0;
 const MAX_GLIDE_DRAG_ACCELERATION: f32 = 24.0;
-const DEFAULT_MODEL_SCALE: f32 = 0.09;
-const MAX_RECOVERY_DRIFT: f32 = 0.85;
-const MAX_MOVING_RECOVERY_DRIFT: f32 = 1.4;
-const MIN_RECOVERY_ROTATION_DOT: f32 = 0.5373; // cos(115° / 2)
-const FLIP_CONFIRM_SECONDS: f32 = 0.075;
 
 fn median_dynamic_mass(bodies: &[PmxRigidBody]) -> f32 {
     let mut masses: Vec<f32> = bodies.iter()
@@ -97,6 +92,10 @@ impl Pose {
     fn matrix(self) -> Mat4 {
         Mat4::from_rotation_translation(self.rotation, self.position)
     }
+
+    fn is_finite(self) -> bool {
+        self.position.is_finite() && self.rotation.to_array().iter().all(|value| value.is_finite())
+    }
 }
 
 struct KinematicTarget {
@@ -108,11 +107,10 @@ struct KinematicTarget {
 
 struct DynamicTarget {
     bone_index: usize,
-    // Sampled on the solver's timeline for both recovery and mode-2 anchoring.
+    // Sampled on the solver's timeline for PhysicsWithBone anchoring.
     pose: Pose,
     step_start: Pose,
     sampled: Pose,
-    flipped_seconds: f32,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -150,7 +148,6 @@ pub struct MMDPhysics {
 
     kinematic_targets: Vec<KinematicTarget>,
     dynamic_targets: Vec<Option<DynamicTarget>>,
-    model_scale: f32,
     jointed_collision_pairs: HashSet<(usize, usize)>,
     previous_velocities: Vec<[VelocityHistory; 2]>,
     target_step_start: Vec<Pose>,
@@ -196,7 +193,6 @@ impl MMDPhysics {
             dynamic_bone_buf: Vec::new(),
             kinematic_targets: Vec::new(),
             dynamic_targets: Vec::new(),
-            model_scale: DEFAULT_MODEL_SCALE,
             jointed_collision_pairs: HashSet::new(),
             previous_velocities: Vec::new(),
             target_step_start: Vec::new(),
@@ -362,7 +358,7 @@ impl MMDPhysics {
             let bone_index = usize::try_from(body.bone_index).ok()?;
             let bone = *bone_transforms.get(bone_index)?;
             let pose = Pose::from_matrix(body.compute_body_matrix(super::inv_z(bone)));
-            Some(DynamicTarget { bone_index, pose, step_start: pose, sampled: pose, flipped_seconds: 0.0 })
+            Some(DynamicTarget { bone_index, pose, step_start: pose, sampled: pose })
         }).collect();
         self.previous_velocities = vec![[VelocityHistory::default(); 2]; self.rigid_bodies.len()];
 
@@ -417,7 +413,6 @@ impl MMDPhysics {
     }
 
     pub(crate) fn set_cloth_terrain(&mut self, frame: RenderFrame, anchor: DVec3, boxes: Option<&[f32]>) {
-        self.model_scale = frame.scale;
         let terrain = self.cloth_terrain.get_or_insert_with(ClothTerrain::new);
         terrain.set_frame(frame);
         if let Some(boxes) = boxes {
@@ -495,7 +490,7 @@ impl MMDPhysics {
             self.world.reset_contacts();
             self.render_previous_dynamic_pose.fill(None);
             self.render_current_dynamic_pose.fill(None);
-            self.capture_dynamic_poses(None);
+            self.capture_dynamic_poses();
             self.last_step_position = current_model.position;
             self.smoothed_velocity = Vec3::ZERO;
             self.step_remainder = 0.0;
@@ -639,14 +634,13 @@ impl MMDPhysics {
         self.world.step(step, 1, step);
         self.clamp_velocities(config);
         self.suppress_reversing_velocities();
-        self.capture_dynamic_poses(Some(step));
+        self.capture_dynamic_poses();
     }
 
     fn reset_dynamic_targets(&mut self, bones: &[Mat4]) {
         self.sample_dynamic_targets(bones);
         for target in self.dynamic_targets.iter_mut().flatten() {
             target.pose = target.sampled;
-            target.flipped_seconds = 0.0;
         }
         self.previous_velocities.fill([VelocityHistory::default(); 2]);
     }
@@ -672,36 +666,22 @@ impl MMDPhysics {
         }
     }
 
-    fn capture_dynamic_poses(&mut self, step: Option<f32>) {
-        let motion = (self.smoothed_velocity.length() / 12.0).clamp(0.0, 1.0);
-        let max_drift = (MAX_RECOVERY_DRIFT
-            + (MAX_MOVING_RECOVERY_DRIFT - MAX_RECOVERY_DRIFT) * motion) / self.model_scale;
-        let mut recovered = false;
+    fn capture_dynamic_poses(&mut self) {
+        let mut recovered_invalid_pose = false;
         for (index, rb) in self.rigid_bodies.iter().enumerate() {
             if rb.physics_mode == PhysicsMode::FollowBone { continue; }
             let Some(body) = &rb.bullet_body else { continue };
             // MotionState is already interpolated on Bullet's timeline.
             let mut pose = Pose::from_matrix(body.get_simulated_transform());
-            if let (Some(step), Some(target)) = (step, &mut self.dynamic_targets[index]) {
-                let alignment = pose.rotation.dot(target.pose.rotation).abs();
-                let angular_speed = body.get_angular_velocity().length();
-                if alignment < MIN_RECOVERY_ROTATION_DOT && angular_speed < 0.75 {
-                    target.flipped_seconds += step;
-                } else {
-                    target.flipped_seconds = 0.0;
-                }
-                let drift_squared = pose.position.distance_squared(target.pose.position);
-                if !alignment.is_finite() || !drift_squared.is_finite()
-                    || drift_squared > max_drift * max_drift || target.flipped_seconds >= FLIP_CONFIRM_SECONDS
-                {
-                    pose = target.pose;
-                    body.reset_transform(pose.matrix());
-                    // Keep interpolation from replaying the broken pose after a reset.
-                    self.render_previous_dynamic_pose[index] = Some(pose);
-                    self.previous_velocities[index] = [VelocityHistory::default(); 2];
-                    target.flipped_seconds = 0.0;
-                    recovered = true;
-                } else if rb.physics_mode == PhysicsMode::PhysicsWithBone {
+            if !pose.is_finite() {
+                let Some(target) = self.dynamic_targets[index].as_ref() else { continue };
+                if !target.pose.is_finite() { continue; }
+                pose = target.pose;
+                body.reset_transform(pose.matrix());
+                self.previous_velocities[index] = [VelocityHistory::default(); 2];
+                recovered_invalid_pose = true;
+            } else if rb.physics_mode == PhysicsMode::PhysicsWithBone {
+                if let Some(target) = self.dynamic_targets[index].as_ref() {
                     pose.position = target.pose.position;
                     self.world.anchor_rigid_body_position(body, pose.position);
                 }
@@ -711,7 +691,7 @@ impl MMDPhysics {
             }
             self.render_current_dynamic_pose[index] = Some(pose);
         }
-        if recovered {
+        if recovered_invalid_pose {
             self.world.reset_contacts();
         }
     }
@@ -1127,7 +1107,7 @@ mod tests {
     }
 
     #[test]
-    fn persistent_low_speed_flip_recovers_to_the_current_bone_pose() {
+    fn finite_physics_flip_is_not_snapped_to_the_animation_pose() {
         let mut physics = MMDPhysics::new().unwrap();
         let mut cloth = sphere(RigidBodyMode::Dynamic, 0.0, 1, 0);
         cloth.bone_index = 0;
@@ -1145,7 +1125,8 @@ mod tests {
 
         let body = physics.rigid_bodies[0].bullet_body.as_ref().unwrap();
         let (_, rotation, position) = body.get_transform().to_scale_rotation_translation();
-        assert!(rotation.dot(Quat::IDENTITY).abs() > 0.999, "rotation {rotation:?}");
+        let flipped = Quat::from_rotation_x(std::f32::consts::PI);
+        assert!(rotation.dot(flipped).abs() > 0.999, "rotation {rotation:?}");
         assert!(position.length() < 1e-4, "position {position:?}");
         assert!(body.get_linear_velocity().length() < 1e-4);
         assert!(body.get_angular_velocity().length() < 1e-4);
