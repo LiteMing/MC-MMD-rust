@@ -75,8 +75,8 @@ impl MmdJointData {
                 .chain(angular_min.into_iter().zip(angular_max));
             for (axis, (lower, upper)) in spans.enumerate() {
                 let narrow = (0.0..0.001).contains(&(upper - lower));
-                let cfm = if initially_touching && narrow { 0.05 } else { 0.03 };
-                c.set_param(BT_CONSTRAINT_STOP_ERP, 0.12, axis as i32);
+                let cfm = if initially_touching && narrow { 0.08 } else { 0.05 };
+                c.set_param(BT_CONSTRAINT_STOP_ERP, 0.08, axis as i32);
                 c.set_param(BT_CONSTRAINT_STOP_CFM, cfm, axis as i32);
             }
 
