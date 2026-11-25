@@ -95,7 +95,7 @@ final class GpuSkinningModelRenderer {
                                         target.subMeshDataBuf, target.subMeshCount, target::effectiveMaterialAlpha,
                                         () -> target.renderBounds(ShaderConstants.MAX_BONES,
                                                 Math.min(128, target.cachedDispatchParams.morphCount())))) : null;
-                renderToon(target, light.intensity(), water);
+                renderToon(target, light.intensity(), water, scene, entityIn);
             } else {
                 renderNormal(target, minecraft, light.intensity(), light.blockLight(), light.skyLight(), light.skyDarken());
             }
@@ -297,17 +297,21 @@ final class GpuSkinningModelRenderer {
         target.lastSkyBrightness = skyBrightness;
     }
 
-    private static void renderToon(GpuSkinningModelInstance target, float lightIntensity, SurfaceRain water) {
+    private static void renderToon(GpuSkinningModelInstance target, float lightIntensity, SurfaceRain water,
+                                    RenderScene scene, Entity entity) {
         boolean outline = GpuSkinningModelInstance.toonConfig.isOutlineEnabled();
         var mainTarget = Minecraft.getInstance().getMainRenderTarget();
         boolean multisampled = ToonMultisampleTarget.begin(mainTarget, outline, target, ShaderConstants.MAX_BONES,
                 Math.min(128, target.cachedDispatchParams.morphCount()), target.mats,
                 target.modelViewMatBuff, target.projMatBuff);
+        var cameraFade = ToonRenderHelper.cameraFadeParams(target, entity, scene,
+                target.modelViewMatBuff, ShaderConstants.MAX_BONES,
+                Math.min(128, target.cachedDispatchParams.morphCount()));
         boolean drawn = false;
         try {
-            renderToonMainPass(target, lightIntensity, water, false);
-            if (outline) renderOutlinePass(target);
-            renderToonMainPass(target, lightIntensity, water, true);
+            renderToonMainPass(target, lightIntensity, water, false, cameraFade);
+            if (outline) renderOutlinePass(target, cameraFade);
+            renderToonMainPass(target, lightIntensity, water, true, cameraFade);
             drawn = true;
         } finally {
             if (multisampled) ToonMultisampleTarget.end(mainTarget, drawn);
@@ -315,7 +319,9 @@ final class GpuSkinningModelRenderer {
         GL46C.glUseProgram(0);
     }
 
-    private static void renderToonMainPass(GpuSkinningModelInstance target, float lightIntensity, SurfaceRain water, boolean translucent) {
+    private static void renderToonMainPass(GpuSkinningModelInstance target, float lightIntensity,
+                                           SurfaceRain water, boolean translucent,
+                                           ToonRenderHelper.CameraFadeParams cameraFade) {
         GpuSkinningModelInstance.toonShaderCpu.useMain();
         int toonPosLoc = GpuSkinningModelInstance.toonShaderCpu.getPositionLocation();
         int toonNorLoc = GpuSkinningModelInstance.toonShaderCpu.getNormalLocation();
@@ -341,6 +347,8 @@ final class GpuSkinningModelRenderer {
         GpuSkinningModelInstance.toonShaderCpu.setProjectionMatrix(target.projMatBuff);
         GpuSkinningModelInstance.toonShaderCpu.setModelViewMatrix(target.modelViewMatBuff);
         ToonRenderHelper.setupToonUniforms(GpuSkinningModelInstance.toonShaderCpu, lightIntensity, target.light0Direction);
+        GpuSkinningModelInstance.toonShaderCpu.setCameraFadeParams(
+                cameraFade.nearStart(), cameraFade.nearEnd(), cameraFade.entityAlpha());
 
         ToonRenderHelper.bindSphereUv(target.sphereUvBuffer);
         GpuSkinningModelInstance.toonShaderCpu.bindSurfaceRain(water);
@@ -356,7 +364,8 @@ final class GpuSkinningModelRenderer {
 
     }
 
-    private static void renderOutlinePass(GpuSkinningModelInstance target) {
+    private static void renderOutlinePass(GpuSkinningModelInstance target,
+                                          ToonRenderHelper.CameraFadeParams cameraFade) {
         GpuSkinningModelInstance.toonShaderCpu.useOutline();
 
         int posLoc = GpuSkinningModelInstance.toonShaderCpu.getOutlinePositionLocation();
@@ -383,6 +392,8 @@ final class GpuSkinningModelRenderer {
         GpuSkinningModelInstance.toonShaderCpu.setOutlineProjectionMatrix(target.projMatBuff);
         GpuSkinningModelInstance.toonShaderCpu.setOutlineModelViewMatrix(target.modelViewMatBuff);
         ToonRenderHelper.setupOutlineUniforms(GpuSkinningModelInstance.toonShaderCpu);
+        GpuSkinningModelInstance.toonShaderCpu.setOutlineCameraFadeParams(
+                cameraFade.nearStart(), cameraFade.nearEnd(), cameraFade.entityAlpha());
         RenderSystem.depthMask(false);
         GL46C.glCullFace(GL46C.GL_FRONT);
         RenderSystem.enableCull();

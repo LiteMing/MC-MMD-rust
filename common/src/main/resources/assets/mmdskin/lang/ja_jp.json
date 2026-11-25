@@ -102,6 +102,8 @@
   "gui.mmdskin.mod_settings.toon_specular_intensity.tooltip": "スペキュラハイライトの明るさ（0-100%）",
   "gui.mmdskin.mod_settings.toon_model_antialiasing": "モデルのアンチエイリアス（MSAA）",
   "gui.mmdskin.mod_settings.toon_model_antialiasing.tooltip": "アウトラインを無効にしても、Toon モデルの輪郭を滑らかにします。",
+  "gui.mmdskin.mod_settings.camera_proximity_fade": "カメラ接近ディザーフェード",
+  "gui.mmdskin.mod_settings.camera_proximity_fade.tooltip": "一人称時の首元の開口と、三人称カメラ接近時のローカルモデルをディザーパターンでフェードします。",
   "gui.mmdskin.mod_settings.toon_outline": "アウトラインを有効化",
   "gui.mmdskin.mod_settings.toon_outline.tooltip": "モデルにアウトライン効果を追加",
   "gui.mmdskin.mod_settings.toon_outline_width": "アウトライン幅",

@@ -104,6 +104,10 @@ public class ConfigManager {
         return provider == null || provider.isToonModelAntialiasingEnabled();
     }
 
+    public static boolean isCameraProximityFadeEnabled() {
+        return provider == null || provider.isCameraProximityFadeEnabled();
+    }
+
     public static float getToonOutlineWidth() {
         return provider != null ? provider.getToonOutlineWidth() : 0.0022f;
     }

@@ -5,12 +5,17 @@ import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.BufferUploader;
 import com.shiroha.mmdskin.NativeFunc;
 import com.shiroha.mmdskin.bridge.runtime.NativeRenderBackendPort;
+import com.shiroha.mmdskin.config.ConfigManager;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.texture.TextureManager;
 import org.joml.Vector3f;
 import org.lwjgl.opengl.GL46C;
 import org.lwjgl.system.MemoryUtil;
 import com.shiroha.mmdskin.render.material.ModelMaterial;
+import com.shiroha.mmdskin.render.backend.BaseModelInstance;
+import com.shiroha.mmdskin.render.scene.RenderScene;
+import net.minecraft.world.entity.Entity;
+import org.joml.Matrix4f;
 import com.shiroha.mmdskin.render.material.SubMeshDrawHelper;
 import java.nio.ByteBuffer;
 
@@ -21,6 +26,53 @@ public class ToonRenderHelper {
 
     private static final ToonConfig toonConfig = ToonConfig.getInstance();
     private static final float ALPHA_CUTOFF = 1.0f / 255.0f;
+
+    public record CameraFadeParams(float nearStart, float nearEnd, float entityAlpha) {
+        private static final CameraFadeParams DISABLED = new CameraFadeParams(0.0f, 0.0f, 1.0f);
+    }
+
+    public static CameraFadeParams cameraFadeParams(BaseModelInstance model, Entity entity, RenderScene scene,
+                                                    java.nio.FloatBuffer modelView, int gpuBones, int gpuMorphs) {
+        if (!ConfigManager.isCameraProximityFadeEnabled() || scene == null || !scene.isWorldScene()
+                || entity == null || model.isVrActive()) {
+            return CameraFadeParams.DISABLED;
+        }
+
+        Minecraft minecraft = Minecraft.getInstance();
+        if (entity != minecraft.player || minecraft.getCameraEntity() != entity) {
+            return CameraFadeParams.DISABLED;
+        }
+
+        boolean firstPerson = minecraft.options.getCameraType().isFirstPerson();
+        if (scene.isFirstPerson() && firstPerson) {
+            float pitch = Math.max(0.0f, minecraft.gameRenderer.getMainCamera().getXRot());
+            float downLook = smoothstep(45.0f, 75.0f, pitch);
+            return new CameraFadeParams(lerp(0.26f, 0.34f, downLook),
+                    lerp(0.10f, 0.14f, downLook), 1.0f);
+        }
+
+        if (firstPerson) return CameraFadeParams.DISABLED;
+        float[] bounds = model.renderBounds(gpuBones, gpuMorphs);
+        if (bounds == null) return CameraFadeParams.DISABLED;
+
+        float centerX = (bounds[0] + bounds[3]) * 0.5f;
+        float centerY = bounds[1] + (bounds[4] - bounds[1]) * 0.55f;
+        float centerZ = (bounds[2] + bounds[5]) * 0.5f;
+        var view = new Matrix4f().set(modelView.duplicate().position(0));
+        var viewCenter = view.transformPosition(centerX, centerY, centerZ, new org.joml.Vector3f());
+        float torsoDistance = viewCenter.length();
+        float entityAlpha = smoothstep(0.28f, 0.90f, torsoDistance);
+        return new CameraFadeParams(0.08f, 0.025f, entityAlpha);
+    }
+
+    private static float lerp(float from, float to, float amount) {
+        return from + (to - from) * amount;
+    }
+
+    private static float smoothstep(float edge0, float edge1, float value) {
+        float t = Math.max(0.0f, Math.min(1.0f, (value - edge0) / (edge1 - edge0)));
+        return t * t * (3.0f - 2.0f * t);
+    }
 
     public static int uploadSphereUv(NativeRenderBackendPort backend, long model, int vertexCount) {
         long address = backend.getSphereUvDataAddress(model);

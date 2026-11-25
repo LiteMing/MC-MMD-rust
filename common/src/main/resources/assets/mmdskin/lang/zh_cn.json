@@ -105,6 +105,8 @@
   "gui.mmdskin.mod_settings.toon_specular_intensity.tooltip": "高光亮度（0-100%）",
   "gui.mmdskin.mod_settings.toon_model_antialiasing": "模型抗锯齿（MSAA）",
   "gui.mmdskin.mod_settings.toon_model_antialiasing.tooltip": "平滑 Toon 模型边缘，关闭描边时仍生效。",
+  "gui.mmdskin.mod_settings.camera_proximity_fade": "相机近距网点渐隐",
+  "gui.mmdskin.mod_settings.camera_proximity_fade.tooltip": "第一人称淡化残留脖子开口，第三人称镜头靠近模型时以网点方式渐隐。",
   "gui.mmdskin.mod_settings.toon_outline": "启用描边",
   "gui.mmdskin.mod_settings.toon_outline.tooltip": "为模型添加轮廓描边效果",
   "gui.mmdskin.mod_settings.toon_outline_width": "描边宽度",

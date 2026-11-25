@@ -38,6 +38,28 @@ layout(location = 1) out vec4 fragData1;
 layout(location = 2) out vec4 fragData2;
 layout(location = 3) out vec4 fragData3;
 
+
+uniform vec3 CameraFadeParams;
+
+const float BAYER4[16] = float[16](
+     0.0,  8.0,  2.0, 10.0,
+    12.0,  4.0, 14.0,  6.0,
+     3.0, 11.0,  1.0,  9.0,
+    15.0,  7.0, 13.0,  5.0
+);
+
+float bayerThreshold(ivec2 pixel) {
+    ivec2 cell = pixel & ivec2(3);
+    return (BAYER4[cell.y * 4 + cell.x] + 0.5) / 16.0;
+}
+
+float cameraFadeCoverage(float distanceToCamera) {
+    float coverage = clamp(CameraFadeParams.z, 0.0, 1.0);
+    if (CameraFadeParams.x > CameraFadeParams.y) {
+        coverage = min(coverage, smoothstep(CameraFadeParams.y, CameraFadeParams.x, distanceToCamera));
+    }
+    return coverage;
+}
 float saturate(float value) {
     return clamp(value, 0.0, 1.0);
 }
@@ -161,6 +183,9 @@ void main() {
 
     if (MaterialEmissive) finalColor = max(finalColor, albedo);
     finalColor = finalColor * (1.0 - rain.dropLip) + rainClearcoat(rain, normal, viewDir, halfDir, fresnel);
+
+    float cameraCoverage = cameraFadeCoverage(length(viewPos));
+    if (cameraCoverage <= bayerThreshold(ivec2(gl_FragCoord.xy))) discard;
 
     fragColor = vec4(finalColor, TranslucentPass ? alpha : 1.0);
     fragData1 = vec4(normal * 0.5 + 0.5, 1.0);

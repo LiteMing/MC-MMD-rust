@@ -102,6 +102,8 @@
   "gui.mmdskin.mod_settings.toon_specular_intensity.tooltip": "Specular highlight brightness (0-100%)",
   "gui.mmdskin.mod_settings.toon_model_antialiasing": "Model Anti-Aliasing (MSAA)",
   "gui.mmdskin.mod_settings.toon_model_antialiasing.tooltip": "Smooths Toon model edges even with outlines disabled.",
+  "gui.mmdskin.mod_settings.camera_proximity_fade": "Camera Proximity Dither Fade",
+  "gui.mmdskin.mod_settings.camera_proximity_fade.tooltip": "Dithers nearby Toon geometry in first person and fades the local model when the third-person camera gets too close.",
   "gui.mmdskin.mod_settings.toon_outline": "Enable Outline",
   "gui.mmdskin.mod_settings.toon_outline.tooltip": "Add outline stroke effect to the model",
   "gui.mmdskin.mod_settings.toon_outline_width": "Outline Width",

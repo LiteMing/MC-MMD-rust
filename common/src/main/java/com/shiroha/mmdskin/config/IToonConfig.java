@@ -24,6 +24,8 @@ public interface IToonConfig {
 
     default boolean isToonModelAntialiasingEnabled() { return true; }
 
+    default boolean isCameraProximityFadeEnabled() { return true; }
+
     default float getToonOutlineWidth() { return 0.0022f; }
 
     default float getToonRimPower() { return 5.6f; }

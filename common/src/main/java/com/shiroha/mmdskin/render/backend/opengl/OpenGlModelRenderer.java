@@ -456,11 +456,13 @@ final class OpenGlModelRenderer {
         var mainTarget = Minecraft.getInstance().getMainRenderTarget();
         boolean multisampled = ToonMultisampleTarget.begin(mainTarget, outline, target, 0, 0, target.mats,
                 target.modelViewMatBuff, target.projMatBuff);
+        var cameraFade = ToonRenderHelper.cameraFadeParams(target, entity, scene,
+                target.modelViewMatBuff, 0, 0);
         boolean drawn = false;
         try {
-            renderToonMainPass(target, lightIntensity, water, false);
-            if (outline) renderOutlinePass(target);
-            renderToonMainPass(target, lightIntensity, water, true);
+            renderToonMainPass(target, lightIntensity, water, false, cameraFade);
+            if (outline) renderOutlinePass(target, cameraFade);
+            renderToonMainPass(target, lightIntensity, water, true, cameraFade);
             drawn = true;
         } finally {
             if (multisampled) ToonMultisampleTarget.end(mainTarget, drawn);
@@ -474,7 +476,8 @@ final class OpenGlModelRenderer {
         BufferUploader.reset();
     }
 
-    private static void renderOutlinePass(OpenGlModelInstance target) {
+    private static void renderOutlinePass(OpenGlModelInstance target,
+                                          ToonRenderHelper.CameraFadeParams cameraFade) {
         OpenGlModelInstance.toonShaderCpu.useOutline();
         int posLoc = OpenGlModelInstance.toonShaderCpu.getOutlinePositionLocation();
         int norLoc = OpenGlModelInstance.toonShaderCpu.getOutlineNormalLocation();
@@ -499,6 +502,8 @@ final class OpenGlModelRenderer {
         OpenGlModelInstance.toonShaderCpu.setOutlineProjectionMatrix(target.projMatBuff);
         OpenGlModelInstance.toonShaderCpu.setOutlineModelViewMatrix(target.modelViewMatBuff);
         ToonRenderHelper.setupOutlineUniforms(OpenGlModelInstance.toonShaderCpu);
+        OpenGlModelInstance.toonShaderCpu.setOutlineCameraFadeParams(
+                cameraFade.nearStart(), cameraFade.nearEnd(), cameraFade.entityAlpha());
         RenderSystem.depthMask(false);
         GL46C.glCullFace(GL46C.GL_FRONT);
         RenderSystem.enableCull();
@@ -516,7 +521,8 @@ final class OpenGlModelRenderer {
         if (uvLoc != -1) GL46C.glDisableVertexAttribArray(uvLoc);
     }
 
-    private static void renderToonMainPass(OpenGlModelInstance target, float lightIntensity, SurfaceRain water, boolean translucent) {
+    private static void renderToonMainPass(OpenGlModelInstance target, float lightIntensity, SurfaceRain water,
+                                            boolean translucent, ToonRenderHelper.CameraFadeParams cameraFade) {
         OpenGlModelInstance.toonShaderCpu.useMain();
         int posLoc = OpenGlModelInstance.toonShaderCpu.getPositionLocation();
         int norLoc = OpenGlModelInstance.toonShaderCpu.getNormalLocation();
@@ -541,6 +547,8 @@ final class OpenGlModelRenderer {
         OpenGlModelInstance.toonShaderCpu.setProjectionMatrix(target.projMatBuff);
         OpenGlModelInstance.toonShaderCpu.setModelViewMatrix(target.modelViewMatBuff);
         ToonRenderHelper.setupToonUniforms(OpenGlModelInstance.toonShaderCpu, lightIntensity, target.light0Direction);
+        OpenGlModelInstance.toonShaderCpu.setCameraFadeParams(
+                cameraFade.nearStart(), cameraFade.nearEnd(), cameraFade.entityAlpha());
 
         ToonRenderHelper.bindSphereUv(target.sphereUvBuffer);
         OpenGlModelInstance.toonShaderCpu.bindSurfaceRain(water);

@@ -224,6 +224,8 @@ pub struct MmdModel {
     eye_bone_index: Option<usize>,
     /// 左/右目的索引（用于取中点）
     eye_bone_pair: Option<(usize, usize)>,
+    /// Relative eye offset used when a single-eye control bone is implausibly high.
+    eye_bone_offset: Vec3,
 
     // ======== VR 手部模式 ========
     /// VR 手部渲染模式：0=全身, 1=仅左手, 2=仅右手
@@ -349,6 +351,7 @@ impl MmdModel {
             head_detection_initialized: false,
             eye_bone_index: None,
             eye_bone_pair: None,
+            eye_bone_offset: Vec3::ZERO,
         }
     }
 
@@ -756,49 +759,57 @@ impl MmdModel {
             }
         }
 
-        // 4. 查找眼睛骨骼（用于第一人称相机位置）
-        //    优先级：両目 > 目 > 左目+右目中点
-        let single_eye_names = ["両目", "目", "eye", "Eye", "Eyes", "eyes"];
+        // Prefer the two eye anchors. MMD's 両目 is often an animation handle above the head.
+        let left_names = [
+            "左目", "eye_L", "Eye_L", "LeftEye", "left_eye", "Left_Eye", "eyeL", "EyeL",
+            "左眼", "L_Eye", "eye.L", "Eye.L",
+        ];
+        let right_names = [
+            "右目", "eye_R", "Eye_R", "RightEye", "right_eye", "Right_Eye", "eyeR", "EyeR",
+            "右眼", "R_Eye", "eye.R", "Eye.R",
+        ];
         self.eye_bone_index = None;
         self.eye_bone_pair = None;
+        self.eye_bone_offset = Vec3::ZERO;
 
-        for name in &single_eye_names {
-            if let Some(idx) = self.bone_manager.find_bone_by_name(name) {
-                self.eye_bone_index = Some(idx);
-                log::info!("眼睛骨骼检测: 使用 '{}' (索引={})", name, idx);
-                break;
+        let left_idx = left_names.iter().find_map(|name| self.bone_manager.find_bone_by_name(name));
+        let right_idx = right_names.iter().find_map(|name| self.bone_manager.find_bone_by_name(name));
+        match (left_idx, right_idx) {
+            (Some(left), Some(right)) => {
+                self.eye_bone_pair = Some((left, right));
+                log::info!("眼睛骨骼检测: 使用左目({left})+右目({right})中点");
             }
-        }
+            (Some(index), None) | (None, Some(index)) => {
+                self.eye_bone_index = Some(index);
+                log::info!("眼睛骨骼检测: 使用单侧眼骨骼({index})");
+            }
+            (None, None) => {
+                let single_eye_names = ["両目", "目", "eye", "Eye", "Eyes", "eyes"];
+                let single_eye = single_eye_names.iter()
+                    .find_map(|name| self.bone_manager.find_bone_by_name(name));
+                let head_position = self.head_bone_index
+                    .and_then(|index| self.bone_manager.get_bone(index))
+                    .map(|bone| bone.initial_position);
 
-        if self.eye_bone_index.is_none() {
-            // 尝试左目+右目
-            let left_names = ["左目", "eye_L", "Eye_L", "LeftEye"];
-            let right_names = ["右目", "eye_R", "Eye_R", "RightEye"];
-            let mut left_idx = None;
-            let mut right_idx = None;
-            for name in &left_names {
-                if let Some(idx) = self.bone_manager.find_bone_by_name(name) {
-                    left_idx = Some(idx);
-                    break;
+                if let Some(index) = single_eye {
+                    let eye_position = self.bone_manager.get_bone(index).map(|bone| bone.initial_position);
+                    let floating_control = eye_position.zip(head_position)
+                        .map(|(eye, head)| eye.y - head.y > 2.2)
+                        .unwrap_or(false);
+                    if floating_control {
+                        if let Some(head_index) = self.head_bone_index {
+                            self.eye_bone_index = Some(head_index);
+                            self.eye_bone_offset = Vec3::new(0.0, 0.9, -0.35);
+                            log::warn!("眼睛骨骼检测: 单眼骨骼({index})高于头部，使用头部估算眼位");
+                        } else {
+                            self.eye_bone_index = Some(index);
+                        }
+                    } else {
+                        self.eye_bone_index = Some(index);
+                    }
+                } else {
+                    log::info!("眼睛骨骼检测: 未找到眼睛骨骼，保留既有相机锚点回退逻辑");
                 }
-            }
-            for name in &right_names {
-                if let Some(idx) = self.bone_manager.find_bone_by_name(name) {
-                    right_idx = Some(idx);
-                    break;
-                }
-            }
-            if let (Some(l), Some(r)) = (left_idx, right_idx) {
-                self.eye_bone_pair = Some((l, r));
-                log::info!("眼睛骨骼检测: 使用左目({})+右目({})中点", l, r);
-            } else if let Some(l) = left_idx {
-                self.eye_bone_index = Some(l);
-                log::info!("眼睛骨骼检测: 仅找到左目({})", l);
-            } else if let Some(r) = right_idx {
-                self.eye_bone_index = Some(r);
-                log::info!("眼睛骨骼检测: 仅找到右目({})", r);
-            } else {
-                log::info!("眼睛骨骼检测: 未找到可用眼睛骨骼");
             }
         }
     }
@@ -871,10 +882,8 @@ impl MmdModel {
 
         // 单一眼睛骨骼
         if let Some(idx) = self.eye_bone_index {
-            return self
-                .bone_manager
-                .get_bone(idx)
-                .map(|b| b.position())
+            return self.bone_manager.get_bone(idx)
+                .map(|bone| bone.local_to_world.transform_point3(self.eye_bone_offset))
                 .unwrap_or(Vec3::ZERO);
         }
 
@@ -3191,6 +3200,46 @@ mod tests {
     use crate::skeleton::BoneLink;
     use crate::vr::{VrTrackedPose, XR_TO_MODEL_SCALE};
     use crate::vrm_runtime::{ArmIkHandCalibration, BodyTrackingCalibration};
+
+    #[test]
+    fn eye_pair_takes_priority_over_high_mmd_both_eyes_handle() {
+        let mut model = MmdModel::new();
+        for (name, position) in [
+            ("頭", Vec3::new(0.0, 10.0, 0.0)),
+            ("両目", Vec3::new(0.0, 14.0, 0.0)),
+            ("左目", Vec3::new(-0.2, 12.0, -0.4)),
+            ("右目", Vec3::new(0.2, 12.2, -0.4)),
+        ] {
+            let mut bone = BoneLink::new(name.into());
+            bone.initial_position = position;
+            model.bone_manager.add_bone(bone);
+        }
+        model.bone_manager.build_hierarchy();
+
+        let eye = model.get_eye_bone_animated_position();
+
+        assert!(eye.abs_diff_eq(Vec3::new(0.0, 12.1, -0.4), 1e-5), "{eye:?}");
+        assert!(model.eye_bone_pair.is_some());
+        assert_eq!(model.eye_bone_offset, Vec3::ZERO);
+    }
+
+    #[test]
+    fn floating_single_eye_handle_falls_back_to_a_head_relative_eye_position() {
+        let mut model = MmdModel::new();
+        for (name, position) in [
+            ("頭", Vec3::new(0.0, 10.0, 0.0)),
+            ("両目", Vec3::new(0.0, 14.0, 0.0)),
+        ] {
+            let mut bone = BoneLink::new(name.into());
+            bone.initial_position = position;
+            model.bone_manager.add_bone(bone);
+        }
+        model.bone_manager.build_hierarchy();
+
+        let eye = model.get_eye_bone_animated_position();
+
+        assert!(eye.abs_diff_eq(Vec3::new(0.0, 10.9, -0.35), 1e-5), "{eye:?}");
+    }
 
     #[test]
     fn terrain_smooths_ankle_tilt_and_compensates_foot_targets_under_the_pelvis() {

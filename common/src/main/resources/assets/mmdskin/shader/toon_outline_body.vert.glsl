@@ -10,11 +10,13 @@ uniform float OutlineWidth;
 
 out vec2 texCoord0;
 out vec3 viewNormal;
+out vec3 viewPos;
 
 void main() {
     mat3 normalMatrix = transpose(inverse(mat3(ModelViewMat)));
     vec3 transformedNormal = normalize(normalMatrix * Normal);
     vec4 vPos = ModelViewMat * vec4(Position, 1.0);
+    viewPos = vPos.xyz;
 
     float viewDepth = max(-vPos.z, 0.5);
     // Hold the projected width through normal gameplay distances, with bounded extrusion.

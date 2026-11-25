@@ -75,6 +75,8 @@ public abstract class ToonShaderBase {
     private int materialSpecularLocation;
     private int outlineMaterialLocation;
     private int outlineHasDiffuseLocation;
+    private int cameraFadeLocation;
+    private int outlineCameraFadeLocation;
 
     protected int outlineProjMatLocation = -1;
     protected int outlineModelViewMatLocation = -1;
@@ -182,6 +184,8 @@ public abstract class ToonShaderBase {
         outlineSampler0Location = GL46C.glGetUniformLocation(outlineProgram, "Sampler0");
         outlineMaterialLocation = GL46C.glGetUniformLocation(outlineProgram, "MaterialEdge");
         outlineHasDiffuseLocation = GL46C.glGetUniformLocation(outlineProgram, "HasDiffuse");
+        cameraFadeLocation = GL46C.glGetUniformLocation(mainProgram, "CameraFadeParams");
+        outlineCameraFadeLocation = GL46C.glGetUniformLocation(outlineProgram, "CameraFadeParams");
     }
 
     private void initCommonAttributes() {
@@ -258,6 +262,18 @@ public abstract class ToonShaderBase {
         GL46C.glUniform1i(hasDiffuseLocation, material.tex == 0 ? 0 : 1);
         GL46C.glUniform1i(parallaxLocation, material.pupilParallax ? 1 : 0);
         bindAuxiliaryTextures(material.sphereTexture, material.toonTexture);
+    }
+
+    public void setCameraFadeParams(float nearStart, float nearEnd, float entityAlpha) {
+        if (cameraFadeLocation >= 0) {
+            GL46C.glUniform3f(cameraFadeLocation, nearStart, nearEnd, entityAlpha);
+        }
+    }
+
+    public void setOutlineCameraFadeParams(float nearStart, float nearEnd, float entityAlpha) {
+        if (outlineCameraFadeLocation >= 0) {
+            GL46C.glUniform3f(outlineCameraFadeLocation, nearStart, nearEnd, entityAlpha);
+        }
     }
 
     public void setTranslucentPass(boolean translucent) {

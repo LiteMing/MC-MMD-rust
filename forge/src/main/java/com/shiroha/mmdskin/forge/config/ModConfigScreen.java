@@ -271,6 +271,15 @@ public class ModConfigScreen {
 
         toonCategory.addEntry(entryBuilder
             .startBooleanToggle(
+                Component.translatable("gui.mmdskin.mod_settings.camera_proximity_fade"),
+                data.cameraProximityFadeEnabled)
+            .setDefaultValue(true)
+            .setTooltip(Component.translatable("gui.mmdskin.mod_settings.camera_proximity_fade.tooltip"))
+            .setSaveConsumer(value -> data.cameraProximityFadeEnabled = value)
+            .build());
+
+        toonCategory.addEntry(entryBuilder
+            .startBooleanToggle(
                 Component.translatable("gui.mmdskin.mod_settings.toon_outline"),
                 data.toonOutlineEnabled)
             .setDefaultValue(false)
