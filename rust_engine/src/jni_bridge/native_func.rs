@@ -2421,8 +2421,7 @@ pub extern "system" fn Java_com_shiroha_mmdskin_NativeFunc_CopyOriginalPositions
     let models = MODELS.read().unwrap();
     if let Some(model_arc) = models.get(&model) {
         let model = model_arc.lock().unwrap();
-        let ptr = model.get_original_positions_ptr();
-        if ptr.is_null() {
+        if vertex_count <= 0 || vertex_count as usize > model.vertices.len() {
             return 0;
         }
 
@@ -2440,9 +2439,17 @@ pub extern "system" fn Java_com_shiroha_mmdskin_NativeFunc_CopyOriginalPositions
             );
             return 0;
         }
-        unsafe {
-            let src = ptr as *const u8;
-            ptr::copy_nonoverlapping(src, dst, byte_size);
+        let positions = model.get_original_positions_ptr();
+        if positions.is_null() {
+            // CPU models do not initialize GPU skinning data. Their bind positions are in vertices.
+            let output = unsafe { std::slice::from_raw_parts_mut(dst, byte_size) };
+            for (vertex, xyz) in model.vertices.iter().zip(output.chunks_exact_mut(12)) {
+                for (value, coordinate) in vertex.position.to_array().into_iter().zip(xyz.chunks_exact_mut(4)) {
+                    coordinate.copy_from_slice(&value.to_ne_bytes());
+                }
+            }
+        } else {
+            unsafe { ptr::copy_nonoverlapping(positions.cast::<u8>(), dst, byte_size) };
         }
         return vertex_count;
     }

@@ -1816,7 +1816,11 @@ impl MmdModel {
 
     /// 获取原始顶点位置数据指针
     pub fn get_original_positions_ptr(&self) -> *const f32 {
-        self.original_positions.as_ptr()
+        if self.original_positions.is_empty() {
+            std::ptr::null()
+        } else {
+            self.original_positions.as_ptr()
+        }
     }
 
     /// 获取原始法线数据指针
