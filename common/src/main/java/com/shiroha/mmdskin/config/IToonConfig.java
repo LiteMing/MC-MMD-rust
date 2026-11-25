@@ -6,7 +6,7 @@ package com.shiroha.mmdskin.config;
 
 public interface IToonConfig {
 
-    default boolean isToonRenderingEnabled() { return false; }
+    default boolean isToonRenderingEnabled() { return true; }
 
     default boolean isSurfaceRainEnabled() { return false; }
 

@@ -36,7 +36,7 @@ public class ConfigData {
     public int animationLodMediumUpdateInterval = 2;
     public int animationLodFarUpdateInterval = 4;
 
-    public boolean toonRenderingEnabled = false;
+    public boolean toonRenderingEnabled = true;
     public boolean surfaceRainEnabled = false;
     public float thirdPersonDistance = 4f;
     public float thirdPersonYaw = 0f;

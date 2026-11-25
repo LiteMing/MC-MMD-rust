@@ -73,7 +73,7 @@ public class ConfigManager {
     }
 
     public static boolean isToonRenderingEnabled() {
-        return provider != null ? provider.isToonRenderingEnabled() : false;
+        return provider == null || provider.isToonRenderingEnabled();
     }
 
     public static boolean isSurfaceRainEnabled() {
