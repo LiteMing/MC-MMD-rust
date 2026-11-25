@@ -66,6 +66,10 @@ final class HeldItemTransform {
             if (using) orientation = relativeToPalm(grip, left ? SHIELD_BLOCK_LEFT : SHIELD_BLOCK_RIGHT);
             else if (shieldGuard) orientation = relativeToPalm(grip, left ? SHIELD_REST_LEFT : SHIELD_REST_RIGHT);
             recenter(pose, model, context, left, SHIELD_HANDLE, orientation);
+        } else if (shieldGuard && !using) {
+            // Keep a modded shield's authored display pivot.
+            pose.mulPose(left ? SHIELD_REST_LEFT : SHIELD_REST_RIGHT);
+            applyDisplayFrame(pose, left);
         } else if (item.is(Items.TRIDENT) && model.isCustomRenderer()) {
             recenter(pose, model, context, left, using ? TRIDENT_SHAFT : TRIDENT_CARRY_GRIP,
                     using ? relativeToPalm(grip, TRIDENT_CHARGE) : TRIDENT_CARRY);

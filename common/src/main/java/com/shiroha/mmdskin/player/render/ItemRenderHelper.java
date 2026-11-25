@@ -18,7 +18,6 @@ import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.HumanoidArm;
 import net.minecraft.world.item.ItemDisplayContext;
 import net.minecraft.world.item.ItemStack;
-import net.minecraft.world.item.Items;
 import org.joml.Matrix3f;
 import org.joml.Matrix4f;
 import org.joml.Quaternionf;
@@ -166,7 +165,7 @@ public class ItemRenderHelper {
                 float lookYaw = player.getViewYRot(tickDelta) - player.yBodyRot;
                 float lookPitch = Mth.lerp(tickDelta, player.xRotO, player.getXRot());
                 HeldItemTransform.apply(matrixStack, itemStack, itemModel, displayCtx, left, using, avatar, grip,
-                        lookYaw, lookPitch, itemStack.is(Items.SHIELD)
+                        lookYaw, lookPitch, AnimationStateManager.isShield(itemStack)
                                 && AnimationStateManager.isHoldingShieldPose(model, arm));
             }
             renderer.render(itemStack, displayCtx, left, matrixStack, vertexConsumers, packedLight,

@@ -9,6 +9,7 @@ import com.shiroha.mmdskin.player.render.CreativeFlightLean;
 import com.shiroha.mmdskin.bridge.runtime.NativeMatrixPort;
 import java.nio.ByteBuffer;
 import net.minecraft.world.item.Item;
+import net.minecraft.world.item.ItemStack;
 
 /** 文件职责：保存单个模型实例的动画层与手部矩阵状态。 */
 public class EntityAnimState {
@@ -85,6 +86,10 @@ public class EntityAnimState {
     public final String[] queuedSwings = new String[4];
     public final Item[] heldItems = new Item[4];
     public final String[] holdAnimationKeys = new String[4];
+    public final int[] holdPoseTick = new int[4];
+    public final ItemStack[] holdStacks = new ItemStack[4];
+    public final boolean[] holdBattle = new boolean[4];
+    public final String[] fallbackHoldKeys = new String[4];
     public final float[] footIkPositions = new float[6];
     public final float[] footTerrainOffsets = new float[13];
     public final VisualTerrainCache.GroundHit footGroundHit =

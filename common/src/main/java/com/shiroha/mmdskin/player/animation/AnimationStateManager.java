@@ -13,6 +13,7 @@ import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.HumanoidArm;
+import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.ShieldItem;
 import net.minecraft.world.item.TieredItem;
@@ -52,13 +53,26 @@ public class AnimationStateManager {
         }
 
         private static HoldPose resolve(ItemStack item, boolean battle) {
-            if (item.getItem() instanceof ShieldItem) return SHIELD;
+            if (isShield(item)) return SHIELD;
             return switch (item.getUseAnimation()) {
                 case BOW, CROSSBOW -> RANGED;
                 case SPEAR -> POLEARM;
-                default -> battle && item.getItem() instanceof TieredItem ? WEAPON : CARRY;
+                default -> battle && (item.getItem() instanceof TieredItem || hasPositiveAttackDamage(item))
+                        ? WEAPON : CARRY;
             };
         }
+    }
+
+    public static boolean isShield(ItemStack item) {
+        return item.getItem() instanceof ShieldItem || item.getUseAnimation() == UseAnim.BLOCK;
+    }
+
+    private static boolean hasPositiveAttackDamage(ItemStack item) {
+        // Weapons normally declare damage in MAINHAND even when carried in the off hand.
+        for (var modifier : item.getAttributeModifiers(EquipmentSlot.MAINHAND).get(Attributes.ATTACK_DAMAGE)) {
+            if (modifier.getAmount() > 0) return true;
+        }
+        return false;
     }
 
     public static boolean isHoldingShieldPose(ManagedModel model, HumanoidArm arm) {
@@ -341,7 +355,14 @@ public class AnimationStateManager {
         String key = state.holdAnimationKeys[layer];
         long handle = model.animationLibrary().animationIfPresent(key);
         if (handle == 0) {
-            key = HoldPose.resolve(item, inBattle).key(layer);
+            if (state.holdPoseTick[layer] != player.tickCount || state.holdStacks[layer] != item
+                    || state.holdBattle[layer] != inBattle) {
+                state.holdPoseTick[layer] = player.tickCount;
+                state.holdStacks[layer] = item;
+                state.holdBattle[layer] = inBattle;
+                state.fallbackHoldKeys[layer] = HoldPose.resolve(item, inBattle).key(layer);
+            }
+            key = state.fallbackHoldKeys[layer];
             handle = model.animationLibrary().animationIfPresent(key);
             if (handle == 0 && !key.equals(HoldPose.CARRY.key(layer))) {
                 key = HoldPose.CARRY.key(layer);
