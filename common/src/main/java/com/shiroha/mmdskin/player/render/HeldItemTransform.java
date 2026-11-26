@@ -3,6 +3,7 @@ package com.shiroha.mmdskin.player.render;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.math.Axis;
 import com.shiroha.mmdskin.NativeFunc;
+import net.minecraft.client.renderer.block.model.ItemTransform;
 import net.minecraft.client.resources.model.BakedModel;
 import net.minecraft.util.Mth;
 import net.minecraft.world.item.ItemDisplayContext;
@@ -21,8 +22,8 @@ final class HeldItemTransform {
     private static final Vector3f TRIDENT_CARRY_GRIP = new Vector3f(-0.5f, -1.88f, -0.5f);
     private static final Vector3f TRIDENT_SHAFT = new Vector3f(-0.5f, -1.34f, -0.5f);
 
-    // The origin of the third-person item display sits just above the center of a closed hand.
-    private static final Vector3f DISPLAY_GRIP = new Vector3f(0, -0.08f, 0.085f);
+    private static final Vector3f CENTER_GRIP = new Vector3f();
+    private static final Vector3f HANDHELD_GRIP = new Vector3f(-4.5f / 16f, -4.5f / 16f, 0);
     private static final Quaternionf DISPLAY_RIGHT = displayToPalm(1);
     private static final Quaternionf DISPLAY_LEFT = displayToPalm(-1);
 
@@ -69,12 +70,12 @@ final class HeldItemTransform {
         } else if (shieldGuard && !using) {
             // Keep a modded shield's authored display pivot.
             pose.mulPose(left ? SHIELD_REST_LEFT : SHIELD_REST_RIGHT);
-            applyDisplayFrame(pose, left);
+            pose.mulPose(left ? DISPLAY_LEFT : DISPLAY_RIGHT);
         } else if (item.is(Items.TRIDENT) && model.isCustomRenderer()) {
             recenter(pose, model, context, left, using ? TRIDENT_SHAFT : TRIDENT_CARRY_GRIP,
                     using ? relativeToPalm(grip, TRIDENT_CHARGE) : TRIDENT_CARRY);
         } else {
-            applyDisplayFrame(pose, left);
+            applyDisplayFrame(pose, model, context, left);
         }
     }
 
@@ -138,18 +139,33 @@ final class HeldItemTransform {
                                  Vector3f pivot, Quaternionf orientation) {
         DISPLAY.setIdentity();
         model.getTransforms().getTransform(context).apply(left, DISPLAY);
-        var vanilla = DISPLAY.last().pose();
+        recenter(pose, DISPLAY.last().pose(), pivot, orientation);
+    }
+
+    private static void applyDisplayFrame(PoseStack pose, BakedModel model, ItemDisplayContext context, boolean left) {
+        applyDisplayFrame(pose, model.getTransforms().getTransform(context), left);
+    }
+
+    static void applyDisplayFrame(PoseStack pose, ItemTransform transform, boolean left) {
+        DISPLAY.setIdentity();
+        transform.apply(left, DISPLAY);
+        // The stock handheld templates put the handle toward the lower-left of the sprite.
+        var rotation = transform.rotation;
+        boolean handheld = rotation.x() == 0 && Math.abs(rotation.y()) == 90 && Math.abs(rotation.z()) == 55;
+        DISPLAY.last().pose().transformPosition(handheld ? HANDHELD_GRIP : CENTER_GRIP, PIVOT_OFFSET);
+        var frame = left ? DISPLAY_LEFT : DISPLAY_RIGHT;
+        PIVOT_OFFSET.rotate(frame).negate();
+        pose.translate(PIVOT_OFFSET.x, PIVOT_OFFSET.y, PIVOT_OFFSET.z);
+        pose.mulPose(frame);
+    }
+
+    private static void recenter(PoseStack pose, Matrix4f vanilla, Vector3f pivot, Quaternionf orientation) {
         // Keep the resolved item, display scale, and rendering hooks. Correct the display origin to the grip.
         vanilla.getUnnormalizedRotation(DISPLAY_CORRECTION).normalize().conjugate().premul(orientation);
         if (!DISPLAY_CORRECTION.isFinite()) return;
         vanilla.transformPosition(pivot, PIVOT_OFFSET).rotate(DISPLAY_CORRECTION).negate();
         pose.translate(PIVOT_OFFSET.x, PIVOT_OFFSET.y, PIVOT_OFFSET.z);
         pose.mulPose(DISPLAY_CORRECTION);
-    }
-
-    static void applyDisplayFrame(PoseStack pose, boolean left) {
-        pose.mulPose(left ? DISPLAY_LEFT : DISPLAY_RIGHT);
-        pose.translate(-DISPLAY_GRIP.x, -DISPLAY_GRIP.y, -DISPLAY_GRIP.z);
     }
 
     private static Quaternionf displayToPalm(int hand) {

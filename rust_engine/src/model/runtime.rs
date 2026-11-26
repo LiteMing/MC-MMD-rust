@@ -1586,33 +1586,51 @@ impl MmdModel {
         if self.is_vrm {
             return None;
         }
-        let (wrist, index, little, middle, anchors) = if left {
-            ("左手首", "左人指１", "左小指１", "左中指１",
-             ["left_item", "leftitem", "item_l", "litem", "左item", "左アイテム", "左持ち物"])
+        let (wrist_names, index_names, little_names, middle_names) = if left {
+            (
+                ["左手首", "left_wrist", "LeftWrist", "left_hand", "LeftHand"],
+                ["左人指１", "左人指1", "left_index_1", "LeftIndexProximal"],
+                ["左小指１", "左小指1", "left_little_1", "LeftLittleProximal"],
+                ["左中指１", "左中指1", "left_middle_1", "LeftMiddleProximal"],
+            )
         } else {
-            ("右手首", "右人指１", "右小指１", "右中指１",
-             ["right_item", "rightitem", "item_r", "ritem", "右item", "右アイテム", "右持ち物"])
+            (
+                ["右手首", "right_wrist", "RightWrist", "right_hand", "RightHand"],
+                ["右人指１", "右人指1", "right_index_1", "RightIndexProximal"],
+                ["右小指１", "右小指1", "right_little_1", "RightLittleProximal"],
+                ["右中指１", "右中指1", "right_middle_1", "RightMiddleProximal"],
+            )
         };
         let bones = &self.bone_manager;
-        let wrist = bones.find_bone_by_name(wrist)?;
+        let wrist = wrist_names.iter().find_map(|name| bones.find_bone_by_name(name))?;
         let wrist_position = bones.get_bone(wrist)?.initial_position;
-        let position = |name| bones.find_bone_by_name(name)
-            .and_then(|index| bones.get_bone(index))
-            .map(|bone| bone.initial_position);
-        let index = position(index)?;
-        let little = position(little)?;
-        let knuckles = (index + little + position(middle).unwrap_or((index + little) * 0.5)) / 3.0;
+        let position = |names: &[&str]| {
+            names.iter().find_map(|name| {
+                bones.find_bone_by_name(name)
+                    .and_then(|index| bones.get_bone(index))
+                    .map(|bone| bone.initial_position)
+            })
+        };
+        let index = position(&index_names)?;
+        let little = position(&little_names)?;
+        let middle = position(&middle_names).unwrap_or((index + little) * 0.5);
+        let knuckles = (index + little + middle) / 3.0;
         let forward = (knuckles - wrist_position).try_normalize()?;
         let across = if left { little - index } else { index - little };
         let up = forward.cross(across).try_normalize()?;
         let right = up.cross(forward);
-        let palm = wrist_position.lerp(knuckles, 0.72);
-        let anchor = anchors.iter().find_map(|name| bones.find_bone_by_name(name));
-        let bone = anchor.unwrap_or(wrist);
-        let origin = if anchor.is_some() { Vec3::ZERO } else { palm - wrist_position };
-        Some((bone, Mat4::from_cols(
-            right.extend(0.0), up.extend(0.0), forward.extend(0.0), origin.extend(1.0),
-        )))
+        // The knuckle plane runs through the hand skeleton. The handle sits
+        // toward the curled fingers, on the -up side for both hands.
+        let origin = (knuckles - wrist_position) * 0.74 - up * (across.length() * 0.45);
+        Some((
+            wrist,
+            Mat4::from_cols(
+                right.extend(0.0),
+                up.extend(0.0),
+                forward.extend(0.0),
+                origin.extend(1.0),
+            ),
+        ))
     }
 
     /// 获取更新后的顶点位置数据指针
@@ -3298,6 +3316,11 @@ mod tests {
             ("右手首", Vec3::ZERO),
             ("右人指１", Vec3::new(-1.0, 0.0, 0.25)),
             ("右小指１", Vec3::new(-1.0, 0.0, -0.25)),
+            ("右item", Vec3::new(2.0, 0.0, 0.0)),
+            ("左手首", Vec3::ZERO),
+            ("左人指1", Vec3::new(1.0, 0.0, 0.25)),
+            ("左小指1", Vec3::new(1.0, 0.0, -0.25)),
+            ("左item", Vec3::new(-2.0, 0.0, 0.0)),
         ] {
             let mut bone = BoneLink::new(name.into());
             bone.initial_position = position;
@@ -3305,17 +3328,20 @@ mod tests {
         }
         model.bone_manager.build_hierarchy();
 
-        let grip = model.item_grip_matrix(false).unwrap();
-        assert!(grip.w_axis.truncate().abs_diff_eq(-Vec3::X * 0.72, 1e-5));
-        assert!(grip.z_axis.truncate().abs_diff_eq(-Vec3::X, 1e-5));
-        assert!((grip.determinant() - 1.0).abs() < 1e-5);
-        assert!(model.item_grip_matrix(true).is_none());
-
         let turn = Quat::from_rotation_y(0.5);
-        model.bone_manager.set_bone_rotation(0, turn);
-        model.update_node_animation(false);
-        let animated = model.item_grip_matrix(false).unwrap();
-        assert!(animated.abs_diff_eq(Mat4::from_quat(turn) * grip, 1e-5));
+        for (left, direction, wrist) in [(false, -1.0, 0), (true, 1.0, 4)] {
+            let grip = model.item_grip_matrix(left).unwrap();
+            assert!(grip.w_axis.truncate().abs_diff_eq(Vec3::new(direction * 0.74, -0.225, 0.0), 1e-5));
+            assert!(grip.y_axis.truncate().abs_diff_eq(Vec3::Y, 1e-5));
+            assert!(grip.z_axis.truncate().abs_diff_eq(Vec3::X * direction, 1e-5));
+            assert!((grip.determinant() - 1.0).abs() < 1e-5);
+            model.bone_manager.set_bone_rotation(wrist, turn);
+            model.update_node_animation(false);
+            let animated = model.item_grip_matrix(left).unwrap();
+            assert!(animated.abs_diff_eq(Mat4::from_quat(turn) * grip, 1e-5));
+        }
+        assert_eq!(model.get_right_hand_matrix().w_axis.truncate(), Vec3::X * 2.0);
+        assert_eq!(model.get_left_hand_matrix().w_axis.truncate(), -Vec3::X * 2.0);
     }
 
     #[test]

@@ -113,6 +113,9 @@ public final class EquipmentEditorScreen extends Screen {
             addRenderableWidget(axisFields[i]);
         }
         refreshAxes();
+        addRenderableWidget(Button.builder(Component.translatable("gui.mmdskin.hand_mount.title"),
+                button -> minecraft.setScreen(new HandMountScreen(model, this)))
+                .bounds(left, top + 163, previewWidth, 20).build());
         addRenderableWidget(Button.builder(CommonComponents.GUI_CANCEL, button -> onClose())
                 .bounds(panelX, top + 163, half, 20).build());
         save = addRenderableWidget(Button.builder(Component.translatable(LANG + "save"), button -> save())

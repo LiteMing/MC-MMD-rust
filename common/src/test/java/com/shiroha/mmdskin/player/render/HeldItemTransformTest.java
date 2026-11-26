@@ -1,6 +1,7 @@
 package com.shiroha.mmdskin.player.render;
 
 import com.mojang.blaze3d.vertex.PoseStack;
+import net.minecraft.client.renderer.block.model.ItemTransform;
 import org.joml.Matrix4f;
 import org.joml.Vector3f;
 import org.junit.jupiter.api.Test;
@@ -12,10 +13,16 @@ class HeldItemTransformTest {
     @Test
     void displayGripMapsToThePalmInEitherHand() {
         for (boolean left : new boolean[]{false, true}) {
-            Matrix4f frame = displayFrame(left);
-            Vector3f grip = frame.transformPosition(new Vector3f(0, -0.08f, 0.085f));
+            PoseStack pose = new PoseStack();
+            float side = left ? -1f : 1f;
+            ItemTransform vanillaDisplay = new ItemTransform(new Vector3f(0, -90 * side, 55 * side),
+                    new Vector3f(0, 0.25f, 0.03125f), new Vector3f(0.85f));
+            HeldItemTransform.applyDisplayFrame(pose, vanillaDisplay, left);
+            vanillaDisplay.apply(left, pose);
+            Matrix4f frame = pose.last().pose();
+            Vector3f grip = frame.transformPosition(new Vector3f(-4.5f / 16, -4.5f / 16, 0));
             assertTrue(grip.lengthSquared() < 1e-10f);
-            assertEquals(1f, frame.determinant(), 1e-5f);
+            assertEquals(0.85f * 0.85f * 0.85f, frame.determinant(), 1e-5f);
         }
     }
 
@@ -34,7 +41,7 @@ class HeldItemTransformTest {
 
     private static Matrix4f displayFrame(boolean left) {
         PoseStack pose = new PoseStack();
-        HeldItemTransform.applyDisplayFrame(pose, left);
+        HeldItemTransform.applyDisplayFrame(pose, ItemTransform.NO_TRANSFORM, left);
         return pose.last().pose();
     }
 }

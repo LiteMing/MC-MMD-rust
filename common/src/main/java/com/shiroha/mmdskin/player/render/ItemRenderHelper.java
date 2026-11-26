@@ -5,6 +5,7 @@ import com.mojang.blaze3d.vertex.PoseStack;
 import com.shiroha.mmdskin.NativeFunc;
 import com.shiroha.mmdskin.bridge.runtime.NativeMatrixPort;
 import com.shiroha.mmdskin.config.ModelConfigData;
+import com.shiroha.mmdskin.config.ModelConfigData.HandMount;
 import com.shiroha.mmdskin.model.runtime.ManagedModel;
 import com.shiroha.mmdskin.player.animation.AnimationStateManager;
 import com.shiroha.mmdskin.player.runtime.FirstPersonManager;
@@ -73,9 +74,9 @@ public class ItemRenderHelper {
 
     public static void renderItems(AbstractClientPlayer player, ManagedModel model,
                                    PoseStack matrixStack, MultiBufferSource vertexConsumers,
-                                   int packedLight, float heldItemScale, float tickDelta, float modelScale) {
+                                   int packedLight, ModelConfigData config, float tickDelta, float modelScale) {
         if (externalItemRenderer.renderItems(player, model, matrixStack, vertexConsumers,
-                packedLight, tickDelta, modelScale, heldItemScale)) {
+                packedLight, tickDelta, modelScale, config.heldItemScale)) {
             return;
         }
 
@@ -86,7 +87,7 @@ public class ItemRenderHelper {
                 vertexConsumers,
                 packedLight,
                 InteractionHand.MAIN_HAND,
-                heldItemScale, tickDelta);
+                config, tickDelta);
         renderHandItem(
                 player,
                 model,
@@ -94,7 +95,7 @@ public class ItemRenderHelper {
                 vertexConsumers,
                 packedLight,
                 InteractionHand.OFF_HAND,
-                heldItemScale, tickDelta);
+                config, tickDelta);
         for (EquipmentSlot slot : ARMOR_SLOTS) {
             if (slot != EquipmentSlot.HEAD || !FirstPersonManager.isLocalFirstPersonView()
                     || player != Minecraft.getInstance().player || InventoryRenderHelper.isRenderingPreview()) {
@@ -128,7 +129,7 @@ public class ItemRenderHelper {
 
     private static void renderHandItem(AbstractClientPlayer player, ManagedModel model,
                                           PoseStack matrixStack, MultiBufferSource vertexConsumers,
-                                          int packedLight, InteractionHand hand, float heldItemScale, float tickDelta) {
+                                          int packedLight, InteractionHand hand, ModelConfigData config, float tickDelta) {
         ItemStack itemStack = player.getItemInHand(hand);
         if (itemStack.isEmpty()) {
             return;
@@ -141,19 +142,27 @@ public class ItemRenderHelper {
         matrixStack.pushPose();
         try {
             long avatar = model.modelInstance().modelHandle();
-            boolean hasGrip = NativeFunc.GetInst().GetItemGripTransform(avatar, left, GRIP_MATRIX);
+            var nativeFunc = NativeFunc.GetInst();
+            HandMount mount = InventoryRenderHelper.resolveHandMount(model.modelName(), left, config.handMount(left));
+            boolean namedMount = mount != null && !mount.bone().isEmpty()
+                    && nativeFunc.GetBoneTransform(avatar, mount.bone(), GRIP_MATRIX);
+            if (mount != null && !mount.bone().isEmpty() && !namedMount) mount = null;
+            boolean hasGrip = namedMount || nativeFunc.GetItemGripTransform(avatar, left, GRIP_MATRIX);
             Matrix4f grip = hasGrip ? new Matrix4f().set(GRIP_MATRIX) : getMmdHandMatrix(model, arm);
-            var socket = model.sidecar().sockets().get(left ? "leftHand" : "rightHand");
+            var socket = namedMount ? null : model.sidecar().sockets().get(left ? "leftHand" : "rightHand");
             if (socket != null && !socket.bone().isEmpty()
-                    && NativeFunc.GetInst().GetBoneTransform(avatar, socket.bone(), GRIP_MATRIX)) grip.set(GRIP_MATRIX);
+                    && nativeFunc.GetBoneTransform(avatar, socket.bone(), GRIP_MATRIX)) grip.set(GRIP_MATRIX);
             matrixStack.mulPoseMatrix(grip);
             matrixStack.last().normal().mul(grip.get3x3(new Matrix3f()).invert().transpose());
+            if (mount != null) matrixStack.translate(mount.x(), mount.y(), mount.z());
             if (!hasGrip) {
                 matrixStack.mulPose(new Quaternionf().rotateX(90.0f * DEG_TO_RAD).rotateY(180.0f * DEG_TO_RAD));
             }
             if (socket != null) socket.apply(matrixStack);
+            if (mount != null) matrixStack.mulPose(new Quaternionf().rotationXYZ(
+                    mount.pitch() * DEG_TO_RAD, mount.yaw() * DEG_TO_RAD, mount.roll() * DEG_TO_RAD));
             applyConfiguredRotation(matrixStack, player, model, hand);
-            float baseScale = (hasGrip ? 7.0f : 10.0f) * resolveItemScale(heldItemScale);
+            float baseScale = (hasGrip ? 7.0f : 10.0f) * resolveItemScale(config.heldItemScale);
             matrixStack.scale(baseScale, baseScale, baseScale);
 
             ItemDisplayContext displayCtx = left ? ItemDisplayContext.THIRD_PERSON_LEFT_HAND

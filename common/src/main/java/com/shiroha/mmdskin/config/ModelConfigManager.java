@@ -4,6 +4,9 @@ import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
 import java.io.File;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.StandardCopyOption;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
@@ -50,6 +53,23 @@ public class ModelConfigManager {
 
     public static void invalidate(String modelName) {
         cache.remove(modelName);
+    }
+
+    public static void saveHandMounts(String modelName, ModelConfigData.HandMount right,
+                                      ModelConfigData.HandMount left) throws IOException {
+        ModelConfigData config = getConfig(modelName);
+        config.setHandMount(false, right);
+        config.setHandMount(true, left);
+        var target = getConfigFile(modelName).toPath();
+        Files.createDirectories(target.getParent());
+        var pending = Files.createTempFile(target.getParent(), "hand-mounts-", ".json");
+        try {
+            config.write(pending.toFile());
+            Files.move(pending, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+            cache.put(modelName, config);
+        } finally {
+            Files.deleteIfExists(pending);
+        }
     }
 
     public static void invalidateAll() {

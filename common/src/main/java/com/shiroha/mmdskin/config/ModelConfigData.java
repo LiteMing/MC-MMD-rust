@@ -39,6 +39,30 @@ public class ModelConfigData {
     @SerializedName(value = "heldItemScale", alternate = {"firstPersonHeldBlockScale"})
     public float heldItemScale = DEFAULT_HELD_ITEM_SCALE;
 
+    public HandMount leftHandMount;
+    public HandMount rightHandMount;
+
+    public record HandMount(String bone, float x, float y, float z, float pitch, float yaw, float roll) {
+        public HandMount {
+            bone = bone == null ? "" : bone.strip();
+            x = clampOrDefault(x, -80, 80, 0);
+            y = clampOrDefault(y, -80, 80, 0);
+            z = clampOrDefault(z, -80, 80, 0);
+            pitch = clampOrDefault(pitch, -360, 360, 0);
+            yaw = clampOrDefault(yaw, -360, 360, 0);
+            roll = clampOrDefault(roll, -360, 360, 0);
+        }
+    }
+
+    public HandMount handMount(boolean left) {
+        return left ? leftHandMount : rightHandMount;
+    }
+
+    public void setHandMount(boolean left, HandMount mount) {
+        if (left) leftHandMount = mount;
+        else rightHandMount = mount;
+    }
+
     public Set<Integer> hiddenMaterials = new HashSet<>();
 
     public static ModelConfigData load(File configFile) {
@@ -64,6 +88,8 @@ public class ModelConfigData {
         c.eyeMaxAngle = this.eyeMaxAngle;
         c.modelScale = this.modelScale;
         c.heldItemScale = this.heldItemScale;
+        c.leftHandMount = this.leftHandMount;
+        c.rightHandMount = this.rightHandMount;
         c.hiddenMaterials = this.hiddenMaterials == null ? new HashSet<>() : new HashSet<>(this.hiddenMaterials);
         return c;
     }
@@ -87,11 +113,17 @@ public class ModelConfigData {
     public void save(File configFile) {
         PathConstants.ensureDirectoryExists(configFile.getParentFile());
 
-        try (Writer writer = new OutputStreamWriter(new FileOutputStream(configFile), StandardCharsets.UTF_8)) {
-            GSON.toJson(this, writer);
+        try {
+            write(configFile);
             logger.debug("模型配置已保存: {}", configFile.getName());
         } catch (IOException e) {
             logger.error("保存模型配置失败: {}", e.getMessage());
+        }
+    }
+
+    void write(File configFile) throws IOException {
+        try (Writer writer = new OutputStreamWriter(new FileOutputStream(configFile), StandardCharsets.UTF_8)) {
+            GSON.toJson(this, writer);
         }
     }
 

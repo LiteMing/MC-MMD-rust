@@ -103,7 +103,7 @@ final class PlayerModelRenderCoordinator {
                     matrixStack,
                     vertexConsumers,
                     packedLight,
-                    modelConfig.heldItemScale,
+                    modelConfig,
                     tickDelta,
                     size[0]);
             return PlayerRenderAction.CANCEL;
@@ -129,13 +129,13 @@ final class PlayerModelRenderCoordinator {
             AnimationStateManager.updateAnimationState(player, managed);
         }
         float scale = managed.renderProperties().inventoryScale();
-        float itemScale = ModelConfigManager.getConfig(model.getModelName()).heldItemScale;
+        var modelConfig = ModelConfigManager.getConfig(model.getModelName());
         stack.pushPose();
         try {
             stack.scale(scale, scale, scale);
             RenderSystem.setShader(GameRenderer::getRendertypeEntityTranslucentShader);
             model.render(player, player.yBodyRot, 0.0f, new Vector3f(), tickDelta, stack, packedLight, RenderScene.INVENTORY);
-            ItemRenderHelper.renderItems(player, managed, stack, buffers, packedLight, itemScale, tickDelta, scale);
+            ItemRenderHelper.renderItems(player, managed, stack, buffers, packedLight, modelConfig, tickDelta, scale);
             return PlayerRenderAction.CANCEL;
         } finally {
             stack.popPose();

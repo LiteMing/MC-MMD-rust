@@ -3,6 +3,7 @@ package com.shiroha.mmdskin.player.render;
 import com.shiroha.mmdskin.bridge.runtime.NativeAnimationBridgeHolder;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.shiroha.mmdskin.NativeFunc;
+import com.shiroha.mmdskin.config.ModelConfigData.HandMount;
 import com.shiroha.mmdskin.model.runtime.ManagedModel;
 import com.shiroha.mmdskin.model.runtime.ModelRequestKey;
 import com.shiroha.mmdskin.model.runtime.ModelSubjectKind;
@@ -14,6 +15,9 @@ public final class InventoryRenderHelper {
     private static String previewAction;
     private static float frameFraction;
     private static float lastFrame;
+    private static HandMountPreview handMountPreview;
+
+    private record HandMountPreview(String model, boolean left, HandMount mount) {}
 
     private InventoryRenderHelper() {}
 
@@ -65,6 +69,22 @@ public final class InventoryRenderHelper {
             render.run();
         } finally {
             previewDepth--;
+        }
+    }
+
+    static HandMount resolveHandMount(String model, boolean left, HandMount saved) {
+        var preview = handMountPreview;
+        return isRenderingPreview() && preview != null && preview.left() == left && preview.model().equals(model)
+                ? preview.mount() : saved;
+    }
+
+    public static void renderHandMount(String model, boolean left, HandMount mount, Runnable render) {
+        var previous = handMountPreview;
+        handMountPreview = new HandMountPreview(model, left, mount);
+        try {
+            render.run();
+        } finally {
+            handMountPreview = previous;
         }
     }
 }
