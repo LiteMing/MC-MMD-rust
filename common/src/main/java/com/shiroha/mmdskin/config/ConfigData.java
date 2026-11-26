@@ -24,6 +24,8 @@ public class ConfigData {
     public boolean openGLEnableLighting = true;
     public int modelPoolMaxCount = 20;
     public boolean mmdShaderEnabled = false;
+    public boolean renderOwnPlayerMmdEnabled = true;
+    public boolean renderOtherPlayersMmdEnabled = true;
 
     public boolean gpuSkinningEnabled = false;
     public boolean gpuMorphEnabled = false;

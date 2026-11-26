@@ -57,6 +57,24 @@ public class ModConfigScreen {
 
         renderCategory.addEntry(entryBuilder
             .startBooleanToggle(
+                Component.translatable("gui.mmdskin.mod_settings.render_own_player_mmd"),
+                data.renderOwnPlayerMmdEnabled)
+            .setDefaultValue(true)
+            .setTooltip(Component.translatable("gui.mmdskin.mod_settings.render_own_player_mmd.tooltip"))
+            .setSaveConsumer(value -> data.renderOwnPlayerMmdEnabled = value)
+            .build());
+
+        renderCategory.addEntry(entryBuilder
+            .startBooleanToggle(
+                Component.translatable("gui.mmdskin.mod_settings.render_other_players_mmd"),
+                data.renderOtherPlayersMmdEnabled)
+            .setDefaultValue(true)
+            .setTooltip(Component.translatable("gui.mmdskin.mod_settings.render_other_players_mmd.tooltip"))
+            .setSaveConsumer(value -> data.renderOtherPlayersMmdEnabled = value)
+            .build());
+
+        renderCategory.addEntry(entryBuilder
+            .startBooleanToggle(
                 Component.translatable("gui.mmdskin.mod_settings.first_person_model"),
                 data.firstPersonModelEnabled)
             .setDefaultValue(false)

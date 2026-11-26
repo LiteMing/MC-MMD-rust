@@ -16,6 +16,8 @@ public abstract class AbstractMmdSkinConfig implements ConfigManager.IConfigProv
     @Override public boolean isOpenGLLightingEnabled() { return data.openGLEnableLighting; }
     @Override public int getModelPoolMaxCount() { return data.modelPoolMaxCount; }
     @Override public boolean isMMDShaderEnabled() { return data.mmdShaderEnabled; }
+    @Override public boolean isOwnPlayerMmdRenderingEnabled() { return data.renderOwnPlayerMmdEnabled; }
+    @Override public boolean isOtherPlayersMmdRenderingEnabled() { return data.renderOtherPlayersMmdEnabled; }
     @Override public boolean isGpuSkinningEnabled() { return data.gpuSkinningEnabled; }
     @Override public boolean isGpuMorphEnabled() { return data.gpuMorphEnabled; }
     @Override public int getMaxBones() { return data.maxBones; }

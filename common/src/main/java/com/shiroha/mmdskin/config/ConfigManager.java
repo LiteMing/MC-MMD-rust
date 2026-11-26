@@ -32,6 +32,14 @@ public class ConfigManager {
         return provider != null ? provider.isMMDShaderEnabled() : false;
     }
 
+    public static boolean isOwnPlayerMmdRenderingEnabled() {
+        return provider == null || provider.isOwnPlayerMmdRenderingEnabled();
+    }
+
+    public static boolean isOtherPlayersMmdRenderingEnabled() {
+        return provider == null || provider.isOtherPlayersMmdRenderingEnabled();
+    }
+
     public static boolean isGpuSkinningEnabled() {
         return provider != null ? provider.isGpuSkinningEnabled() : false;
     }
@@ -251,6 +259,8 @@ public class ConfigManager {
     }
 
     public interface IConfigProvider extends IRenderConfig, IToonConfig, IPhysicsConfig, IVRConfig {
+        default boolean isOwnPlayerMmdRenderingEnabled() { return true; }
+        default boolean isOtherPlayersMmdRenderingEnabled() { return true; }
         String getMobModelReplacement(String entityTypeId);
     }
 }
