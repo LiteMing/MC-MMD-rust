@@ -2,7 +2,7 @@
 
 use crate::animation::{AnimationLayerManager, VmdAnimation};
 use crate::morph::MorphManager;
-use crate::physics::MMDPhysics;
+use crate::physics::{AntiClippingData, BreastPhysics, ClothMeshData, ClothTerrainFrameUniforms, MMDPhysics, TerrainSdfGrid};
 use crate::physics::player_ragdoll::PlayerRagdoll;
 use crate::skeleton::BoneManager;
 use crate::vr::{VrDebugState, VrIkSolver, VrTrackingFrame};
@@ -76,6 +76,14 @@ fn rand_float() -> f32 {
     })
 }
 
+const HEAD_BONE_NAMES: [&str; 4] = ["頭", "head", "Head", "あたま"];
+
+#[derive(Default)]
+struct FootSupport {
+    probes: Vec<(Vec3, usize)>,
+    grants: Vec<usize>,
+}
+
 /// MMD 运行时模型
 pub struct MmdModel {
     // 静态数据
@@ -103,11 +111,13 @@ pub struct MmdModel {
     foot_terrain_slopes: [glam::Vec2; 2],
     foot_terrain_grounded: [bool; 2],
     foot_terrain_pelvis_allowed: bool,
+    plant_crouching_feet: bool,
     foot_terrain_pelvis: f32,
     player_ragdoll: Option<PlayerRagdoll>,
     foot_terrain_offsets: [Vec3; 2],
     foot_terrain_applied: [Vec3; 2],
     foot_lift: [f32; 2],
+    sole_probes: Option<[FootSupport; 2]>,
 
     // 子系统
     pub bone_manager: BoneManager,
@@ -139,6 +149,11 @@ pub struct MmdModel {
     blink_phase: f32,                 // 眨眼进度 0-1（0=督开, 0.5=闭眼, 1=督开）
     is_blinking: bool,                // 是否正在眨眼
     blink_morph_index: Option<usize>, // 缓存眨眼 Morph 索引
+    blink_double_pending: bool,       // 是否处于自然双眨眼第二下
+    blink_saccade_cooldown: f32,      // 扫视联动眨眼冷却（秒）
+    last_eye_angle_x: f32,
+    last_eye_angle_y: f32,
+    eyelid_closure_morphs: Vec<usize>, // 与眨眼共享眼睑空间的表情 Morph（防止双重合眼）
 
     debug_logged: bool,
 
@@ -159,6 +174,20 @@ pub struct MmdModel {
     physics_enabled: bool,
     /// 骨骼变换缓冲区（避免每帧堆分配）
     physics_bone_transforms_buf: Vec<Mat4>,
+    /// 轻量级程序化乳摇物理（针对未绑定 PMX 胸部刚体的模型）
+    breast_physics: Option<BreastPhysics>,
+    model_morph_overrides: Vec<(usize, f32)>,
+    /// 离线构建的防穿模代理胶囊与顶点掩码数据
+    anti_clipping: Option<AntiClippingData>,
+    /// 离线构建的动态布料网格拓扑（用于 GPU XPBD 布料解算）
+    cloth_mesh: Option<ClothMeshData>,
+    mesh_cloth_excluded_bones: std::collections::HashSet<usize>,
+    /// 局部 3D 方块有符号距离场（与 MC 1/16 方块像素对齐的 64^3 网格）
+    terrain_sdf: TerrainSdfGrid,
+    /// 绑定姿态全局骨骼变换缓存（用于离线构建防穿模数据）
+    rest_bone_transforms: Vec<Mat4>,
+    /// GPU 代理胶囊每帧打包缓冲区（复用内存）
+    gpu_collider_buf: Vec<f32>,
 
     // 材质可见性控制（用于脱外套等功能）
     material_visible: Vec<bool>,
@@ -175,8 +204,8 @@ pub struct MmdModel {
     original_normals: Vec<f32>,
 
     // GPU Morph 数据缓冲区
-    /// 顶点 Morph 偏移数据（密集格式：morph_count * vertex_count * 3）
-    gpu_morph_offsets: Vec<f32>,
+    /// 顶点 Morph 偏移数据（稀疏 CSR：[row_ptr[0..=V], (morph_idx, dx_bits, dy_bits, dz_bits)...]）
+    gpu_morph_offsets: Vec<u32>,
     /// Morph 权重数组（用于 GPU）
     gpu_morph_weights: Vec<f32>,
     gpu_morph_bounds: Vec<Vec3>,
@@ -189,8 +218,8 @@ pub struct MmdModel {
     gpu_morph_initialized: bool,
 
     // GPU UV Morph 数据缓冲区
-    /// UV Morph 偏移数据（密集格式：uv_morph_count * vertex_count * 2）
-    gpu_uv_morph_offsets: Vec<f32>,
+    /// UV Morph 偏移数据（稀疏 CSR：[row_ptr[0..=V], (morph_idx, du_bits, dv_bits)...]）
+    gpu_uv_morph_offsets: Vec<u32>,
     /// UV Morph 权重数组（用于 GPU）
     gpu_uv_morph_weights: Vec<f32>,
     /// UV Morph 索引映射（GPU UV Morph 索引 -> MorphManager 索引）
@@ -217,6 +246,7 @@ pub struct MmdModel {
     head_bone_index: Option<usize>,
     /// 每个子网格是否属于头部（基于顶点位置自动检测）
     head_submesh_flags: Vec<bool>,
+    first_person_hidden_triangles: Vec<u32>,
     /// 头部检测是否已初始化
     head_detection_initialized: bool,
     /// 用户设置的材质可见性备份（进入第一人称前保存，退出时恢复）
@@ -276,11 +306,13 @@ impl MmdModel {
             foot_terrain_slopes: [glam::Vec2::ZERO; 2],
             foot_terrain_grounded: [false; 2],
             foot_terrain_pelvis_allowed: false,
+            plant_crouching_feet: false,
             foot_terrain_pelvis: 0.0,
             player_ragdoll: None,
             foot_terrain_offsets: [Vec3::ZERO; 2],
             foot_terrain_applied: [Vec3::ZERO; 2],
             foot_lift: [0.0; 2],
+            sole_probes: None,
             bone_manager: BoneManager::new(),
             morph_manager: MorphManager::new(),
             animation_layer_manager: AnimationLayerManager::new(4), // 默认4层
@@ -302,6 +334,11 @@ impl MmdModel {
             blink_phase: 0.0,
             is_blinking: false,
             blink_morph_index: None,
+            blink_double_pending: false,
+            blink_saccade_cooldown: 0.0,
+            last_eye_angle_x: 0.0,
+            last_eye_angle_y: 0.0,
+            eyelid_closure_morphs: Vec::new(),
             debug_logged: false,
             is_vrm: false,
             vrm_runtime_state: None,
@@ -314,6 +351,14 @@ impl MmdModel {
             physics_contact_exclusions: Vec::new(),
             physics_enabled: false,
             physics_bone_transforms_buf: Vec::new(),
+            breast_physics: None,
+            model_morph_overrides: Vec::new(),
+            anti_clipping: None,
+            cloth_mesh: None,
+            mesh_cloth_excluded_bones: std::collections::HashSet::new(),
+            terrain_sdf: TerrainSdfGrid::new(),
+            rest_bone_transforms: Vec::new(),
+            gpu_collider_buf: Vec::new(),
             material_visible: Vec::new(),
             user_material_visible: Vec::new(),
             bone_indices: Vec::new(),
@@ -348,6 +393,7 @@ impl MmdModel {
             first_person_enabled: false,
             head_bone_index: None,
             head_submesh_flags: Vec::new(),
+            first_person_hidden_triangles: Vec::new(),
             head_detection_initialized: false,
             eye_bone_index: None,
             eye_bone_pair: None,
@@ -652,9 +698,8 @@ impl MmdModel {
         self.head_detection_initialized = true;
 
         // 1. 查找头部骨骼（眼睛骨骼 fallback 用）
-        let head_names = ["頭", "head", "Head", "あたま"];
         self.head_bone_index = None;
-        for name in &head_names {
+        for name in &HEAD_BONE_NAMES {
             if let Some(idx) = self.bone_manager.find_bone_by_name(name) {
                 self.head_bone_index = Some(idx);
                 break;
@@ -700,6 +745,17 @@ impl MmdModel {
 
         // 3. 对每个子网格，按顶点位置判断是否在脖子以上
         self.head_submesh_flags = Vec::with_capacity(self.submeshes.len());
+        let head_weights = self.head_bone_index.filter(|_| !self.is_vrm).map(|head| {
+            let driven = self.bone_manager.driven_by(&[head]);
+            let weight = |bone: i32| f32::from(driven.get(bone as usize).copied().unwrap_or(false));
+            self.weights.iter().map(|binding| match binding {
+                VertexWeight::Bdef1 { bone } => weight(*bone),
+                VertexWeight::Bdef2 { bones, weight: w } | VertexWeight::Sdef { bones, weight: w, .. } =>
+                    weight(bones[0]) * w + weight(bones[1]) * (1.0 - w),
+                VertexWeight::Bdef4 { bones, weights } | VertexWeight::Qdef { bones, weights } =>
+                    bones.iter().zip(weights).map(|(&bone, &w)| weight(bone) * w).sum(),
+            }).collect::<Vec<f32>>()
+        });
 
         for submesh in &self.submeshes {
             let begin = submesh.begin_index as usize;
@@ -734,7 +790,24 @@ impl MmdModel {
             } else {
                 0.0
             };
-            let is_head = ratio > 0.5;
+            let mut is_head = ratio > 0.5;
+            if let (Some(weights), Some(indices)) = (&head_weights, self.indices.get(begin..begin + count)) {
+                let start = self.first_person_hidden_triangles.len();
+                for (triangle, vertices) in indices.chunks_exact(3).enumerate() {
+                    let head_weight: f32 = vertices.iter().filter_map(|&v| weights.get(v as usize)).sum();
+                    if head_weight >= 1.5 {
+                        self.first_person_hidden_triangles.push((begin + triangle * 3) as u32);
+                    }
+                }
+                let hidden = self.first_person_hidden_triangles.len() - start;
+                if hidden > 0 {
+                    is_head = hidden * 3 == count;
+                    if is_head {
+                        // Entire PMX materials are already handled by the material mask.
+                        self.first_person_hidden_triangles.truncate(start);
+                    }
+                }
+            }
             self.head_submesh_flags.push(is_head);
 
             let mat_name = self
@@ -811,6 +884,25 @@ impl MmdModel {
                     log::info!("眼睛骨骼检测: 未找到眼睛骨骼，保留既有相机锚点回退逻辑");
                 }
             }
+        }
+    }
+
+    pub(crate) fn first_person_indices_bytes(&mut self) -> usize {
+        self.init_head_detection();
+        if self.first_person_hidden_triangles.is_empty() { 0 } else { self.indices.len() * 4 }
+    }
+
+    pub(crate) fn write_first_person_indices(&self, output: &mut [u8]) {
+        for (dst, index) in output.chunks_exact_mut(4).zip(&self.indices) {
+            dst.copy_from_slice(&index.to_ne_bytes());
+        }
+        // Retain all draw ranges and transparent primitive order. A collapsed
+        // triangle produces no fragments in either the body or outline pass.
+        for &index in &self.first_person_hidden_triangles {
+            let offset = index as usize * 4;
+            let first = self.indices[index as usize].to_ne_bytes();
+            output[offset + 4..offset + 8].copy_from_slice(&first);
+            output[offset + 8..offset + 12].copy_from_slice(&first);
         }
     }
 
@@ -954,6 +1046,17 @@ impl MmdModel {
 
     /// 更新顶点（蒙皮计算）- 使用 rayon 并行加速
     pub fn update(&mut self) {
+        // 准备 CPU 蒙皮轻量级防穿模数据（在借用 bone_matrices 前完成打包，与 GPU compute_skinning 保持一致）
+        let run_anti_clip = !self.is_vrm
+            && self.physics_enabled
+            && self.anti_clipping.is_some()
+            && crate::physics::config::get_config().anti_clipping_enabled;
+        if run_anti_clip {
+            self.pack_anti_clipping_colliders();
+        } else {
+            self.gpu_collider_buf.clear();
+        }
+
         let bone_matrices = self.bone_manager.get_skinning_matrices();
         let vertex_count = self.vertices.len();
         let raw_len = vertex_count * 3;
@@ -980,6 +1083,16 @@ impl MmdModel {
         // 并行蒙皮计算
         let vertices = &self.vertices;
         let weights = &self.weights;
+        let packed_colliders: &[f32] = if run_anti_clip {
+            &self.gpu_collider_buf
+        } else {
+            &[]
+        };
+        let vertex_masks: Option<&[u32]> = if run_anti_clip && !packed_colliders.is_empty() {
+            self.anti_clipping.as_ref().map(|a| a.vertex_masks())
+        } else {
+            None
+        };
 
         // 将输出切片分块，每个顶点对应 3 个 f32
         let pos_raw = &mut self.update_positions_raw;
@@ -990,21 +1103,35 @@ impl MmdModel {
         // 并行计算所有顶点（使用已应用 Morph 的 update_positions）
         positions
             .par_iter_mut()
+            .enumerate()
             .zip(normals.par_iter_mut())
             .zip(pos_raw.par_chunks_mut(3))
             .zip(norm_raw.par_chunks_mut(3))
             .zip(vertices.par_iter())
             .zip(weights.par_iter())
             .for_each(
-                |(((((pos_out, norm_out), pos_chunk), norm_chunk), vertex), weight)| {
+                |((((((vid, pos_out), norm_out), pos_chunk), norm_chunk), vertex), weight)| {
                     // 使用 pos_out（即 update_positions，已应用 Morph）作为蒙皮输入
                     let morph_position = *pos_out;
-                    let (pos, norm) = compute_vertex_skinning(
+                    let (mut pos, norm) = compute_vertex_skinning(
                         morph_position, // 使用已应用 Morph 的位置
                         vertex.normal,
                         weight,
                         &bone_matrices,
                     );
+
+                    if let Some(masks) = vertex_masks {
+                        if let Some(&mask) = masks.get(vid) {
+                            if mask != 0 {
+                                pos = AntiClippingData::apply_cpu_vertex_projection(
+                                    pos,
+                                    norm,
+                                    mask,
+                                    packed_colliders,
+                                );
+                            }
+                        }
+                    }
 
                     *pos_out = pos;
                     *norm_out = norm;
@@ -1169,6 +1296,10 @@ impl MmdModel {
         self.animation_layer_manager.is_layer_finished(layer_id)
     }
 
+    pub fn has_animation_transition(&self) -> bool {
+        self.animation_layer_manager.has_transition()
+    }
+
     /// 按根骨骼名设置层的骨骼遮罩（仅影响该骨骼及其子孙）
     pub fn set_layer_bone_mask_by_name(
         &mut self,
@@ -1228,7 +1359,7 @@ impl MmdModel {
     /// 更新动画（每帧调用）- 多动画层版本（CPU蒙皮模式）
     #[allow(unreachable_code)]
     pub fn tick_animation(&mut self, elapsed: f32) {
-        self.tick_animation_internal(elapsed, true);
+        self.tick_animation_internal(elapsed, true, 0.0);
         return;
         // 更新所有动画层
         self.animation_layer_manager.update(elapsed);
@@ -1281,6 +1412,8 @@ impl MmdModel {
         // 清除物理骨骼保护（允许下一帧重新计算）
         self.end_physics_update();
 
+        self.update_breast_physics(elapsed);
+
         self.end_animation();
 
         self.update();
@@ -1298,8 +1431,7 @@ impl MmdModel {
         // 延迟搜索 + 缓存头部骨骼索引（只搜索一次）
         if !self.head_bone_searched {
             self.head_bone_searched = true;
-            let head_names = ["頭", "head", "Head", "あたま"];
-            for name in &head_names {
+            for name in &HEAD_BONE_NAMES {
                 if let Some(idx) = self.bone_manager.find_bone_by_name(name) {
                     self.head_bone_cached = Some(idx);
                     break;
@@ -1321,16 +1453,32 @@ impl MmdModel {
         self.apply_eye_rotation();
     }
 
-    /// 设置眼球追踪角度（会自动限制在最大角度内）
+    /// 设置眼球追踪角度（会自动限制在最大角度内，大幅扫视可触发自然联动眨眼）
     pub fn set_eye_angle(&mut self, x: f32, y: f32) {
-        // 限制在最大角度范围内
-        self.eye_angle_x = x.clamp(-self.eye_max_angle, self.eye_max_angle);
-        self.eye_angle_y = y.clamp(-self.eye_max_angle, self.eye_max_angle);
+        let clamped_x = x.clamp(-self.eye_max_angle, self.eye_max_angle);
+        let clamped_y = y.clamp(-self.eye_max_angle, self.eye_max_angle);
+        let saccade_delta = (clamped_x - self.last_eye_angle_x)
+            .hypot(clamped_y - self.last_eye_angle_y);
+        self.eye_angle_x = clamped_x;
+        self.eye_angle_y = clamped_y;
+        self.last_eye_angle_x = clamped_x;
+        self.last_eye_angle_y = clamped_y;
+
+        if self.auto_blink_enabled
+            && !self.is_blinking
+            && self.blink_morph_index.is_some()
+            && self.blink_saccade_cooldown <= 0.0
+            && saccade_delta > 0.13
+        {
+            self.is_blinking = true;
+            self.blink_phase = 0.0;
+            self.blink_saccade_cooldown = 1.6;
+        }
     }
 
     /// 设置眼球最大转动角度（弧度）
     pub fn set_eye_max_angle(&mut self, max_angle: f32) {
-        self.eye_max_angle = max_angle.clamp(0.1, 1.0); // 约 5.7° - 57°
+        self.eye_max_angle = max_angle.clamp(0.02, 1.0); // 约 1.1° - 57°
     }
 
     /// 启用/禁用眼球追踪
@@ -1442,9 +1590,8 @@ impl MmdModel {
         self.blink_duration = duration.clamp(0.05, 0.5); // 0.05-0.5 秒
     }
 
-    /// 查找眨眼 Morph 索引
+    /// 查找眨眼 Morph 索引及共享眼睑闭合空间的表情 Morph
     fn find_blink_morph(&mut self) {
-        // 常见眨眼 Morph 名称
         let blink_names = [
             "まばたき",
             "眨眼",
@@ -1455,21 +1602,57 @@ impl MmdModel {
             "wink",
         ];
 
+        self.blink_morph_index = None;
         for name in &blink_names {
             if let Some(idx) = self.morph_manager.find_morph_by_name(name) {
                 self.blink_morph_index = Some(idx);
-                return;
+                break;
             }
         }
-        self.blink_morph_index = None;
+
+        // 收集可能与眨眼叠加导致眼睑过度挤压的表情 Morph
+        let closure_names = [
+            "笑い",
+            "笑い目",
+            "はぅ",
+            "なごみ",
+            "喜び",
+            "ウィンク",
+            "ウィンク右",
+            "ウィンク２",
+            "ウィンク2",
+            "ｳｨﾝｸ２右",
+        ];
+        self.eyelid_closure_morphs.clear();
+        for name in &closure_names {
+            if let Some(idx) = self.morph_manager.find_morph_by_name(name) {
+                if Some(idx) != self.blink_morph_index && !self.eyelid_closure_morphs.contains(&idx) {
+                    self.eyelid_closure_morphs.push(idx);
+                }
+            }
+        }
     }
 
-    /// 更新自动眨眼（每帧调用）
+    /// 生理非对称眨眼曲线：快闭（前 32%）+ 柔开（后 68%）
+    pub(crate) fn biological_blink_curve(phase: f32) -> f32 {
+        let p = phase.clamp(0.0, 1.0);
+        const CLOSE_SPLIT: f32 = 0.32;
+        if p <= CLOSE_SPLIT {
+            ((p / CLOSE_SPLIT) * std::f32::consts::FRAC_PI_2).sin().powf(1.25)
+        } else {
+            let t = (p - CLOSE_SPLIT) / (1.0 - CLOSE_SPLIT);
+            (0.5 * (1.0 + (t * std::f32::consts::PI).cos())).powf(1.15)
+        }
+    }
+
+    /// 更新自动眨眼（每帧调用）：生理快闭柔开 + 偶发双眨眼 + 眼睑闭合余量仲裁
     /// 返回是否需要同步 GPU Morph 权重
     fn update_auto_blink(&mut self, delta_time: f32) -> bool {
         if !self.auto_blink_enabled {
             return false;
         }
+
+        self.blink_saccade_cooldown = (self.blink_saccade_cooldown - delta_time.max(0.0)).max(0.0);
 
         let morph_idx = match self.blink_morph_index {
             Some(idx) => idx,
@@ -1479,29 +1662,35 @@ impl MmdModel {
         let mut needs_sync = false;
 
         if self.is_blinking {
-            // 正在眨眼，更新进度
-            self.blink_phase += delta_time / self.blink_duration;
+            self.blink_phase += delta_time / self.blink_duration.max(0.05);
 
             if self.blink_phase >= 1.0 {
-                // 眨眼结束
                 self.is_blinking = false;
                 self.blink_phase = 0.0;
-                // 添加随机变化到下次眨眼间隔
-                self.blink_timer = self.blink_interval * (0.7 + rand_float() * 0.6);
+                if !self.blink_double_pending && rand_float() < 0.12 {
+                    self.blink_double_pending = true;
+                    self.blink_timer = 0.14 + rand_float() * 0.08;
+                } else {
+                    self.blink_double_pending = false;
+                    self.blink_timer = self.blink_interval * (0.68 + rand_float() * 0.64);
+                }
                 needs_sync = true;
             } else {
-                // 计算眨眼权重：0 -> 1 -> 0 (使用 sin 曲线)
-                let weight = (self.blink_phase * std::f32::consts::PI).sin();
-                let weight = weight.max(self.morph_manager.get_morph_weight(morph_idx));
+                let raw_blink = Self::biological_blink_curve(self.blink_phase);
+                let existing_closure = self
+                    .eyelid_closure_morphs
+                    .iter()
+                    .map(|&idx| self.morph_manager.get_morph_weight(idx))
+                    .fold(0.0f32, f32::max);
+                let headroom = (1.0 - existing_closure * 0.85).clamp(0.0, 1.0);
+                let weight = (raw_blink * headroom).max(self.morph_manager.get_morph_weight(morph_idx));
                 self.morph_manager.set_animation_weight(morph_idx, weight);
                 needs_sync = true;
             }
         } else {
-            // 等待下次眨眼
             self.blink_timer -= delta_time;
 
             if self.blink_timer <= 0.0 {
-                // 开始眨眼
                 self.is_blinking = true;
                 self.blink_phase = 0.0;
             }
@@ -1744,7 +1933,6 @@ impl MmdModel {
                     }
                 }
                 VertexWeight::Sdef { bones, weight, .. } => {
-                    // SDEF 退化为 BDEF2
                     self.bone_indices[base] = bones[0];
                     self.bone_indices[base + 1] = bones[1];
                     self.bone_weights[base] = *weight;
@@ -1814,6 +2002,8 @@ impl MmdModel {
             log::warn!("GPU 蒙皮: 发现 {} 个顶点权重为0", zero_weight_count);
         }
 
+        self.rebuild_anti_clipping_data();
+
         log::info!(
             "GPU 蒙皮数据初始化完成: {} 顶点, {} 骨骼, 最大骨骼索引: {}",
             vertex_count,
@@ -1867,67 +2057,134 @@ impl MmdModel {
 
     // ========== GPU Morph ==========
 
-    /// Both dense buffers must fit before the renderer commits to GPU skinning.
+    /// Both sparse CSR morph buffers must fit within the GPU memory budget.
     pub fn gpu_morphs_fit_budget(&self) -> bool {
         use crate::morph::MorphType;
-        let components: usize = (0..self.morph_manager.morph_count())
-            .filter_map(|i| self.morph_manager.get_morph(i))
-            .map(|morph| match morph.morph_type {
-                MorphType::Vertex if !morph.vertex_offsets.is_empty() => 3,
-                MorphType::Uv | MorphType::AdditionalUv1 if !morph.uv_offsets.is_empty() => 2,
-                _ => 0,
-            })
-            .sum();
-        dense_morphs_fit_budget(self.vertices.len(), components)
+        let vertex_count = self.vertices.len();
+        let mut vertex_entries: usize = 0;
+        let mut has_vertex_morph = false;
+        let mut uv_entries: usize = 0;
+        let mut has_uv_morph = false;
+
+        for i in 0..self.morph_manager.morph_count() {
+            let Some(morph) = self.morph_manager.get_morph(i) else {
+                continue;
+            };
+            match morph.morph_type {
+                MorphType::Vertex if !morph.vertex_offsets.is_empty() => {
+                    let count = morph
+                        .vertex_offsets
+                        .iter()
+                        .filter(|o| {
+                            (o.vertex_index as usize) < vertex_count
+                                && o.offset.length_squared() > 0.0
+                        })
+                        .count();
+                    if count > 0 {
+                        has_vertex_morph = true;
+                        vertex_entries = vertex_entries.saturating_add(count);
+                    }
+                }
+                MorphType::Uv | MorphType::AdditionalUv1 if !morph.uv_offsets.is_empty() => {
+                    let count = morph
+                        .uv_offsets
+                        .iter()
+                        .filter(|o| {
+                            (o.vertex_index as usize) < vertex_count
+                                && (o.offset.x != 0.0 || o.offset.y != 0.0)
+                        })
+                        .count();
+                    if count > 0 {
+                        has_uv_morph = true;
+                        uv_entries = uv_entries.saturating_add(count);
+                    }
+                }
+                _ => {}
+            }
+        }
+
+        sparse_morphs_fit_budget(
+            vertex_count,
+            has_vertex_morph,
+            vertex_entries,
+            has_uv_morph,
+            uv_entries,
+        )
     }
 
-    /// 初始化 GPU 顶点 Morph 数据（稀疏→密集格式）
+    /// 初始化 GPU 顶点 Morph 数据（按顶点压缩的稀疏 CSR 格式）
     pub fn init_gpu_morph_data(&mut self) {
         if self.gpu_morph_initialized || !self.gpu_morphs_fit_budget() {
             return;
         }
 
         let vertex_count = self.vertices.len();
+        let mut counts = vec![0u32; vertex_count];
+        let mut total_entries: usize = 0;
+        let mut indices = Vec::new();
 
-        // 收集所有顶点类型的 Morph 索引
-        self.vertex_morph_indices = (0..self.morph_manager.morph_count())
-            .filter_map(|i| {
-                let morph = self.morph_manager.get_morph(i)?;
-                if morph.morph_type == crate::morph::MorphType::Vertex
-                    && !morph.vertex_offsets.is_empty()
-                {
-                    Some(i)
-                } else {
-                    None
+        for i in 0..self.morph_manager.morph_count() {
+            let Some(morph) = self.morph_manager.get_morph(i) else {
+                continue;
+            };
+            if morph.morph_type != crate::morph::MorphType::Vertex
+                || morph.vertex_offsets.is_empty()
+            {
+                continue;
+            }
+            let mut morph_valid_count = 0usize;
+            for offset in &morph.vertex_offsets {
+                let vid = offset.vertex_index as usize;
+                if vid < vertex_count && offset.offset.length_squared() > 0.0 {
+                    counts[vid] += 1;
+                    morph_valid_count += 1;
                 }
-            })
-            .collect();
+            }
+            if morph_valid_count > 0 {
+                indices.push(i);
+                total_entries += morph_valid_count;
+            }
+        }
 
+        self.vertex_morph_indices = indices;
         self.vertex_morph_count = self.vertex_morph_indices.len();
 
-        if self.vertex_morph_count == 0 {
-            log::info!("模型没有顶点 Morph，跳过 GPU Morph 初始化");
+        if self.vertex_morph_count == 0 || total_entries == 0 {
+            self.vertex_morph_count = 0;
+            self.vertex_morph_indices.clear();
+            log::info!("模型没有有效顶点 Morph，跳过 GPU Morph 初始化");
             self.gpu_morph_initialized = true;
             return;
         }
 
-        // 分配密集格式的偏移数据：morph_count * vertex_count * 3 (xyz)
-        let total_floats = self.vertex_morph_count * vertex_count * 3;
-        self.gpu_morph_offsets = vec![0.0f32; total_floats];
+        let header_len = vertex_count + 1;
+        let total_words = header_len + total_entries * 4;
+        let mut data = vec![0u32; total_words];
+        let mut cursor = vec![0u32; vertex_count];
+        let mut acc: u32 = 0;
+        for v in 0..vertex_count {
+            data[v] = acc;
+            cursor[v] = acc;
+            acc += counts[v];
+        }
+        data[vertex_count] = acc;
+
         self.gpu_morph_weights = vec![0.0f32; self.vertex_morph_count];
         self.gpu_morph_bounds = vec![Vec3::ZERO; self.vertex_morph_count];
 
-        // 填充稀疏数据到密集格式
         for (morph_idx, &global_morph_idx) in self.vertex_morph_indices.iter().enumerate() {
             if let Some(morph) = self.morph_manager.get_morph(global_morph_idx) {
-                let base_offset = morph_idx * vertex_count * 3;
+                let morph_idx_u32 = morph_idx as u32;
                 for offset in &morph.vertex_offsets {
                     let vid = offset.vertex_index as usize;
-                    if vid < vertex_count {
-                        let idx = base_offset + vid * 3;
-                        self.gpu_morph_offsets[idx] = offset.offset.x;
-                        self.gpu_morph_offsets[idx + 1] = offset.offset.y;
-                        self.gpu_morph_offsets[idx + 2] = offset.offset.z;
+                    if vid < vertex_count && offset.offset.length_squared() > 0.0 {
+                        let entry_pos = cursor[vid] as usize;
+                        cursor[vid] += 1;
+                        let idx = header_len + entry_pos * 4;
+                        data[idx] = morph_idx_u32;
+                        data[idx + 1] = offset.offset.x.to_bits();
+                        data[idx + 2] = offset.offset.y.to_bits();
+                        data[idx + 3] = offset.offset.z.to_bits();
                         self.gpu_morph_bounds[morph_idx] =
                             self.gpu_morph_bounds[morph_idx].max(offset.offset.abs());
                     }
@@ -1935,11 +2192,13 @@ impl MmdModel {
             }
         }
 
+        self.gpu_morph_offsets = data;
         self.gpu_morph_initialized = true;
         log::info!(
-            "GPU Morph 数据初始化完成: {} 个顶点 Morph, 数据大小 {:.2} MB",
+            "GPU Morph 稀疏 CSR 初始化完成: {} 个顶点 Morph, {} 条非零偏移, 数据大小 {:.2} MB",
             self.vertex_morph_count,
-            (total_floats * 4) as f64 / 1024.0 / 1024.0
+            total_entries,
+            (total_words * std::mem::size_of::<u32>()) as f64 / 1024.0 / 1024.0
         );
     }
 
@@ -1997,7 +2256,7 @@ impl MmdModel {
 
         let matrices = self.bone_manager.get_skinning_matrices();
         let skin = self.gpu_skin_bounds.get_or_insert_with(|| GpuSkinBounds::new(
-            &self.vertices, &self.bone_indices, &self.bone_weights, matrices.len(), gpu_bones,
+            &self.vertices, &self.bone_indices, &self.bone_weights, &self.weights, matrices.len(), gpu_bones,
         )).as_ref()?;
         let morph_margin = self.gpu_morph_bounds.iter()
             .zip(&self.gpu_morph_weights).take(gpu_morphs)
@@ -2007,12 +2266,12 @@ impl MmdModel {
         skin.posed(matrices, morph_margin).to_array()
     }
 
-    pub fn get_gpu_morph_offsets_ptr(&self) -> *const f32 {
+    pub fn get_gpu_morph_offsets_ptr(&self) -> *const u32 {
         self.gpu_morph_offsets.as_ptr()
     }
 
     pub fn get_gpu_morph_offsets_size(&self) -> usize {
-        self.gpu_morph_offsets.len() * 4
+        self.gpu_morph_offsets.len() * std::mem::size_of::<u32>()
     }
 
     pub fn get_gpu_morph_weights_ptr(&self) -> *const f32 {
@@ -2025,62 +2284,90 @@ impl MmdModel {
 
     // ========== GPU UV Morph ==========
 
-    /// 初始化 GPU UV Morph 数据（稀疏→密集格式）
+    /// 初始化 GPU UV Morph 数据（按顶点压缩的稀疏 CSR 格式）
     pub fn init_gpu_uv_morph_data(&mut self) {
         if self.gpu_uv_morph_initialized || !self.gpu_morphs_fit_budget() {
             return;
         }
 
         let vertex_count = self.vertices.len();
+        let mut counts = vec![0u32; vertex_count];
+        let mut total_entries: usize = 0;
+        let mut indices = Vec::new();
 
-        // 收集所有 UV 类型的 Morph 索引
-        self.uv_morph_indices = (0..self.morph_manager.morph_count())
-            .filter_map(|i| {
-                let morph = self.morph_manager.get_morph(i)?;
-                if (morph.morph_type == crate::morph::MorphType::Uv
-                    || morph.morph_type == crate::morph::MorphType::AdditionalUv1)
-                    && !morph.uv_offsets.is_empty()
-                {
-                    Some(i)
-                } else {
-                    None
+        for i in 0..self.morph_manager.morph_count() {
+            let Some(morph) = self.morph_manager.get_morph(i) else {
+                continue;
+            };
+            if !(morph.morph_type == crate::morph::MorphType::Uv
+                || morph.morph_type == crate::morph::MorphType::AdditionalUv1)
+                || morph.uv_offsets.is_empty()
+            {
+                continue;
+            }
+            let mut morph_valid_count = 0usize;
+            for offset in &morph.uv_offsets {
+                let vid = offset.vertex_index as usize;
+                if vid < vertex_count && (offset.offset.x != 0.0 || offset.offset.y != 0.0) {
+                    counts[vid] += 1;
+                    morph_valid_count += 1;
                 }
-            })
-            .collect();
+            }
+            if morph_valid_count > 0 {
+                indices.push(i);
+                total_entries += morph_valid_count;
+            }
+        }
 
+        self.uv_morph_indices = indices;
         self.uv_morph_count = self.uv_morph_indices.len();
 
-        if self.uv_morph_count == 0 {
-            log::info!("模型没有 UV Morph，跳过 GPU UV Morph 初始化");
+        if self.uv_morph_count == 0 || total_entries == 0 {
+            self.uv_morph_count = 0;
+            self.uv_morph_indices.clear();
+            log::info!("模型没有有效 UV Morph，跳过 GPU UV Morph 初始化");
             self.gpu_uv_morph_initialized = true;
             return;
         }
 
-        // 分配密集格式的偏移数据：uv_morph_count * vertex_count * 2 (uv)
-        let total_floats = self.uv_morph_count * vertex_count * 2;
-        self.gpu_uv_morph_offsets = vec![0.0f32; total_floats];
+        let header_len = vertex_count + 1;
+        let total_words = header_len + total_entries * 3;
+        let mut data = vec![0u32; total_words];
+        let mut cursor = vec![0u32; vertex_count];
+        let mut acc: u32 = 0;
+        for v in 0..vertex_count {
+            data[v] = acc;
+            cursor[v] = acc;
+            acc += counts[v];
+        }
+        data[vertex_count] = acc;
+
         self.gpu_uv_morph_weights = vec![0.0f32; self.uv_morph_count];
 
-        // 填充稀疏数据到密集格式
         for (morph_idx, &global_morph_idx) in self.uv_morph_indices.iter().enumerate() {
             if let Some(morph) = self.morph_manager.get_morph(global_morph_idx) {
-                let base_offset = morph_idx * vertex_count * 2;
+                let morph_idx_u32 = morph_idx as u32;
                 for offset in &morph.uv_offsets {
                     let vid = offset.vertex_index as usize;
-                    if vid < vertex_count {
-                        let idx = base_offset + vid * 2;
-                        self.gpu_uv_morph_offsets[idx] = offset.offset.x;
-                        self.gpu_uv_morph_offsets[idx + 1] = offset.offset.y;
+                    if vid < vertex_count && (offset.offset.x != 0.0 || offset.offset.y != 0.0) {
+                        let entry_pos = cursor[vid] as usize;
+                        cursor[vid] += 1;
+                        let idx = header_len + entry_pos * 3;
+                        data[idx] = morph_idx_u32;
+                        data[idx + 1] = offset.offset.x.to_bits();
+                        data[idx + 2] = offset.offset.y.to_bits();
                     }
                 }
             }
         }
 
+        self.gpu_uv_morph_offsets = data;
         self.gpu_uv_morph_initialized = true;
         log::info!(
-            "GPU UV Morph 数据初始化完成: {} 个 UV Morph, 数据大小 {:.2} KB",
+            "GPU UV Morph 稀疏 CSR 初始化完成: {} 个 UV Morph, {} 条非零偏移, 数据大小 {:.2} KB",
             self.uv_morph_count,
-            (total_floats * 4) as f64 / 1024.0
+            total_entries,
+            (total_words * std::mem::size_of::<u32>()) as f64 / 1024.0
         );
     }
 
@@ -2104,13 +2391,13 @@ impl MmdModel {
     }
 
     /// 获取 GPU UV Morph 偏移数据指针
-    pub fn get_gpu_uv_morph_offsets_ptr(&self) -> *const f32 {
+    pub fn get_gpu_uv_morph_offsets_ptr(&self) -> *const u32 {
         self.gpu_uv_morph_offsets.as_ptr()
     }
 
     /// 获取 GPU UV Morph 偏移数据大小（字节）
     pub fn get_gpu_uv_morph_offsets_size(&self) -> usize {
-        self.gpu_uv_morph_offsets.len() * 4
+        self.gpu_uv_morph_offsets.len() * std::mem::size_of::<u32>()
     }
 
     /// 获取 GPU UV Morph 权重数据指针
@@ -2296,7 +2583,7 @@ impl MmdModel {
     /// 仅更新动画（不执行 CPU 蒙皮，用于 GPU 蒙皮模式）
     #[allow(unreachable_code)]
     pub fn tick_animation_no_skinning(&mut self, elapsed: f32) {
-        self.tick_animation_internal(elapsed, false);
+        self.tick_animation_internal(elapsed, false, 0.0);
         return;
         self.animation_layer_manager.update(elapsed);
         self.begin_animation();
@@ -2349,6 +2636,7 @@ impl MmdModel {
         self.update_physics(elapsed);
         self.update_node_animation(true);
         self.end_physics_update();
+        self.update_breast_physics(elapsed);
         self.end_animation();
 
         // 调试日志（仅首次）
@@ -2365,7 +2653,31 @@ impl MmdModel {
     // ========== 物理系统方法 ==========
 
     /// 初始化物理系统（Bullet3）
-    fn tick_animation_internal(&mut self, elapsed: f32, cpu_skinning: bool) {
+    pub fn tick_animation_with_physics_fps_cap(&mut self, elapsed: f32, physics_fps_cap: f32) {
+        self.tick_animation_internal(elapsed, true, physics_fps_cap);
+    }
+
+    pub fn tick_animation_no_skinning_with_physics_fps_cap(
+        &mut self,
+        elapsed: f32,
+        physics_fps_cap: f32,
+    ) {
+        self.tick_animation_internal(elapsed, false, physics_fps_cap);
+    }
+
+    pub fn set_model_morph_override(&mut self, index: usize, weight: f32) {
+        if index >= self.morph_manager.morph_count() { return; }
+        let existing = self.model_morph_overrides.iter().position(|(i, _)| *i == index);
+        if !weight.is_finite() || weight <= 0.0 {
+            if let Some(at) = existing { self.model_morph_overrides.remove(at); }
+        } else if let Some(at) = existing {
+            self.model_morph_overrides[at].1 = weight.min(1.0);
+        } else {
+            self.model_morph_overrides.push((index, weight.min(1.0)));
+        }
+    }
+
+    fn tick_animation_internal(&mut self, elapsed: f32, cpu_skinning: bool, physics_fps_cap: f32) {
         self.with_vrm_runtime_state(|model, runtime_state| {
             runtime_state.apply_inputs(model);
         });
@@ -2390,9 +2702,14 @@ impl MmdModel {
             runtime_state.process_expressions(model);
         });
 
-        self.update_morph_animation();
-
-        if !cpu_skinning {
+        for &(index, weight) in &self.model_morph_overrides {
+            self.morph_manager.set_animation_weight(index, weight);
+        }
+        if cpu_skinning {
+            self.update_morph_animation();
+        } else {
+            self.morph_manager
+                .apply_non_geometry_morphs(&mut self.bone_manager);
             self.compute_and_cache_effective_weights();
             self.sync_gpu_morph_weights_from_cache();
             self.sync_gpu_uv_morph_weights_from_cache();
@@ -2401,6 +2718,7 @@ impl MmdModel {
         let slope_ankles = self.apply_foot_terrain(elapsed);
         self.update_node_animation(false);
         self.apply_ankle_slopes(slope_ankles);
+        self.clear_sole_penetration(slope_ankles);
 
         if self.vr_enabled {
             let strength = self.vr_ik_strength;
@@ -2430,10 +2748,15 @@ impl MmdModel {
             if let Some(ragdoll) = &self.player_ragdoll {
                 ragdoll.step(elapsed, &mut self.bone_manager);
             }
-        } else if physics_enabled {
-            self.update_physics(elapsed);
+        } else if !self.is_vrm {
+            if physics_enabled {
+                self.update_physics_with_fps_cap(elapsed, physics_fps_cap);
+            }
             self.update_node_animation(true);
-            self.end_physics_update();
+            if physics_enabled {
+                self.end_physics_update();
+            }
+            self.update_breast_physics(elapsed);
         }
 
         self.end_animation();
@@ -2476,7 +2799,7 @@ impl MmdModel {
         }
         self.player_ragdoll = PlayerRagdoll::new(&self.bone_manager, yaw, scale, velocity, boxes);
         if self.player_ragdoll.is_some() {
-            self.set_foot_terrain(&[0.0; 13]);
+            self.set_foot_terrain(&[0.0; 14]);
         }
         self.player_ragdoll.is_some()
     }
@@ -2501,7 +2824,7 @@ impl MmdModel {
     }
 
     /// Per foot: model-space translation and normal. A zero normal clears contact.
-    pub fn set_foot_terrain(&mut self, values: &[f32; 13]) {
+    pub fn set_foot_terrain(&mut self, values: &[f32; 14]) {
         let value = |v: f32| if v.is_finite() { v.clamp(-8.0, 8.0) } else { 0.0 };
         for side in 0..2 {
             let i = side * 6;
@@ -2512,6 +2835,7 @@ impl MmdModel {
             self.foot_terrain_normals[side] = if self.foot_terrain_grounded[side] { normal } else { Vec3::Y };
         }
         self.foot_terrain_pelvis_allowed = values[12] > 0.0;
+        self.plant_crouching_feet = values[13] > 0.0;
     }
 
     fn apply_foot_terrain(&mut self, elapsed: f32) -> [Option<usize>; 2] {
@@ -2548,7 +2872,7 @@ impl MmdModel {
                     self.foot_lift[side] = lift;
                     if active && self.bone_manager.ik_enabled_for_bone(index) {
                         ankles[side] = Some(ankle_index);
-                        contact[side] = (1.0 - lift / 0.16).clamp(0.0, 1.0);
+                        contact[side] = if self.plant_crouching_feet { 1.0 } else { (1.0 - lift / 0.16).clamp(0.0, 1.0) };
                         if self.foot_terrain_grounded[side] {
                             target_offset = self.foot_terrain_targets[side] * contact[side];
                             let normal = self.foot_terrain_normals[side];
@@ -2625,6 +2949,85 @@ impl MmdModel {
         false
     }
 
+    fn collect_sole_probes(&self) -> [FootSupport; 2] {
+        std::array::from_fn(|side| {
+            let Some(index) = self.foot_ik_index(side) else { return FootSupport::default() };
+            let ik = self.bone_manager.get_bone(index).unwrap().ik_config.as_ref().unwrap();
+            let ankle = ik.target_bone as usize;
+            let belongs = self.bone_manager.driven_by(&[ankle]);
+            let mut sources = vec![ankle, index];
+            sources.extend(ik.links.iter().map(|link| link.bone_index as usize));
+            let affected = self.bone_manager.driven_by(&sources);
+            let grants = self.bone_manager.sorted_indices().iter().copied().filter(|&i| {
+                let b = self.bone_manager.get_bone(i).unwrap();
+                affected[i] && b.append_config.is_some() && !b.deform_after_physics()
+            }).collect();
+            let directions: [Vec3; 9] = std::array::from_fn(|i| {
+                Vec3::new((i % 3) as f32 * 0.55 - 0.55, -1.0, (i / 3) as f32 * 0.55 - 0.55)
+            });
+            let mut best = [f32::NEG_INFINITY; 9];
+            let mut samples = [None; 9];
+            for (v, weight) in self.vertices.iter().zip(&self.weights) {
+                let bone = match weight {
+                    VertexWeight::Bdef1 { bone } => *bone,
+                    VertexWeight::Bdef2 { bones, weight } | VertexWeight::Sdef { bones, weight, .. } =>
+                        bones[usize::from(*weight < 0.5)],
+                    VertexWeight::Qdef { bones, weights } | VertexWeight::Bdef4 { bones, weights } => {
+                        let k = (0..4).max_by(|&a, &b| weights[a].total_cmp(&weights[b])).unwrap();
+                        bones[k]
+                    }
+                } as usize;
+                if !belongs.get(bone).copied().unwrap_or(false) { continue; }
+                for (i, direction) in directions.iter().enumerate() {
+                    let support = direction.dot(v.position);
+                    if support > best[i] {
+                        best[i] = support;
+                        samples[i] = Some((v.position,bone));
+                    }
+                }
+            }
+            let mut probes = Vec::new();
+            for sample in samples.into_iter().flatten() {
+                if !probes.contains(&sample) { probes.push(sample); }
+            }
+            FootSupport { probes, grants }
+        })
+    }
+
+    fn clear_sole_penetration(&mut self, ankles: [Option<usize>; 2]) {
+        if ankles == [None, None] { return; }
+        if self.sole_probes.is_none() { self.sole_probes = Some(self.collect_sole_probes()); }
+        for (side, ankle) in ankles.into_iter().enumerate() {
+            let Some(ankle) = ankle.filter(|_| self.foot_terrain_grounded[side]) else { continue };
+            let Some(ik) = self.foot_ik_index(side) else { continue };
+            let foot = self.bone_manager.get_global_transform(ik).w_axis.truncate();
+            let ground = Vec3::new(foot.x, self.foot_terrain_targets[side].y, foot.z);
+            let normal = self.foot_terrain_normals[side];
+            let support = &self.sole_probes.as_ref().unwrap()[side];
+            if self.foot_terrain_slopes[side] != glam::Vec2::ZERO {
+                self.bone_manager.refresh_grants(&support.grants);
+            }
+            let mut penetration = f32::NEG_INFINITY;
+            for &(point, bone) in &support.probes {
+                let matrix = self.bone_manager.get_bone(bone).unwrap().get_skinning_matrix();
+                penetration = penetration.max(normal.dot(ground - matrix.transform_point3(point)));
+            }
+            if !penetration.is_finite() || penetration.abs() <= 0.002
+                || (penetration < 0.0 && !self.plant_crouching_feet) { continue; }
+            let ankle_pose = self.bone_manager.get_global_transform(ankle);
+            let rest_height = self.bone_manager.get_bone(ankle).unwrap().initial_position.y.abs();
+            let reach = rest_height.max(0.1);
+            let height = (penetration / normal.y).clamp(-reach, reach);
+            let shift = Vec3::Y * height;
+            self.bone_manager.lift_ik_target(ik, shift);
+            self.foot_terrain_applied[side] += shift;
+            let mut corrected = ankle_pose;
+            corrected.w_axis = self.bone_manager.get_global_transform(ankle).w_axis;
+            self.bone_manager.apply_world_rotation(ankle, corrected);
+            self.bone_manager.refresh_grants(&support.grants);
+        }
+    }
+
     fn apply_ankle_slopes(&mut self, ankles: [Option<usize>; 2]) {
         for (side, index) in ankles.into_iter().enumerate() {
             let Some(index) = index else { continue };
@@ -2644,10 +3047,37 @@ impl MmdModel {
         anchor: glam::DVec3,
         boxes: Option<&[f32]>,
     ) {
-        if let Some(physics) = &mut self.physics {
-            if let Some(frame) = frame {
+        if let Some(frame) = frame {
+            self.terrain_sdf.update_frame(frame);
+            if let Some(values) = boxes {
+                use crate::physics::cloth_terrain::{BOX_STRIDE, MAX_SDF_BOXES};
+                use crate::physics::terrain_sdf::SdfBox;
+                let mut sdf_boxes = Vec::with_capacity((values.len() / BOX_STRIDE).min(MAX_SDF_BOXES));
+                for entry in values.chunks_exact(BOX_STRIDE).take(MAX_SDF_BOXES) {
+                    let center = anchor + glam::Vec3::from_slice(entry).as_dvec3();
+                    let half = glam::Vec3::from_slice(&entry[3..6]);
+                    let rot = glam::Quat::from_slice(&entry[6..10]);
+                    if center.is_finite()
+                        && half.is_finite()
+                        && half.min_element() > 0.0
+                        && rot.is_finite()
+                        && rot.length_squared() >= 0.5
+                    {
+                        sdf_boxes.push(SdfBox {
+                            center,
+                            half,
+                            rotation: rot.normalize(),
+                        });
+                    }
+                }
+                self.terrain_sdf.rebuild_if_needed(frame.origin, &sdf_boxes);
+            }
+            if let Some(physics) = &mut self.physics {
                 physics.set_cloth_terrain(frame, anchor, boxes);
-            } else {
+            }
+        } else {
+            self.terrain_sdf.clear();
+            if let Some(physics) = &mut self.physics {
                 physics.clear_cloth_terrain();
             }
         }
@@ -2660,46 +3090,207 @@ impl MmdModel {
     }
 
     pub fn init_physics(&mut self) -> bool {
-        if self.rigid_bodies.is_empty() {
-            log::debug!("模型没有刚体数据，跳过物理初始化");
-            return false;
-        }
-
-        let mut physics = match MMDPhysics::new() {
-            Some(p) => p,
-            None => {
-                log::error!("[Bullet3] 物理世界创建失败，跳过物理初始化");
-                return false;
-            }
-        };
-
-        // 收集骨骼变换（复用缓冲区）
         let bone_count = self.bone_manager.bone_count();
         self.physics_bone_transforms_buf
             .resize(bone_count, Mat4::IDENTITY);
         for i in 0..bone_count {
             self.physics_bone_transforms_buf[i] = self.bone_manager.get_global_transform(i);
         }
+        if self.rest_bone_transforms.is_empty() {
+            self.rest_bone_transforms = self.physics_bone_transforms_buf.clone();
+        }
 
-        physics.build_physics(
+        let mut bullet_ready = false;
+        if !self.rigid_bodies.is_empty() {
+            match MMDPhysics::new() {
+                Some(mut physics) => {
+                    physics.build_physics(
+                        &self.rigid_bodies,
+                        &self.joints,
+                        &self.physics_bone_transforms_buf,
+                    );
+                    let head = HEAD_BONE_NAMES.iter()
+                        .find_map(|name| self.bone_manager.find_bone_by_name(name));
+                    if let Some(head) = head {
+                        physics.bind_head_attachments(head, &self.bone_manager.collect_descendants(head));
+                    }
+                    physics.apply_contact_exclusions(&self.physics_contact_exclusions);
+                    let ignored_overlaps = physics.ignore_initial_kinematic_overlaps(0.001);
+                    if ignored_overlaps > 0 {
+                        log::info!("[Bullet3] Ignored {ignored_overlaps} penetrated kinematic/dynamic pairs in the initial PMX pose");
+                    }
+                    let ignored_dynamic_overlaps = physics.ignore_initial_dynamic_overlaps(0.02);
+                    if ignored_dynamic_overlaps > 0 {
+                        log::info!("[Bullet3] Ignored {ignored_dynamic_overlaps} deeply overlapped, unjointed dynamic pairs in the initial PMX pose");
+                    }
+                    physics.initialize(&self.physics_bone_transforms_buf);
+                    self.physics = Some(physics);
+                    bullet_ready = true;
+                }
+                None => {
+                    log::error!("[Bullet3] 物理世界创建失败，跳过刚体物理初始化");
+                }
+            }
+        } else {
+            log::debug!("模型没有刚体数据，跳过 Bullet 刚体初始化");
+        }
+
+        if !self.is_vrm {
+            let empty_set = std::collections::HashSet::new();
+            let dynamic_bones = self
+                .physics
+                .as_ref()
+                .map_or(&empty_set, |p| p.get_dynamic_bone_indices());
+            self.breast_physics = BreastPhysics::from_skeleton(&self.bone_manager, dynamic_bones);
+            if !self.original_positions.is_empty() {
+                self.rebuild_anti_clipping_data();
+            }
+        } else {
+            self.breast_physics = None;
+            self.anti_clipping = None;
+        }
+
+        let any_ready = bullet_ready || self.breast_physics.is_some();
+        if any_ready {
+            self.physics_enabled = true;
+        }
+        any_ready
+    }
+
+    fn rebuild_anti_clipping_data(&mut self) {
+        self.cloth_mesh = None;
+        if self.is_vrm || self.rigid_bodies.is_empty() || self.original_positions.is_empty() {
+            self.anti_clipping = None;
+            return;
+        }
+        let bone_count = self.bone_manager.bone_count();
+        let rest_transforms = if self.rest_bone_transforms.len() == bone_count {
+            self.rest_bone_transforms.clone()
+        } else {
+            (0..bone_count)
+                .map(|i| self.bone_manager.get_global_transform(i))
+                .collect()
+        };
+        self.anti_clipping = AntiClippingData::build(
             &self.rigid_bodies,
-            &self.joints,
-            &self.physics_bone_transforms_buf,
+            &self.bone_manager,
+            &self.bone_indices,
+            &self.bone_weights,
+            &self.original_positions,
+            &rest_transforms,
         );
-        physics.apply_contact_exclusions(&self.physics_contact_exclusions);
-        let ignored_overlaps = physics.ignore_initial_kinematic_overlaps(0.001);
-        if ignored_overlaps > 0 {
-            log::info!("[Bullet3] Ignored {ignored_overlaps} penetrated kinematic/dynamic pairs in the initial PMX pose");
-        }
-        let ignored_dynamic_overlaps = physics.ignore_initial_dynamic_overlaps(0.02);
-        if ignored_dynamic_overlaps > 0 {
-            log::info!("[Bullet3] Ignored {ignored_dynamic_overlaps} deeply overlapped, unjointed dynamic pairs in the initial PMX pose");
-        }
-        physics.initialize(&self.physics_bone_transforms_buf);
+    }
 
-        self.physics = Some(physics);
-        self.physics_enabled = true;
-        true
+    fn update_breast_physics(&mut self, delta_time: f32) {
+        if self.is_vrm || !self.physics_enabled || self.breast_physics.is_none() {
+            return;
+        }
+        let config = crate::physics::config::get_config();
+        let model_transform = self.model_transform;
+        if let Some(mut bp) = self.breast_physics.take() {
+            bp.update(&mut self.bone_manager, model_transform, delta_time, &config);
+            self.breast_physics = Some(bp);
+        }
+    }
+
+    pub fn anti_clipping_collider_count(&self) -> usize {
+        if self.is_vrm || !self.physics_enabled || !crate::physics::config::get_config().anti_clipping_enabled {
+            return 0;
+        }
+        let body_count = self.anti_clipping.as_ref().map_or(0, |a| a.collider_count());
+        let terrain_count = self.physics.as_ref().map_or(0, |p| p.gpu_terrain_box_count());
+        (body_count + terrain_count).min(crate::physics::MAX_GPU_COLLIDERS)
+    }
+
+    pub fn anti_clipping_vertex_masks(&mut self) -> Option<&[u32]> {
+        if self.is_vrm || self.rigid_bodies.is_empty() {
+            return None;
+        }
+        if self.anti_clipping.is_none() && !self.original_positions.is_empty() {
+            self.rebuild_anti_clipping_data();
+        }
+        self.anti_clipping.as_ref().map(|a| a.vertex_masks())
+    }
+
+    pub fn pack_anti_clipping_colliders(&mut self) -> &[f32] {
+        if self.is_vrm || !self.physics_enabled || !crate::physics::config::get_config().anti_clipping_enabled {
+            self.gpu_collider_buf.clear();
+            return &self.gpu_collider_buf;
+        }
+        self.gpu_collider_buf.clear();
+        let mut packed = 0usize;
+        if let Some(ref ac) = self.anti_clipping {
+            packed = ac.pack_gpu_colliders(&self.bone_manager, &mut self.gpu_collider_buf);
+            let remaining = crate::physics::MAX_GPU_COLLIDERS.saturating_sub(packed);
+            if remaining > 0 {
+                if let Some(ref physics) = self.physics {
+                    physics.pack_gpu_terrain_boxes(&mut self.gpu_collider_buf, remaining);
+                }
+            }
+        }
+        let _ = packed;
+        &self.gpu_collider_buf
+    }
+
+    /// 仅打包身体代理胶囊（网格布料模式由 3D SDF 处理方块碰撞，避免重复逐点推出）
+    pub fn pack_body_colliders_only(&mut self) -> &[f32] {
+        if self.is_vrm || !self.physics_enabled || !crate::physics::config::get_config().anti_clipping_enabled {
+            self.gpu_collider_buf.clear();
+            return &self.gpu_collider_buf;
+        }
+        self.gpu_collider_buf.clear();
+        if let Some(ref ac) = self.anti_clipping {
+            ac.pack_gpu_colliders(&self.bone_manager, &mut self.gpu_collider_buf);
+        }
+        &self.gpu_collider_buf
+    }
+
+    pub(crate) fn set_mesh_cloth_excluded_roots<'a>(&mut self, roots: impl Iterator<Item = &'a str>) {
+        self.mesh_cloth_excluded_bones.clear();
+        for root in roots.filter_map(|name| self.bone_manager.find_bone_by_name(name)) {
+            self.mesh_cloth_excluded_bones.insert(root);
+            self.mesh_cloth_excluded_bones.extend(self.bone_manager.collect_descendants(root));
+        }
+        self.cloth_mesh = None;
+    }
+
+    /// 懒加载构建并返回 PMX 动态布料网格拓扑（仅需首次上传到 GPU SSBO）
+    pub fn cloth_mesh_data(&mut self) -> Option<&ClothMeshData> {
+        if self.is_vrm || self.rigid_bodies.is_empty() || self.original_positions.is_empty() {
+            return None;
+        }
+        if self.cloth_mesh.is_none() {
+            self.cloth_mesh = ClothMeshData::build(
+                &self.rigid_bodies,
+                &self.bone_manager,
+                &self.bone_indices,
+                &self.bone_weights,
+                &self.original_positions,
+                &self.original_normals,
+                &self.indices,
+                &self.mesh_cloth_excluded_bones,
+            );
+        }
+        self.cloth_mesh.as_ref()
+    }
+
+    pub fn build_cloth_terrain_frame_uniforms(
+        &mut self,
+        consume_reset: bool,
+    ) -> Option<ClothTerrainFrameUniforms> {
+        self.terrain_sdf.build_frame_uniforms(consume_reset)
+    }
+
+    pub fn cloth_terrain_sdf_data(&self) -> Option<&[f32]> {
+        if self.terrain_sdf.has_solid() {
+            Some(self.terrain_sdf.data())
+        } else {
+            None
+        }
+    }
+
+    pub fn cloth_terrain_sdf_boxes(&self) -> &[f32] {
+        self.terrain_sdf.gpu_boxes_data()
     }
 
     /// 重置物理系统
@@ -2707,6 +3298,10 @@ impl MmdModel {
         if let Some(ref mut physics) = self.physics {
             physics.request_reset();
         }
+        if let Some(ref mut bp) = self.breast_physics {
+            bp.reset();
+        }
+        self.terrain_sdf.request_reset();
     }
 
     /// 启用/禁用物理
@@ -2732,6 +3327,10 @@ impl MmdModel {
     /// 流程：sync_bodies → stepSimulation → sync_bones
     /// 所有中间数据复用预分配缓冲区，零堆分配。
     pub fn update_physics(&mut self, delta_time: f32) {
+        self.update_physics_with_fps_cap(delta_time, 0.0);
+    }
+
+    pub fn update_physics_with_fps_cap(&mut self, delta_time: f32, physics_fps_cap: f32) {
         // 全局开关 + per-model 开关双重检查
         if !crate::physics::config::get_config().enabled
             || !self.physics_enabled
@@ -2758,10 +3357,11 @@ impl MmdModel {
 
         // Advance kinematic colliders and dynamics on the same fixed clock.
         physics.set_gliding(model_is_gliding);
-        physics.advance(
+        physics.advance_with_fps_cap(
             &self.physics_bone_transforms_buf,
             delta_time,
             model_transform,
+            physics_fps_cap,
         );
 
 
@@ -3127,13 +3727,13 @@ impl MmdModel {
         total += (self.original_positions.capacity() * size_of::<f32>()) as u64;
         total += (self.original_normals.capacity() * size_of::<f32>()) as u64;
 
-        // GPU Morph 缓冲区（可能非常大）
-        total += (self.gpu_morph_offsets.capacity() * size_of::<f32>()) as u64;
+        // GPU Morph 稀疏 CSR 缓冲区
+        total += (self.gpu_morph_offsets.capacity() * size_of::<u32>()) as u64;
         total += (self.gpu_morph_weights.capacity() * size_of::<f32>()) as u64;
         total += (self.vertex_morph_indices.capacity() * size_of::<usize>()) as u64;
 
-        // GPU UV Morph 缓冲区
-        total += (self.gpu_uv_morph_offsets.capacity() * size_of::<f32>()) as u64;
+        // GPU UV Morph 稀疏 CSR 缓冲区
+        total += (self.gpu_uv_morph_offsets.capacity() * size_of::<u32>()) as u64;
         total += (self.gpu_uv_morph_weights.capacity() * size_of::<f32>()) as u64;
         total += (self.uv_morph_indices.capacity() * size_of::<usize>()) as u64;
 
@@ -3146,6 +3746,7 @@ impl MmdModel {
         // 材质可见性
         total += (self.material_visible.capacity() * size_of::<bool>()) as u64;
         total += (self.head_submesh_flags.capacity() * size_of::<bool>()) as u64;
+        total += (self.first_person_hidden_triangles.capacity() * size_of::<u32>()) as u64;
 
         // 子系统估算
         total += self.bone_manager.memory_usage();
@@ -3182,11 +3783,34 @@ fn java_tracked_pose_from_slice(values: &[f32]) -> TrackedPose {
     }
 }
 
-fn dense_morphs_fit_budget(vertices: usize, components: usize) -> bool {
-    const DENSE_OFFSETS_LIMIT_BYTES: usize = 128 * 1024 * 1024;
-    vertices.checked_mul(components)
-        .and_then(|floats| floats.checked_mul(std::mem::size_of::<f32>()))
-        .is_some_and(|bytes| bytes <= DENSE_OFFSETS_LIMIT_BYTES)
+fn sparse_morphs_fit_budget(
+    vertices: usize,
+    has_vertex_morph: bool,
+    vertex_entries: usize,
+    has_uv_morph: bool,
+    uv_entries: usize,
+) -> bool {
+    const SPARSE_OFFSETS_LIMIT_BYTES: usize = 128 * 1024 * 1024;
+    let vertex_words = if has_vertex_morph {
+        let Some(header) = vertices.checked_add(1) else { return false; };
+        let Some(payload) = vertex_entries.checked_mul(4) else { return false; };
+        let Some(sum) = header.checked_add(payload) else { return false; };
+        sum
+    } else {
+        0
+    };
+    let uv_words = if has_uv_morph {
+        let Some(header) = vertices.checked_add(1) else { return false; };
+        let Some(payload) = uv_entries.checked_mul(3) else { return false; };
+        let Some(sum) = header.checked_add(payload) else { return false; };
+        sum
+    } else {
+        0
+    };
+    vertex_words
+        .checked_add(uv_words)
+        .and_then(|words| words.checked_mul(std::mem::size_of::<u32>()))
+        .is_some_and(|bytes| bytes <= SPARSE_OFFSETS_LIMIT_BYTES)
 }
 
 impl Default for MmdModel {
@@ -3210,14 +3834,150 @@ fn normalized_material_visibility(source: &[bool], material_count: usize) -> Vec
 #[cfg(test)]
 mod tests {
     #[test]
-    fn bounds_combined_dense_gpu_morph_buffers() {
-        assert!(super::dense_morphs_fit_budget(100_000, 300));
-        assert!(!super::dense_morphs_fit_budget(100_000, 400));
-        assert!(!super::dense_morphs_fit_budget(usize::MAX, 3));
+    fn bounds_combined_sparse_gpu_morph_buffers() {
+        // High-poly model (e.g. 108k verts, 800k non-zero vertex morph entries => ~13.2 MB) easily fits
+        assert!(super::sparse_morphs_fit_budget(108_133, true, 800_383, false, 0));
+        // Exceeding 128 MB sparse budget (~8.5M entries * 16B) is rejected
+        assert!(!super::sparse_morphs_fit_budget(100_000, true, 8_500_000, false, 0));
+        // Overflow protection
+        assert!(!super::sparse_morphs_fit_budget(usize::MAX, true, 1, false, 0));
+    }
+
+    #[test]
+    fn sparse_csr_vertex_and_uv_morphs_pack_accurately() {
+        use crate::morph::{Morph, MorphType, UvMorphOffset, VertexMorphOffset};
+        let mut model = MmdModel::new();
+        model.vertices = vec![RuntimeVertex { position: Vec3::ZERO, normal: Vec3::Y, uv: Vec2::ZERO }; 4];
+
+        let mut vm0 = Morph::new("blink".into(), MorphType::Vertex);
+        vm0.vertex_offsets.push(VertexMorphOffset { vertex_index: 1, offset: Vec3::new(0.5, -0.25, 1.0) });
+        vm0.vertex_offsets.push(VertexMorphOffset { vertex_index: 2, offset: Vec3::ZERO }); // zero ignored
+        vm0.vertex_offsets.push(VertexMorphOffset { vertex_index: 99, offset: Vec3::ONE }); // out-of-range ignored
+        model.morph_manager.add_morph(vm0);
+
+        let mut vm1 = Morph::new("smile".into(), MorphType::Vertex);
+        vm1.vertex_offsets.push(VertexMorphOffset { vertex_index: 1, offset: Vec3::new(0.0, 2.0, 0.0) });
+        vm1.vertex_offsets.push(VertexMorphOffset { vertex_index: 3, offset: Vec3::new(-1.0, 0.0, 0.5) });
+        model.morph_manager.add_morph(vm1);
+
+        let mut um0 = Morph::new("eye_uv".into(), MorphType::Uv);
+        um0.uv_offsets.push(UvMorphOffset { vertex_index: 2, offset: glam::Vec4::new(0.25, -0.5, 0.0, 0.0) });
+        model.morph_manager.add_morph(um0);
+
+        assert!(model.gpu_morphs_fit_budget());
+        model.init_gpu_morph_data();
+        model.init_gpu_uv_morph_data();
+
+        assert_eq!(model.get_vertex_morph_count(), 2);
+        // Header: 5 u32s -> [0, 0, 2, 2, 3]; payload: 3 * 4 = 12 u32s => total 17 u32s
+        assert_eq!(model.gpu_morph_offsets.len(), 17);
+        assert_eq!(&model.gpu_morph_offsets[0..5], &[0, 0, 2, 2, 3]);
+        // Vertex 1 has 2 entries: morph 0 and morph 1
+        assert_eq!(model.gpu_morph_offsets[5], 0);
+        assert_eq!(f32::from_bits(model.gpu_morph_offsets[6]), 0.5);
+        assert_eq!(f32::from_bits(model.gpu_morph_offsets[7]), -0.25);
+        assert_eq!(f32::from_bits(model.gpu_morph_offsets[8]), 1.0);
+        assert_eq!(model.gpu_morph_offsets[9], 1);
+        assert_eq!(f32::from_bits(model.gpu_morph_offsets[11]), 2.0);
+        // Vertex 3 has 1 entry: morph 1
+        assert_eq!(model.gpu_morph_offsets[13], 1);
+        assert_eq!(f32::from_bits(model.gpu_morph_offsets[14]), -1.0);
+        assert_eq!(f32::from_bits(model.gpu_morph_offsets[16]), 0.5);
+        // Morph bounds
+        assert_eq!(model.gpu_morph_bounds[0], Vec3::new(0.5, 0.25, 1.0));
+        assert_eq!(model.gpu_morph_bounds[1], Vec3::new(1.0, 2.0, 0.5));
+
+        // UV CSR: header [0, 0, 0, 1, 1] + 1 entry (3 u32s) = 8 u32s
+        assert_eq!(model.get_uv_morph_count(), 1);
+        assert_eq!(model.gpu_uv_morph_offsets.len(), 8);
+        assert_eq!(&model.gpu_uv_morph_offsets[0..5], &[0, 0, 0, 1, 1]);
+        assert_eq!(model.gpu_uv_morph_offsets[5], 0);
+        assert_eq!(f32::from_bits(model.gpu_uv_morph_offsets[6]), 0.25);
+        assert_eq!(f32::from_bits(model.gpu_uv_morph_offsets[7]), -0.5);
+    }
+
+    #[test]
+    fn gpu_skinning_tick_skips_cpu_vertex_and_uv_morph_buffers() {
+        use crate::morph::{MaterialMorphOffset, Morph, MorphType, UvMorphOffset, VertexMorphOffset};
+        let mut model = MmdModel::new();
+        model.vertices = vec![
+            RuntimeVertex { position: Vec3::new(1.0, 2.0, 3.0), normal: Vec3::Y, uv: Vec2::new(0.1, 0.2) };
+            2
+        ];
+        // Sentinel values prove GPU path never touches update_positions / update_uvs
+        model.update_positions = vec![Vec3::new(99.0, 99.0, 99.0); 2];
+        model.update_uvs = vec![Vec2::new(99.0, 99.0); 2];
+        model.morph_manager.set_material_count(1);
+        model.morph_manager.set_vertex_count(2);
+
+        let mut vm = Morph::new("vm".into(), MorphType::Vertex);
+        vm.vertex_offsets.push(VertexMorphOffset { vertex_index: 0, offset: Vec3::new(5.0, 0.0, 0.0) });
+        vm.weight = 0.75;
+        model.morph_manager.add_morph(vm);
+
+        let mut um = Morph::new("um".into(), MorphType::Uv);
+        um.uv_offsets.push(UvMorphOffset { vertex_index: 1, offset: glam::Vec4::new(0.5, 0.5, 0.0, 0.0) });
+        um.weight = 0.5;
+        model.morph_manager.add_morph(um);
+
+        let mut mm = Morph::new("mm".into(), MorphType::Material);
+        mm.material_offsets.push(MaterialMorphOffset {
+            material_index: 0,
+            operation: 0,
+            diffuse: glam::Vec4::new(1.0, 1.0, 1.0, 0.0),
+            specular: Vec3::ONE,
+            specular_strength: 1.0,
+            ambient: Vec3::ONE,
+            edge_color: glam::Vec4::ONE,
+            edge_size: 1.0,
+            texture_tint: glam::Vec4::ONE,
+            environment_tint: glam::Vec4::ONE,
+            toon_tint: glam::Vec4::ONE,
+        });
+        mm.weight = 1.0;
+        model.morph_manager.add_morph(mm);
+
+        model.init_gpu_morph_data();
+        model.init_gpu_uv_morph_data();
+        model.tick_animation_no_skinning_with_physics_fps_cap(1.0 / 60.0, 0.0);
+
+        // GPU weights synced and material morph applied
+        assert!((model.gpu_morph_weights[0] - 0.75).abs() < 1e-5);
+        assert!((model.gpu_uv_morph_weights[0] - 0.5).abs() < 1e-5);
+        assert!((model.morph_manager.get_material_morph_results()[0].mul.diffuse.w - 0.0).abs() < 1e-5);
+        // CPU vertex/UV buffers untouched (no wasted O(V) copy)
+        assert_eq!(model.update_positions[0], Vec3::new(99.0, 99.0, 99.0));
+        assert_eq!(model.update_uvs[1], Vec2::new(99.0, 99.0));
     }
 
     use super::*;
     use crate::skeleton::BoneLink;
+
+    #[test]
+    fn sdef_preserves_cross_section_between_bending_bones() {
+        let center = Vec3::new(0.5, 1.0, -4.0);
+        let weight = VertexWeight::Sdef {
+            bones: [0, 1], weight: 0.5, c: center, r0: center + Vec3::Y, r1: center - Vec3::Y,
+        };
+        let bend = 60_f32.to_radians();
+        let matrices = [-bend, bend].map(|angle| {
+            Mat4::from_translation(center) * Mat4::from_rotation_x(angle) * Mat4::from_translation(-center)
+        });
+        let (point, normal) = compute_vertex_skinning(center + Vec3::Y, Vec3::Y, &weight, &matrices);
+        assert!(point.abs_diff_eq(center + Vec3::Y - Vec3::Z * (0.5 * bend.sin()), 1e-5));
+        assert!(normal.abs_diff_eq(Vec3::Y, 1e-5));
+    }
+
+    #[test]
+    fn biological_blink_curve_closes_faster_than_it_opens() {
+        let peak = MmdModel::biological_blink_curve(0.32);
+        assert!((peak - 1.0).abs() < 1e-4, "peak at 0.32 should be 1.0, got {peak}");
+        let early_close = MmdModel::biological_blink_curve(0.16);
+        let late_open = MmdModel::biological_blink_curve(0.84);
+        assert!(early_close > late_open, "closing at 16% ({early_close}) should be further closed than opening at 84% ({late_open})");
+        assert!(MmdModel::biological_blink_curve(0.0) < 1e-5);
+        assert!(MmdModel::biological_blink_curve(1.0) < 1e-5);
+    }
     use crate::vr::{VrTrackedPose, XR_TO_MODEL_SCALE};
     use crate::vrm_runtime::{ArmIkHandCalibration, BodyTrackingCalibration};
 
@@ -3294,7 +4054,7 @@ mod tests {
         model.bone_manager.build_hierarchy();
         let angle = 22.5_f32.to_radians();
         model.set_foot_terrain(&[0.0, -0.6, 0.0, 0.0, angle.cos(), angle.sin(),
-            0.0, 0.2, 0.0, 0.0, angle.cos(), angle.sin(), 1.0]);
+            0.0, 0.2, 0.0, 0.0, angle.cos(), angle.sin(), 1.0, 0.0]);
         model.tick_animation_no_skinning(1.0 / 60.0);
         assert!(model.foot_terrain_slopes[0].x > 0.0 && model.foot_terrain_slopes[0].x < angle);
         for _ in 0..120 { model.tick_animation_no_skinning(1.0 / 60.0); }
@@ -3303,10 +4063,24 @@ mod tests {
         assert!((model.bone_manager.get_global_transform(8).w_axis.y - 1.2).abs() < 1e-4);
         assert!(model.bone_manager.get_global_transform(3).y_axis.z.abs() > 0.25);
 
-        model.set_foot_terrain(&[0.0; 13]);
+        model.set_foot_terrain(&[0.0; 14]);
         for _ in 0..120 { model.tick_animation_no_skinning(1.0 / 60.0); }
         assert_eq!(model.foot_terrain_pelvis, 0.0);
         assert_eq!(model.foot_terrain_slopes, [glam::Vec2::ZERO; 2]);
+
+        // A static crouch VMD can keep one ankle raised for the whole clip.
+        let mut ground = [0.0; 14];
+        ground[4] = 1.0;
+        ground[7] = -0.85;
+        ground[10] = 1.0;
+        model.bone_manager.set_bone_translation(8, Vec3::Y * 0.51);
+        model.set_foot_terrain(&ground);
+        model.apply_foot_terrain(1.0);
+        assert_eq!(model.foot_terrain_offsets[1].y, 0.0);
+        ground[13] = 1.0;
+        model.set_foot_terrain(&ground);
+        model.apply_foot_terrain(1.0);
+        assert!((model.foot_terrain_offsets[1].y + 0.85).abs() < 1e-4);
     }
 
     #[test]
@@ -3382,6 +4156,32 @@ mod tests {
         let expected = Quat::from_rotation_z(8.0_f32.to_radians());
         let actual = model.bone_manager.get_bone(0).unwrap().animation_rotate;
         assert!(actual.dot(expected).abs() > 1.0 - 1e-6);
+    }
+
+    #[test]
+    fn first_person_culls_head_triangles_in_a_shared_body_material() {
+        let mut model = MmdModel::new();
+        model.bone_manager.add_bone(BoneLink::new("首".into()));
+        let mut head = BoneLink::new("頭".into());
+        head.parent_index = 0;
+        model.bone_manager.add_bone(head);
+        let mut hair = BoneLink::new("strand".into());
+        hair.parent_index = 1;
+        model.bone_manager.add_bone(hair);
+        model.bone_manager.build_hierarchy();
+        model.materials.push(MmdMaterial::default());
+        model.submeshes.push(SubMesh::new(0, 6, 0));
+        model.indices = vec![0, 1, 2, 3, 4, 5];
+        model.vertices.resize(6, RuntimeVertex { position: Vec3::ZERO, normal: Vec3::Y, uv: glam::Vec2::ZERO });
+        model.weights = [2, 1, 2, 0, 0, 0].map(|bone| VertexWeight::Bdef1 { bone }).to_vec();
+        model.set_first_person_mode(true);
+        assert!(model.is_material_visible(0));
+        let mut data = vec![0; model.first_person_indices_bytes()];
+        model.write_first_person_indices(&mut data);
+        let view: Vec<_> = data.chunks_exact(4).map(|b| u32::from_ne_bytes(b.try_into().unwrap())).collect();
+        assert_eq!(view, [0, 0, 0, 3, 4, 5]);
+        model.set_first_person_mode(false);
+        assert_eq!(model.indices, [0, 1, 2, 3, 4, 5]);
     }
 
     #[test]
@@ -3559,11 +4359,10 @@ fn compute_vertex_skinning(
         VertexWeight::Sdef {
             bones,
             weight,
-            c: _,
-            r0: _,
-            r1: _,
+            c,
+            r0,
+            r1,
         } => {
-            // SDEF 球面变形
             let m0 = matrices
                 .get(bones[0] as usize)
                 .copied()
@@ -3575,11 +4374,14 @@ fn compute_vertex_skinning(
             let w0 = *weight;
             let w1 = 1.0 - w0;
 
-            // 简化实现：退化为 BDEF2
-            let pos = m0.transform_point3(position) * w0 + m1.transform_point3(position) * w1;
-            let norm = (m0.transform_vector3(normal) * w0 + m1.transform_vector3(normal) * w1)
-                .normalize_or_zero();
-            (pos, norm)
+            let radius = *r0 * w0 + *r1 * w1;
+            let (_, q0, _) = m0.to_scale_rotation_translation();
+            let (_, q1, _) = m1.to_scale_rotation_translation();
+            let rotation = q0.slerp(q1, w1);
+            let pivot0 = *c + (*r0 - radius) * 0.5;
+            let pivot1 = *c + (*r1 - radius) * 0.5;
+            let center = m0.transform_point3(pivot0) * w0 + m1.transform_point3(pivot1) * w1;
+            (center + rotation * (position - *c), rotation * normal)
         }
         VertexWeight::Qdef { bones, weights } => {
             // QDEF 与 BDEF4 相同处理

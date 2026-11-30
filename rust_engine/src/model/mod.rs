@@ -2,6 +2,7 @@
 
 mod loader;
 mod material;
+mod part_selection;
 mod runtime;
 mod render_bounds;
 mod submesh;

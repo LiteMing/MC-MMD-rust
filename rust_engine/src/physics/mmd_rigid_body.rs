@@ -62,6 +62,10 @@ pub struct MmdRigidBodyData {
     pub bullet_shape: Option<BulletShape>,
     /// 质量
     pub mass: f32,
+    /// 碰撞近似半径（用于反夹穿分离距离计算）
+    pub collision_radius: f32,
+    /// 是否为胸部物理刚体（避免乳摇力矩影响头发/衣物等非胸部 mode=2 刚体）
+    pub is_breast_body: bool,
 }
 
 impl MmdRigidBodyData {
@@ -88,6 +92,17 @@ impl MmdRigidBodyData {
             rb_world_matrix
         };
         let body_offset_matrix_inverse = body_offset_matrix.inverse();
+        let collision_radius = match pmx_rb.shape {
+            RigidBodyShape::Sphere | RigidBodyShape::Capsule => {
+                if pmx_rb.size[0].is_finite() { pmx_rb.size[0].max(0.0) } else { 0.0 }
+            }
+            RigidBodyShape::Box => {
+                let min_half = pmx_rb.size[0].min(pmx_rb.size[1]).min(pmx_rb.size[2]);
+                if min_half.is_finite() { min_half.max(0.0) } else { 0.0 }
+            }
+        };
+        let is_breast_body = super::breast_physics::is_breast_rigid_body_name(&pmx_rb.local_name)
+            || super::breast_physics::is_breast_rigid_body_name(&pmx_rb.universal_name);
 
         Self {
             name: pmx_rb.local_name.clone(),
@@ -101,6 +116,8 @@ impl MmdRigidBodyData {
             bullet_body: None,
             bullet_shape: None,
             mass: pmx_rb.mass,
+            collision_radius,
+            is_breast_body,
         }
     }
 

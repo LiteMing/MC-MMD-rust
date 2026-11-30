@@ -3,6 +3,7 @@ use glam::{DVec3, Mat4, Quat, Vec3};
 use super::bullet_ffi::{BulletRigidBody, BulletShape, BulletWorld, RigidBodyInfo};
 
 pub(crate) const MAX_BOXES: usize = 24;
+pub(crate) const MAX_SDF_BOXES: usize = 128;
 pub(crate) const BOX_STRIDE: usize = 10;
 pub(super) const TERRAIN_FILTER_BIT: i32 = 1 << 16;
 const PMX_GROUPS: i32 = 0xffff;
@@ -39,6 +40,111 @@ impl WorldBox {
             inverse * self.rotation,
             center,
         ))
+    }
+
+    fn is_world_axis_aligned(self) -> bool {
+        let y = self.rotation * Vec3::Y;
+        let x = self.rotation * Vec3::X;
+        y.y > 0.999 && x.x.abs() > 0.999
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+struct WorldAabb {
+    min: DVec3,
+    max: DVec3,
+}
+
+impl WorldAabb {
+    fn from_box(b: WorldBox) -> Self {
+        let h = b.half.as_dvec3();
+        Self {
+            min: b.center - h,
+            max: b.center + h,
+        }
+    }
+}
+
+/// 3-pass greedy merge of adjacent coplanar axis-aligned Minecraft block boxes.
+/// Eliminates internal seams between flat floor blocks and vertical wall columns
+/// so 3D Minimum-Penetration-Vector (MPV) escape always resolves to true exposed faces.
+fn merge_axis_aligned_boxes(boxes: &mut Vec<WorldAabb>) {
+    const EPS: f64 = 1e-3;
+    let eq = |a: f64, b: f64| (a - b).abs() <= EPS;
+
+    // Pass 1: merge along X
+    let mut changed = true;
+    while changed {
+        changed = false;
+        'outer_x: for i in 0..boxes.len() {
+            for j in (i + 1)..boxes.len() {
+                let (a, b) = (boxes[i], boxes[j]);
+                if eq(a.min.y, b.min.y)
+                    && eq(a.max.y, b.max.y)
+                    && eq(a.min.z, b.min.z)
+                    && eq(a.max.z, b.max.z)
+                    && (eq(a.max.x, b.min.x) || eq(b.max.x, a.min.x))
+                {
+                    boxes[i] = WorldAabb {
+                        min: a.min.min(b.min),
+                        max: a.max.max(b.max),
+                    };
+                    boxes.swap_remove(j);
+                    changed = true;
+                    break 'outer_x;
+                }
+            }
+        }
+    }
+
+    // Pass 2: merge along Z
+    changed = true;
+    while changed {
+        changed = false;
+        'outer_z: for i in 0..boxes.len() {
+            for j in (i + 1)..boxes.len() {
+                let (a, b) = (boxes[i], boxes[j]);
+                if eq(a.min.x, b.min.x)
+                    && eq(a.max.x, b.max.x)
+                    && eq(a.min.y, b.min.y)
+                    && eq(a.max.y, b.max.y)
+                    && (eq(a.max.z, b.min.z) || eq(b.max.z, a.min.z))
+                {
+                    boxes[i] = WorldAabb {
+                        min: a.min.min(b.min),
+                        max: a.max.max(b.max),
+                    };
+                    boxes.swap_remove(j);
+                    changed = true;
+                    break 'outer_z;
+                }
+            }
+        }
+    }
+
+    // Pass 3: merge along Y (stacks of walls/columns)
+    changed = true;
+    while changed {
+        changed = false;
+        'outer_y: for i in 0..boxes.len() {
+            for j in (i + 1)..boxes.len() {
+                let (a, b) = (boxes[i], boxes[j]);
+                if eq(a.min.x, b.min.x)
+                    && eq(a.max.x, b.max.x)
+                    && eq(a.min.z, b.min.z)
+                    && eq(a.max.z, b.max.z)
+                    && (eq(a.max.y, b.min.y) || eq(b.max.y, a.min.y))
+                {
+                    boxes[i] = WorldAabb {
+                        min: a.min.min(b.min),
+                        max: a.max.max(b.max),
+                    };
+                    boxes.swap_remove(j);
+                    changed = true;
+                    break 'outer_y;
+                }
+            }
+        }
     }
 }
 
@@ -176,11 +282,14 @@ impl ClothTerrain {
             return;
         }
         for slot in &mut self.slots {
-            let Some(bounds) = slot.bounds else { continue };
+            let Some(bounds) = slot.bounds else {
+                continue;
+            };
             let half = (bounds.half / frame.scale).max(Vec3::splat(0.002));
+            let model_tf = bounds.model_transform(frame);
             world.set_static_box(
                 &slot.body,
-                bounds.model_transform(frame),
+                model_tf,
                 half,
                 slot.half != half,
                 slot.in_world,
@@ -193,6 +302,95 @@ impl ClothTerrain {
         }
         self.dirty = false;
         self.last_synced = Some(frame);
+    }
+
+    pub(super) fn gpu_box_count(&self) -> usize {
+        if self.current.is_none() {
+            return 0;
+        }
+        self.slots.iter().filter(|s| s.bounds.is_some()).count()
+    }
+
+    /// Packs merged 3D Minecraft terrain OBB boxes into right-handed model space
+    /// for per-vertex 3D Minimum-Penetration-Vector (MPV) anti-clipping.
+    /// Layout per box (8 floats, matching FLOATS_PER_COLLIDER):
+    ///   [center.x, center.y, center.z, yaw_rad, half_x, half_y, half_z, -pmx_per_meter]
+    pub(super) fn pack_gpu_boxes(&self, out: &mut Vec<f32>, max_boxes: usize) -> usize {
+        if max_boxes == 0 {
+            return 0;
+        }
+        let Some(frame) = self.current else {
+            return 0;
+        };
+        if !(frame.scale > 0.0 && frame.scale.is_finite()) {
+            return 0;
+        }
+        // Only apply yaw-aligned 3D box projection when the character is roughly upright
+        // (normal standing/walking/crouching); tilted poses rely on Bullet3 OBBs directly.
+        let inv_rot = frame.rotation.conjugate();
+        let upright_y = inv_rot * Vec3::Y;
+        if upright_y.y < 0.96 {
+            return 0;
+        }
+
+        let inv_scale = 1.0 / frame.scale;
+        let mut aabbs: Vec<WorldAabb> = Vec::with_capacity(MAX_BOXES);
+        for slot in &self.slots {
+            if let Some(bounds) = slot.bounds {
+                if bounds.is_world_axis_aligned() {
+                    aabbs.push(WorldAabb::from_box(bounds));
+                }
+            }
+        }
+        if aabbs.is_empty() {
+            return 0;
+        }
+        merge_axis_aligned_boxes(&mut aabbs);
+
+        let axis_x = inv_rot * Vec3::X;
+        let yaw = axis_x.z.atan2(axis_x.x);
+
+        let mut packed_items: Vec<(f32, f32, [f32; 8])> = Vec::with_capacity(aabbs.len());
+        for aabb in aabbs {
+            let center_w = (aabb.min + aabb.max) * 0.5;
+            let half_w = ((aabb.max - aabb.min) * 0.5).as_vec3();
+            let center_rh = (inv_rot * (center_w - frame.origin).as_vec3()) * inv_scale;
+            let half_rh = (half_w * inv_scale).max(Vec3::splat(0.002));
+            if !center_rh.is_finite() || !half_rh.is_finite() {
+                continue;
+            }
+            let top_y = center_rh.y + half_rh.y;
+            let dx = (center_rh.x.abs() - half_rh.x).max(0.0);
+            let dz = (center_rh.z.abs() - half_rh.z).max(0.0);
+            let dist_sq = dx * dx + dz * dz;
+            packed_items.push((
+                top_y,
+                dist_sq,
+                [
+                    center_rh.x,
+                    center_rh.y,
+                    center_rh.z,
+                    yaw,
+                    half_rh.x,
+                    half_rh.y,
+                    half_rh.z,
+                    -inv_scale,
+                ],
+            ));
+        }
+
+        // If more boxes than available slots, keep closest horizontally first
+        if packed_items.len() > max_boxes {
+            packed_items.sort_by(|a, b| a.1.total_cmp(&b.1));
+            packed_items.truncate(max_boxes);
+        }
+        // Sort ascending by top_y so floor boxes resolve before posts/walls standing on top of them
+        packed_items.sort_by(|a, b| a.0.total_cmp(&b.0));
+
+        for &(_, _, packed) in &packed_items {
+            out.extend_from_slice(&packed);
+        }
+        packed_items.len()
     }
 }
 
@@ -228,7 +426,7 @@ mod tests {
     #[test]
     fn world_boxes_stop_dynamic_bodies_and_slide_on_a_rotated_plane_without_moving_follow_bone() {
         for degrees in [0.0_f32, 22.5] {
-            let world = BulletWorld::new(0.0, -9.81, 0.0).unwrap();
+            let world = BulletWorld::new(0.0, -9.81, 0.0, 18).unwrap();
             let mut terrain = ClothTerrain::new();
             let frame = RenderFrame {
                 origin: DVec3::ZERO,
@@ -316,5 +514,41 @@ mod tests {
             .w_axis
             .truncate()
             .abs_diff_eq(Vec3::new(-6.0, -4.0, -2.0), 1e-5));
+    }
+
+    #[test]
+    fn pack_gpu_boxes_merges_adjacent_floor_blocks_and_preserves_fence_post() {
+        let world = BulletWorld::new(0.0, -9.81, 0.0, 18).unwrap();
+        let mut terrain = ClothTerrain::new();
+        let frame = RenderFrame {
+            origin: DVec3::new(10.0, 64.0, 20.0),
+            rotation: Quat::IDENTITY,
+            scale: 0.08,
+        };
+        terrain.set_frame(frame);
+        // 4 adjacent floor blocks forming a 2x1x2 grass slab (y in [-1, 0]) + 1 fence post beside player (y in [0, 1])
+        let boxes: [f32; 50] = [
+            -0.5, -0.5, -0.5, 0.5, 0.5, 0.5, 0.0, 0.0, 0.0, 1.0,
+             0.5, -0.5, -0.5, 0.5, 0.5, 0.5, 0.0, 0.0, 0.0, 1.0,
+            -0.5, -0.5,  0.5, 0.5, 0.5, 0.5, 0.0, 0.0, 0.0, 1.0,
+             0.5, -0.5,  0.5, 0.5, 0.5, 0.5, 0.0, 0.0, 0.0, 1.0,
+             0.7,  0.5,  0.0, 0.125, 0.5, 0.125, 0.0, 0.0, 0.0, 1.0,
+        ];
+        terrain.replace_boxes(&world, frame.origin, &boxes);
+
+        let mut packed = Vec::new();
+        let count = terrain.pack_gpu_boxes(&mut packed, 16);
+        // 4 floor blocks merged into 1 single 2x1x2 box + 1 fence post = 2 boxes total!
+        assert_eq!(count, 2);
+        assert_eq!(packed.len(), 16);
+        // Box 0 (floor, sorted first by ascending top_y): center=(0, -6.25, 0), half=(12.5, 6.25, 12.5), tag=-12.5
+        assert!((packed[1] - (-6.25)).abs() < 1e-3, "floor center_y = {}", packed[1]);
+        assert!((packed[4] - 12.5).abs() < 1e-3, "merged floor half_x = {}", packed[4]);
+        assert!((packed[5] - 6.25).abs() < 1e-3, "merged floor half_y = {}", packed[5]);
+        assert!((packed[6] - 12.5).abs() < 1e-3, "merged floor half_z = {}", packed[6]);
+        assert!((packed[7] - (-12.5)).abs() < 1e-3, "pmx_per_meter tag = {}", packed[7]);
+        // Box 1 (fence post): center_y = +6.25, half_x = 0.125 / 0.08 = 1.5625
+        assert!((packed[9] - 6.25).abs() < 1e-3, "post center_y = {}", packed[9]);
+        assert!((packed[12] - 1.5625).abs() < 1e-3, "post half_x = {}", packed[12]);
     }
 }

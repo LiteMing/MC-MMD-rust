@@ -2,6 +2,8 @@ package com.shiroha.mmdskin.debug.client;
 
 import com.shiroha.mmdskin.bridge.runtime.NativeModelQueryPort;
 import com.shiroha.mmdskin.config.ConfigManager;
+import com.shiroha.mmdskin.config.WorldClothCollisionMode;
+import com.shiroha.mmdskin.render.shader.ClothComputeShader;
 import com.shiroha.mmdskin.model.runtime.ManagedModel;
 import com.shiroha.mmdskin.model.runtime.ModelInstance;
 import com.shiroha.mmdskin.render.bootstrap.ClientRenderRuntime;
@@ -134,6 +136,38 @@ public class PerformanceHud {
         }
         addLine(String.format("  RAM    %s", fmtB(totalRam)), VALUE_COLOR);
         addLine(String.format("  VRAM   %s (models %s + textures %s)", fmtB(totalVram + textureVram), fmtB(totalVram), fmtB(textureVram)), VALUE_COLOR);
+
+        addLine("", VALUE_COLOR);
+        addLine("Cloth Collision", TITLE_COLOR);
+        WorldClothCollisionMode clothMode = ConfigManager.getWorldClothCollisionMode();
+        if (clothMode == WorldClothCollisionMode.OFF) {
+            addLine("  Mode   OFF", LABEL_COLOR);
+        } else if (clothMode == WorldClothCollisionMode.FAST) {
+            addLine("  Mode   FAST (Vertex Push)", VALUE_COLOR);
+        } else if (!ConfigManager.isGpuSkinningEnabled()) {
+            addLine("  Mode   MESH_CLOTH [FALLBACK: GPU Skinning OFF]", WARN_COLOR);
+        } else {
+            ClothComputeShader.TelemetrySnapshot snap = ClothComputeShader.latestTelemetry();
+            boolean stale = snap.timestampMs() == 0L || (System.currentTimeMillis() - snap.timestampMs() > 3000L);
+            if (!snap.isActive() || stale) {
+                String reason = stale && snap.isActive() ? "IDLE/NO_LOCAL_PLAYER" : snap.status();
+                addLine("  Mode   MESH_CLOTH [FALLBACK: " + reason + "]", WARN_COLOR);
+            } else {
+                addLine(String.format("  Mode   MESH_CLOTH [ACTIVE]  %dx%d  %.2fms",
+                        snap.substeps(), snap.solveIters(), snap.dispatchMs()), TITLE_COLOR);
+                addLine(String.format("  Mesh   P:%d  Boxes:%d  Contact:%d  Deform:%d",
+                        snap.particleCount(), snap.sdfBoxCount(),
+                        snap.contactParticles(), snap.deformedParticles()), VALUE_COLOR);
+                boolean hasClip = snap.penetratingVerts() > 0 || snap.cornerClipEdges() > 0;
+                addLine(String.format("  Clip   Verts:%d (%.2fmm)  Edges:%d (%.2fmm)",
+                        snap.penetratingVerts(), snap.maxVertPenMm(),
+                        snap.cornerClipEdges(), snap.maxEdgePenMm()),
+                        hasClip ? WARN_COLOR : VALUE_COLOR);
+                addLine(String.format("  Sheet  MaxStretch:%.1f%%  MaxDisp:%.2fcm",
+                        snap.maxStretchPct(), snap.maxDispCm()),
+                        snap.maxStretchPct() > 8.0f ? WARN_COLOR : VALUE_COLOR);
+            }
+        }
 
         if (!models.isEmpty()) {
             NativeModelQueryPort nativeBridge = modelQueryPort;

@@ -197,8 +197,6 @@ pub fn load_pmx<P: AsRef<Path>>(path: P) -> Result<MmdModel> {
             }
         }
     }
-    bone_manager.build_hierarchy();
-
     // 读取变形
     let mut morph_reader = MorphReader::new(bone_reader)
         .map_err(|e| MmdError::PmxParse(format!("Morph reader error: {:?}", e)))?;
@@ -256,6 +254,9 @@ pub fn load_pmx<P: AsRef<Path>>(path: P) -> Result<MmdModel> {
         joints.push(j);
     }
 
+    attach_unparented_chest_bones(&mut bone_manager, &rigid_bodies, &joints);
+    bone_manager.build_hierarchy();
+
     // 初始化更新缓冲区
     let update_positions: Vec<Vec3> = vertices.iter().map(|v| v.position).collect();
     let update_normals: Vec<Vec3> = vertices.iter().map(|v| v.normal).collect();
@@ -304,6 +305,81 @@ pub fn load_pmx<P: AsRef<Path>>(path: P) -> Result<MmdModel> {
     model.update();
 
     Ok(model)
+}
+
+fn attach_unparented_chest_bones(
+    bones: &mut crate::skeleton::BoneManager,
+    bodies: &[mmd::pmx::rigid_body::RigidBody],
+    joints: &[mmd::pmx::joint::Joint],
+) {
+    use crate::physics::breast_physics::is_breast_rigid_body_name;
+    use mmd::pmx::joint::JointType;
+    use mmd::pmx::rigid_body::RigidBodyMode;
+
+    for (index, body) in bodies.iter().enumerate() {
+        if body.mode == RigidBodyMode::Static || !is_breast_rigid_body_name(&body.local_name) {
+            continue;
+        }
+        let child = body.bone_index as usize;
+        let Some(child_bone) = bones.get_bone(child) else {
+            continue;
+        };
+        if !child_bone.is_root() || child_bone.append_config.is_some()
+            || !is_breast_rigid_body_name(&child_bone.name)
+        {
+            continue;
+        }
+
+        let mut anchors = joints.iter().filter_map(|joint| {
+            if joint.type_ != JointType::Spring6DOF {
+                return None;
+            }
+            let other = if joint.rigid_body_a_index == index as i32 {
+                joint.rigid_body_b_index
+            } else if joint.rigid_body_b_index == index as i32 {
+                joint.rigid_body_a_index
+            } else {
+                return None;
+            };
+            let anchor = bodies.get(other as usize)?;
+            let parent = bones.get_bone(anchor.bone_index as usize)?;
+            (anchor.mode == RigidBodyMode::Static
+                && !parent.is_root()
+                && !parent.deform_after_physics()
+                && is_breast_rigid_body_name(&parent.name)
+                && parent.initial_position.distance_squared(child_bone.initial_position) < 0.25)
+                .then_some(anchor.bone_index)
+        });
+        let Some(parent) = anchors.next() else {
+            continue;
+        };
+        if anchors.any(|other| other != parent) {
+            continue;
+        }
+        let mut ancestor = Some(parent as usize);
+        let mut valid = true;
+        for _ in 0..256 {
+            let Some(index) = ancestor else {
+                break;
+            };
+            if index == child {
+                valid = false;
+                break;
+            }
+            ancestor = bones.get_bone(index).and_then(|bone| bone.parent_id());
+        }
+        if !valid || ancestor.is_some() {
+            continue;
+        }
+
+        // The dynamic bone still receives Bullet's result. Its animation pose
+        // supplies the reset position and the reference for the writeback limits.
+        let parent_level = bones.get_bone(parent as usize).unwrap().transform_level;
+        let bone = bones.get_bone_mut(child).unwrap();
+        bone.parent_index = parent;
+        bone.transform_level = bone.transform_level.max(parent_level);
+        log::debug!("Attached unparented PMX bone '{}' to its joint anchor", bone.name);
+    }
 }
 
 fn case_insensitive_texture(root: &Path, relative: &Path) -> Option<std::path::PathBuf> {
@@ -484,9 +560,9 @@ fn convert_weight_deform(wd: WeightDeform<DefaultConfig>) -> VertexWeight {
         WeightDeform::Sdef(sdef) => VertexWeight::Sdef {
             bones: [sdef.bone_1_index, sdef.bone_2_index],
             weight: sdef.bone_1_weight,
-            c: vec3_from_arr(sdef.c),
-            r0: vec3_from_arr(sdef.r0),
-            r1: vec3_from_arr(sdef.r1),
+            c: vec3_from_arr(sdef.c) * Vec3::new(1.0, 1.0, -1.0),
+            r0: vec3_from_arr(sdef.r0) * Vec3::new(1.0, 1.0, -1.0),
+            r1: vec3_from_arr(sdef.r1) * Vec3::new(1.0, 1.0, -1.0),
         },
         WeightDeform::Qdef(qdef) => VertexWeight::Qdef {
             bones: [

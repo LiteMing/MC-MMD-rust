@@ -76,6 +76,7 @@ fn main() {
         .include(bullet3_dir)
         .include(wrapper_dir)
         .warnings(false)
+        .define("NDEBUG", None)
         .opt_level(2);
 
     // 平台特定设置

@@ -33,20 +33,23 @@ pub struct IkSolver {
     pub config: IkConfig,
     /// 是否启用
     pub enabled: bool,
+    chain_states: Vec<IkChainState>,
 }
 
 impl IkSolver {
     /// 创建新的 IK 求解器
     pub fn new(bone_index: usize, config: IkConfig) -> Self {
+        let chain_states = vec![IkChainState::default(); config.links.len()];
         Self {
             bone_index,
             config,
             enabled: true,
+            chain_states,
         }
     }
 
     /// 求解 IK
-    pub fn solve(&self, bones: &mut [BoneLink], children_cache: &[Vec<usize>]) {
+    pub fn solve(&mut self, bones: &mut [BoneLink], children_cache: &[Vec<usize>]) {
         if !self.enabled {
             return;
         }
@@ -57,12 +60,8 @@ impl IkSolver {
         }
 
         // 初始化 IK 链状态
-        let mut chain_states: Vec<IkChainState> = self
-            .config
-            .links
-            .iter()
-            .map(|_| IkChainState::default())
-            .collect();
+        let mut chain_states = std::mem::take(&mut self.chain_states);
+        chain_states.fill(IkChainState::default());
 
         // 初始化 IK 链骨骼
         for link in &self.config.links {
@@ -114,6 +113,7 @@ impl IkSolver {
                 break;
             }
         }
+        self.chain_states = chain_states;
     }
 
     /// 单次迭代求解

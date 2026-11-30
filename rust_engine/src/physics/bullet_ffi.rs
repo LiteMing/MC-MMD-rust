@@ -58,7 +58,7 @@ mod ffi {
         pub fn bw_get_alloc_stats() -> BW_AllocStats;
 
         // 物理世界
-        pub fn bw_world_create(gx: c_float, gy: c_float, gz: c_float) -> *mut BW_World;
+        pub fn bw_world_create(gx: c_float, gy: c_float, gz: c_float, solver_iterations: c_int) -> *mut BW_World;
         pub fn bw_world_destroy(world: *mut BW_World);
         pub fn bw_world_step(
             world: *mut BW_World,
@@ -68,6 +68,7 @@ mod ffi {
         );
         pub fn bw_world_reset_contacts(world: *mut BW_World);
         pub fn bw_world_set_gravity(world: *mut BW_World, x: c_float, y: c_float, z: c_float);
+        pub fn bw_world_set_solver_iterations(world: *mut BW_World, solver_iterations: c_int);
         pub fn bw_world_add_rigid_body(
             world: *mut BW_World,
             rb: *mut BW_RigidBody,
@@ -127,6 +128,7 @@ mod ffi {
             matrix4x4: *mut c_float,
         );
         pub fn bw_rigid_body_set_transform(rb: *mut BW_RigidBody, matrix4x4: *const c_float);
+        pub fn bw_rigid_body_transport(rb: *mut BW_RigidBody, delta4x4: *const c_float);
         pub fn bw_rigid_body_set_kinematic_transform(
             rb: *mut BW_RigidBody,
             matrix4x4: *const c_float,
@@ -178,6 +180,12 @@ mod ffi {
         pub fn bw_rigid_body_get_mass(rb: *mut BW_RigidBody) -> c_float;
         pub fn bw_rigid_body_clear_forces(rb: *mut BW_RigidBody);
         pub fn bw_rigid_body_apply_central_force(
+            rb: *mut BW_RigidBody,
+            x: c_float,
+            y: c_float,
+            z: c_float,
+        );
+        pub fn bw_rigid_body_apply_torque(
             rb: *mut BW_RigidBody,
             x: c_float,
             y: c_float,
@@ -256,8 +264,8 @@ unsafe impl Send for BulletWorld {}
 
 impl BulletWorld {
     /// 创建物理世界（C++ OOM 时返回 None）
-    pub fn new(gravity_x: f32, gravity_y: f32, gravity_z: f32) -> Option<Self> {
-        let ptr = unsafe { ffi::bw_world_create(gravity_x, gravity_y, gravity_z) };
+    pub fn new(gravity_x: f32, gravity_y: f32, gravity_z: f32, solver_iterations: i32) -> Option<Self> {
+        let ptr = unsafe { ffi::bw_world_create(gravity_x, gravity_y, gravity_z, solver_iterations) };
         if ptr.is_null() {
             log::error!("[Bullet3] bw_world_create 失败：C++ 内存分配失败");
             return None;
@@ -275,6 +283,10 @@ impl BulletWorld {
 
     pub fn set_gravity(&self, x: f32, y: f32, z: f32) {
         unsafe { ffi::bw_world_set_gravity(self.ptr, x, y, z) }
+    }
+
+    pub fn set_solver_iterations(&self, solver_iterations: i32) {
+        unsafe { ffi::bw_world_set_solver_iterations(self.ptr, solver_iterations) }
     }
 
     /// 添加刚体到世界（不获取所有权，刚体生命周期由调用方管理）
@@ -459,6 +471,10 @@ impl BulletRigidBody {
         unsafe { ffi::bw_rigid_body_set_kinematic_transform(self.ptr, matrix.as_ptr()) }
     }
 
+    pub(super) fn transport(&self, delta: &[f32; 16]) {
+        unsafe { ffi::bw_rigid_body_transport(self.ptr, delta.as_ptr()) }
+    }
+
     pub fn reset_transform(&self, transform: Mat4) {
         let matrix = transform.to_cols_array();
         unsafe { ffi::bw_rigid_body_reset_transform(self.ptr, matrix.as_ptr()) }
@@ -521,6 +537,10 @@ impl BulletRigidBody {
 
     pub fn apply_central_force(&self, x: f32, y: f32, z: f32) {
         unsafe { ffi::bw_rigid_body_apply_central_force(self.ptr, x, y, z) }
+    }
+
+    pub fn apply_torque(&self, x: f32, y: f32, z: f32) {
+        unsafe { ffi::bw_rigid_body_apply_torque(self.ptr, x, y, z) }
     }
 
     pub fn force_activation_state(&self, state: i32) {

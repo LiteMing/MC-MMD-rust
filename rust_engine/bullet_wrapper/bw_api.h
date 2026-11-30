@@ -59,11 +59,12 @@ typedef struct {
 } BW_RigidBodyInfo;
 
 /* ===== 物理世界 ===== */
-BW_World* bw_world_create(float gravity_x, float gravity_y, float gravity_z);
+BW_World* bw_world_create(float gravity_x, float gravity_y, float gravity_z, int solver_iterations);
 void bw_world_destroy(BW_World* world);
 void bw_world_step(BW_World* world, float dt, int max_substeps, float fixed_dt);
 void bw_world_reset_contacts(BW_World* world);
 void bw_world_set_gravity(BW_World* world, float x, float y, float z);
+void bw_world_set_solver_iterations(BW_World* world, int solver_iterations);
 void bw_world_add_rigid_body(BW_World* world, BW_RigidBody* rb, int group, int mask);
 void bw_world_remove_rigid_body(BW_World* world, BW_RigidBody* rb);
 void bw_world_anchor_rigid_body_position(BW_World* world, BW_RigidBody* rb, float x, float y, float z);
@@ -87,6 +88,7 @@ void bw_rigid_body_destroy(BW_RigidBody* rb);
 void bw_rigid_body_get_transform(BW_RigidBody* rb, float* matrix4x4);
 void bw_rigid_body_get_simulated_transform(BW_RigidBody* rb, float* matrix4x4);
 void bw_rigid_body_set_transform(BW_RigidBody* rb, const float* matrix4x4);
+void bw_rigid_body_transport(BW_RigidBody* rb, const float* delta4x4);
 void bw_rigid_body_set_kinematic_transform(BW_RigidBody* rb, const float* matrix4x4);
 void bw_rigid_body_reset_transform(BW_RigidBody* rb, const float* matrix4x4);
 void bw_rigid_body_get_position(BW_RigidBody* rb, float* x, float* y, float* z);
@@ -104,6 +106,7 @@ void bw_rigid_body_set_kinematic(BW_RigidBody* rb, bool kinematic);
 float bw_rigid_body_get_mass(BW_RigidBody* rb);
 void bw_rigid_body_clear_forces(BW_RigidBody* rb);
 void bw_rigid_body_apply_central_force(BW_RigidBody* rb, float x, float y, float z);
+void bw_rigid_body_apply_torque(BW_RigidBody* rb, float x, float y, float z);
 
 /* ===== 6DOF 弹簧约束 ===== */
 BW_Constraint* bw_6dof_spring_create(

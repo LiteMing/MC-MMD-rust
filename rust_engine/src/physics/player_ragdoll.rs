@@ -158,7 +158,7 @@ impl PlayerRagdoll {
             constraints: Vec::with_capacity(SEGMENTS.len() - 1),
             segments: Vec::with_capacity(SEGMENTS.len()),
             scene: Vec::with_capacity(boxes.len() / 6),
-            world: BulletWorld::new(0.0, -9.81 / scale, 0.0)?,
+            world: BulletWorld::new(0.0, -9.81 / scale, 0.0, 18)?,
             bones: HashSet::with_capacity(SEGMENTS.len()),
             model_from_world: world_from_model.inverse(),
         };

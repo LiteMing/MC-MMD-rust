@@ -7,6 +7,7 @@
 #include "bw_api.h"
 
 #include <atomic>
+#include <algorithm>
 
 /* 
  * Bullet3 classes override operator new (btAlignedAlloc), 
@@ -96,7 +97,7 @@ struct BW_World {
     btDiscreteDynamicsWorld* world;
 };
 
-BW_World* bw_world_create(float gravity_x, float gravity_y, float gravity_z) {
+BW_World* bw_world_create(float gravity_x, float gravity_y, float gravity_z, int solver_iterations) {
     BW_TRY
     BW_World* w = new BW_World();
     w->config     = new btDefaultCollisionConfiguration();
@@ -109,7 +110,7 @@ BW_World* bw_world_create(float gravity_x, float gravity_y, float gravity_z) {
     solverInfo.m_splitImpulse = 1;
     solverInfo.m_splitImpulsePenetrationThreshold = btScalar(-0.015);
     solverInfo.m_splitImpulseTurnErp = btScalar(0.1);
-    solverInfo.m_numIterations = 24;
+    solverInfo.m_numIterations = std::max(12, std::min(solver_iterations, 24));
     solverInfo.m_erp = btScalar(0.2);
     solverInfo.m_erp2 = btScalar(0.2);
     solverInfo.m_globalCfm = btScalar(1e-4);
@@ -152,6 +153,11 @@ void bw_world_reset_contacts(BW_World* w) {
 void bw_world_set_gravity(BW_World* w, float x, float y, float z) {
     if (!w) return;
     w->world->setGravity(btVector3(x, y, z));
+}
+
+void bw_world_set_solver_iterations(BW_World* w, int solver_iterations) {
+    if (!w) return;
+    w->world->getSolverInfo().m_numIterations = std::max(12, std::min(solver_iterations, 24));
 }
 
 void bw_world_add_rigid_body(BW_World* w, BW_RigidBody* rb, int group, int mask) {
@@ -351,6 +357,25 @@ void bw_rigid_body_set_transform(BW_RigidBody* rb, const float* matrix4x4) {
     bw_rigid_body_reset_transform(rb, matrix4x4);
 }
 
+// Carry a moving attachment frame while preserving its simulated motion.
+void bw_rigid_body_transport(BW_RigidBody* rb, const float* delta4x4) {
+    if (!rb || !delta4x4) return;
+    auto* body = (btRigidBody*)rb;
+    const btTransform delta = mat4_to_bt(delta4x4);
+    const btTransform pose = delta * body->getWorldTransform();
+    const btTransform interpolation = delta * body->getInterpolationWorldTransform();
+    const btVector3 interpLinear = delta.getBasis() * body->getInterpolationLinearVelocity();
+    const btVector3 interpAngular = delta.getBasis() * body->getInterpolationAngularVelocity();
+    body->setCenterOfMassTransform(pose);
+    body->setLinearVelocity(delta.getBasis() * body->getLinearVelocity());
+    body->setAngularVelocity(delta.getBasis() * body->getAngularVelocity());
+    body->setInterpolationWorldTransform(interpolation);
+    body->setInterpolationLinearVelocity(interpLinear);
+    body->setInterpolationAngularVelocity(interpAngular);
+    body->getMotionState()->setWorldTransform(pose);
+    body->activate(true);
+}
+
 void bw_rigid_body_set_kinematic_transform(BW_RigidBody* rb, const float* matrix4x4) {
     if (!rb || !matrix4x4) return;
     auto* body = (btRigidBody*)rb;
@@ -490,6 +515,12 @@ void bw_rigid_body_apply_central_force(BW_RigidBody* rb, float x, float y, float
     if (!rb) return;
     btRigidBody* body = (btRigidBody*)rb;
     body->applyCentralForce(btVector3(x, y, z));
+}
+
+void bw_rigid_body_apply_torque(BW_RigidBody* rb, float x, float y, float z) {
+    if (!rb) return;
+    btRigidBody* body = (btRigidBody*)rb;
+    body->applyTorque(btVector3(x, y, z));
 }
 
 /* ===== 6DOF 弹簧约束 ===== */

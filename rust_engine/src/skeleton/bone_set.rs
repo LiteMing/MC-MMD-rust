@@ -33,6 +33,9 @@ pub struct BoneSet {
     /// 子骨骼缓存（parent_index -> children_indices）
     children_cache: Vec<Vec<usize>>,
 
+    /// Reused by hierarchy walks to avoid allocating a stack during pose updates.
+    traversal_stack: Vec<usize>,
+
     /// 更新标志
     needs_hierarchy_update: bool,
 
@@ -51,6 +54,7 @@ impl BoneSet {
             skinning_matrices: Vec::new(),
             physics_bone_indices: HashSet::new(),
             children_cache: Vec::new(),
+            traversal_stack: Vec::new(),
             needs_hierarchy_update: true,
             is_vrm: false,
         }
@@ -129,6 +133,8 @@ impl BoneSet {
 
         // 3. 构建子骨骼缓存
         self.build_children_cache();
+        self.traversal_stack.clear();
+        self.traversal_stack.reserve(bone_count.saturating_sub(self.traversal_stack.capacity()));
 
         // 4. 创建 IK 求解器
         self.ik_solvers.clear();
@@ -310,7 +316,8 @@ impl BoneSet {
     /// 参考 nphysics Multibody::update_kinematics
     pub fn update_transforms(&mut self, after_physics: bool) {
         // 1. 更新本地变换（跳过物理骨骼）
-        for &idx in &self.sorted_indices.clone() {
+        for sorted_index in 0..self.sorted_indices.len() {
+            let idx = self.sorted_indices[sorted_index];
             if self.links[idx].deform_after_physics() != after_physics {
                 continue;
             }
@@ -321,7 +328,8 @@ impl BoneSet {
         }
 
         // 2. 从根骨骼递归更新全局变换
-        for &idx in &self.sorted_indices.clone() {
+        for sorted_index in 0..self.sorted_indices.len() {
+            let idx = self.sorted_indices[sorted_index];
             if self.links[idx].deform_after_physics() != after_physics {
                 continue;
             }
@@ -331,7 +339,8 @@ impl BoneSet {
         }
 
         // 3. 处理附加变换和 IK
-        for &idx in &self.sorted_indices.clone() {
+        for sorted_index in 0..self.sorted_indices.len() {
+            let idx = self.sorted_indices[sorted_index];
             if self.links[idx].deform_after_physics() != after_physics {
                 continue;
             }
@@ -351,7 +360,8 @@ impl BoneSet {
         }
 
         // 4. 最终更新全局变换
-        for &idx in &self.sorted_indices.clone() {
+        for sorted_index in 0..self.sorted_indices.len() {
+            let idx = self.sorted_indices[sorted_index];
             if self.links[idx].deform_after_physics() != after_physics {
                 continue;
             }
@@ -371,47 +381,37 @@ impl BoneSet {
     ///
     /// 类似 nphysics Multibody::update_kinematics
     fn update_global_transform_recursive(&mut self, index: usize) {
-        // 跳过物理骨骼（它们的变换由物理系统设置）
-        if self.physics_bone_indices.contains(&index) {
-            // 仍需递归更新子骨骼
-            let children = self.children_cache[index].clone();
-            for child_idx in children {
-                self.update_global_transform_recursive(child_idx);
+        self.traversal_stack.clear();
+        self.traversal_stack.push(index);
+        while let Some(current) = self.traversal_stack.pop() {
+            if !self.physics_bone_indices.contains(&current) {
+                let parent_idx = self.links[current].parent_index;
+                if parent_idx >= 0 && (parent_idx as usize) < self.links.len() {
+                    let parent_global = self.links[parent_idx as usize].local_to_world;
+                    self.links[current].parent_to_world = parent_global;
+                    self.links[current].local_to_world = parent_global * self.links[current].local_to_parent;
+                } else {
+                    self.links[current].parent_to_world = Mat4::IDENTITY;
+                    self.links[current].local_to_world = self.links[current].local_to_parent;
+                }
             }
-            return;
-        }
 
-        // 计算全局变换：local_to_world = parent.local_to_world * local_to_parent
-        let parent_idx = self.links[index].parent_index;
-        if parent_idx >= 0 && (parent_idx as usize) < self.links.len() {
-            let parent_global = self.links[parent_idx as usize].local_to_world;
-            self.links[index].parent_to_world = parent_global;
-            self.links[index].local_to_world = parent_global * self.links[index].local_to_parent;
-        } else {
-            self.links[index].parent_to_world = Mat4::IDENTITY;
-            self.links[index].local_to_world = self.links[index].local_to_parent;
-        }
-
-        // 递归更新子骨骼
-        let children = self.children_cache[index].clone();
-        for child_idx in children {
-            self.update_global_transform_recursive(child_idx);
+            for child in (0..self.children_cache[current].len()).rev() {
+                self.traversal_stack.push(self.children_cache[current][child]);
+            }
         }
     }
 
     /// 应用附加变换
     fn apply_append_transform(&mut self, index: usize) {
-        let append_config = match &self.links[index].append_config {
-            Some(config) => config.clone(),
+        let (parent_idx, rate) = match &self.links[index].append_config {
+            Some(config) => (config.parent as usize, config.rate),
             None => return,
         };
-
-        let parent_idx = append_config.parent as usize;
         if parent_idx >= self.links.len() {
             return;
         }
 
-        let rate = append_config.rate;
         let is_append_local = self.links[index].is_append_local();
 
         // 附加旋转
@@ -453,6 +453,44 @@ impl BoneSet {
         self.links[index].compute_local_transform();
     }
 
+    /// Bind-time closure over both PMX hierarchy and grant dependencies.
+    pub(crate) fn driven_by(&self, sources: &[usize]) -> Vec<bool> {
+        let mut driven = vec![false; self.links.len()];
+        for &source in sources {
+            if let Some(mark) = driven.get_mut(source) {
+                *mark = true;
+            }
+        }
+        loop {
+            let mut changed = false;
+            for &idx in &self.sorted_indices {
+                let bone = &self.links[idx];
+                let inherits = |parent: i32| driven.get(parent as usize).copied().unwrap_or(false);
+                if !driven[idx] && (inherits(bone.parent_index)
+                    || bone.append_config.as_ref().is_some_and(|a| a.rate != 0.0 && inherits(a.parent))) {
+                    driven[idx] = true;
+                    changed = true;
+                }
+            }
+            if !changed { return driven; }
+        }
+    }
+
+    pub(crate) fn refresh_grants(&mut self, indices: &[usize]) {
+        for &index in indices {
+            self.apply_append_transform(index);
+            self.update_global_transform_recursive(index);
+        }
+    }
+
+    pub(crate) fn lift_ik_target(&mut self, index: usize, shift: Vec3) {
+        let bone = &mut self.links[index];
+        bone.animation_translate += bone.parent_to_world.inverse().transform_vector3(shift);
+        bone.compute_local_transform();
+        self.update_global_transform_recursive(index);
+        self.solve_ik(index);
+    }
+
     /// IK 求解
     fn solve_ik(&mut self, bone_index: usize) {
         let solver_idx = self
@@ -460,8 +498,7 @@ impl BoneSet {
             .iter()
             .position(|s| s.bone_index == bone_index);
         if let Some(idx) = solver_idx {
-            let solver = self.ik_solvers[idx].clone();
-            solver.solve(&mut self.links, &self.children_cache);
+            self.ik_solvers[idx].solve(&mut self.links, &self.children_cache);
             self.update_global_transform_recursive(bone_index);
         }
     }
@@ -612,13 +649,19 @@ impl BoneSet {
 
     /// 递归更新子骨骼全局变换
     fn update_children_global_transform(&mut self, parent_index: usize) {
-        let parent_global = self.links[parent_index].local_to_world;
-        let children = self.children_cache[parent_index].clone();
-
-        for child_idx in children {
-            self.links[child_idx].local_to_world =
-                parent_global * self.links[child_idx].local_to_parent;
-            self.update_children_global_transform(child_idx);
+        self.traversal_stack.clear();
+        for child in (0..self.children_cache[parent_index].len()).rev() {
+            self.traversal_stack.push(self.children_cache[parent_index][child]);
+        }
+        while let Some(index) = self.traversal_stack.pop() {
+            let parent_idx = self.links[index].parent_index;
+            if parent_idx >= 0 && (parent_idx as usize) < self.links.len() {
+                let parent_global = self.links[parent_idx as usize].local_to_world;
+                self.links[index].local_to_world = parent_global * self.links[index].local_to_parent;
+            }
+            for child in (0..self.children_cache[index].len()).rev() {
+                self.traversal_stack.push(self.children_cache[index][child]);
+            }
         }
     }
 
@@ -640,7 +683,8 @@ impl BoneSet {
 
     /// 批量更新物理骨骼后，更新非物理骨骼
     pub fn update_non_physics_children(&mut self, physics_bone_indices: &HashSet<usize>) {
-        for &idx in &self.sorted_indices.clone() {
+        for sorted_index in 0..self.sorted_indices.len() {
+            let idx = self.sorted_indices[sorted_index];
             if physics_bone_indices.contains(&idx) {
                 continue;
             }
@@ -651,6 +695,45 @@ impl BoneSet {
                 self.links[idx].local_to_world = parent_global * self.links[idx].local_to_parent;
             }
         }
+    }
+
+    /// 获取骨骼名称
+    #[inline]
+    pub fn bone_name(&self, index: usize) -> Option<&str> {
+        self.links.get(index).map(|b| b.name.as_str())
+    }
+
+    /// 获取骨骼父节点索引（-1 表示根骨骼或越界）
+    #[inline]
+    pub fn parent_index(&self, index: usize) -> i32 {
+        self.links.get(index).map_or(-1, |b| b.parent_index)
+    }
+
+    /// 获取直接子骨骼索引切片
+    #[inline]
+    pub fn children(&self, index: usize) -> &[usize] {
+        self.children_cache.get(index).map_or(&[], |v| v.as_slice())
+    }
+
+    /// 在物理更新后对单个骨骼施加局部绕枢轴的增量旋转，并刷新其子孙全局变换
+    pub fn apply_post_physics_local_rotation(&mut self, index: usize, delta_rot: Quat) {
+        if index >= self.links.len() || !delta_rot.is_finite() {
+            return;
+        }
+        let delta_mat = Mat4::from_quat(delta_rot.normalize());
+        let next_local = self.links[index].local_to_parent * delta_mat;
+        self.links[index].local_to_parent = next_local;
+
+        let parent_idx = self.links[index].parent_index;
+        if parent_idx >= 0 && (parent_idx as usize) < self.links.len() {
+            let parent_global = self.links[parent_idx as usize].local_to_world;
+            self.links[index].parent_to_world = parent_global;
+            self.links[index].local_to_world = parent_global * next_local;
+        } else {
+            self.links[index].parent_to_world = Mat4::IDENTITY;
+            self.links[index].local_to_world = next_local;
+        }
+        self.update_children_global_transform(index);
     }
 
     /// 设置骨骼的物理变换

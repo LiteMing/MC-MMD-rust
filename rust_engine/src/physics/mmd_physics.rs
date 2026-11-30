@@ -8,7 +8,7 @@ use std::collections::HashSet;
 use glam::{DVec3, Mat4, Quat, Vec3};
 
 use mmd::pmx::joint::Joint as PmxJoint;
-use mmd::pmx::rigid_body::RigidBody as PmxRigidBody;
+use mmd::pmx::rigid_body::{RigidBody as PmxRigidBody, RigidBodyShape};
 
 use super::bullet_ffi::{self, BulletWorld};
 use super::config::{get_config, PhysicsConfig};
@@ -105,12 +105,54 @@ struct KinematicTarget {
     current: Pose,
 }
 
+// Above one turn/second the head carries the excess rotation of its attached
+// chains. Bullet still sees ordinary turns and solves the remaining inertia.
+const HEAD_TURN_RATE: f32 = std::f32::consts::TAU;
+
+struct HeadAttachments {
+    bone: usize,
+    previous: Option<Pose>,
+    dynamics: Vec<usize>,
+    kinematics: Vec<usize>, // indices into kinematic_targets
+}
+
+impl Pose {
+    fn carried_by(self, delta: Pose) -> Self {
+        Self {
+            position: delta.rotation * self.position + delta.position,
+            rotation: delta.rotation * self.rotation,
+        }
+    }
+}
+
 struct DynamicTarget {
     bone_index: usize,
     // Sampled on the solver's timeline for PhysicsWithBone anchoring.
     pose: Pose,
     step_start: Pose,
     sampled: Pose,
+}
+
+struct KinematicCapsuleSpec {
+    body_index: usize,
+    half_height: f32,
+    radius: f32,
+    group_bit: u16,
+    group_mask: u16,
+}
+
+#[derive(Clone, Copy)]
+struct CachedCapsule {
+    cap_idx: usize,
+    body_index: usize,
+    p0: Vec3,
+    ab: Vec3,
+    ab_len_sq: f32,
+    inv_ab_len_sq: f32,
+    k_rot: Quat,
+    radius: f32,
+    group_bit: u16,
+    group_mask: u16,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -136,6 +178,8 @@ pub struct MMDPhysics {
     cloth_terrain: Option<ClothTerrain>,
     /// 物理 FPS
     fps: f32,
+    /// 当前求解器迭代次数（随运行时物理 FPS 变化同步更新）
+    solver_iterations: i32,
     /// 最大子步数
     max_substep_count: i32,
 
@@ -147,6 +191,7 @@ pub struct MMDPhysics {
     dynamic_bone_buf: Vec<(usize, Mat4)>,
 
     kinematic_targets: Vec<KinematicTarget>,
+    head_attachments: Option<HeadAttachments>,
     dynamic_targets: Vec<Option<DynamicTarget>>,
     jointed_collision_pairs: HashSet<(usize, usize)>,
     previous_velocities: Vec<[VelocityHistory; 2]>,
@@ -164,13 +209,32 @@ pub struct MMDPhysics {
     render_fraction: f32,
     local_gravity: Vec3,
     inertia_multiplier: f32,
+    kinematic_capsules: Vec<KinematicCapsuleSpec>,
+    capsule_frame_buf: Vec<CachedCapsule>,
+    dynamic_rest_outward: Vec<Option<(usize, Vec3, f32)>>,
 }
 
 impl MMDPhysics {
     /// 创建新的物理世界（C++ OOM 时返回 None）
+    fn solver_iterations_for_fps(fps: f32) -> i32 {
+        if fps >= 110.0 {
+            14
+        } else if fps <= 60.0 {
+            18
+        } else {
+            (18.0 - (fps - 60.0) * 4.0 / 60.0).round() as i32
+        }
+    }
+
     pub fn new() -> Option<Self> {
         let config = get_config();
-        let world = BulletWorld::new(0.0, config.gravity_y, 0.0)?;
+        let initial_fps = if config.physics_fps.is_finite() {
+            config.physics_fps.clamp(30.0, 120.0)
+        } else {
+            60.0
+        };
+        let solver_iterations = Self::solver_iterations_for_fps(initial_fps);
+        let world = BulletWorld::new(0.0, config.gravity_y, 0.0, solver_iterations)?;
 
         if config.debug_log {
             log::info!(
@@ -186,12 +250,14 @@ impl MMDPhysics {
             world,
             cloth_terrain: None,
             inertia_multiplier: 1.0,
-            fps: config.physics_fps.clamp(30.0, 120.0),
+            fps: initial_fps,
+            solver_iterations,
             max_substep_count: config.max_substep_count.max(1),
             dynamic_bone_indices: HashSet::new(),
             ignored_collision_pairs: HashSet::new(),
             dynamic_bone_buf: Vec::new(),
             kinematic_targets: Vec::new(),
+            head_attachments: None,
             dynamic_targets: Vec::new(),
             jointed_collision_pairs: HashSet::new(),
             previous_velocities: Vec::new(),
@@ -208,6 +274,9 @@ impl MMDPhysics {
             step_remainder: 0.0,
             render_fraction: 1.0,
             local_gravity: Vec3::new(0.0, config.gravity_y, 0.0),
+            kinematic_capsules: Vec::new(),
+            capsule_frame_buf: Vec::new(),
+            dynamic_rest_outward: Vec::new(),
         })
     }
 
@@ -338,6 +407,67 @@ impl MMDPhysics {
         self.dynamic_bone_buf
             .reserve(self.dynamic_bone_indices.len());
 
+        self.kinematic_capsules.clear();
+        for (idx, pmx_rb) in pmx_rigid_bodies.iter().enumerate() {
+            if self.rigid_bodies[idx].physics_mode != PhysicsMode::FollowBone
+                || self.rigid_bodies[idx].bullet_body.is_none()
+            {
+                continue;
+            }
+            let (radius, half_height) = match pmx_rb.shape {
+                RigidBodyShape::Sphere if pmx_rb.size[0].is_finite() && pmx_rb.size[0] > 0.02 => {
+                    (pmx_rb.size[0], 0.0)
+                }
+                RigidBodyShape::Capsule
+                    if pmx_rb.size[0].is_finite()
+                        && pmx_rb.size[1].is_finite()
+                        && pmx_rb.size[0] > 0.02 =>
+                {
+                    (pmx_rb.size[0], pmx_rb.size[1].max(0.0) * 0.5)
+                }
+                _ => continue,
+            };
+            self.kinematic_capsules.push(KinematicCapsuleSpec {
+                body_index: idx,
+                half_height,
+                radius,
+                group_bit: 1u16 << pmx_rb.group.min(15),
+                group_mask: pmx_rb.un_collision_group_flag,
+            });
+        }
+        self.dynamic_rest_outward.resize(self.rigid_bodies.len(), None);
+        for (dyn_idx, dyn_rb) in self.rigid_bodies.iter().enumerate() {
+            if dyn_rb.physics_mode != PhysicsMode::Physics {
+                continue;
+            }
+            let dyn_bit = 1u16 << dyn_rb.group.min(15);
+            let dyn_pos = dyn_rb.initial_transform.w_axis.truncate();
+            let mut best: Option<(f32, usize, Vec3, f32)> = None;
+            for (cap_idx, cap) in self.kinematic_capsules.iter().enumerate() {
+                if (dyn_rb.group_mask & cap.group_bit) == 0 || (cap.group_mask & dyn_bit) == 0 {
+                    continue;
+                }
+                let pair = (dyn_idx.min(cap.body_index), dyn_idx.max(cap.body_index));
+                if self.jointed_collision_pairs.contains(&pair) {
+                    continue;
+                }
+                let k_tf = self.rigid_bodies[cap.body_index].initial_transform;
+                let k_local = k_tf.inverse().transform_point3(dyn_pos);
+                let clamped_y = k_local.y.clamp(-cap.half_height, cap.half_height);
+                let delta = k_local - Vec3::new(0.0, clamped_y, 0.0);
+                let dist = delta.length();
+                if dist > 1e-3 && dist < cap.radius * 3.5 {
+                    let clearance = (dist - cap.radius).abs();
+                    if best.map_or(true, |(best_c, _, _, _)| clearance < best_c) {
+                        best = Some((clearance, cap_idx, delta / dist, dist));
+                    }
+                }
+            }
+            if let Some((_, cap_idx, local_dir, rest_dist)) = best {
+                self.dynamic_rest_outward[dyn_idx] = Some((cap_idx, local_dir, rest_dist));
+            }
+        }
+
         self.render_previous_dynamic_pose.resize(self.rigid_bodies.len(), None);
         self.render_current_dynamic_pose.resize(self.rigid_bodies.len(), None);
         self.target_step_start.reserve(self.rigid_bodies.len());
@@ -393,6 +523,111 @@ impl MMDPhysics {
         self.previous_model_pose = None;
     }
 
+    pub(crate) fn bind_head_attachments(&mut self, head: usize, head_bones: &HashSet<usize>) {
+        // Walk actual PMX constraints. A chain also pinned to the torso must stay
+        // in the model frame, even when some of its bones descend from the head.
+        let belongs_to_head = |i: usize| {
+            usize::try_from(self.rigid_bodies[i].bone_index).is_ok_and(|b| head_bones.contains(&b))
+        };
+        let mut neighbors = vec![Vec::new(); self.rigid_bodies.len()];
+        for joint in self.joints.iter().filter(|j| j.constraint.is_some()) {
+            let (a, b) = (joint.rigid_body_a_index as usize, joint.rigid_body_b_index as usize);
+            neighbors[a].push(b);
+            neighbors[b].push(a);
+        }
+        let mut visited = vec![false; neighbors.len()];
+        let mut dynamics = Vec::new();
+        let mut anchors = HashSet::new();
+        for start in 0..neighbors.len() {
+            if visited[start] || self.rigid_bodies[start].physics_mode == PhysicsMode::FollowBone {
+                continue;
+            }
+            visited[start] = true;
+            let mut component = vec![start];
+            let mut outside_pin = false;
+            let mut has_head_pin = false;
+            let mut cursor = 0;
+            while cursor < component.len() {
+                let i = component[cursor];
+                cursor += 1;
+                let mode = self.rigid_bodies[i].physics_mode;
+                if mode != PhysicsMode::Physics {
+                    has_head_pin |= belongs_to_head(i);
+                    outside_pin |= !belongs_to_head(i);
+                }
+                for &j in &neighbors[i] {
+                    if self.rigid_bodies[j].physics_mode == PhysicsMode::FollowBone {
+                        // A static/static joint applies no impulses. A shared
+                        // moving pin, however, must use one clock for both chains.
+                        if mode == PhysicsMode::FollowBone { continue; }
+                        if !belongs_to_head(j) {
+                            outside_pin = true;
+                            continue;
+                        }
+                    }
+                    if !visited[j] {
+                        visited[j] = true;
+                        component.push(j);
+                    }
+                }
+            }
+            if has_head_pin && !outside_pin {
+                for i in component {
+                    if self.rigid_bodies[i].physics_mode == PhysicsMode::FollowBone {
+                        anchors.insert(i);
+                    } else {
+                        dynamics.push(i);
+                    }
+                }
+            }
+        }
+        let kinematics = self.kinematic_targets.iter().enumerate()
+            .filter_map(|(i, target)| anchors.contains(&target.body_index).then_some(i))
+            .collect();
+        self.head_attachments = (!dynamics.is_empty()).then_some(HeadAttachments {
+            bone: head, previous: None, dynamics, kinematics,
+        });
+    }
+
+    fn carry_fast_head_turn(&mut self, bones: &[Mat4], elapsed: f32) {
+        let Some(head) = &mut self.head_attachments else { return };
+        let current = Pose::from_matrix(super::inv_z(bones[head.bone]));
+        let previous = head.previous.replace(current);
+        let Some(previous) = previous.filter(|p| p.is_finite() && current.is_finite()) else { return };
+        let turn = (current.rotation * previous.rotation.conjugate()).normalize();
+        let turn = if turn.w < 0.0 { -turn } else { turn };
+        let angle = turn.angle_between(Quat::IDENTITY);
+        let budget = HEAD_TURN_RATE * elapsed;
+        if angle <= budget || angle <= 1e-5 { return; }
+        let rotation = Quat::IDENTITY.slerp(turn, 1.0 - budget / angle);
+        let delta = Pose { rotation, position: previous.position - rotation * previous.position };
+        let matrix = delta.matrix().to_cols_array();
+
+        // Rebase both ends of the render interpolation, including frames with
+        // no fixed tick. The next target sample is already in the new frame.
+        for &i in &head.dynamics {
+            if let Some(body) = &self.rigid_bodies[i].bullet_body {
+                body.transport(&matrix);
+            }
+            for history in &mut self.previous_velocities[i] {
+                history.previous = rotation * history.previous;
+            }
+            for pose in [&mut self.render_previous_dynamic_pose[i], &mut self.render_current_dynamic_pose[i]]
+                .into_iter().flatten() {
+                *pose = pose.carried_by(delta);
+            }
+            if let Some(target) = &mut self.dynamic_targets[i] {
+                target.pose = target.pose.carried_by(delta);
+            }
+        }
+        for &i in &head.kinematics {
+            let target = &mut self.kinematic_targets[i];
+            target.previous = target.previous.carried_by(delta);
+            target.current = target.current.carried_by(delta);
+            self.rigid_bodies[target.body_index].bullet_body.as_ref().unwrap().transport(&matrix);
+        }
+    }
+
     pub(crate) fn apply_sidecar(&mut self, pairs: &[[usize; 2]], damping: f32, inertia: f32,
                                  original: &[PmxRigidBody]) {
         self.apply_contact_exclusions(pairs);
@@ -426,13 +661,39 @@ impl MMDPhysics {
         }
     }
 
+    pub(crate) fn gpu_terrain_box_count(&self) -> usize {
+        self.cloth_terrain
+            .as_ref()
+            .map_or(0, ClothTerrain::gpu_box_count)
+    }
+
+    pub(crate) fn pack_gpu_terrain_boxes(&self, out: &mut Vec<f32>, max_boxes: usize) -> usize {
+        self.cloth_terrain
+            .as_ref()
+            .map_or(0, |t| t.pack_gpu_boxes(out, max_boxes))
+    }
+
     pub fn advance(
         &mut self,
         bone_transforms: &[Mat4],
         elapsed: f32,
         model_transform: Mat4,
     ) {
-        self.advance_with_config(bone_transforms, elapsed, model_transform, get_config());
+        self.advance_with_fps_cap(bone_transforms, elapsed, model_transform, 0.0);
+    }
+
+    pub fn advance_with_fps_cap(
+        &mut self,
+        bone_transforms: &[Mat4],
+        elapsed: f32,
+        model_transform: Mat4,
+        fps_cap: f32,
+    ) {
+        let mut config = get_config();
+        if fps_cap.is_finite() && fps_cap > 0.0 {
+            config.physics_fps = config.physics_fps.min(fps_cap.max(30.0));
+        }
+        self.advance_with_config(bone_transforms, elapsed, model_transform, config);
     }
 
     fn advance_with_config(
@@ -451,11 +712,17 @@ impl MMDPhysics {
             self.fps = configured_fps;
             self.step_remainder = 0.0;
             self.render_fraction = 1.0;
+            let iterations = Self::solver_iterations_for_fps(configured_fps);
+            if iterations != self.solver_iterations {
+                self.world.set_solver_iterations(iterations);
+                self.solver_iterations = iterations;
+            }
         }
         self.max_substep_count = config.max_substep_count.clamp(1, 10);
 
         let current_model = Pose::from_matrix(model_transform);
         if self.last_follow_frame_rate != config.follow_frame_rate {
+            if let Some(head) = &mut self.head_attachments { head.previous = None; }
             self.last_follow_frame_rate = config.follow_frame_rate;
             self.step_remainder = 0.0;
             self.render_fraction = 1.0;
@@ -486,6 +753,9 @@ impl MMDPhysics {
                 && previous.position.distance_squared(current_model.position) < 2.25_f32.powi(2)
         }) else {
             self.initialize(bone_transforms);
+            if let Some(head) = &mut self.head_attachments {
+                head.previous = Some(Pose::from_matrix(super::inv_z(bone_transforms[head.bone])));
+            }
             if let Some(terrain) = &mut self.cloth_terrain { terrain.reset(&self.world); }
             self.world.reset_contacts();
             self.render_previous_dynamic_pose.fill(None);
@@ -510,6 +780,7 @@ impl MMDPhysics {
         if !elapsed.is_finite() || elapsed <= 0.0 {
             return;
         }
+        self.carry_fast_head_turn(bone_transforms, elapsed);
 
         if config.follow_frame_rate {
             self.render_previous_dynamic_pose.clone_from(&self.render_current_dynamic_pose);
@@ -533,7 +804,7 @@ impl MMDPhysics {
             self.last_step_position = previous_model.position;
             self.smoothed_velocity = Vec3::ZERO;
             if let Some(terrain) = &mut self.cloth_terrain { terrain.reset(&self.world); }
-            self.step_physics(current_model, step, &config);
+            self.step_physics(current_model, step, &config, true);
             self.simulated_model_pose = Some(current_model);
             self.step_remainder = 0.0;
             self.render_fraction = 1.0;
@@ -603,12 +874,15 @@ impl MMDPhysics {
                 target.previous = target_pose;
             }
             self.set_dynamic_targets(fraction);
-            self.render_previous_dynamic_pose.clone_from(&self.render_current_dynamic_pose);
+            let capture_poses = step_index + 2 >= schedule.steps;
+            if capture_poses {
+                self.render_previous_dynamic_pose.clone_from(&self.render_current_dynamic_pose);
+            }
             if let (Some(terrain), Some((previous, current))) = (&mut self.cloth_terrain, terrain_frames) {
                 let terrain_fraction = rebase_fraction + (1.0 - rebase_fraction) * fraction;
                 terrain.sync(&self.world, previous.interpolate(current, terrain_fraction));
             }
-            self.step_physics(model_pose, interval as f32, &config);
+            self.step_physics(model_pose, interval as f32, &config, capture_poses);
             self.simulated_model_pose = Some(model_pose);
         }
     }
@@ -627,14 +901,50 @@ impl MMDPhysics {
         }
     }
 
-    fn step_physics(&mut self, pose: Pose, step: f32, config: &PhysicsConfig) {
+    fn step_physics(
+        &mut self,
+        pose: Pose,
+        step: f32,
+        config: &PhysicsConfig,
+        capture_all_poses: bool,
+    ) {
         let gravity_scale = if self.is_gliding { GLIDE_GRAVITY_SCALE } else { 1.0 };
         self.update_gravity(pose.rotation, config.gravity_y * gravity_scale);
         self.apply_inertia(pose, step, config, self.is_gliding);
         self.world.step(step, 1, step);
-        self.clamp_velocities(config);
-        self.suppress_reversing_velocities();
-        self.capture_dynamic_poses();
+        self.post_step_velocity_control(config);
+        if config.anti_clipping_enabled {
+            self.apply_anti_inversion();
+        }
+        if capture_all_poses {
+            self.capture_dynamic_poses();
+        } else {
+            self.anchor_physics_with_bone_poses();
+        }
+    }
+
+    fn anchor_physics_with_bone_poses(&mut self) {
+        let mut recovered_invalid_pose = false;
+        for (index, rb) in self.rigid_bodies.iter().enumerate() {
+            if rb.physics_mode != PhysicsMode::PhysicsWithBone {
+                continue;
+            }
+            let Some(body) = &rb.bullet_body else { continue };
+            let Some(target) = self.dynamic_targets[index].as_ref() else { continue };
+            let pos = body.get_position();
+            if !pos.is_finite() {
+                if target.pose.is_finite() {
+                    body.reset_transform(target.pose.matrix());
+                    self.previous_velocities[index] = [VelocityHistory::default(); 2];
+                    recovered_invalid_pose = true;
+                }
+            } else {
+                self.world.anchor_rigid_body_position(body, target.pose.position);
+            }
+        }
+        if recovered_invalid_pose {
+            self.world.reset_contacts();
+        }
     }
 
     fn reset_dynamic_targets(&mut self, bones: &[Mat4]) {
@@ -707,7 +1017,8 @@ impl MMDPhysics {
         let velocity = ((pose.position - self.last_step_position) / step).clamp_length_max(20.0);
         self.last_step_position = pose.position;
         let filtered = self.smoothed_velocity.lerp(velocity, 1.0 - (-12.0 * step).exp());
-        let mut acceleration = (self.smoothed_velocity - filtered) / step;
+        let raw_acceleration = (self.smoothed_velocity - filtered) / step;
+        let mut acceleration = raw_acceleration;
         self.smoothed_velocity = filtered;
         acceleration.y = if acceleration.y > 0.0 {
             (acceleration.y * 0.10).clamp(0.0, 2.0)
@@ -724,58 +1035,235 @@ impl MMDPhysics {
             Vec3::ZERO
         };
         let force_per_mass = (inertia_force + glide_drag) * self.inertia_multiplier;
-        if force_per_mass.length_squared() <= 1e-8 {
+
+        // Track B: PhysicsWithBone (m=2) 刚体位置锚定骨骼，仅响应旋转，需通过力矩激发自然晃动
+        let m2_torque_force = if config.breast_physics_enabled && config.breast_physics_strength > 0.001 {
+            let m2_accel = Vec3::new(
+                raw_acceleration.x,
+                raw_acceleration.y.clamp(-24.0, 24.0) * 0.65,
+                raw_acceleration.z,
+            );
+            let strength = config.breast_physics_strength.clamp(0.0, 2.5);
+            to_bullet_space(pose.rotation.conjugate() * m2_accel)
+                .clamp_length_max(config.max_linear_velocity * 5.0)
+                * config.inertia_strength.max(0.35)
+                * strength
+                * self.inertia_multiplier
+        } else {
+            Vec3::ZERO
+        };
+
+        let apply_linear = force_per_mass.length_squared() > 1e-8;
+        let apply_m2_torque = m2_torque_force.length_squared() > 1e-8;
+        if !apply_linear && !apply_m2_torque {
             return;
         }
+        let max_torque = config.max_angular_velocity * 12.0;
+
         for rb in &self.rigid_bodies {
-            if rb.physics_mode == PhysicsMode::Physics {
-                if let Some(body) = &rb.bullet_body {
-                    let force = force_per_mass * body.get_mass();
-                    body.apply_central_force(force.x, force.y, force.z);
+            match rb.physics_mode {
+                PhysicsMode::Physics if apply_linear => {
+                    if let Some(body) = &rb.bullet_body {
+                        let force = force_per_mass * body.get_mass();
+                        body.apply_central_force(force.x, force.y, force.z);
+                    }
                 }
+                PhysicsMode::PhysicsWithBone if apply_m2_torque && rb.is_breast_body => {
+                    if let Some(body) = &rb.bullet_body {
+                        let mut lever_local = rb.body_offset_matrix.w_axis.truncate();
+                        if lever_local.length_squared() < 0.04 {
+                            // Bullet 左手系中 -Z 朝向角色前方
+                            lever_local = Vec3::new(0.0, 0.0, -0.45);
+                        }
+                        let (_, body_rot, _) =
+                            body.get_simulated_transform().to_scale_rotation_translation();
+                        let lever_world = body_rot * lever_local;
+                        let torque = (lever_world.cross(m2_torque_force) * body.get_mass())
+                            .clamp_length_max(max_torque);
+                        if torque.is_finite() {
+                            body.apply_torque(torque.x, torque.y, torque.z);
+                        }
+                    }
+                }
+                _ => {}
             }
         }
     }
 
-    fn clamp_velocities(&self, config: &PhysicsConfig) {
+    /// 物理侧轻量级反翻转保护：预计算本子步所有静态胶囊世界位姿，仅在动态刚体深度嵌入静态胶囊内部或翻转到错误一侧时平滑推回
+    fn apply_anti_inversion(&mut self) {
+        if self.kinematic_capsules.is_empty() {
+            return;
+        }
+        self.capsule_frame_buf.clear();
+        for (cap_idx, cap) in self.kinematic_capsules.iter().enumerate() {
+            let Some(k_body) = self.rigid_bodies[cap.body_index].bullet_body.as_ref() else {
+                continue;
+            };
+            let k_tf = k_body.get_simulated_transform();
+            let (_, k_rot, k_origin) = k_tf.to_scale_rotation_translation();
+            let k_up = k_rot * Vec3::Y;
+            let p0 = k_origin - k_up * cap.half_height;
+            let ab = k_up * (cap.half_height * 2.0);
+            let ab_len_sq = ab.length_squared();
+            self.capsule_frame_buf.push(CachedCapsule {
+                cap_idx,
+                body_index: cap.body_index,
+                p0,
+                ab,
+                ab_len_sq,
+                inv_ab_len_sq: if ab_len_sq > 1e-8 { 1.0 / ab_len_sq } else { 0.0 },
+                k_rot,
+                radius: cap.radius,
+                group_bit: cap.group_bit,
+                group_mask: cap.group_mask,
+            });
+        }
+        if self.capsule_frame_buf.is_empty() {
+            return;
+        }
+
+        for (dyn_idx, dyn_rb) in self.rigid_bodies.iter().enumerate() {
+            if dyn_rb.physics_mode != PhysicsMode::Physics {
+                continue;
+            }
+            let Some(dyn_body) = dyn_rb.bullet_body.as_ref() else {
+                continue;
+            };
+            let dyn_bit = 1u16 << dyn_rb.group.min(15);
+            let mut dyn_pos = dyn_body.get_position();
+            if !dyn_pos.is_finite() {
+                continue;
+            }
+
+            let mut total_push = Vec3::ZERO;
+            let mut push_dir_accum = Vec3::ZERO;
+
+            for cap in &self.capsule_frame_buf {
+                if (dyn_rb.group_mask & cap.group_bit) == 0 || (cap.group_mask & dyn_bit) == 0 {
+                    continue;
+                }
+                let surface_sep = cap.radius + dyn_rb.collision_radius;
+                let rest_info = self
+                    .dynamic_rest_outward
+                    .get(dyn_idx)
+                    .and_then(|opt| *opt)
+                    .filter(|(c_idx, _, _)| *c_idx == cap.cap_idx);
+                let target_sep = match rest_info {
+                    Some((_, _, rest_dist)) => surface_sep.min(rest_dist.max(cap.radius)),
+                    None => surface_sep,
+                };
+                let t = if cap.ab_len_sq > 1e-8 {
+                    ((dyn_pos - cap.p0).dot(cap.ab) * cap.inv_ab_len_sq).clamp(0.0, 1.0)
+                } else {
+                    0.0
+                };
+                let closest = cap.p0 + cap.ab * t;
+                let delta = dyn_pos - closest;
+                let dist_sq = delta.length_squared();
+                if dist_sq >= target_sep * target_sep {
+                    continue;
+                }
+
+                let pair = (dyn_idx.min(cap.body_index), dyn_idx.max(cap.body_index));
+                if self.ignored_collision_pairs.contains(&pair)
+                    || self.jointed_collision_pairs.contains(&pair)
+                {
+                    continue;
+                }
+
+                let dist = dist_sq.sqrt();
+                let rest_dir_world = rest_info
+                    .map(|(_, local_d, _)| (cap.k_rot * local_d).normalize_or_zero())
+                    .filter(|v| v.length_squared() > 0.25);
+
+                let mut dir = if dist > 1e-4 {
+                    delta / dist
+                } else {
+                    rest_dir_world.unwrap_or(Vec3::NEG_Z)
+                };
+                if let Some(rest_dir) = rest_dir_world {
+                    if dir.dot(rest_dir) < -0.25 {
+                        dir = (dir * 0.25 + rest_dir * 0.75).normalize_or_zero();
+                        if dir.length_squared() < 0.25 {
+                            dir = rest_dir;
+                        }
+                    }
+                }
+
+                let signed_along_dir = delta.dot(dir);
+                let deficit = (target_sep - signed_along_dir).max(0.0);
+                let push_mag = if signed_along_dir < cap.radius {
+                    let min_exit = (cap.radius - signed_along_dir) + 1e-3;
+                    (deficit * 0.85).max(min_exit).min(deficit)
+                } else {
+                    deficit * 0.65
+                };
+                total_push += dir * push_mag;
+                push_dir_accum += dir;
+            }
+
+            if total_push.length_squared() > 1e-8 && total_push.is_finite() {
+                dyn_pos += total_push;
+                let vel = dyn_body.get_linear_velocity();
+                let push_dir = push_dir_accum.normalize_or_zero();
+                let inward = vel.dot(push_dir);
+                let damped_vel = if inward < 0.0 {
+                    vel - push_dir * inward
+                } else {
+                    vel
+                };
+                self.world.anchor_rigid_body_position(dyn_body, dyn_pos);
+                dyn_body.set_linear_velocity(damped_vel.x, damped_vel.y, damped_vel.z);
+            }
+        }
+    }
+
+    /// 合并限速与反向微振阻尼为单次遍历，将每子步 Bullet 速度 FFI 往返减半
+    fn post_step_velocity_control(&mut self, config: &PhysicsConfig) {
         let max_lin = config.max_linear_velocity;
         let max_ang = config.max_angular_velocity;
         let max_lin_sq = max_lin * max_lin;
         let max_ang_sq = max_ang * max_ang;
 
-        for rb_data in &self.rigid_bodies {
-            if rb_data.physics_mode == PhysicsMode::FollowBone {
+        for index in 0..self.rigid_bodies.len() {
+            if self.rigid_bodies[index].physics_mode == PhysicsMode::FollowBone {
                 continue;
             }
-            if let Some(ref body) = rb_data.bullet_body {
-                let lin_vel = body.get_linear_velocity();
-                let lin_sq = lin_vel.length_squared();
+            let Some(body) = self.rigid_bodies[index].bullet_body.as_ref() else {
+                continue;
+            };
+
+            let raw_linear = body.get_linear_velocity();
+            let raw_angular = body.get_angular_velocity();
+
+            let clamped_linear = {
+                let lin_sq = raw_linear.length_squared();
                 if lin_sq > max_lin_sq {
-                    let clamped = lin_vel * (max_lin / lin_sq.sqrt());
-                    body.set_linear_velocity(clamped.x, clamped.y, clamped.z);
+                    raw_linear * (max_lin / lin_sq.sqrt())
+                } else {
+                    raw_linear
                 }
-
-                let ang_vel = body.get_angular_velocity();
-                let ang_sq = ang_vel.length_squared();
+            };
+            let clamped_angular = {
+                let ang_sq = raw_angular.length_squared();
                 if ang_sq > max_ang_sq {
-                    let clamped = ang_vel * (max_ang / ang_sq.sqrt());
-                    body.set_angular_velocity(clamped.x, clamped.y, clamped.z);
+                    raw_angular * (max_ang / ang_sq.sqrt())
+                } else {
+                    raw_angular
                 }
-            }
-        }
-    }
+            };
 
-    fn suppress_reversing_velocities(&mut self) {
-        for index in 0..self.rigid_bodies.len() {
-            if self.rigid_bodies[index].physics_mode == PhysicsMode::FollowBone { continue; }
-            let Some(body) = self.rigid_bodies[index].bullet_body.as_ref() else { continue };
-            let current_linear = body.get_linear_velocity();
-            let current_angular = body.get_angular_velocity();
             let [linear_history, angular_history] = &mut self.previous_velocities[index];
-            let linear = linear_history.damp(current_linear, 0.20, 0.025);
-            let angular = angular_history.damp(current_angular, 0.50, 0.055);
-            if linear != current_linear { body.set_linear_velocity(linear.x, linear.y, linear.z); }
-            if angular != current_angular { body.set_angular_velocity(angular.x, angular.y, angular.z); }
+            let final_linear = linear_history.damp(clamped_linear, 0.20, 0.025);
+            let final_angular = angular_history.damp(clamped_angular, 0.50, 0.055);
+
+            if final_linear != raw_linear {
+                body.set_linear_velocity(final_linear.x, final_linear.y, final_linear.z);
+            }
+            if final_angular != raw_angular {
+                body.set_angular_velocity(final_angular.x, final_angular.y, final_angular.z);
+            }
         }
     }
 
@@ -807,6 +1295,7 @@ impl MMDPhysics {
                     }
                     PhysicsMode::FollowBone => unreachable!(),
                 };
+
                 // 左手 → inv_z → 右手
                 bone_transforms[bone_idx as usize] = super::inv_z(new_bone_left);
             }
@@ -958,8 +1447,25 @@ impl MMDPhysics {
                     }
                     PhysicsMode::FollowBone => unreachable!(),
                 };
-                self.dynamic_bone_buf
-                    .push((bone_idx as usize, super::inv_z(new_bone_left)));
+                let mut resolved = super::inv_z(new_bone_left);
+                if rb_data.is_breast_body {
+                    let animated = current_bone_transforms[bone_idx as usize];
+                    let (_, rest, origin) = animated.to_scale_rotation_translation();
+                    let (_, simulated, target) = resolved.to_scale_rotation_translation();
+                    let translation = target - origin;
+                    // Preserve the authored frame and allow short recoil without a persistent
+                    // high ride or a flipped bone when an authored collider pins the chain.
+                    let max_translation = 0.14;
+                    let angle = rest.angle_between(simulated);
+                    let max_angle = 14.0_f32.to_radians();
+                    if translation.is_finite() && angle.is_finite() {
+                        let rotation = if angle > max_angle { rest.slerp(simulated, max_angle / angle) } else { simulated };
+                        resolved = Mat4::from_rotation_translation(rotation, origin + translation.clamp_length_max(max_translation));
+                    } else {
+                        resolved = animated;
+                    }
+                }
+                self.dynamic_bone_buf.push((bone_idx as usize, resolved));
             }
         }
         &self.dynamic_bone_buf
@@ -1041,6 +1547,51 @@ mod tests {
             position_min: [-0.02; 3], position_max: [0.02; 3],
             rotation_min: [-0.3; 3], rotation_max: [0.3; 3],
             position_spring: [24.0; 3], rotation_spring: [12.0; 3],
+        }
+    }
+
+    #[test]
+    fn head_turn_carries_only_exclusively_head_pinned_chains_before_a_solver_tick() {
+        use RigidBodyMode::{Dynamic, Static};
+        let mut physics = MMDPhysics::new().unwrap();
+        let bones: Vec<_> = (0..7).map(|i| Mat4::from_translation(Vec3::X * i as f32)).collect();
+        let bodies: Vec<_> = [Static, Dynamic, Dynamic, Dynamic, Static, Static, Dynamic].into_iter()
+            .enumerate().map(|(i, mode)| {
+                let mut b = sphere(mode, i as f32, 0, u16::MAX);
+                b.bone_index = i as i32;
+                b
+            }).collect();
+        let joints = [spring_joint(0, 1, [0.5, 0., 0.]), spring_joint(1, 2, [1.5, 0., 0.]),
+            spring_joint(5, 3, [4.0, 0., 0.]), spring_joint(3, 4, [3.5, 0., 0.]),
+            spring_joint(5, 6, [5.5, 0., 0.])];
+        physics.build_physics(&bodies, &joints, &bones);
+        physics.bind_head_attachments(0, &HashSet::from([0, 1, 2, 3, 5, 6]));
+        let mut config = get_config();
+        config.follow_frame_rate = false;
+        config.physics_fps = 60.0;
+        physics.advance_with_config(&bones, 0.0, Mat4::IDENTITY, config.clone());
+        let dt = 1.0 / 240.0;
+        let body = physics.rigid_bodies[2].bullet_body.as_ref().unwrap();
+        body.set_linear_velocity(2.0, 0.0, 0.0);
+        body.set_angular_velocity(0.0, 0.0, 1.0);
+        let turn = Mat4::from_rotation_y(FRAC_PI_2);
+        let rotated: Vec<_> = bones.iter().enumerate()
+            .map(|(i, b)| if i == 4 { *b } else { turn * *b }).collect();
+        physics.advance_with_config(&rotated, dt, Mat4::IDENTITY, config);
+        let carry = Quat::from_rotation_y(-(FRAC_PI_2 - HEAD_TURN_RATE * dt));
+        for i in [1, 2] {
+            let body = physics.rigid_bodies[i].bullet_body.as_ref().unwrap();
+            let expected = carry * (Vec3::X * i as f32);
+            assert!(body.get_position().distance(expected) < 1e-4);
+            assert!(physics.render_previous_dynamic_pose[i].unwrap().position.distance(expected) < 1e-4);
+            assert!(physics.render_current_dynamic_pose[i].unwrap().position.distance(expected) < 1e-4);
+        }
+        let body = physics.rigid_bodies[2].bullet_body.as_ref().unwrap();
+        assert!(body.get_linear_velocity().distance(carry * (2.0 * Vec3::X)) < 1e-4);
+        assert!(body.get_angular_velocity().distance(carry * Vec3::Z) < 1e-4);
+        for i in [3, 5, 6] {
+            assert!(physics.rigid_bodies[i].bullet_body.as_ref().unwrap()
+                .get_position().distance(i as f32 * Vec3::X) < 1e-4);
         }
     }
 
@@ -1521,5 +2072,212 @@ mod tests {
         let (masked_ignored, masked_x) = simulate(1.5, 0);
         assert_eq!(masked_ignored, 0);
         assert!((masked_x - 1.5).abs() < 1e-4);
+    }
+
+    #[test]
+    fn physics_with_bone_receives_inertia_torque_on_landing() {
+        let mut physics = MMDPhysics::new().unwrap();
+        let mut breast = sphere(RigidBodyMode::DynamicWithBonePosition, 0.0, 1, 0);
+        breast.local_name = "左胸".to_string();
+        breast.bone_index = 0;
+        let mut hair_root = sphere(RigidBodyMode::DynamicWithBonePosition, 1.0, 2, 0);
+        hair_root.local_name = "前髪根元".to_string();
+        hair_root.bone_index = 0;
+        let mut torso = sphere(RigidBodyMode::DynamicWithBonePosition, 2.0, 3, 0);
+        torso.local_name = "胸".to_string();
+        torso.bone_index = 0;
+        physics.build_physics(&[breast, hair_root, torso], &[], &[Mat4::IDENTITY]);
+        assert!(physics.rigid_bodies[0].is_breast_body);
+        assert!(!physics.rigid_bodies[1].is_breast_body);
+        assert!(!physics.rigid_bodies[2].is_breast_body);
+
+        let dt = 1.0 / 60.0;
+        let mut y = 2.0_f32;
+        physics.advance(&[Mat4::IDENTITY], 0.0, Mat4::from_translation(Vec3::Y * y));
+        for _ in 0..8 {
+            y -= 0.15;
+            physics.advance(&[Mat4::IDENTITY], dt, Mat4::from_translation(Vec3::Y * y));
+        }
+        // 急停落地
+        physics.advance(&[Mat4::IDENTITY], dt, Mat4::from_translation(Vec3::Y * y));
+        let breast_ang_vel = physics.rigid_bodies[0]
+            .bullet_body.as_ref().unwrap().get_angular_velocity();
+        let hair_ang_vel = physics.rigid_bodies[1]
+            .bullet_body.as_ref().unwrap().get_angular_velocity();
+        let torso_ang_vel = physics.rigid_bodies[2]
+            .bullet_body.as_ref().unwrap().get_angular_velocity();
+        assert!(
+            breast_ang_vel.x.abs() > 0.05,
+            "expected breast PhysicsWithBone (m=2) to receive vertical landing torque, got {:?}",
+            breast_ang_vel
+        );
+        assert!(
+            hair_ang_vel.length() < 1e-4 && torso_ang_vel.length() < 1e-4,
+            "expected non-breast PhysicsWithBone bodies to be unaffected, got hair={:?} torso={:?}",
+            hair_ang_vel, torso_ang_vel
+        );
+    }
+
+    #[test]
+    fn anti_inversion_pushes_deeply_penetrated_dynamic_body_outward() {
+        let mut physics = MMDPhysics::new().unwrap();
+        let mut thigh = sphere(RigidBodyMode::Static, 0.0, 0, 1 << 1);
+        thigh.size = [1.0, 0.0, 0.0];
+        let mut skirt = sphere(RigidBodyMode::Dynamic, 0.0, 1, 1 << 0);
+        skirt.position = [0.0, 0.0, -1.5];
+        skirt.size = [0.2, 0.0, 0.0];
+        physics.build_physics(&[thigh, skirt], &[], &[Mat4::IDENTITY]);
+        physics.advance(&[Mat4::IDENTITY], 0.0, Mat4::IDENTITY);
+
+        // 1) 单步必须把深度嵌入的刚体完全推出代理胶囊表面 (z <= -1.0)
+        physics.rigid_bodies[1]
+            .bullet_body.as_ref().unwrap()
+            .reset_transform(Mat4::from_translation(Vec3::new(0.0, 0.0, -0.1)));
+        physics.apply_anti_inversion();
+        let after_one = physics.rigid_bodies[1].bullet_body.as_ref().unwrap().get_position();
+        assert!(
+            after_one.z <= -1.0,
+            "expected single anti-inversion pass to clear capsule radius 1.0, got {:?}",
+            after_one
+        );
+
+        // 2) 多步收敛应到达完整碰撞分离距离 (cap.radius + collision_radius = 1.2)
+        for _ in 0..8 {
+            physics.apply_anti_inversion();
+        }
+        let converged = physics.rigid_bodies[1].bullet_body.as_ref().unwrap().get_position();
+        assert!(
+            (converged.z - -1.2).abs() < 0.02,
+            "expected convergence to full surface separation -1.2, got {:?}",
+            converged
+        );
+
+        // 3) 翻转到错误一侧 (0, 0, +0.1) 时也应单步推回外侧 (z <= -1.0)
+        physics.rigid_bodies[1]
+            .bullet_body.as_ref().unwrap()
+            .reset_transform(Mat4::from_translation(Vec3::new(0.0, 0.0, 0.1)));
+        physics.apply_anti_inversion();
+        let unflipped = physics.rigid_bodies[1].bullet_body.as_ref().unwrap().get_position();
+        assert!(
+            unflipped.z <= -1.0,
+            "expected inverted dynamic body to exit to outward side (z <= -1.0), got {:?}",
+            unflipped
+        );
+    }
+
+    #[test]
+    fn anti_inversion_separates_and_converges_under_pinching_spring_joint() {
+        let mut physics = MMDPhysics::new().unwrap();
+        // 真实裙摆夹穿拓扑：腰部静态锚点(0)通过关节拉住裙摆(2)，大腿胶囊(1)是独立碰撞体
+        let mut hip = sphere(RigidBodyMode::Static, 0.0, 2, 0);
+        hip.position = [0.0, 1.2, -0.3];
+        hip.size = [0.3, 0.0, 0.0];
+        let mut thigh = sphere(RigidBodyMode::Static, 0.0, 0, 1 << 1);
+        thigh.size = [1.0, 0.0, 0.0];
+        let mut skirt = sphere(RigidBodyMode::Dynamic, 0.0, 1, 1 << 0);
+        skirt.position = [0.0, 0.0, -1.5];
+        skirt.size = [0.2, 0.0, 0.0];
+        let mut joint = spring_joint(0, 2, [0.0, 0.4, -0.3]);
+        joint.position_min = [-0.5, -1.5, -1.5];
+        joint.position_max = [0.5, 0.5, 0.5];
+        physics.build_physics(&[hip, thigh, skirt], &[joint], &[Mat4::IDENTITY]);
+        physics.advance(&[Mat4::IDENTITY], 0.0, Mat4::IDENTITY);
+
+        physics.rigid_bodies[2]
+            .bullet_body.as_ref().unwrap()
+            .reset_transform(Mat4::from_translation(Vec3::new(0.0, 0.0, -0.2)));
+        let mut prev_pos = Vec3::ZERO;
+        let mut last_pos = Vec3::ZERO;
+        for _ in 0..20 {
+            prev_pos = last_pos;
+            physics.advance(&[Mat4::IDENTITY], 1.0 / 60.0, Mat4::IDENTITY);
+            last_pos = physics.rigid_bodies[2].bullet_body.as_ref().unwrap().get_position();
+        }
+        let dist = last_pos.length();
+        assert!(
+            dist >= 1.0,
+            "expected pinched body to remain separated outside capsule radius 1.0, got pos={:?} dist={}",
+            last_pos, dist
+        );
+        assert!(
+            (last_pos - prev_pos).length() < 0.08,
+            "expected pinched body motion to converge stably, delta={}",
+            (last_pos - prev_pos).length()
+        );
+    }
+
+
+    #[test]
+    fn advance_with_fps_cap_reduces_substeps_cleanly_without_dropping() {
+        let mut physics = MMDPhysics::new().unwrap();
+        let bones = [Mat4::IDENTITY];
+        let rbs = [
+            sphere(RigidBodyMode::Static, 0.0, 0, 1 << 1),
+            sphere(RigidBodyMode::Dynamic, 1.0, 1, 1 << 0),
+        ];
+        physics.build_physics(&rbs, &[], &bones);
+        let mut cfg = PhysicsConfig::default();
+        cfg.physics_fps = 120.0;
+        cfg.max_substep_count = 5;
+        cfg.follow_frame_rate = false;
+
+        physics.advance_with_config(&bones, 1.0 / 60.0, Mat4::IDENTITY, cfg.clone());
+        assert_eq!(physics.fps, 120.0);
+
+        let mut capped_cfg = cfg;
+        capped_cfg.physics_fps = capped_cfg.physics_fps.min(60.0);
+        physics.advance_with_config(&bones, 1.0 / 30.0, Mat4::IDENTITY, capped_cfg);
+        assert_eq!(physics.fps, 60.0);
+        let schedule = physics.schedule_fixed_steps(1.0 / 30.0, 1.0 / 60.0);
+        assert_eq!(schedule.steps, 2);
+        assert_eq!(schedule.dropped, 0);
+    }
+
+    #[test]
+    fn parallel_rayon_physics_worlds_step_safely() {
+        use rayon::prelude::*;
+        let bones = [Mat4::IDENTITY];
+        let mut dyn_rb = sphere(RigidBodyMode::Dynamic, 1.0, 1, 1 << 0);
+        dyn_rb.bone_index = 0;
+        let rbs = [
+            sphere(RigidBodyMode::Static, 0.0, 0, 1 << 1),
+            dyn_rb,
+        ];
+        let mut worlds: Vec<MMDPhysics> = (0..8)
+            .map(|_| {
+                let mut physics = MMDPhysics::new().unwrap();
+                physics.build_physics(&rbs, &[], &bones);
+                physics.advance(&bones, 1.0 / 60.0, Mat4::IDENTITY);
+                physics
+            })
+            .collect();
+
+        for _ in 0..10 {
+            worlds.par_iter_mut().for_each(|physics| {
+                physics.advance_with_fps_cap(&bones, 1.0 / 30.0, Mat4::IDENTITY, 60.0);
+                let out = physics.get_dynamic_bone_transforms(&bones);
+                assert_eq!(out.len(), 1);
+                assert!(out[0].1.w_axis.is_finite());
+            });
+        }
+    }
+
+    #[test]
+    fn solver_iterations_adapt_when_runtime_physics_fps_changes() {
+        let mut physics = MMDPhysics::new().unwrap();
+        let bones = vec![Mat4::IDENTITY];
+        let mut cfg = PhysicsConfig::default();
+        cfg.follow_frame_rate = false;
+        cfg.physics_fps = 120.0;
+        physics.advance_with_config(&bones, 1.0 / 60.0, Mat4::IDENTITY, cfg.clone());
+        assert_eq!(physics.solver_iterations, 14);
+
+        cfg.physics_fps = 60.0;
+        physics.advance_with_config(&bones, 1.0 / 60.0, Mat4::IDENTITY, cfg.clone());
+        assert_eq!(physics.solver_iterations, 18);
+
+        cfg.physics_fps = 90.0;
+        physics.advance_with_config(&bones, 1.0 / 60.0, Mat4::IDENTITY, cfg.clone());
+        assert_eq!(physics.solver_iterations, 16);
     }
 }

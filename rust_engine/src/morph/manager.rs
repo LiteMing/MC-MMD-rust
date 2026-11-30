@@ -220,26 +220,39 @@ impl MorphManager {
             *delta = Vec2::ZERO;
         }
 
-        let active_morphs: Vec<(usize, f32)> = self
-            .morphs
-            .iter()
-            .enumerate()
-            .filter(|(_, m)| m.weight.abs() > MORPH_WEIGHT_EPSILON)
-            .map(|(i, m)| (i, m.weight))
-            .collect();
+        for (morph_idx, morph) in self.morphs.iter().enumerate() {
+            if morph.weight.abs() > MORPH_WEIGHT_EPSILON {
+                apply_single_morph(
+                    &self.morphs,
+                    &mut self.material_morph_results,
+                    &mut self.uv_morph_deltas,
+                    morph_idx,
+                    morph.weight,
+                    bone_manager,
+                    positions,
+                    0,
+                );
+            }
+        }
+    }
 
-        for (morph_idx, weight) in active_morphs {
-            // 拆分借用：morphs 只读，material_morph_results / uv_morph_deltas 可写
-            apply_single_morph(
-                &self.morphs,
-                &mut self.material_morph_results,
-                &mut self.uv_morph_deltas,
-                morph_idx,
-                weight,
-                bone_manager,
-                positions,
-                0,
-            );
+    /// GPU 蒙皮专用：仅应用骨骼与材质 Morph（Group/Flip 递归展开），跳过 CPU 顶点与 UV 缓冲区更新
+    pub fn apply_non_geometry_morphs(&mut self, bone_manager: &mut BoneManager) {
+        for result in &mut self.material_morph_results {
+            result.reset();
+        }
+
+        for (morph_idx, morph) in self.morphs.iter().enumerate() {
+            if morph.weight.abs() > MORPH_WEIGHT_EPSILON {
+                apply_non_geometry_morph(
+                    &self.morphs,
+                    &mut self.material_morph_results,
+                    morph_idx,
+                    morph.weight,
+                    bone_manager,
+                    0,
+                );
+            }
         }
     }
 
@@ -282,20 +295,17 @@ fn accumulate_effective_weight(
 
     match morph.morph_type {
         MorphType::Group => {
-            let subs: Vec<(usize, f32)> = morph
-                .group_offsets
-                .iter()
-                .filter_map(|sub| {
-                    let sub_idx = sub.morph_index as usize;
-                    if sub_idx < morphs.len() && sub_idx != morph_idx {
-                        Some((sub_idx, effective_weight * sub.influence))
-                    } else {
-                        None
-                    }
-                })
-                .collect();
-            for (sub_idx, sub_weight) in subs {
-                accumulate_effective_weight(morphs, sub_idx, sub_weight, out, depth + 1);
+            for sub in &morph.group_offsets {
+                let sub_idx = sub.morph_index as usize;
+                if sub_idx < morphs.len() && sub_idx != morph_idx {
+                    accumulate_effective_weight(
+                        morphs,
+                        sub_idx,
+                        effective_weight * sub.influence,
+                        out,
+                        depth + 1,
+                    );
+                }
             }
         }
         MorphType::Flip => {
@@ -347,29 +357,20 @@ fn apply_single_morph(
             apply_bone_morph(&morph.bone_offsets, effective_weight, bone_manager);
         }
         MorphType::Group => {
-            let subs: Vec<(usize, f32)> = morph
-                .group_offsets
-                .iter()
-                .filter_map(|sub| {
-                    let sub_idx = sub.morph_index as usize;
-                    if sub_idx < morphs.len() && sub_idx != morph_idx {
-                        Some((sub_idx, effective_weight * sub.influence))
-                    } else {
-                        None
-                    }
-                })
-                .collect();
-            for (sub_idx, sub_weight) in subs {
-                apply_single_morph(
-                    morphs,
-                    material_morph_results,
-                    uv_morph_deltas,
-                    sub_idx,
-                    sub_weight,
-                    bone_manager,
-                    positions,
-                    depth + 1,
-                );
+            for sub in &morph.group_offsets {
+                let sub_idx = sub.morph_index as usize;
+                if sub_idx < morphs.len() && sub_idx != morph_idx {
+                    apply_single_morph(
+                        morphs,
+                        material_morph_results,
+                        uv_morph_deltas,
+                        sub_idx,
+                        effective_weight * sub.influence,
+                        bone_manager,
+                        positions,
+                        depth + 1,
+                    );
+                }
             }
         }
         MorphType::Flip => {
@@ -407,6 +408,73 @@ fn apply_single_morph(
         _ => {
             // AdditionalUv2/3/4, Impulse 暂不处理
         }
+    }
+}
+
+/// 递归应用非几何 Morph（骨骼/材质/Group/Flip），供 GPU 蒙皮路径跳过 CPU 顶点与 UV 处理
+fn apply_non_geometry_morph(
+    morphs: &[Morph],
+    material_morph_results: &mut [MaterialMorphResult],
+    morph_idx: usize,
+    effective_weight: f32,
+    bone_manager: &mut BoneManager,
+    depth: u32,
+) {
+    if depth > MAX_GROUP_MORPH_DEPTH || effective_weight.abs() < MORPH_WEIGHT_EPSILON {
+        return;
+    }
+
+    let morph = match morphs.get(morph_idx) {
+        Some(m) => m,
+        None => return,
+    };
+
+    match morph.morph_type {
+        MorphType::Bone => {
+            apply_bone_morph(&morph.bone_offsets, effective_weight, bone_manager);
+        }
+        MorphType::Group => {
+            for sub in &morph.group_offsets {
+                let sub_idx = sub.morph_index as usize;
+                if sub_idx < morphs.len() && sub_idx != morph_idx {
+                    apply_non_geometry_morph(
+                        morphs,
+                        material_morph_results,
+                        sub_idx,
+                        effective_weight * sub.influence,
+                        bone_manager,
+                        depth + 1,
+                    );
+                }
+            }
+        }
+        MorphType::Flip => {
+            let count = morph.group_offsets.len();
+            if count > 0 {
+                let w = effective_weight.clamp(0.0, 1.0);
+                let index = ((w * count as f32).floor() as usize).min(count - 1);
+                let sub = &morph.group_offsets[index];
+                let sub_idx = sub.morph_index as usize;
+                if sub_idx < morphs.len() && sub_idx != morph_idx {
+                    apply_non_geometry_morph(
+                        morphs,
+                        material_morph_results,
+                        sub_idx,
+                        sub.influence,
+                        bone_manager,
+                        depth + 1,
+                    );
+                }
+            }
+        }
+        MorphType::Material => {
+            apply_material_morph(
+                &morph.material_offsets,
+                effective_weight,
+                material_morph_results,
+            );
+        }
+        _ => {}
     }
 }
 

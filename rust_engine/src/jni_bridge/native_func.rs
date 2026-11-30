@@ -12,7 +12,8 @@ use crate::model::{load_pmx, load_vrm};
 use crate::texture::load_texture;
 
 use super::{
-    register_animation, register_model, register_texture, ANIMATIONS, FBX_CACHE, MODELS, TEXTURES,
+    await_all_pending_batch_updates, register_animation, register_model, register_texture,
+    spawn_batch_tasks, ANIMATIONS, FBX_CACHE, GLOBAL_BATCH, MODELS, TEXTURES,
 };
 
 const VERSION: &str = "v1.0.5";
@@ -120,21 +121,33 @@ pub extern "system" fn Java_com_shiroha_mmdskin_NativeFunc_LoadModelPMX(
 
     match load_pmx(&filename_str) {
         Ok(mut model) => {
-            // 自动初始化物理系统
+            // 自动初始化物理系统（即使无 PMX 刚体也尝试初始化轻量乳摇物理）
             if !model.rigid_bodies.is_empty() {
                 log::info!(
                     "模型包含 {} 个刚体, {} 个关节, 自动初始化物理",
                     model.rigid_bodies.len(),
                     model.joints.len()
                 );
-                model.init_physics();
             }
+            model.init_physics();
             register_model(model)
         }
         Err(e) => {
             log::error!("Failed to load PMX: {}", e);
             0
         }
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_shiroha_mmdskin_NativeFunc_SetMeshClothExcludedRoots(
+    mut env: JNIEnv, _class: JClass, model: jlong, roots: JString,
+) {
+    let Ok(roots) = env.get_string(&roots) else { return; };
+    let roots: String = roots.into();
+    if roots.len() > 32 * 1024 { return; }
+    if let Some(model) = MODELS.read().unwrap().get(&model) {
+        model.lock().unwrap().set_mesh_cloth_excluded_roots(roots.lines().take(64));
     }
 }
 
@@ -175,8 +188,13 @@ pub extern "system" fn Java_com_shiroha_mmdskin_NativeFunc_DeleteModel(
     _class: JClass,
     model: jlong,
 ) {
-    let mut models = MODELS.write().unwrap_or_else(|e| e.into_inner());
-    models.remove(&model);
+    let removed = {
+        let mut models = MODELS.write().unwrap_or_else(|e| e.into_inner());
+        models.remove(&model)
+    };
+    if let Some(slot) = removed {
+        slot.wait_pending_batch();
+    }
 }
 
 /// 更新模型
@@ -304,6 +322,23 @@ pub extern "system" fn Java_com_shiroha_mmdskin_NativeFunc_GetIndexCount(
         .get(&model)
         .map(|m| m.lock().unwrap().index_count() as jlong)
         .unwrap_or(0)
+}
+
+/// Return the required byte count with a null buffer, or fill the first-person EBO.
+#[no_mangle]
+pub extern "system" fn Java_com_shiroha_mmdskin_NativeFunc_CopyFirstPersonIndices(
+    env: JNIEnv, _class: JClass, model: jlong, buffer: JByteBuffer,
+) -> jint {
+    let models = MODELS.read().unwrap();
+    let Some(handle) = models.get(&model) else { return 0 };
+    let mut model = handle.lock().unwrap();
+    let bytes = model.first_person_indices_bytes();
+    let Ok(size) = jint::try_from(bytes) else { return 0 };
+    if buffer.is_null() || bytes == 0 { return size; }
+    if env.get_direct_buffer_capacity(&buffer).unwrap_or(0) < bytes { return 0; }
+    let Ok(dst) = env.get_direct_buffer_address(&buffer) else { return 0 };
+    model.write_first_person_indices(unsafe { std::slice::from_raw_parts_mut(dst, bytes) });
+    size
 }
 
 /// 获取索引数据指针
@@ -695,9 +730,12 @@ pub extern "system" fn Java_com_shiroha_mmdskin_NativeFunc_SetFootTerrain(
     model: jlong,
     offsets: JFloatArray,
 ) {
-    let mut values = [0.0; 13];
-    if !offsets.is_null() && env.get_float_array_region(&offsets, 0, &mut values).is_err() {
-        return;
+    let mut values = [0.0; 14];
+    if !offsets.is_null() {
+        let Ok(length) = env.get_array_length(&offsets) else { return };
+        if length < 13 { return; }
+        let count = values.len().min(length as usize);
+        if env.get_float_array_region(&offsets, 0, &mut values[..count]).is_err() { return; }
     }
     let models = MODELS.read().unwrap();
     if let Some(model) = models.get(&model) {
@@ -724,15 +762,15 @@ pub extern "system" fn Java_com_shiroha_mmdskin_NativeFunc_SetWorldClothTerrain(
     qz: f32,
     qw: f32,
 ) {
-    use crate::physics::cloth_terrain::{RenderFrame, BOX_STRIDE, MAX_BOXES};
+    use crate::physics::cloth_terrain::{RenderFrame, BOX_STRIDE, MAX_SDF_BOXES};
     let anchor = glam::DVec3::new(origin_x.into(), origin_y.into(), origin_z.into());
     let origin = anchor + glam::DVec3::new(x, y, z);
     let rotation = glam::Quat::from_xyzw(qx, qy, qz, qw);
     let frame = (count > 0 && origin.is_finite() && rotation.is_finite()
         && rotation.length_squared() > 0.5 && scale.is_finite() && scale >= 0.001)
         .then(|| RenderFrame { origin, rotation: rotation.normalize(), scale });
-    if count < 0 || count as usize > MAX_BOXES { return; }
-    let mut data = [0.0; MAX_BOXES * BOX_STRIDE];
+    if count < 0 || count as usize > MAX_SDF_BOXES { return; }
+    let mut data = [0.0; MAX_SDF_BOXES * BOX_STRIDE];
     let values = if frame.is_some() && !boxes.is_null() {
         let data = &mut data[..count as usize * BOX_STRIDE];
         if env.get_float_array_region(&boxes, 0, data).is_err() { return; }
@@ -1736,6 +1774,17 @@ pub extern "system" fn Java_com_shiroha_mmdskin_NativeFunc_IsLayerAnimationFinis
     }
 }
 
+#[no_mangle]
+pub extern "system" fn Java_com_shiroha_mmdskin_NativeFunc_HasAnimationTransition(
+    _env: JNIEnv,
+    _class: JClass,
+    model: jlong,
+) -> jboolean {
+    MODELS.read().unwrap().get(&model).is_some_and(|instance| {
+        instance.lock().unwrap().has_animation_transition()
+    }) as jboolean
+}
+
 /// 设置层骨骼遮罩（按根骨骼名，仅影响该骨骼及其子孙）
 /// bone_name 为 null 时清除遮罩
 #[no_mangle]
@@ -2461,7 +2510,39 @@ pub extern "system" fn Java_com_shiroha_mmdskin_NativeFunc_CopyBoneWeightsToBuff
     0
 }
 
-/// 获取原始顶点位置数据指针（未蒙皮，用于 GPU 蒙皮）
+#[no_mangle]
+pub extern "system" fn Java_com_shiroha_mmdskin_NativeFunc_SetModelMorphOverride(
+    _env: JNIEnv, _class: JClass, handle: jlong, index: jint, weight: jfloat,
+) {
+    if let Some(model) = MODELS.read().unwrap().get(&handle) {
+        model.lock().unwrap().set_model_morph_override(index as usize, weight);
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_shiroha_mmdskin_NativeFunc_CopySdefData(
+    env: JNIEnv, _class: JClass, handle: jlong, buffer: JByteBuffer,
+) -> jint {
+    use crate::model::VertexWeight;
+    let models = MODELS.read().unwrap();
+    let Some(model) = models.get(&handle) else { return 0 };
+    let model = model.lock().unwrap();
+    if !model.weights.iter().any(|weight| matches!(weight, VertexWeight::Sdef { .. })) { return 0; }
+    let count = model.weights.len().saturating_mul(10);
+    if buffer.is_null() { return count as jint; }
+    let Ok(capacity) = env.get_direct_buffer_capacity(&buffer) else { return 0 };
+    let Ok(address) = env.get_direct_buffer_address(&buffer) else { return 0 };
+    if capacity < count * 4 { return 0; }
+    for (i, weight) in model.weights.iter().enumerate() {
+        let record = match weight {
+            VertexWeight::Sdef { c, r0, r1, .. } => [1.0, c.x, c.y, c.z, r0.x, r0.y, r0.z, r1.x, r1.y, r1.z],
+            _ => [0.0; 10],
+        };
+        unsafe { ptr::copy_nonoverlapping(record.as_ptr().cast::<u8>(), address.add(i * 40), 40) };
+    }
+    count as jint
+}
+
 #[no_mangle]
 pub extern "system" fn Java_com_shiroha_mmdskin_NativeFunc_GetOriginalPositions(
     _env: JNIEnv,
@@ -2677,6 +2758,281 @@ pub extern "system" fn Java_com_shiroha_mmdskin_NativeFunc_UpdateAnimationOnly(
         let mut model = model_arc.lock().unwrap();
         model.tick_animation_no_skinning(delta_time);
     }
+}
+
+/// 并行批量更新多个模型的动画与物理（不执行 CPU 蒙皮，使用 rayon 多核加速）
+#[no_mangle]
+pub extern "system" fn Java_com_shiroha_mmdskin_NativeFunc_BatchUpdateAnimationOnly(
+    env: JNIEnv,
+    _class: JClass,
+    model_handles: jni::objects::JLongArray,
+    delta_times: jni::objects::JFloatArray,
+    physics_fps_caps: jni::objects::JFloatArray,
+    count: jint,
+) {
+    if count <= 0 || model_handles.is_null() || delta_times.is_null() {
+        return;
+    }
+    let count = count as usize;
+    let Ok(handles_len) = env.get_array_length(&model_handles) else { return };
+    let Ok(dts_len) = env.get_array_length(&delta_times) else { return };
+    let actual_count = count
+        .min(handles_len.max(0) as usize)
+        .min(dts_len.max(0) as usize);
+    if actual_count == 0 {
+        return;
+    }
+
+    let mut handles = vec![0i64; actual_count];
+    let mut dts = vec![0.0f32; actual_count];
+    if env.get_long_array_region(&model_handles, 0, &mut handles).is_err()
+        || env.get_float_array_region(&delta_times, 0, &mut dts).is_err()
+    {
+        return;
+    }
+
+    let mut fps_caps = vec![0.0f32; actual_count];
+    if !physics_fps_caps.is_null() {
+        if let Ok(caps_len) = env.get_array_length(&physics_fps_caps) {
+            let cap_count = actual_count.min(caps_len.max(0) as usize);
+            if cap_count > 0 {
+                let _ = env.get_float_array_region(&physics_fps_caps, 0, &mut fps_caps[..cap_count]);
+            }
+        }
+    }
+
+    await_all_pending_batch_updates();
+
+    // 短暂持有读锁收集 Arc 并按 handle 去重，防止重复句柄在同一并行批次竞争互斥锁
+    let mut jobs = Vec::with_capacity(actual_count);
+    let mut seen = Vec::with_capacity(actual_count);
+    {
+        let models = MODELS.read().unwrap();
+        for i in 0..actual_count {
+            let handle = handles[i];
+            let dt = dts[i];
+            if handle == 0 || !dt.is_finite() || dt <= 0.0 || seen.contains(&handle) {
+                continue;
+            }
+            if let Some(model_arc) = models.get(&handle) {
+                seen.push(handle);
+                jobs.push((std::sync::Arc::clone(model_arc), dt, fps_caps[i]));
+            }
+        }
+    }
+
+    if jobs.is_empty() {
+        return;
+    }
+    if jobs.len() == 1 {
+        let (model_arc, dt, fps_cap) = &jobs[0];
+        if let Ok(mut model) = model_arc.lock() {
+            model.tick_animation_no_skinning_with_physics_fps_cap(*dt, *fps_cap);
+        }
+        return;
+    }
+
+    use rayon::prelude::*;
+    jobs.par_iter().for_each(|(model_arc, dt, fps_cap)| {
+        if let Ok(mut model) = model_arc.lock() {
+            model.tick_animation_no_skinning_with_physics_fps_cap(*dt, *fps_cap);
+        }
+    });
+}
+
+/// 并行批量更新多个模型的动画、物理与可选 CPU 蒙皮（使用 rayon 多核加速）
+#[no_mangle]
+pub extern "system" fn Java_com_shiroha_mmdskin_NativeFunc_BatchUpdateModels(
+    env: JNIEnv,
+    _class: JClass,
+    model_handles: jni::objects::JLongArray,
+    delta_times: jni::objects::JFloatArray,
+    physics_fps_caps: jni::objects::JFloatArray,
+    cpu_skinning_flags: jni::objects::JByteArray,
+    count: jint,
+) {
+    if count <= 0 || model_handles.is_null() || delta_times.is_null() {
+        return;
+    }
+    let count = count as usize;
+    let Ok(handles_len) = env.get_array_length(&model_handles) else { return };
+    let Ok(dts_len) = env.get_array_length(&delta_times) else { return };
+    let actual_count = count
+        .min(handles_len.max(0) as usize)
+        .min(dts_len.max(0) as usize);
+    if actual_count == 0 {
+        return;
+    }
+
+    let mut handles = vec![0i64; actual_count];
+    let mut dts = vec![0.0f32; actual_count];
+    if env.get_long_array_region(&model_handles, 0, &mut handles).is_err()
+        || env.get_float_array_region(&delta_times, 0, &mut dts).is_err()
+    {
+        return;
+    }
+
+    let mut fps_caps = vec![0.0f32; actual_count];
+    if !physics_fps_caps.is_null() {
+        if let Ok(caps_len) = env.get_array_length(&physics_fps_caps) {
+            let cap_count = actual_count.min(caps_len.max(0) as usize);
+            if cap_count > 0 {
+                let _ = env.get_float_array_region(&physics_fps_caps, 0, &mut fps_caps[..cap_count]);
+            }
+        }
+    }
+
+    let mut cpu_flags = vec![0i8; actual_count];
+    if !cpu_skinning_flags.is_null() {
+        if let Ok(flags_len) = env.get_array_length(&cpu_skinning_flags) {
+            let flag_count = actual_count.min(flags_len.max(0) as usize);
+            if flag_count > 0 {
+                let _ = env.get_byte_array_region(&cpu_skinning_flags, 0, &mut cpu_flags[..flag_count]);
+            }
+        }
+    }
+
+    let mut jobs = Vec::with_capacity(actual_count);
+    let mut seen = Vec::with_capacity(actual_count);
+    {
+        let models = MODELS.read().unwrap();
+        for i in 0..actual_count {
+            let handle = handles[i];
+            let dt = dts[i];
+            if handle == 0 || !dt.is_finite() || dt <= 0.0 || seen.contains(&handle) {
+                continue;
+            }
+            if let Some(model_arc) = models.get(&handle) {
+                seen.push(handle);
+                jobs.push((std::sync::Arc::clone(model_arc), dt, fps_caps[i], cpu_flags[i] != 0));
+            }
+        }
+    }
+
+    if jobs.is_empty() {
+        return;
+    }
+    if jobs.len() == 1 {
+        let (model_arc, dt, fps_cap, cpu_skinning) = &jobs[0];
+        if let Ok(mut model) = model_arc.lock() {
+            if *cpu_skinning {
+                model.tick_animation_with_physics_fps_cap(*dt, *fps_cap);
+            } else {
+                model.tick_animation_no_skinning_with_physics_fps_cap(*dt, *fps_cap);
+            }
+        }
+        return;
+    }
+
+    await_all_pending_batch_updates();
+
+    use rayon::prelude::*;
+    jobs.par_iter().for_each(|(model_arc, dt, fps_cap, cpu_skinning)| {
+        if let Ok(mut model) = model_arc.lock() {
+            if *cpu_skinning {
+                model.tick_animation_with_physics_fps_cap(*dt, *fps_cap);
+            } else {
+                model.tick_animation_no_skinning_with_physics_fps_cap(*dt, *fps_cap);
+            }
+        }
+    });
+}
+
+/// 异步提交多个模型的动画、物理与可选 CPU 蒙皮到 Rayon 后台线程池。
+/// Render 线程提交后立即返回继续执行地形/阴影渲染，真正读取某个模型数据时由 `ModelSlot::lock()` 自动按单模型粒度汇合。
+#[no_mangle]
+pub extern "system" fn Java_com_shiroha_mmdskin_NativeFunc_BeginBatchUpdateModels(
+    env: JNIEnv,
+    _class: JClass,
+    model_handles: jni::objects::JLongArray,
+    delta_times: jni::objects::JFloatArray,
+    physics_fps_caps: jni::objects::JFloatArray,
+    cpu_skinning_flags: jni::objects::JByteArray,
+    count: jint,
+) {
+    if count <= 0 || model_handles.is_null() || delta_times.is_null() {
+        return;
+    }
+    let count = count as usize;
+    let Ok(handles_len) = env.get_array_length(&model_handles) else { return };
+    let Ok(dts_len) = env.get_array_length(&delta_times) else { return };
+    let actual_count = count
+        .min(handles_len.max(0) as usize)
+        .min(dts_len.max(0) as usize);
+    if actual_count == 0 {
+        return;
+    }
+
+    let mut handles = vec![0i64; actual_count];
+    let mut dts = vec![0.0f32; actual_count];
+    if env.get_long_array_region(&model_handles, 0, &mut handles).is_err()
+        || env.get_float_array_region(&delta_times, 0, &mut dts).is_err()
+    {
+        return;
+    }
+
+    let mut fps_caps = vec![0.0f32; actual_count];
+    if !physics_fps_caps.is_null() {
+        if let Ok(caps_len) = env.get_array_length(&physics_fps_caps) {
+            let cap_count = actual_count.min(caps_len.max(0) as usize);
+            if cap_count > 0 {
+                let _ = env.get_float_array_region(&physics_fps_caps, 0, &mut fps_caps[..cap_count]);
+            }
+        }
+    }
+
+    let mut cpu_flags = vec![0i8; actual_count];
+    if !cpu_skinning_flags.is_null() {
+        if let Ok(flags_len) = env.get_array_length(&cpu_skinning_flags) {
+            let flag_count = actual_count.min(flags_len.max(0) as usize);
+            if flag_count > 0 {
+                let _ = env.get_byte_array_region(&cpu_skinning_flags, 0, &mut cpu_flags[..flag_count]);
+            }
+        }
+    }
+
+    await_all_pending_batch_updates();
+
+    let mut tasks = Vec::with_capacity(actual_count);
+    let mut seen = Vec::with_capacity(actual_count);
+    {
+        let models = MODELS.read().unwrap();
+        for i in 0..actual_count {
+            let handle = handles[i];
+            let dt = dts[i];
+            if handle == 0 || !dt.is_finite() || dt <= 0.0 || seen.contains(&handle) {
+                continue;
+            }
+            if let Some(model_slot) = models.get(&handle) {
+                seen.push(handle);
+                let fps_cap = fps_caps[i];
+                let cpu_skinning = cpu_flags[i] != 0;
+                tasks.push((
+                    Arc::clone(model_slot),
+                    move |model: &mut crate::model::MmdModel| {
+                        if cpu_skinning {
+                            model.tick_animation_with_physics_fps_cap(dt, fps_cap);
+                        } else {
+                            model.tick_animation_no_skinning_with_physics_fps_cap(dt, fps_cap);
+                        }
+                    },
+                ));
+            }
+        }
+    }
+
+    if !tasks.is_empty() {
+        spawn_batch_tasks(&GLOBAL_BATCH, tasks);
+    }
+}
+
+/// 等待当前帧所有尚未被读取触发汇合的后台批量模型更新任务完成（如被视锥剔除的模型）
+#[no_mangle]
+pub extern "system" fn Java_com_shiroha_mmdskin_NativeFunc_AwaitBatchUpdates(
+    _env: JNIEnv,
+    _class: JClass,
+) {
+    await_all_pending_batch_updates();
 }
 
 /// 初始化 GPU 蒙皮数据
@@ -3240,6 +3596,30 @@ pub extern "system" fn Java_com_shiroha_mmdskin_NativeFunc_GetMorphName(
         .unwrap_or(ptr::null_mut())
 }
 
+#[no_mangle]
+pub extern "system" fn Java_com_shiroha_mmdskin_NativeFunc_GetTriangleMorphs(
+    env: JNIEnv, _class: JClass, model: jlong, first_index: jint, material: jint,
+) -> jni::sys::jintArray {
+    if first_index < 0 { return ptr::null_mut() }
+    let hits = MODELS.read().unwrap().get(&model)
+        .map(|m| m.lock().unwrap().triangle_morphs(first_index as usize, material))
+        .unwrap_or_default();
+    let Ok(result) = env.new_int_array(hits.len() as jint) else { return ptr::null_mut() };
+    if env.set_int_array_region(&result, 0, &hits).is_err() { return ptr::null_mut() }
+    result.into_raw()
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_shiroha_mmdskin_NativeFunc_GetMorphTriangleMask(
+    env: JNIEnv, _class: JClass, model: jlong, index: jint,
+) -> jni::sys::jintArray {
+    let Some(instance) = MODELS.read().unwrap().get(&model).cloned() else { return ptr::null_mut() };
+    let mask = instance.lock().unwrap().morph_triangle_mask(index as usize);
+    let Ok(result) = env.new_int_array(mask.len() as jint) else { return ptr::null_mut() };
+    if env.set_int_array_region(&result, 0, &mask).is_err() { return ptr::null_mut() }
+    result.into_raw()
+}
+
 /// 获取 Morph 权重（通过索引）
 #[no_mangle]
 pub extern "system" fn Java_com_shiroha_mmdskin_NativeFunc_GetMorphWeight(
@@ -3479,22 +3859,20 @@ pub extern "system" fn Java_com_shiroha_mmdskin_NativeFunc_SetPhysicsConfig(
     joints_enabled: jboolean,
     debug_log: jboolean,
 ) {
-    use crate::physics::config::{set_config, PhysicsConfig};
+    use crate::physics::config::update_core_config;
 
-    let config = PhysicsConfig {
-        enabled: enabled != 0,
+    update_core_config(
+        enabled != 0,
         gravity_y,
         physics_fps,
-        follow_frame_rate: follow_frame_rate != 0,
-        max_substep_count: max_substep_count as i32,
+        follow_frame_rate != 0,
+        max_substep_count as i32,
         inertia_strength,
         max_linear_velocity,
         max_angular_velocity,
-        joints_enabled: joints_enabled != 0,
-        debug_log: debug_log != 0,
-    };
-
-    set_config(config);
+        joints_enabled != 0,
+        debug_log != 0,
+    );
 
     if debug_log != 0 {
         log::info!(
@@ -3504,6 +3882,117 @@ pub extern "system" fn Java_com_shiroha_mmdskin_NativeFunc_SetPhysicsConfig(
             inertia_strength
         );
     }
+}
+
+
+
+/// 设置乳摇物理与轻量防穿模配置（实时调整）
+#[no_mangle]
+pub extern "system" fn Java_com_shiroha_mmdskin_NativeFunc_SetBreastAndAntiClippingConfig(
+    _env: JNIEnv,
+    _class: JClass,
+    breast_enabled: jboolean,
+    breast_strength: jfloat,
+    breast_stiffness: jfloat,
+    breast_damping: jfloat,
+    anti_clipping_enabled: jboolean,
+) {
+    crate::physics::config::update_breast_and_anti_clipping_config(
+        breast_enabled != 0,
+        breast_strength,
+        breast_stiffness,
+        breast_damping,
+        anti_clipping_enabled != 0,
+    );
+}
+
+/// 获取模型防穿模代理胶囊数量（若未启用或无数据返回 0）
+#[no_mangle]
+pub extern "system" fn Java_com_shiroha_mmdskin_NativeFunc_GetAntiClippingColliderCount(
+    _env: JNIEnv,
+    _class: JClass,
+    model: jlong,
+) -> jint {
+    let models = MODELS.read().unwrap();
+    if let Some(model_arc) = models.get(&model) {
+        let model = model_arc.lock().unwrap();
+        return model.anti_clipping_collider_count() as jint;
+    }
+    0
+}
+
+/// 复制每顶点防穿模掩码到 ByteBuffer（uint32，静态数据仅需初始化上传一次）
+#[no_mangle]
+pub extern "system" fn Java_com_shiroha_mmdskin_NativeFunc_CopyAntiClippingVertexMasksToBuffer(
+    env: JNIEnv,
+    _class: JClass,
+    model: jlong,
+    buffer: JByteBuffer,
+    vertex_count: jint,
+) -> jint {
+    if vertex_count <= 0 {
+        return 0;
+    }
+    let models = MODELS.read().unwrap();
+    if let Some(model_arc) = models.get(&model) {
+        let mut model = model_arc.lock().unwrap();
+        let Some(masks) = model.anti_clipping_vertex_masks() else {
+            return 0;
+        };
+        let count = (vertex_count as usize).min(masks.len());
+        let byte_size = count * std::mem::size_of::<u32>();
+        let dst = match env.get_direct_buffer_address(&buffer) {
+            Ok(p) => p,
+            Err(_) => return 0,
+        };
+        let capacity = env.get_direct_buffer_capacity(&buffer).unwrap_or(0);
+        if byte_size > capacity {
+            return 0;
+        }
+        unsafe {
+            ptr::copy_nonoverlapping(masks.as_ptr() as *const u8, dst, byte_size);
+        }
+        return count as jint;
+    }
+    0
+}
+
+/// 复制当前帧防穿模代理胶囊数据到 ByteBuffer（每胶囊 8 个 float = 32 字节），返回有效胶囊数量
+#[no_mangle]
+pub extern "system" fn Java_com_shiroha_mmdskin_NativeFunc_CopyGpuCollidersToBuffer(
+    env: JNIEnv,
+    _class: JClass,
+    model: jlong,
+    buffer: JByteBuffer,
+    max_colliders: jint,
+) -> jint {
+    if max_colliders <= 0 {
+        return 0;
+    }
+    let models = MODELS.read().unwrap();
+    if let Some(model_arc) = models.get(&model) {
+        let mut model = model_arc.lock().unwrap();
+        let floats = model.pack_anti_clipping_colliders();
+        let stride = crate::physics::FLOATS_PER_COLLIDER;
+        let count = (floats.len() / stride).min(max_colliders as usize);
+        if count == 0 {
+            return 0;
+        }
+        let byte_size = count * stride * std::mem::size_of::<f32>();
+        let dst = match env.get_direct_buffer_address(&buffer) {
+            Ok(p) => p,
+            Err(_) => return 0,
+        };
+        let capacity = env.get_direct_buffer_capacity(&buffer).unwrap_or(0);
+        if byte_size > capacity {
+            return 0;
+        }
+        unsafe {
+            ptr::copy_nonoverlapping(floats.as_ptr() as *const u8, dst, byte_size);
+        }
+        return count as jint;
+    }
+    0
 }
 
 // ========== 第一人称模式相关 ==========
@@ -3950,4 +4439,253 @@ pub extern "system" fn Java_com_shiroha_mmdskin_NativeFunc_IsVrmModel(
     } else {
         0
     }
+}
+
+
+// ============================================================================
+// GPU 网格级 XPBD 布料解算与 3D 方块 SDF 桥接
+// ============================================================================
+
+/// 获取动态布料网格缓冲区尺寸头（4 个 uint32 = 16 字节），返回粒子数（0 表示无布料网格）
+#[no_mangle]
+pub extern "system" fn Java_com_shiroha_mmdskin_NativeFunc_GetClothMeshHeader(
+    env: JNIEnv,
+    _class: JClass,
+    model: jlong,
+    out_header: JByteBuffer,
+) -> jint {
+    let models = MODELS.read().unwrap();
+    let Some(model_arc) = models.get(&model) else {
+        return 0;
+    };
+    let mut model = model_arc.lock().unwrap();
+    let Some(mesh) = model.cloth_mesh_data() else {
+        return 0;
+    };
+    let header = mesh.header();
+    let byte_size = std::mem::size_of::<crate::physics::ClothMeshHeader>();
+    if !out_header.is_null() {
+        let Ok(dst) = env.get_direct_buffer_address(&out_header) else {
+            return 0;
+        };
+        let capacity = env.get_direct_buffer_capacity(&out_header).unwrap_or(0);
+        if byte_size > capacity {
+            return 0;
+        }
+        unsafe {
+            ptr::copy_nonoverlapping(&header as *const _ as *const u8, dst, byte_size);
+        }
+    }
+    header.particle_count as jint
+}
+
+/// 按类型复制静态布料网格拓扑缓冲区（0..=9），返回写入字节数
+#[no_mangle]
+pub extern "system" fn Java_com_shiroha_mmdskin_NativeFunc_CopyClothMeshBuffer(
+    env: JNIEnv,
+    _class: JClass,
+    model: jlong,
+    buffer_kind: jint,
+    out_buf: JByteBuffer,
+) -> jint {
+    let models = MODELS.read().unwrap();
+    let Some(model_arc) = models.get(&model) else {
+        return 0;
+    };
+    let mut model = model_arc.lock().unwrap();
+    let Some(mesh) = model.cloth_mesh_data() else {
+        return 0;
+    };
+    let (src_ptr, byte_size): (*const u8, usize) = match buffer_kind {
+        0 => (
+            mesh.particle_rep_vertex.as_ptr() as *const u8,
+            mesh.particle_rep_vertex.len() * std::mem::size_of::<u32>(),
+        ),
+        1 => (
+            mesh.particle_params.as_ptr() as *const u8,
+            mesh.particle_params.len() * std::mem::size_of::<f32>(),
+        ),
+        2 => (
+            mesh.parent_links.as_ptr() as *const u8,
+            mesh.parent_links.len() * std::mem::size_of::<u32>(),
+        ),
+        3 => (
+            mesh.constraint_offsets.as_ptr() as *const u8,
+            mesh.constraint_offsets.len() * std::mem::size_of::<u32>(),
+        ),
+        4 => (
+            mesh.constraint_entries.as_ptr() as *const u8,
+            mesh.constraint_entries.len() * std::mem::size_of::<u32>(),
+        ),
+        5 => (
+            mesh.cloth_vert_info.as_ptr() as *const u8,
+            mesh.cloth_vert_info.len() * std::mem::size_of::<u32>(),
+        ),
+        6 => (
+            mesh.vert_tri_offsets.as_ptr() as *const u8,
+            mesh.vert_tri_offsets.len() * std::mem::size_of::<u32>(),
+        ),
+        7 => (
+            mesh.vert_tri_particles.as_ptr() as *const u8,
+            mesh.vert_tri_particles.len() * std::mem::size_of::<u32>(),
+        ),
+        8 => (
+            mesh.particle_rep_cloth_slot.as_ptr() as *const u8,
+            mesh.particle_rep_cloth_slot.len() * std::mem::size_of::<u32>(),
+        ),
+        9 => (
+            mesh.upper_vertex.as_ptr() as *const u8,
+            mesh.upper_vertex.len() * std::mem::size_of::<u32>(),
+        ),
+        _ => return 0,
+    };
+    if byte_size == 0 {
+        return 0;
+    }
+    let Ok(dst) = env.get_direct_buffer_address(&out_buf) else {
+        return 0;
+    };
+    let capacity = env.get_direct_buffer_capacity(&out_buf).unwrap_or(0);
+    if byte_size > capacity {
+        return 0;
+    }
+    unsafe {
+        ptr::copy_nonoverlapping(src_ptr, dst, byte_size);
+    }
+    byte_size as jint
+}
+
+/// 复制当前帧布料-地形坐标变换与 SDF 修订号（ClothTerrainFrameUniforms）
+#[no_mangle]
+pub extern "system" fn Java_com_shiroha_mmdskin_NativeFunc_CopyClothTerrainFrameUniforms(
+    env: JNIEnv,
+    _class: JClass,
+    model: jlong,
+    out_uniforms: JByteBuffer,
+    consume_reset: jboolean,
+) -> jboolean {
+    let models = MODELS.read().unwrap();
+    let Some(model_arc) = models.get(&model) else {
+        return 0;
+    };
+    let mut model = model_arc.lock().unwrap();
+    let Some(uniforms) = model.build_cloth_terrain_frame_uniforms(consume_reset != 0) else {
+        return 0;
+    };
+    let byte_size = crate::physics::CLOTH_FRAME_UNIFORM_BYTES;
+    let Ok(dst) = env.get_direct_buffer_address(&out_uniforms) else {
+        return 0;
+    };
+    let capacity = env.get_direct_buffer_capacity(&out_uniforms).unwrap_or(0);
+    if byte_size > capacity {
+        return 0;
+    }
+    unsafe {
+        ptr::copy_nonoverlapping(&uniforms as *const _ as *const u8, dst, byte_size);
+    }
+    1
+}
+
+/// 复制 64^3 局部 3D 方块 SDF 数据（float32，单位：米），返回边长 64（无实体返回 0）
+#[no_mangle]
+pub extern "system" fn Java_com_shiroha_mmdskin_NativeFunc_CopyClothTerrainSdf(
+    env: JNIEnv,
+    _class: JClass,
+    model: jlong,
+    out_sdf: JByteBuffer,
+) -> jint {
+    let models = MODELS.read().unwrap();
+    let Some(model_arc) = models.get(&model) else {
+        return 0;
+    };
+    let model = model_arc.lock().unwrap();
+    let Some(data) = model.cloth_terrain_sdf_data() else {
+        return 0;
+    };
+    let byte_size = data.len() * std::mem::size_of::<f32>();
+    let Ok(dst) = env.get_direct_buffer_address(&out_sdf) else {
+        return 0;
+    };
+    let capacity = env.get_direct_buffer_capacity(&out_sdf).unwrap_or(0);
+    if byte_size > capacity {
+        return 0;
+    }
+    unsafe {
+        ptr::copy_nonoverlapping(data.as_ptr() as *const u8, dst, byte_size);
+    }
+    crate::physics::SDF_DIM as jint
+}
+
+/// 复制 3D 合并后的精确方块盒缓冲（供 GPU 解析式 90° 棱角 SDF 使用），返回写入的盒数
+#[no_mangle]
+pub extern "system" fn Java_com_shiroha_mmdskin_NativeFunc_CopyClothTerrainSdfBoxes(
+    env: JNIEnv,
+    _class: JClass,
+    model: jlong,
+    out_boxes: JByteBuffer,
+    max_boxes: jint,
+) -> jint {
+    if max_boxes <= 0 {
+        return 0;
+    }
+    let models = MODELS.read().unwrap();
+    let Some(model_arc) = models.get(&model) else {
+        return 0;
+    };
+    let model = model_arc.lock().unwrap();
+    let floats = model.cloth_terrain_sdf_boxes();
+    let stride = crate::physics::FLOATS_PER_GPU_SDF_BOX;
+    let count = (floats.len() / stride).min(max_boxes as usize);
+    if count == 0 {
+        return 0;
+    }
+    let byte_size = count * stride * std::mem::size_of::<f32>();
+    let Ok(dst) = env.get_direct_buffer_address(&out_boxes) else {
+        return 0;
+    };
+    let capacity = env.get_direct_buffer_capacity(&out_boxes).unwrap_or(0);
+    if byte_size > capacity {
+        return 0;
+    }
+    unsafe {
+        ptr::copy_nonoverlapping(floats.as_ptr() as *const u8, dst, byte_size);
+    }
+    count as jint
+}
+
+/// 仅复制身体代理胶囊数据（不含旧版地形 AABB，供网格布料模式使用）
+#[no_mangle]
+pub extern "system" fn Java_com_shiroha_mmdskin_NativeFunc_CopyGpuBodyCollidersToBuffer(
+    env: JNIEnv,
+    _class: JClass,
+    model: jlong,
+    buffer: JByteBuffer,
+    max_colliders: jint,
+) -> jint {
+    if max_colliders <= 0 {
+        return 0;
+    }
+    let models = MODELS.read().unwrap();
+    let Some(model_arc) = models.get(&model) else {
+        return 0;
+    };
+    let mut model = model_arc.lock().unwrap();
+    let floats = model.pack_body_colliders_only();
+    let stride = crate::physics::FLOATS_PER_COLLIDER;
+    let count = (floats.len() / stride).min(max_colliders as usize);
+    if count == 0 {
+        return 0;
+    }
+    let byte_size = count * stride * std::mem::size_of::<f32>();
+    let Ok(dst) = env.get_direct_buffer_address(&buffer) else {
+        return 0;
+    };
+    let capacity = env.get_direct_buffer_capacity(&buffer).unwrap_or(0);
+    if byte_size > capacity {
+        return 0;
+    }
+    unsafe {
+        ptr::copy_nonoverlapping(floats.as_ptr() as *const u8, dst, byte_size);
+    }
+    count as jint
 }
