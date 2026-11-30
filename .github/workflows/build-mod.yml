@@ -1,11 +1,14 @@
-name: Build & Release
+name: Build & Release (Forge)
 
 on:
   push:
+    branches:
+      - 'fork/forge-1.20.1'
+      - 'feat/forge-cross-platform-natives'
     tags:
       - 'v*'
   pull_request:
-    branches: [main]
+    branches: [main, 'fork/forge-1.20.1']
   workflow_dispatch:
 
 env:
@@ -54,7 +57,7 @@ jobs:
           path: rust_engine/target/aarch64-pc-windows-msvc/release/mmd_engine.dll
 
   build-rust-linux-x64:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
         with:
@@ -66,6 +69,9 @@ jobs:
       - name: Build Linux x64 SO
         run: cargo build --release --manifest-path rust_engine/Cargo.toml
 
+      - name: Check max GLIBC version
+        run: objdump -T rust_engine/target/release/libmmd_engine.so | grep -oE 'GLIBC_[0-9.]+' | sort -Vu | tail -n 5 || true
+
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
@@ -73,7 +79,7 @@ jobs:
           path: rust_engine/target/release/libmmd_engine.so
 
   build-rust-linux-arm64:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
         with:
@@ -95,12 +101,75 @@ jobs:
           CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER: aarch64-linux-gnu-gcc
           CC_aarch64_unknown_linux_gnu: aarch64-linux-gnu-gcc
           CXX_aarch64_unknown_linux_gnu: aarch64-linux-gnu-g++
+          AR_aarch64_unknown_linux_gnu: aarch64-linux-gnu-ar
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
           name: native-linux-arm64
           path: rust_engine/target/aarch64-unknown-linux-gnu/release/libmmd_engine.so
+
+  build-rust-linux-s390x:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: s390x-unknown-linux-gnu
+
+      - name: Install s390x cross-compilation tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc-s390x-linux-gnu g++-s390x-linux-gnu
+
+      - name: Build Linux s390x SO
+        run: cargo build --release --manifest-path rust_engine/Cargo.toml --target s390x-unknown-linux-gnu
+        env:
+          CARGO_TARGET_S390X_UNKNOWN_LINUX_GNU_LINKER: s390x-linux-gnu-gcc
+          CC_s390x_unknown_linux_gnu: s390x-linux-gnu-gcc
+          CXX_s390x_unknown_linux_gnu: s390x-linux-gnu-g++
+          AR_s390x_unknown_linux_gnu: s390x-linux-gnu-ar
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-linux-s390x
+          path: rust_engine/target/s390x-unknown-linux-gnu/release/libmmd_engine.so
+
+  build-rust-linux-ppc64le:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: powerpc64le-unknown-linux-gnu
+
+      - name: Install ppc64le cross-compilation tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc-powerpc64le-linux-gnu g++-powerpc64le-linux-gnu
+
+      - name: Build Linux ppc64le SO
+        run: cargo build --release --manifest-path rust_engine/Cargo.toml --target powerpc64le-unknown-linux-gnu
+        env:
+          CARGO_TARGET_POWERPC64LE_UNKNOWN_LINUX_GNU_LINKER: powerpc64le-linux-gnu-gcc
+          CC_powerpc64le_unknown_linux_gnu: powerpc64le-linux-gnu-gcc
+          CXX_powerpc64le_unknown_linux_gnu: powerpc64le-linux-gnu-g++
+          AR_powerpc64le_unknown_linux_gnu: powerpc64le-linux-gnu-ar
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-linux-ppc64le
+          path: rust_engine/target/powerpc64le-unknown-linux-gnu/release/libmmd_engine.so
 
   build-rust-linux-loongarch64:
     runs-on: ubuntu-latest
@@ -143,7 +212,7 @@ jobs:
           path: rust_engine/target/loongarch64-unknown-linux-gnu/release/libmmd_engine.so
 
   build-rust-linux-riscv64:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
         with:
@@ -174,7 +243,7 @@ jobs:
           path: rust_engine/target/riscv64gc-unknown-linux-gnu/release/libmmd_engine.so
 
   build-rust-macos-x64:
-    runs-on: macos-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
         with:
@@ -185,8 +254,28 @@ jobs:
         with:
           targets: x86_64-apple-darwin
 
+      - name: Setup osxcross toolchain (macOS 15.5 SDK)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang lld libxml2
+          docker create --name osxcross ghcr.io/crazy-max/osxcross:15.5-ubuntu /osxcross
+          sudo docker cp osxcross:/osxcross /osxcross
+          docker rm osxcross
+          echo "/osxcross/bin" >> $GITHUB_PATH
+          echo "LD_LIBRARY_PATH=/osxcross/lib:${LD_LIBRARY_PATH:-}" >> $GITHUB_ENV
+          AR_BIN=$(ls /osxcross/bin/x86_64-apple-darwin*-ar | head -1)
+          echo "AR_x86_64_apple_darwin=$AR_BIN" >> $GITHUB_ENV
+
       - name: Build macOS x64 dylib
         run: cargo build --release --manifest-path rust_engine/Cargo.toml --target x86_64-apple-darwin
+        env:
+          MACOSX_DEPLOYMENT_TARGET: "11.0"
+          CARGO_TARGET_X86_64_APPLE_DARWIN_LINKER: o64-clang
+          CC_x86_64_apple_darwin: o64-clang
+          CXX_x86_64_apple_darwin: o64-clang++
+
+      - name: Verify Mach-O x86_64 dylib
+        run: file rust_engine/target/x86_64-apple-darwin/release/libmmd_engine.dylib
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
@@ -195,7 +284,7 @@ jobs:
           path: rust_engine/target/x86_64-apple-darwin/release/libmmd_engine.dylib
 
   build-rust-macos-arm64:
-    runs-on: macos-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
         with:
@@ -206,8 +295,28 @@ jobs:
         with:
           targets: aarch64-apple-darwin
 
+      - name: Setup osxcross toolchain (macOS 15.5 SDK)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang lld libxml2
+          docker create --name osxcross ghcr.io/crazy-max/osxcross:15.5-ubuntu /osxcross
+          sudo docker cp osxcross:/osxcross /osxcross
+          docker rm osxcross
+          echo "/osxcross/bin" >> $GITHUB_PATH
+          echo "LD_LIBRARY_PATH=/osxcross/lib:${LD_LIBRARY_PATH:-}" >> $GITHUB_ENV
+          AR_BIN=$(ls /osxcross/bin/aarch64-apple-darwin*-ar | head -1)
+          echo "AR_aarch64_apple_darwin=$AR_BIN" >> $GITHUB_ENV
+
       - name: Build macOS ARM64 dylib
         run: cargo build --release --manifest-path rust_engine/Cargo.toml --target aarch64-apple-darwin
+        env:
+          MACOSX_DEPLOYMENT_TARGET: "11.0"
+          CARGO_TARGET_AARCH64_APPLE_DARWIN_LINKER: oa64-clang
+          CC_aarch64_apple_darwin: oa64-clang
+          CXX_aarch64_apple_darwin: oa64-clang++
+
+      - name: Verify Mach-O arm64 dylib
+        run: file rust_engine/target/aarch64-apple-darwin/release/libmmd_engine.dylib
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
@@ -215,8 +324,36 @@ jobs:
           name: native-macos-arm64
           path: rust_engine/target/aarch64-apple-darwin/release/libmmd_engine.dylib
 
-  build-rust-android-arm64:
+  build-rust-freebsd-x64:
     runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Build FreeBSD x64 SO
+        uses: vmactions/freebsd-vm@v1
+        with:
+          usesh: true
+          mem: 6144
+          cpu: 4
+          prepare: |
+            pkg install -y rust
+          run: |
+            set -e
+            cargo build --release --manifest-path rust_engine/Cargo.toml
+            mkdir -p freebsd-out
+            cp rust_engine/target/release/libmmd_engine.so freebsd-out/libmmd_engine.so
+            rm -rf rust_engine/target
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-freebsd-x64
+          path: freebsd-out/libmmd_engine.so
+
+  build-rust-android-arm64:
+    runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
         with:
@@ -249,7 +386,7 @@ jobs:
           path: rust_engine/target/aarch64-linux-android/release/libmmd_engine.so
 
   build-rust-android-amd64:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
         with:
@@ -281,10 +418,16 @@ jobs:
           name: native-android-amd64
           path: rust_engine/target/x86_64-linux-android/release/libmmd_engine.so
 
-  # ==================== Java 模组构建（轻量版：仅包含常用平台） ====================
-  build-java:
-    needs: [build-rust-windows-x64, build-rust-linux-x64, build-rust-android-arm64]
-    runs-on: ubuntu-latest
+  # ==================== Forge 模组构建（桌面常用版） ====================
+  build-forge-desktop:
+    needs:
+      - build-rust-windows-x64
+      - build-rust-linux-x64
+      - build-rust-linux-arm64
+      - build-rust-macos-x64
+      - build-rust-macos-arm64
+      - build-rust-android-arm64
+    runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
         with:
@@ -309,15 +452,21 @@ jobs:
         with:
           ndk-version: r27c
 
-      - name: Copy natives to resources
+      - name: Copy desktop natives to bundle
         env:
           NDK_PATH: ${{ steps.setup-ndk.outputs.ndk-path }}
         run: |
           mkdir -p native-bundle/windows-x64
           mkdir -p native-bundle/linux-x64
+          mkdir -p native-bundle/linux-arm64
+          mkdir -p native-bundle/macos-x64
+          mkdir -p native-bundle/macos-arm64
           mkdir -p native-bundle/android-arm64
           cp native-libs/native-windows-x64/mmd_engine.dll native-bundle/windows-x64/
           cp native-libs/native-linux-x64/libmmd_engine.so native-bundle/linux-x64/
+          cp native-libs/native-linux-arm64/libmmd_engine.so native-bundle/linux-arm64/
+          cp native-libs/native-macos-x64/libmmd_engine.dylib native-bundle/macos-x64/
+          cp native-libs/native-macos-arm64/libmmd_engine.dylib native-bundle/macos-arm64/
           cp native-libs/native-android-arm64/libmmd_engine.so native-bundle/android-arm64/
           cp "$NDK_PATH/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/aarch64-linux-android/libc++_shared.so" native-bundle/android-arm64/
 
@@ -333,20 +482,29 @@ jobs:
       - name: Grant execute permission for gradlew
         run: chmod +x gradlew
 
-      - name: Build with Gradle
-        run: ./gradlew build --no-daemon -x test -PprebuiltNativesDir=native-bundle
+      - name: Build Forge Desktop JAR with Gradle
+        run: |
+          ./gradlew :forge:build --no-daemon -x test \
+            -PprebuiltNativesDir=native-bundle \
+            -PrequiredNativeLibraries="windows-x64/mmd_engine.dll,linux-x64/libmmd_engine.so,linux-arm64/libmmd_engine.so,macos-x64/libmmd_engine.dylib,macos-arm64/libmmd_engine.dylib,android-arm64/libmmd_engine.so,android-arm64/libc++_shared.so"
 
-      - name: Upload Fabric Mod
-        uses: actions/upload-artifact@v4
-        with:
-          name: mmdskin-fabric-${{ steps.version.outputs.mod_version }}
-          path: |
-            fabric/build/libs/mmdskin-fabric-*.jar
-            !fabric/build/libs/*-dev*.jar
-            !fabric/build/libs/*-sources*.jar
-          if-no-files-found: error
+      - name: Verify bundled natives in Forge Desktop JAR
+        run: |
+          JAR_FILE=$(find forge/build/libs -maxdepth 1 -name 'mmdskin-forge-*.jar' ! -name '*-dev*.jar' ! -name '*-sources*.jar' | head -1)
+          echo "Checking JAR: $JAR_FILE"
+          jar tf "$JAR_FILE" | grep '^natives/' | sort
+          for entry in \
+            natives/windows-x64/mmd_engine.dll \
+            natives/linux-x64/libmmd_engine.so \
+            natives/linux-arm64/libmmd_engine.so \
+            natives/macos-x64/libmmd_engine.dylib \
+            natives/macos-arm64/libmmd_engine.dylib \
+            natives/android-arm64/libmmd_engine.so \
+            natives/android-arm64/libc++_shared.so; do
+            jar tf "$JAR_FILE" | grep -Fxq "$entry" || { echo "Missing $entry in $JAR_FILE"; exit 1; }
+          done
 
-      - name: Upload Forge Mod
+      - name: Upload Forge Desktop Mod
         uses: actions/upload-artifact@v4
         with:
           name: mmdskin-forge-${{ steps.version.outputs.mod_version }}
@@ -356,10 +514,23 @@ jobs:
             !forge/build/libs/*-sources*.jar
           if-no-files-found: error
 
-  # ==================== Java 模组构建（通用版：包含所有平台） ====================
-  build-java-universal:
-    needs: [build-rust-windows-x64, build-rust-windows-arm64, build-rust-linux-x64, build-rust-linux-arm64, build-rust-linux-loongarch64, build-rust-linux-riscv64, build-rust-macos-x64, build-rust-macos-arm64, build-rust-android-arm64, build-rust-android-amd64]
-    runs-on: ubuntu-latest
+  # ==================== Forge 模组构建（全平台 Universal 版） ====================
+  build-forge-universal:
+    needs:
+      - build-rust-windows-x64
+      - build-rust-windows-arm64
+      - build-rust-linux-x64
+      - build-rust-linux-arm64
+      - build-rust-linux-s390x
+      - build-rust-linux-ppc64le
+      - build-rust-linux-loongarch64
+      - build-rust-linux-riscv64
+      - build-rust-macos-x64
+      - build-rust-macos-arm64
+      - build-rust-freebsd-x64
+      - build-rust-android-arm64
+      - build-rust-android-amd64
+    runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
         with:
@@ -384,7 +555,7 @@ jobs:
         with:
           ndk-version: r27c
 
-      - name: Copy ALL natives to resources
+      - name: Copy ALL natives to bundle
         env:
           NDK_PATH: ${{ steps.setup-ndk.outputs.ndk-path }}
         run: |
@@ -392,20 +563,26 @@ jobs:
           mkdir -p native-bundle/windows-arm64
           mkdir -p native-bundle/linux-x64
           mkdir -p native-bundle/linux-arm64
+          mkdir -p native-bundle/linux-s390x
+          mkdir -p native-bundle/linux-ppc64le
           mkdir -p native-bundle/linux-loongarch64
           mkdir -p native-bundle/linux-riscv64
           mkdir -p native-bundle/macos-x64
           mkdir -p native-bundle/macos-arm64
+          mkdir -p native-bundle/freebsd-x64
           mkdir -p native-bundle/android-arm64
           mkdir -p native-bundle/android-amd64
           cp native-libs/native-windows-x64/mmd_engine.dll native-bundle/windows-x64/
           cp native-libs/native-windows-arm64/mmd_engine.dll native-bundle/windows-arm64/
           cp native-libs/native-linux-x64/libmmd_engine.so native-bundle/linux-x64/
           cp native-libs/native-linux-arm64/libmmd_engine.so native-bundle/linux-arm64/
+          cp native-libs/native-linux-s390x/libmmd_engine.so native-bundle/linux-s390x/
+          cp native-libs/native-linux-ppc64le/libmmd_engine.so native-bundle/linux-ppc64le/
           cp native-libs/native-linux-loongarch64/libmmd_engine.so native-bundle/linux-loongarch64/
           cp native-libs/native-linux-riscv64/libmmd_engine.so native-bundle/linux-riscv64/
           cp native-libs/native-macos-x64/libmmd_engine.dylib native-bundle/macos-x64/
           cp native-libs/native-macos-arm64/libmmd_engine.dylib native-bundle/macos-arm64/
+          cp native-libs/native-freebsd-x64/libmmd_engine.so native-bundle/freebsd-x64/
           cp native-libs/native-android-arm64/libmmd_engine.so native-bundle/android-arm64/
           cp native-libs/native-android-amd64/libmmd_engine.so native-bundle/android-amd64/
           cp "$NDK_PATH/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/aarch64-linux-android/libc++_shared.so" native-bundle/android-arm64/
@@ -423,29 +600,40 @@ jobs:
       - name: Grant execute permission for gradlew
         run: chmod +x gradlew
 
-      - name: Build with Gradle
-        run: ./gradlew build --no-daemon -x test -PprebuiltNativesDir=native-bundle
-
-      - name: Rename JARs to universal
+      - name: Build Forge Universal JAR with Gradle
         run: |
-          cd fabric/build/libs
-          for f in mmdskin-fabric-*.jar; do
-            case "$f" in *-dev*|*-sources*) continue;; esac
-            mv "$f" "${f%.jar}-universal.jar"
-          done
-          cd ../../../forge/build/libs
+          ./gradlew :forge:build --no-daemon -x test \
+            -PprebuiltNativesDir=native-bundle \
+            -PrequiredNativeLibraries="windows-x64/mmd_engine.dll,windows-arm64/mmd_engine.dll,linux-x64/libmmd_engine.so,linux-arm64/libmmd_engine.so,linux-s390x/libmmd_engine.so,linux-ppc64le/libmmd_engine.so,linux-loongarch64/libmmd_engine.so,linux-riscv64/libmmd_engine.so,macos-x64/libmmd_engine.dylib,macos-arm64/libmmd_engine.dylib,freebsd-x64/libmmd_engine.so,android-arm64/libmmd_engine.so,android-arm64/libc++_shared.so,android-amd64/libmmd_engine.so,android-amd64/libc++_shared.so"
+
+      - name: Rename Forge JAR to universal and verify bundled natives
+        run: |
+          cd forge/build/libs
           for f in mmdskin-forge-*.jar; do
             case "$f" in *-dev*|*-sources*) continue;; esac
-            mv "$f" "${f%.jar}-universal.jar"
+            target="${f%.jar}-universal.jar"
+            mv "$f" "$target"
+            echo "Checking JAR: $target"
+            jar tf "$target" | grep '^natives/' | sort
+            for entry in \
+              natives/windows-x64/mmd_engine.dll \
+              natives/windows-arm64/mmd_engine.dll \
+              natives/linux-x64/libmmd_engine.so \
+              natives/linux-arm64/libmmd_engine.so \
+              natives/linux-s390x/libmmd_engine.so \
+              natives/linux-ppc64le/libmmd_engine.so \
+              natives/linux-loongarch64/libmmd_engine.so \
+              natives/linux-riscv64/libmmd_engine.so \
+              natives/macos-x64/libmmd_engine.dylib \
+              natives/macos-arm64/libmmd_engine.dylib \
+              natives/freebsd-x64/libmmd_engine.so \
+              natives/android-arm64/libmmd_engine.so \
+              natives/android-arm64/libc++_shared.so \
+              natives/android-amd64/libmmd_engine.so \
+              natives/android-amd64/libc++_shared.so; do
+              jar tf "$target" | grep -Fxq "$entry" || { echo "Missing $entry in $target"; exit 1; }
+            done
           done
-
-      - name: Upload Universal Fabric Mod
-        uses: actions/upload-artifact@v4
-        with:
-          name: mmdskin-fabric-${{ steps.version.outputs.mod_version }}-universal
-          path: |
-            fabric/build/libs/*-universal.jar
-          if-no-files-found: error
 
       - name: Upload Universal Forge Mod
         uses: actions/upload-artifact@v4
@@ -457,44 +645,37 @@ jobs:
 
   # ==================== 统一发布 ====================
   release:
-    needs: [build-rust-windows-x64, build-rust-windows-arm64, build-rust-linux-x64, build-rust-linux-arm64, build-rust-macos-x64, build-rust-macos-arm64, build-rust-android-arm64, build-rust-android-amd64, build-rust-linux-loongarch64, build-rust-linux-riscv64, build-java-universal]
-    runs-on: ubuntu-latest
-    if: startsWith(github.ref, 'refs/tags/v')
+    needs:
+      - build-forge-desktop
+      - build-forge-universal
+    runs-on: ubuntu-22.04
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
     permissions:
       contents: write
     steps:
-      - name: Download all artifacts
+      - name: Determine release tag
+        id: release_meta
+        run: |
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            TAG="${GITHUB_REF_NAME}"
+          else
+            TAG="v1.0.6"
+          fi
+          echo "tag=$TAG" >> $GITHUB_OUTPUT
+          echo "发布标签: $TAG"
+
+      - name: Download Forge JAR artifacts
         uses: actions/download-artifact@v4
         with:
+          pattern: mmdskin-forge-*
           path: artifacts
 
-      - name: Rename artifacts for clarity
-        run: |
-          mv artifacts/native-windows-x64/mmd_engine.dll "artifacts/native-windows-x64/mmd_engine-windows-x64_${GITHUB_REF_NAME}.dll"
-          mv artifacts/native-windows-arm64/mmd_engine.dll "artifacts/native-windows-arm64/mmd_engine-windows-arm64_${GITHUB_REF_NAME}.dll"
-          mv artifacts/native-linux-x64/libmmd_engine.so "artifacts/native-linux-x64/libmmd_engine-linux-x64_${GITHUB_REF_NAME}.so"
-          mv artifacts/native-linux-arm64/libmmd_engine.so "artifacts/native-linux-arm64/libmmd_engine-linux-arm64_${GITHUB_REF_NAME}.so"
-          mv artifacts/native-linux-loongarch64/libmmd_engine.so "artifacts/native-linux-loongarch64/libmmd_engine-linux-loongarch64_${GITHUB_REF_NAME}.so"
-          mv artifacts/native-linux-riscv64/libmmd_engine.so "artifacts/native-linux-riscv64/libmmd_engine-linux-riscv64_${GITHUB_REF_NAME}.so"
-          mv artifacts/native-macos-x64/libmmd_engine.dylib "artifacts/native-macos-x64/libmmd_engine-macos-x64_${GITHUB_REF_NAME}.dylib"
-          mv artifacts/native-macos-arm64/libmmd_engine.dylib "artifacts/native-macos-arm64/libmmd_engine-macos-arm64_${GITHUB_REF_NAME}.dylib"
-          mv artifacts/native-android-arm64/libmmd_engine.so "artifacts/native-android-arm64/libmmd_engine-android-arm64_${GITHUB_REF_NAME}.so"
-          mv artifacts/native-android-amd64/libmmd_engine.so "artifacts/native-android-amd64/libmmd_engine-android-amd64_${GITHUB_REF_NAME}.so"
-
       - name: Create Release
-        uses: softprops/action-gh-release@v1
+        uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ steps.release_meta.outputs.tag }}
+          name: ${{ steps.release_meta.outputs.tag }}
+          target_commitish: ${{ github.sha }}
           files: |
-            artifacts/mmdskin-fabric-*/*.jar
             artifacts/mmdskin-forge-*/*.jar
-            artifacts/native-windows-x64/*.dll
-            artifacts/native-windows-arm64/*.dll
-            artifacts/native-linux-x64/*.so
-            artifacts/native-linux-arm64/*.so
-            artifacts/native-linux-loongarch64/*.so
-            artifacts/native-linux-riscv64/*.so
-            artifacts/native-macos-x64/*.dylib
-            artifacts/native-macos-arm64/*.dylib
-            artifacts/native-android-arm64/*.so
-            artifacts/native-android-amd64/*.so
           generate_release_notes: true

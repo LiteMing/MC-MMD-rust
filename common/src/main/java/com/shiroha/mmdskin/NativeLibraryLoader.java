@@ -20,19 +20,28 @@ import org.apache.logging.log4j.Logger;
 public final class NativeLibraryLoader {
     private static final Logger logger = LogManager.getLogger();
 
+    private static final String NATIVE_PATH_OVERRIDE_PROPERTY = "mmdskin.native.path";
+
     private static final boolean isAndroid;
     private static final boolean isLinux;
     private static final boolean isWindows = System.getProperty("os.name").toLowerCase().contains("windows");
     private static final boolean isMacOS = System.getProperty("os.name").toLowerCase().contains("mac");
+    private static final boolean isFreeBSD = System.getProperty("os.name").toLowerCase().contains("freebsd");
+    private static final boolean isOpenBSD = System.getProperty("os.name").toLowerCase().contains("openbsd");
+    private static final boolean isNetBSD = System.getProperty("os.name").toLowerCase().contains("netbsd");
     private static final boolean isArm64;
     private static final boolean isLoongArch64;
     private static final boolean isRiscv64;
+    private static final boolean isS390x;
+    private static final boolean isPpc64le;
 
     static {
         String arch = System.getProperty("os.arch").toLowerCase();
         isArm64 = arch.contains("aarch64") || arch.contains("arm64");
         isLoongArch64 = arch.contains("loongarch64") || arch.contains("loong64");
         isRiscv64 = arch.contains("riscv64");
+        isS390x = arch.contains("s390x");
+        isPpc64le = arch.contains("ppc64le") || arch.contains("powerpc64le");
 
         boolean androidDetected = false;
         String[] launcherEnvKeys = {"FCL_NATIVEDIR", "POJAV_NATIVEDIR", "MOD_ANDROID_RUNTIME", "FCL_VERSION_CODE"};
@@ -78,10 +87,31 @@ public final class NativeLibraryLoader {
     }
 
     static void loadAndVerify(NativeFunc instance) {
-        for (NativeLibrarySpec library : resolveLibrariesForCurrentPlatform()) {
-            loadBundledLibrary(library);
+        String overridePath = System.getProperty(NATIVE_PATH_OVERRIDE_PROPERTY);
+        if (overridePath != null && !overridePath.isBlank()) {
+            loadExternalLibrary(overridePath.trim());
+        } else {
+            for (NativeLibrarySpec library : resolveLibrariesForCurrentPlatform()) {
+                loadBundledLibrary(library);
+            }
         }
         verifyLoadedLibraryVersion(instance);
+    }
+
+    private static void loadExternalLibrary(String rawPath) {
+        Path libraryPath = Path.of(rawPath).toAbsolutePath().normalize();
+        if (!Files.isRegularFile(libraryPath)) {
+            throw new UnsatisfiedLinkError("指定的外部原生库不存在: " + libraryPath);
+        }
+        logger.info("通过 -D" + NATIVE_PATH_OVERRIDE_PROPERTY + " 加载外部原生库: " + libraryPath);
+        try {
+            System.load(libraryPath.toString());
+        } catch (Error error) {
+            throw buildLinkError(
+                    "无法加载外部原生库: " + libraryPath + "，原因: " + error.getMessage(),
+                    error
+            );
+        }
     }
 
     private static List<NativeLibrarySpec> resolveLibrariesForCurrentPlatform() {
@@ -114,6 +144,10 @@ public final class NativeLibraryLoader {
                 archDir = "linux-loongarch64";
             } else if (isRiscv64) {
                 archDir = "linux-riscv64";
+            } else if (isS390x) {
+                archDir = "linux-s390x";
+            } else if (isPpc64le) {
+                archDir = "linux-ppc64le";
             } else {
                 archDir = "linux-x64";
             }
@@ -121,8 +155,26 @@ public final class NativeLibraryLoader {
             return List.of(new NativeLibrarySpec("/natives/" + archDir + "/libmmd_engine.so", "libmmd_engine.so"));
         }
 
+        if (isFreeBSD || isOpenBSD || isNetBSD) {
+            String bsdName = isFreeBSD ? "freebsd" : (isOpenBSD ? "openbsd" : "netbsd");
+            String archSuffix;
+            if (isArm64) {
+                archSuffix = "arm64";
+            } else if (isRiscv64) {
+                archSuffix = "riscv64";
+            } else if (isPpc64le) {
+                archSuffix = "ppc64le";
+            } else {
+                archSuffix = "x64";
+            }
+            String archDir = bsdName + "-" + archSuffix;
+            logger.info("BSD Env Detected! Arch: " + archDir);
+            return List.of(new NativeLibrarySpec("/natives/" + archDir + "/libmmd_engine.so", "libmmd_engine.so"));
+        }
+
         String osName = System.getProperty("os.name");
-        throw new UnsupportedOperationException("Unsupported OS: " + osName);
+        String osArch = System.getProperty("os.arch");
+        throw new UnsupportedOperationException("Unsupported OS/Arch: " + osName + " (" + osArch + ")");
     }
 
     private static void loadBundledLibrary(NativeLibrarySpec library) {
@@ -141,7 +193,13 @@ public final class NativeLibraryLoader {
         Path targetPath = ensureSessionTempDirectory().resolve(library.fileName());
         try (InputStream is = NativeLibraryLoader.class.getResourceAsStream(library.resourcePath())) {
             if (is == null) {
-                throw new UnsatisfiedLinkError("未找到内置原生库资源: " + library.resourcePath());
+                throw new UnsatisfiedLinkError(
+                        "未找到内置原生库资源: " + library.resourcePath()
+                                + " (当前平台: os=" + System.getProperty("os.name")
+                                + ", arch=" + System.getProperty("os.arch") + ")。"
+                                + "请确认使用了包含该平台的桌面版或 universal 通用版 JAR，或通过 -D"
+                                + NATIVE_PATH_OVERRIDE_PROPERTY + " 指定外部原生库路径。"
+                );
             }
 
             Files.copy(is, targetPath, StandardCopyOption.REPLACE_EXISTING);

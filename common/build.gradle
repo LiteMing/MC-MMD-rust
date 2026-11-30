@@ -10,9 +10,14 @@ def currentArch = System.getProperty("os.arch").toLowerCase()
 def isWindows = currentOs.contains("windows")
 def isMacOS = currentOs.contains("mac")
 def isLinux = currentOs.contains("linux")
+def isFreeBSD = currentOs.contains("freebsd")
+def isOpenBSD = currentOs.contains("openbsd")
+def isNetBSD = currentOs.contains("netbsd")
 def isArm64 = currentArch.contains("aarch64") || currentArch.contains("arm64")
 def isLoongArch64 = currentArch.contains("loongarch64") || currentArch.contains("loong64")
 def isRiscv64 = currentArch.contains("riscv64")
+def isS390x = currentArch.contains("s390x")
+def isPpc64le = currentArch.contains("ppc64le") || currentArch.contains("powerpc64le")
 
 def nativeOutputFile
 def nativeOutputDir
@@ -51,9 +56,18 @@ if (isWindows) {
         nativeOutputDir = "linux-loongarch64"
     } else if (isRiscv64) {
         nativeOutputDir = "linux-riscv64"
+    } else if (isS390x) {
+        nativeOutputDir = "linux-s390x"
+    } else if (isPpc64le) {
+        nativeOutputDir = "linux-ppc64le"
     } else {
         nativeOutputDir = "linux-x64"
     }
+    nativeOutputFile = rootProject.file("rust_engine/target/release/libmmd_engine.so")
+} else if (isFreeBSD || isOpenBSD || isNetBSD) {
+    def bsdName = isFreeBSD ? "freebsd" : (isOpenBSD ? "openbsd" : "netbsd")
+    def archSuffix = isArm64 ? "arm64" : (isRiscv64 ? "riscv64" : (isPpc64le ? "ppc64le" : "x64"))
+    nativeOutputDir = "${bsdName}-${archSuffix}"
     nativeOutputFile = rootProject.file("rust_engine/target/release/libmmd_engine.so")
 } else {
     nativeOutputDir = null
@@ -74,11 +88,22 @@ tasks.register("prepareNativeResources", Sync) {
 
     if (prebuiltNativesDir.isPresent()) {
         def nativeDir = prebuiltNativesDir.get()
-        def requiredLibraries = ["windows-x64/mmd_engine.dll", "linux-x64/libmmd_engine.so"]
-        requiredLibraries.each { path ->
-            def library = new File(nativeDir, path)
-            if (!library.isFile() || library.length() == 0) {
-                throw new GradleException("Distribution native library missing or empty: ${library}")
+        def requiredLibrariesProp = providers.gradleProperty("requiredNativeLibraries").orNull
+        def requiredLibraries = requiredLibrariesProp
+            ? requiredLibrariesProp.split(",").collect { it.trim() }.findAll { !it.isEmpty() }
+            : [
+                "windows-x64/mmd_engine.dll",
+                "linux-x64/libmmd_engine.so",
+                "linux-arm64/libmmd_engine.so",
+                "macos-x64/libmmd_engine.dylib",
+                "macos-arm64/libmmd_engine.dylib"
+            ]
+        doFirst {
+            requiredLibraries.each { path ->
+                def library = new File(nativeDir, path)
+                if (!library.isFile() || library.length() == 0) {
+                    throw new GradleException("Distribution native library missing or empty: ${library}")
+                }
             }
         }
         from(nativeDir) {
