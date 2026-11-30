@@ -8,6 +8,8 @@ public interface IToonConfig {
 
     default boolean isToonRenderingEnabled() { return true; }
 
+    default ToonStyle getToonStyle() { return ToonStyle.ANIME_CEL; }
+
     default boolean isSurfaceRainEnabled() { return false; }
 
     int DEFAULT_RAIN_DROP_SIZE = 70;

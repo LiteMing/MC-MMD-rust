@@ -9,6 +9,12 @@ public interface IPhysicsConfig {
     default boolean isPhysicsEnabled() { return true; }
     default boolean isPlayerRagdollEnabled() { return false; }
     default boolean isWorldClothCollisionEnabled() { return false; }
+    default WorldClothCollisionMode getWorldClothCollisionMode() {
+        return isWorldClothCollisionEnabled() ? WorldClothCollisionMode.FAST : WorldClothCollisionMode.OFF;
+    }
+    default boolean isMeshClothSimulationEnabled() {
+        return getWorldClothCollisionMode().isMeshCloth();
+    }
 
     default float getPhysicsGravityY() { return -98.0f; }
 
@@ -32,4 +38,14 @@ public interface IPhysicsConfig {
     default int getMaxPhysicsModelsPerFrame() { return 10; }
 
     default float getPhysicsLodMaxDistance() { return 24.0f; }
+
+    default boolean isBreastPhysicsEnabled() { return true; }
+
+    default float getBreastPhysicsStrength() { return 1.0f; }
+
+    default float getBreastPhysicsStiffness() { return 1.0f; }
+
+    default float getBreastPhysicsDamping() { return 1.0f; }
+
+    default boolean isAntiClippingEnabled() { return true; }
 }

@@ -64,6 +64,7 @@ public class ModelConfigData {
     }
 
     public Set<Integer> hiddenMaterials = new HashSet<>();
+    public java.util.Map<String, Float> morphWeights = new java.util.HashMap<>();
 
     public static ModelConfigData load(File configFile) {
         if (!configFile.exists()) {
@@ -91,6 +92,7 @@ public class ModelConfigData {
         c.leftHandMount = this.leftHandMount;
         c.rightHandMount = this.rightHandMount;
         c.hiddenMaterials = this.hiddenMaterials == null ? new HashSet<>() : new HashSet<>(this.hiddenMaterials);
+        if (morphWeights != null) c.morphWeights.putAll(morphWeights);
         return c;
     }
 
@@ -107,6 +109,10 @@ public class ModelConfigData {
                 MAX_HELD_ITEM_SCALE,
                 DEFAULT_HELD_ITEM_SCALE);
         hiddenMaterials = normalizeHiddenMaterials(hiddenMaterials);
+        if (morphWeights == null) morphWeights = new java.util.HashMap<>();
+        morphWeights.entrySet().removeIf(e -> e.getKey().isBlank() || e.getValue() == null
+                || !Float.isFinite(e.getValue()) || e.getValue() <= 0.0f);
+        morphWeights.replaceAll((key, weight) -> Math.min(weight, 1.0f));
         return this;
     }
 

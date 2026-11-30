@@ -29,7 +29,7 @@ public class ConfigManager {
     }
 
     public static boolean isMMDShaderEnabled() {
-        return provider != null ? provider.isMMDShaderEnabled() : false;
+        return false;
     }
 
     public static boolean isOwnPlayerMmdRenderingEnabled() {
@@ -82,6 +82,10 @@ public class ConfigManager {
 
     public static boolean isToonRenderingEnabled() {
         return provider == null || provider.isToonRenderingEnabled();
+    }
+
+    public static ToonStyle getToonStyle() {
+        return provider != null ? provider.getToonStyle() : ToonStyle.ANIME_CEL;
     }
 
     public static boolean isSurfaceRainEnabled() {
@@ -178,8 +182,19 @@ public class ConfigManager {
         return provider != null && provider.isPhysicsEnabled() && provider.isPlayerRagdollEnabled();
     }
 
+    public static WorldClothCollisionMode getWorldClothCollisionMode() {
+        if (provider == null || !provider.isPhysicsEnabled()) {
+            return WorldClothCollisionMode.OFF;
+        }
+        return provider.getWorldClothCollisionMode();
+    }
+
     public static boolean isWorldClothCollisionEnabled() {
-        return provider != null && provider.isPhysicsEnabled() && provider.isWorldClothCollisionEnabled();
+        return getWorldClothCollisionMode().isEnabled();
+    }
+
+    public static boolean isMeshClothSimulationEnabled() {
+        return getWorldClothCollisionMode().isMeshCloth();
     }
 
     public static float getPhysicsGravityY() {
@@ -226,8 +241,32 @@ public class ConfigManager {
         return provider != null ? provider.getPhysicsLodMaxDistance() : 24.0f;
     }
 
+    public static boolean isBreastPhysicsEnabled() {
+        return provider != null ? provider.isBreastPhysicsEnabled() : true;
+    }
+
+    public static float getBreastPhysicsStrength() {
+        return provider != null ? provider.getBreastPhysicsStrength() : 1.0f;
+    }
+
+    public static float getBreastPhysicsStiffness() {
+        return provider != null ? provider.getBreastPhysicsStiffness() : 1.0f;
+    }
+
+    public static float getBreastPhysicsDamping() {
+        return provider != null ? provider.getBreastPhysicsDamping() : 1.0f;
+    }
+
+    public static boolean isAntiClippingEnabled() {
+        return provider != null ? provider.isAntiClippingEnabled() : true;
+    }
+
     public static boolean isFirstPersonModelEnabled() {
         return provider != null ? provider.isFirstPersonModelEnabled() : false;
+    }
+
+    public static FirstPersonCameraMode getFirstPersonCameraMode() {
+        return provider != null ? provider.getFirstPersonCameraMode() : FirstPersonCameraMode.MODEL_CAMERA;
     }
 
     public static float getFirstPersonCameraForwardOffset() {

@@ -13,7 +13,12 @@ public record PhysicsConfigSnapshot(
         float maxLinearVelocity,
         float maxAngularVelocity,
         boolean jointsEnabled,
-        boolean debugLog) {
+        boolean debugLog,
+        boolean breastPhysicsEnabled,
+        float breastPhysicsStrength,
+        float breastPhysicsStiffness,
+        float breastPhysicsDamping,
+        boolean antiClippingEnabled) {
 
     public static PhysicsConfigSnapshot from(ConfigData data) {
         Objects.requireNonNull(data, "data");
@@ -27,6 +32,11 @@ public record PhysicsConfigSnapshot(
                 data.physicsMaxLinearVelocity,
                 data.physicsMaxAngularVelocity,
                 data.physicsJointsEnabled,
-                data.physicsDebugLog);
+                data.physicsDebugLog,
+                data.breastPhysicsEnabled,
+                data.breastPhysicsStrength,
+                data.breastPhysicsStiffness,
+                data.breastPhysicsDamping,
+                data.antiClippingEnabled);
     }
 }

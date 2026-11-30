@@ -71,6 +71,11 @@ public interface RuntimeConfigPort {
             }
 
             @Override
+            public FirstPersonCameraMode getFirstPersonCameraMode() {
+                return ConfigManager.getFirstPersonCameraMode();
+            }
+
+            @Override
             public float getFirstPersonCameraForwardOffset() {
                 return ConfigManager.getFirstPersonCameraForwardOffset();
             }
@@ -99,6 +104,10 @@ public interface RuntimeConfigPort {
     boolean isMmdShaderEnabled();
 
     boolean isFirstPersonModelEnabled();
+
+    default FirstPersonCameraMode getFirstPersonCameraMode() {
+        return FirstPersonCameraMode.MODEL_CAMERA;
+    }
 
     float getFirstPersonCameraForwardOffset();
 

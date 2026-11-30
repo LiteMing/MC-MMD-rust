@@ -33,6 +33,8 @@ public interface IRenderConfig {
 
     default boolean isFirstPersonModelEnabled() { return false; }
 
+    default FirstPersonCameraMode getFirstPersonCameraMode() { return FirstPersonCameraMode.MODEL_CAMERA; }
+
     default ThirdPersonCamera.Settings getThirdPersonCameraSettings() {
         return new ThirdPersonCamera.Settings(4f, 0f, 0f);
     }

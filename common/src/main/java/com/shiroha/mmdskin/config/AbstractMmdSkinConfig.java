@@ -30,6 +30,7 @@ public abstract class AbstractMmdSkinConfig implements ConfigManager.IConfigProv
     @Override public int getAnimationLodFarUpdateInterval() { return data.animationLodFarUpdateInterval; }
 
     @Override public boolean isToonRenderingEnabled() { return data.toonRenderingEnabled; }
+    @Override public ToonStyle getToonStyle() { return ToonStyle.fromName(data.toonStyle); }
     @Override public boolean isSurfaceRainEnabled() { return data.surfaceRainEnabled; }
     @Override public int getRainDropSize() { return data.rainDropSize; }
     @Override public int getRainDropDensity() { return data.rainDropDensity; }
@@ -55,7 +56,9 @@ public abstract class AbstractMmdSkinConfig implements ConfigManager.IConfigProv
     @Override public float getPhysicsGravityY() { return data.physicsGravityY; }
     @Override public boolean isPlayerRagdollEnabled() { return data.playerRagdollEnabled; }
     @Override public float getPhysicsFps() { return data.physicsFps; }
-    @Override public boolean isWorldClothCollisionEnabled() { return data.worldClothCollisionEnabled; }
+    @Override public WorldClothCollisionMode getWorldClothCollisionMode() { return WorldClothCollisionMode.fromName(data.worldClothCollisionMode, data.worldClothCollisionEnabled); }
+    @Override public boolean isWorldClothCollisionEnabled() { return getWorldClothCollisionMode().isEnabled(); }
+    @Override public boolean isMeshClothSimulationEnabled() { return getWorldClothCollisionMode().isMeshCloth(); }
     @Override public boolean isPhysicsFollowFrameRate() { return data.physicsFollowFrameRate; }
     @Override public int getPhysicsMaxSubstepCount() { return data.physicsMaxSubstepCount; }
     @Override public float getPhysicsInertiaStrength() { return data.physicsInertiaStrength; }
@@ -65,8 +68,14 @@ public abstract class AbstractMmdSkinConfig implements ConfigManager.IConfigProv
     @Override public boolean isPhysicsDebugLog() { return data.physicsDebugLog; }
     @Override public int getMaxPhysicsModelsPerFrame() { return data.maxPhysicsModelsPerFrame; }
     @Override public float getPhysicsLodMaxDistance() { return data.physicsLodMaxDistance; }
+    @Override public boolean isBreastPhysicsEnabled() { return data.breastPhysicsEnabled; }
+    @Override public float getBreastPhysicsStrength() { return data.breastPhysicsStrength; }
+    @Override public float getBreastPhysicsStiffness() { return data.breastPhysicsStiffness; }
+    @Override public float getBreastPhysicsDamping() { return data.breastPhysicsDamping; }
+    @Override public boolean isAntiClippingEnabled() { return data.antiClippingEnabled; }
 
     @Override public boolean isFirstPersonModelEnabled() { return data.firstPersonModelEnabled; }
+    @Override public FirstPersonCameraMode getFirstPersonCameraMode() { return FirstPersonCameraMode.fromName(data.firstPersonCameraMode); }
     @Override public ThirdPersonCamera.Settings getThirdPersonCameraSettings() {
         return new ThirdPersonCamera.Settings(data.thirdPersonDistance, data.thirdPersonYaw, data.thirdPersonPitch);
     }

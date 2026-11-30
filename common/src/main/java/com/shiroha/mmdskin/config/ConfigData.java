@@ -39,6 +39,7 @@ public class ConfigData {
     public int animationLodFarUpdateInterval = 4;
 
     public boolean toonRenderingEnabled = true;
+    public String toonStyle = ToonStyle.ANIME_CEL.name();
     public boolean surfaceRainEnabled = false;
     public int rainDropSize = IToonConfig.DEFAULT_RAIN_DROP_SIZE;
     public int rainDropDensity = IToonConfig.DEFAULT_RAIN_DROP_DENSITY;
@@ -67,6 +68,7 @@ public class ConfigData {
     public boolean physicsEnabled = true;
     public boolean playerRagdollEnabled = false;
     public boolean worldClothCollisionEnabled = false;
+    public String worldClothCollisionMode = null;
     public float physicsGravityY = -98.0f;
     public float physicsFps = 60.0f;
     public boolean physicsFollowFrameRate = false;
@@ -78,8 +80,14 @@ public class ConfigData {
     public boolean physicsDebugLog = false;
     public int maxPhysicsModelsPerFrame = 10;
     public float physicsLodMaxDistance = 24.0f;
+    public boolean breastPhysicsEnabled = true;
+    public float breastPhysicsStrength = 1.0f;
+    public float breastPhysicsStiffness = 1.0f;
+    public float breastPhysicsDamping = 1.0f;
+    public boolean antiClippingEnabled = true;
 
     public boolean firstPersonModelEnabled = false;
+    public String firstPersonCameraMode = FirstPersonCameraMode.MODEL_CAMERA.name();
     public float firstPersonCameraForwardOffset = 0.0f;
     public float firstPersonCameraVerticalOffset = 0.0f;
 
@@ -97,6 +105,7 @@ public class ConfigData {
 
         if (!Files.exists(configFile)) {
             ConfigData defaultConfig = new ConfigData();
+            defaultConfig.normalize();
             defaultConfig.save(configPath);
             return defaultConfig;
         }
@@ -131,7 +140,7 @@ public class ConfigData {
         }
     }
 
-    private void normalize() {
+    void normalize() {
         if (mobModelReplacements == null) {
             mobModelReplacements = new LinkedHashMap<>();
         }
@@ -145,6 +154,11 @@ public class ConfigData {
         rainDropSize = Math.max(40, Math.min(120, rainDropSize));
         rainDropDensity = Math.max(0, Math.min(150, rainDropDensity));
         rainDropFrequency = Math.max(25, Math.min(200, rainDropFrequency));
+        toonStyle = ToonStyle.fromName(toonStyle).name();
+        firstPersonCameraMode = FirstPersonCameraMode.fromName(firstPersonCameraMode).name();
+        WorldClothCollisionMode resolvedClothMode = WorldClothCollisionMode.fromName(worldClothCollisionMode, worldClothCollisionEnabled);
+        worldClothCollisionMode = resolvedClothMode.name();
+        worldClothCollisionEnabled = resolvedClothMode.isEnabled();
         toonLevels = Math.max(2, Math.min(5, toonLevels));
         toonRimPower = clamp(toonRimPower, 0.1f, 10.0f);
         toonRimIntensity = clamp(toonRimIntensity, 0.0f, 1.0f);
@@ -159,6 +173,9 @@ public class ConfigData {
         toonOutlineB = clamp(toonOutlineB, 0.0f, 1.0f);
         maxPhysicsModelsPerFrame = Math.max(1, maxPhysicsModelsPerFrame);
         physicsLodMaxDistance = Math.max(0.0f, physicsLodMaxDistance);
+        breastPhysicsStrength = clamp(breastPhysicsStrength, 0.0f, 2.5f);
+        breastPhysicsStiffness = clamp(breastPhysicsStiffness, 0.3f, 2.5f);
+        breastPhysicsDamping = clamp(breastPhysicsDamping, 0.3f, 2.5f);
     }
 
     private static float clamp(float value, float min, float max) {

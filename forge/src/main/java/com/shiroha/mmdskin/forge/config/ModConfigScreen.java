@@ -4,6 +4,9 @@ package com.shiroha.mmdskin.forge.config;
 import com.shiroha.mmdskin.asset.catalog.ModelCatalogEntry;
 import com.shiroha.mmdskin.config.ConfigData;
 import com.shiroha.mmdskin.config.IToonConfig;
+import com.shiroha.mmdskin.config.FirstPersonCameraMode;
+import com.shiroha.mmdskin.config.ToonStyle;
+import com.shiroha.mmdskin.config.WorldClothCollisionMode;
 import com.shiroha.mmdskin.config.PhysicsConfigSnapshot;
 import com.shiroha.mmdskin.config.UIConstants;
 import com.shiroha.mmdskin.render.bootstrap.ClientRenderRuntime;
@@ -39,24 +42,6 @@ public class ModConfigScreen {
 
         renderCategory.addEntry(entryBuilder
             .startBooleanToggle(
-                Component.translatable("gui.mmdskin.mod_settings.opengl_lighting"),
-                data.openGLEnableLighting)
-            .setDefaultValue(true)
-            .setTooltip(Component.translatable("gui.mmdskin.mod_settings.opengl_lighting.tooltip"))
-            .setSaveConsumer(value -> data.openGLEnableLighting = value)
-            .build());
-
-        renderCategory.addEntry(entryBuilder
-            .startBooleanToggle(
-                Component.translatable("gui.mmdskin.mod_settings.mmd_shader"),
-                data.mmdShaderEnabled)
-            .setDefaultValue(false)
-            .setTooltip(Component.translatable("gui.mmdskin.mod_settings.mmd_shader.tooltip"))
-            .setSaveConsumer(value -> data.mmdShaderEnabled = value)
-            .build());
-
-        renderCategory.addEntry(entryBuilder
-            .startBooleanToggle(
                 Component.translatable("gui.mmdskin.mod_settings.render_own_player_mmd"),
                 data.renderOwnPlayerMmdEnabled)
             .setDefaultValue(true)
@@ -80,6 +65,17 @@ public class ModConfigScreen {
             .setDefaultValue(false)
             .setTooltip(Component.translatable("gui.mmdskin.mod_settings.first_person_model.tooltip"))
             .setSaveConsumer(value -> data.firstPersonModelEnabled = value)
+            .build());
+
+        renderCategory.addEntry(entryBuilder
+            .startEnumSelector(
+                Component.translatable("gui.mmdskin.mod_settings.first_person_camera_mode"),
+                FirstPersonCameraMode.class,
+                FirstPersonCameraMode.fromName(data.firstPersonCameraMode))
+            .setDefaultValue(FirstPersonCameraMode.MODEL_CAMERA)
+            .setEnumNameProvider(value -> Component.translatable(((FirstPersonCameraMode) value).translationKey()))
+            .setTooltip(Component.translatable("gui.mmdskin.mod_settings.first_person_camera_mode.tooltip"))
+            .setSaveConsumer(value -> data.firstPersonCameraMode = value.name())
             .build());
 
         renderCategory.addEntry(entryBuilder
@@ -126,24 +122,6 @@ public class ModConfigScreen {
             .build());
 
         performanceCategory.addEntry(entryBuilder
-            .startBooleanToggle(
-                Component.translatable("gui.mmdskin.mod_settings.gpu_morph"),
-                data.gpuMorphEnabled)
-            .setDefaultValue(false)
-            .setTooltip(Component.translatable("gui.mmdskin.mod_settings.gpu_morph.tooltip"))
-            .setSaveConsumer(value -> data.gpuMorphEnabled = value)
-            .build());
-
-        performanceCategory.addEntry(entryBuilder
-            .startIntSlider(
-                Component.translatable("gui.mmdskin.mod_settings.max_bones"),
-                data.maxBones, 512, 4096)
-            .setDefaultValue(2048)
-            .setTooltip(Component.translatable("gui.mmdskin.mod_settings.max_bones.tooltip"))
-            .setSaveConsumer(value -> data.maxBones = value)
-            .build());
-
-        performanceCategory.addEntry(entryBuilder
             .startIntSlider(
                 Component.translatable("gui.mmdskin.mod_settings.texture_cache_budget"),
                 data.textureCacheBudgetMB, 64, 1024)
@@ -169,9 +147,20 @@ public class ModConfigScreen {
             .startBooleanToggle(
                 Component.translatable("gui.mmdskin.mod_settings.toon_enabled"),
                 data.toonRenderingEnabled)
-            .setDefaultValue(false)
+            .setDefaultValue(true)
             .setTooltip(Component.translatable("gui.mmdskin.mod_settings.toon_enabled.tooltip"))
             .setSaveConsumer(value -> data.toonRenderingEnabled = value)
+            .build());
+
+        toonCategory.addEntry(entryBuilder
+            .startEnumSelector(
+                Component.translatable("gui.mmdskin.mod_settings.toon_style"),
+                ToonStyle.class,
+                ToonStyle.fromName(data.toonStyle))
+            .setDefaultValue(ToonStyle.ANIME_CEL)
+            .setEnumNameProvider(value -> Component.translatable(((ToonStyle) value).translationKey()))
+            .setTooltip(Component.translatable("gui.mmdskin.mod_settings.toon_style.tooltip"))
+            .setSaveConsumer(value -> data.toonStyle = value.name())
             .build());
 
         toonCategory.addEntry(entryBuilder
@@ -220,7 +209,7 @@ public class ModConfigScreen {
         toonCategory.addEntry(entryBuilder
             .startIntSlider(
                 Component.translatable("gui.mmdskin.mod_settings.toon_rim_power"),
-                (int) (data.toonRimPower * 10), 10, 100)
+                Math.round(data.toonRimPower * 10), 10, 100)
             .setDefaultValue(56)
             .setTooltip(Component.translatable("gui.mmdskin.mod_settings.toon_rim_power.tooltip"))
             .setSaveConsumer(value -> data.toonRimPower = value / 10.0f)
@@ -229,7 +218,7 @@ public class ModConfigScreen {
         toonCategory.addEntry(entryBuilder
             .startIntSlider(
                 Component.translatable("gui.mmdskin.mod_settings.toon_rim_intensity"),
-                (int) (data.toonRimIntensity * 100), 0, 100)
+                Math.round(data.toonRimIntensity * 100), 0, 100)
             .setDefaultValue(2)
             .setTooltip(Component.translatable("gui.mmdskin.mod_settings.toon_rim_intensity.tooltip"))
             .setSaveConsumer(value -> data.toonRimIntensity = value / 100.0f)
@@ -238,32 +227,34 @@ public class ModConfigScreen {
         toonCategory.addEntry(entryBuilder
             .startIntSlider(
                 Component.translatable("gui.mmdskin.mod_settings.toon_shadow_r"),
-                (int) (data.toonShadowR * 100), 0, 100)
+                Math.round(data.toonShadowR * 100), 0, 100)
             .setDefaultValue(78)
-            .setTooltip(Component.translatable("gui.mmdskin.mod_settings.toon_shadow.tooltip"))
+            .setTooltip(Component.translatable("gui.mmdskin.mod_settings.toon_shadow_r.tooltip"))
             .setSaveConsumer(value -> data.toonShadowR = value / 100.0f)
             .build());
 
         toonCategory.addEntry(entryBuilder
             .startIntSlider(
                 Component.translatable("gui.mmdskin.mod_settings.toon_shadow_g"),
-                (int) (data.toonShadowG * 100), 0, 100)
+                Math.round(data.toonShadowG * 100), 0, 100)
             .setDefaultValue(84)
+            .setTooltip(Component.translatable("gui.mmdskin.mod_settings.toon_shadow_g.tooltip"))
             .setSaveConsumer(value -> data.toonShadowG = value / 100.0f)
             .build());
 
         toonCategory.addEntry(entryBuilder
             .startIntSlider(
                 Component.translatable("gui.mmdskin.mod_settings.toon_shadow_b"),
-                (int) (data.toonShadowB * 100), 0, 100)
+                Math.round(data.toonShadowB * 100), 0, 100)
             .setDefaultValue(94)
+            .setTooltip(Component.translatable("gui.mmdskin.mod_settings.toon_shadow_b.tooltip"))
             .setSaveConsumer(value -> data.toonShadowB = value / 100.0f)
             .build());
 
         toonCategory.addEntry(entryBuilder
             .startIntSlider(
                 Component.translatable("gui.mmdskin.mod_settings.toon_specular_power"),
-                (int) data.toonSpecularPower, 1, 128)
+                Math.round(data.toonSpecularPower), 1, 128)
             .setDefaultValue(96)
             .setTooltip(Component.translatable("gui.mmdskin.mod_settings.toon_specular_power.tooltip"))
             .setSaveConsumer(value -> data.toonSpecularPower = value)
@@ -272,7 +263,7 @@ public class ModConfigScreen {
         toonCategory.addEntry(entryBuilder
             .startIntSlider(
                 Component.translatable("gui.mmdskin.mod_settings.toon_specular_intensity"),
-                (int) (data.toonSpecularIntensity * 100), 0, 100)
+                Math.round(data.toonSpecularIntensity * 100), 0, 100)
             .setDefaultValue(2)
             .setTooltip(Component.translatable("gui.mmdskin.mod_settings.toon_specular_intensity.tooltip"))
             .setSaveConsumer(value -> data.toonSpecularIntensity = value / 100.0f)
@@ -326,7 +317,7 @@ public class ModConfigScreen {
         toonCategory.addEntry(entryBuilder
             .startIntSlider(
                 Component.translatable("gui.mmdskin.mod_settings.toon_outline_width"),
-                (int) (data.toonOutlineWidth * 1000), 1, 100)
+                Math.round(data.toonOutlineWidth * 1000), 1, 20)
             .setDefaultValue(2)
             .setTooltip(Component.translatable("gui.mmdskin.mod_settings.toon_outline_width.tooltip"))
             .setSaveConsumer(value -> data.toonOutlineWidth = value / 1000.0f)
@@ -335,25 +326,27 @@ public class ModConfigScreen {
         toonCategory.addEntry(entryBuilder
             .startIntSlider(
                 Component.translatable("gui.mmdskin.mod_settings.toon_outline_r"),
-                (int) (data.toonOutlineR * 100), 0, 100)
+                Math.round(data.toonOutlineR * 100), 0, 100)
             .setDefaultValue(6)
-            .setTooltip(Component.translatable("gui.mmdskin.mod_settings.toon_outline_color.tooltip"))
+            .setTooltip(Component.translatable("gui.mmdskin.mod_settings.toon_outline_r.tooltip"))
             .setSaveConsumer(value -> data.toonOutlineR = value / 100.0f)
             .build());
 
         toonCategory.addEntry(entryBuilder
             .startIntSlider(
                 Component.translatable("gui.mmdskin.mod_settings.toon_outline_g"),
-                (int) (data.toonOutlineG * 100), 0, 100)
+                Math.round(data.toonOutlineG * 100), 0, 100)
             .setDefaultValue(8)
+            .setTooltip(Component.translatable("gui.mmdskin.mod_settings.toon_outline_g.tooltip"))
             .setSaveConsumer(value -> data.toonOutlineG = value / 100.0f)
             .build());
 
         toonCategory.addEntry(entryBuilder
             .startIntSlider(
                 Component.translatable("gui.mmdskin.mod_settings.toon_outline_b"),
-                (int) (data.toonOutlineB * 100), 0, 100)
+                Math.round(data.toonOutlineB * 100), 0, 100)
             .setDefaultValue(12)
+            .setTooltip(Component.translatable("gui.mmdskin.mod_settings.toon_outline_b.tooltip"))
             .setSaveConsumer(value -> data.toonOutlineB = value / 100.0f)
             .build());
 
@@ -372,21 +365,28 @@ public class ModConfigScreen {
         physicsCategory.addEntry(entryBuilder
             .startBooleanToggle(Component.translatable("gui.mmdskin.mod_settings.player_ragdoll"), data.playerRagdollEnabled)
             .setDefaultValue(false)
+            .setTooltip(Component.translatable("gui.mmdskin.mod_settings.player_ragdoll.tooltip"))
             .setSaveConsumer(value -> data.playerRagdollEnabled = value)
             .build());
 
         physicsCategory.addEntry(entryBuilder
-            .startBooleanToggle(Component.translatable("gui.mmdskin.mod_settings.world_cloth_collision"),
-                data.worldClothCollisionEnabled)
-            .setDefaultValue(false)
+            .startEnumSelector(
+                Component.translatable("gui.mmdskin.mod_settings.world_cloth_collision"),
+                WorldClothCollisionMode.class,
+                WorldClothCollisionMode.fromName(data.worldClothCollisionMode, data.worldClothCollisionEnabled))
+            .setDefaultValue(WorldClothCollisionMode.OFF)
+            .setEnumNameProvider(value -> Component.translatable(((WorldClothCollisionMode) value).translationKey()))
             .setTooltip(Component.translatable("gui.mmdskin.mod_settings.world_cloth_collision.tooltip"))
-            .setSaveConsumer(value -> data.worldClothCollisionEnabled = value)
+            .setSaveConsumer(value -> {
+                data.worldClothCollisionMode = value.name();
+                data.worldClothCollisionEnabled = value.isEnabled();
+            })
             .build());
 
         physicsCategory.addEntry(entryBuilder
             .startIntSlider(
                 Component.translatable("gui.mmdskin.mod_settings.physics_gravity"),
-                (int) (data.physicsGravityY * -1), 10, 200)
+                Math.round(data.physicsGravityY * -1), 10, 200)
             .setDefaultValue(98)
             .setTooltip(Component.translatable("gui.mmdskin.mod_settings.physics_gravity.tooltip"))
             .setSaveConsumer(value -> data.physicsGravityY = value * -1.0f)
@@ -395,7 +395,7 @@ public class ModConfigScreen {
         physicsCategory.addEntry(entryBuilder
             .startIntSlider(
                 Component.translatable("gui.mmdskin.mod_settings.physics_fps"),
-                (int) data.physicsFps, 30, 120)
+                Math.round(data.physicsFps), 30, 120)
             .setDefaultValue(60)
             .setTooltip(Component.translatable("gui.mmdskin.mod_settings.physics_fps.tooltip"))
             .setSaveConsumer(value -> data.physicsFps = value)
@@ -422,7 +422,7 @@ public class ModConfigScreen {
         physicsCategory.addEntry(entryBuilder
             .startIntSlider(
                 Component.translatable("gui.mmdskin.mod_settings.physics_inertia"),
-                (int) (data.physicsInertiaStrength * 100), 0, 300)
+                Math.round(data.physicsInertiaStrength * 100), 0, 300)
             .setDefaultValue(50)
             .setTooltip(Component.translatable("gui.mmdskin.mod_settings.physics_inertia.tooltip"))
             .setSaveConsumer(value -> data.physicsInertiaStrength = value / 100.0f)
@@ -431,8 +431,8 @@ public class ModConfigScreen {
         physicsCategory.addEntry(entryBuilder
             .startIntSlider(
                 Component.translatable("gui.mmdskin.mod_settings.physics_max_linear_velocity"),
-                (int) data.physicsMaxLinearVelocity, 0, 100)
-            .setDefaultValue(20)
+                Math.round(data.physicsMaxLinearVelocity), 0, 100)
+            .setDefaultValue(12)
             .setTooltip(Component.translatable("gui.mmdskin.mod_settings.physics_max_linear_velocity.tooltip"))
             .setSaveConsumer(value -> data.physicsMaxLinearVelocity = value)
             .build());
@@ -440,8 +440,8 @@ public class ModConfigScreen {
         physicsCategory.addEntry(entryBuilder
             .startIntSlider(
                 Component.translatable("gui.mmdskin.mod_settings.physics_max_angular_velocity"),
-                (int) data.physicsMaxAngularVelocity, 0, 100)
-            .setDefaultValue(20)
+                Math.round(data.physicsMaxAngularVelocity), 0, 100)
+            .setDefaultValue(8)
             .setTooltip(Component.translatable("gui.mmdskin.mod_settings.physics_max_angular_velocity.tooltip"))
             .setSaveConsumer(value -> data.physicsMaxAngularVelocity = value)
             .build());
@@ -471,6 +471,54 @@ public class ModConfigScreen {
             .setDefaultValue(10)
             .setTooltip(Component.translatable("gui.mmdskin.mod_settings.max_physics_models.tooltip"))
             .setSaveConsumer(value -> data.maxPhysicsModelsPerFrame = value)
+            .build());
+
+        physicsCategory.addEntry(entryBuilder
+            .startBooleanToggle(
+                Component.translatable("gui.mmdskin.mod_settings.breast_physics_enabled"),
+                data.breastPhysicsEnabled)
+            .setDefaultValue(true)
+            .setTooltip(Component.translatable("gui.mmdskin.mod_settings.breast_physics_enabled.tooltip"))
+            .setSaveConsumer(value -> data.breastPhysicsEnabled = value)
+            .build());
+
+        physicsCategory.addEntry(entryBuilder
+            .startIntSlider(
+                Component.translatable("gui.mmdskin.mod_settings.breast_physics_strength"),
+                Math.round(data.breastPhysicsStrength * 100), 0, 250)
+            .setDefaultValue(100)
+            .setTextGetter(value -> Component.literal(value + "%"))
+            .setTooltip(Component.translatable("gui.mmdskin.mod_settings.breast_physics_strength.tooltip"))
+            .setSaveConsumer(value -> data.breastPhysicsStrength = value / 100.0f)
+            .build());
+
+        physicsCategory.addEntry(entryBuilder
+            .startIntSlider(
+                Component.translatable("gui.mmdskin.mod_settings.breast_physics_stiffness"),
+                Math.round(data.breastPhysicsStiffness * 100), 30, 250)
+            .setDefaultValue(100)
+            .setTextGetter(value -> Component.literal(value + "%"))
+            .setTooltip(Component.translatable("gui.mmdskin.mod_settings.breast_physics_stiffness.tooltip"))
+            .setSaveConsumer(value -> data.breastPhysicsStiffness = value / 100.0f)
+            .build());
+
+        physicsCategory.addEntry(entryBuilder
+            .startIntSlider(
+                Component.translatable("gui.mmdskin.mod_settings.breast_physics_damping"),
+                Math.round(data.breastPhysicsDamping * 100), 30, 250)
+            .setDefaultValue(100)
+            .setTextGetter(value -> Component.literal(value + "%"))
+            .setTooltip(Component.translatable("gui.mmdskin.mod_settings.breast_physics_damping.tooltip"))
+            .setSaveConsumer(value -> data.breastPhysicsDamping = value / 100.0f)
+            .build());
+
+        physicsCategory.addEntry(entryBuilder
+            .startBooleanToggle(
+                Component.translatable("gui.mmdskin.mod_settings.anti_clipping_enabled"),
+                data.antiClippingEnabled)
+            .setDefaultValue(true)
+            .setTooltip(Component.translatable("gui.mmdskin.mod_settings.anti_clipping_enabled.tooltip"))
+            .setSaveConsumer(value -> data.antiClippingEnabled = value)
             .build());
 
         ConfigCategory debugCategory = builder.getOrCreateCategory(
@@ -534,7 +582,6 @@ public class ModConfigScreen {
         MmdSkinConfig.save();
 
         ClientRenderRuntime.get().renderBackendSettings().setGpuSkinningEnabled(data.gpuSkinningEnabled);
-        ClientRenderRuntime.get().renderBackendSettings().setShaderEnabled(data.mmdShaderEnabled);
         ClientRenderRuntime.get().modelRepository().reloadAll();
         ClientRenderRuntime.get().applyPhysicsConfig(PhysicsConfigSnapshot.from(data));
     }
