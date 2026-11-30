@@ -611,3 +611,42 @@ impl VmdAnimation {
         self.motion.morph_track_names().cloned().collect()
     }
 }
+
+
+#[cfg(test)]
+mod talk_vmd_tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    #[test]
+    fn bundled_talk_vmds_parse_cleanly_with_upper_body_bones_and_no_morphs() {
+        let anim_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../common/src/main/resources/assets/mmdskin/default_anim");
+        let files = [
+            "talk_explain.vmd",
+            "talk_left.vmd",
+            "talk_both.vmd",
+            "talk_think.vmd",
+            "talk_emphatic.vmd",
+        ];
+        for name in files {
+            let path = anim_dir.join(name);
+            let anim = VmdAnimation::load(&path)
+                .unwrap_or_else(|e| panic!("Failed to load {}: {}", path.display(), e));
+            assert!(anim.max_frame() >= 50, "{} should span >= 50 frames", name);
+            assert!(
+                anim.morph_track_names().is_empty(),
+                "{} must not contain morph tracks so lip-sync stays isolated",
+                name
+            );
+            for bone in ["上半身", "右腕", "左腕", "右ひじ", "左ひじ"] {
+                assert!(
+                    anim.contains_bone_track(bone),
+                    "{} missing required upper-body bone '{}'",
+                    name,
+                    bone
+                );
+            }
+        }
+    }
+}

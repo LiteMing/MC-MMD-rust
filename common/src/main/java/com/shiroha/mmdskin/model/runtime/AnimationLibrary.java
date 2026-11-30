@@ -26,6 +26,7 @@ public final class AnimationLibrary {
     private final ModelInstance modelInstance;
     private final Map<String, Long> handlesByName = new ConcurrentHashMap<>();
     private final Map<String, Boolean> overrideNames = new ConcurrentHashMap<>();
+    private final Map<String, VmdPoseOrientation> poseOrientations = new ConcurrentHashMap<>();
 
     public AnimationLibrary(ModelInstance modelInstance, NativeAnimationPort nativeAnimationPort) {
         this.modelInstance = modelInstance;
@@ -52,6 +53,54 @@ public final class AnimationLibrary {
         handlesByName.values().forEach(this::deleteHandle);
         handlesByName.clear();
         overrideNames.clear();
+        poseOrientations.clear();
+    }
+
+    public boolean isSwimAnimationUpright() {
+        return poseOrientation("swim").isSwimAnimationUpright();
+    }
+
+    public float sleepYawOffsetDegrees() {
+        return poseOrientation("sleep").sleepYawOffsetDegrees();
+    }
+
+    public VmdPoseOrientation poseOrientation(String animationName) {
+        if (animationName == null || animationName.isBlank()) {
+            return VmdPoseOrientation.UNKNOWN;
+        }
+        return poseOrientations.computeIfAbsent(animationName, this::resolveVmdPoseOrientation);
+    }
+
+    private VmdPoseOrientation resolveVmdPoseOrientation(String animationName) {
+        java.nio.file.Path resolved = resolveVmdPath(animationName);
+        return resolved != null ? VmdPoseOrientation.inspect(resolved) : VmdPoseOrientation.UNKNOWN;
+    }
+
+    private java.nio.file.Path resolveVmdPath(String animationName) {
+        String modelDir = modelInstance.modelDir();
+        if (modelDir != null) {
+            String mappedFile = ModelAnimConfig.getMappedFile(modelDir, animationName);
+            if (mappedFile != null && mappedFile.toLowerCase(java.util.Locale.ROOT).endsWith(".vmd")
+                    && !mappedFile.contains("..") && !mappedFile.contains("/") && !mappedFile.contains("\\")) {
+                File animsTarget = new File(PathConstants.getModelAnimsDirByPath(modelDir), mappedFile);
+                if (animsTarget.isFile()) return animsTarget.toPath();
+                File rootTarget = new File(modelDir, mappedFile);
+                if (rootTarget.isFile()) return rootTarget.toPath();
+            }
+            File animsVmd = new File(PathConstants.getModelAnimsDirByPath(modelDir), animationName + ".vmd");
+            if (animsVmd.isFile()) return animsVmd.toPath();
+            File rootVmd = new File(modelDir, animationName + ".vmd");
+            if (rootVmd.isFile()) return rootVmd.toPath();
+        }
+        if (customAnimDir != null && !customAnimDir.isBlank()) {
+            File customVmd = new File(customAnimDir, animationName + ".vmd");
+            if (customVmd.isFile()) return customVmd.toPath();
+        }
+        if (defaultAnimDir != null && !defaultAnimDir.isBlank()) {
+            File defaultVmd = new File(defaultAnimDir, animationName + ".vmd");
+            if (defaultVmd.isFile()) return defaultVmd.toPath();
+        }
+        return null;
     }
 
     public boolean hasLocomotionOverride(String name) {

@@ -3,6 +3,7 @@ from collections import defaultdict
 from math import cos, radians, sin
 from pathlib import Path
 import struct
+import sys
 
 
 ASSETS = Path(__file__).resolve().parents[1] / "common/src/main/resources/assets/mmdskin/default_anim"
@@ -118,6 +119,58 @@ EMPTY_GUARD = {
 }
 OVERHEAD_THROW_ARM = ((-8, 1, -59), (-33, 13, -79), (34, -22, 15))
 
+ITEM_SWING_PHASES = {
+    "item": (
+        (0, ((8, 2, 38), (3, -38, 5), (-8, 10, 17))),
+        (4, ((14, -22, 53), (7, -58, 8), (-11, 15, 25))),
+        (8, ((6, 21, 4), (5, -23, -4), (8, -7, -24))),
+        (12, ((-4, 30, -23), (-7, -15, -8), (12, -14, -20))),
+        (17, ((8, 2, 38), (3, -38, 5), (-8, 10, 17))),
+    ),
+    "sword": (
+        (0, ((12, -5, 42), (3, -40, 5), (-8, 9, 16))),
+        (4, ((14, -25, 56), (8, -56, 8), (-8, 18, 28))),
+        (8, ((6, 18, 4), (4, -24, -4), (8, -8, -28))),
+        (12, ((-4, 28, -27), (-8, -15, -8), (13, -18, -22))),
+        (17, ((12, -5, 42), (3, -40, 5), (-8, 9, 16))),
+    ),
+    "axe": (
+        (0, ((14, -8, 38), (4, -42, 6), (-9, 13, 18))),
+        (5, ((30, -32, 28), (-4, -72, 10), (-12, 15, 18))),
+        (8, ((12, 10, -8), (10, -20, -4), (12, -8, -16))),
+        (12, ((-2, 22, -22), (-6, -18, -6), (10, -10, -14))),
+        (17, ((14, -8, 38), (4, -42, 6), (-9, 13, 18))),
+    ),
+    "pickaxe": (
+        (0, ((12, 2, 40), (6, -42, 8), (-9, 8, 15))),
+        (5, ((26, -20, 52), (-2, -66, 10), (-14, 16, 25))),
+        (8, ((10, 22, 2), (12, -27, -6), (8, -6, -23))),
+        (12, ((-2, 30, -22), (-8, -14, -8), (12, -14, -16))),
+        (17, ((12, 2, 40), (6, -42, 8), (-9, 8, 15))),
+    ),
+    "shovel": (
+        (0, ((10, 4, 40), (5, -40, 5), (-8, 8, 14))),
+        (5, ((27, -28, 45), (-4, -63, 7), (-12, 16, 22))),
+        (8, ((8, 17, -4), (9, -22, -5), (10, -8, -18))),
+        (12, ((-4, 26, -25), (-7, -16, -7), (12, -13, -18))),
+        (17, ((10, 4, 40), (5, -40, 5), (-8, 8, 14))),
+    ),
+    "hoe": (
+        (0, ((10, 1, 39), (4, -39, 4), (-8, 9, 15))),
+        (4, ((13, -24, 54), (8, -56, 7), (-10, 15, 24))),
+        (8, ((8, 17, 2), (5, -23, -3), (7, -6, -20))),
+        (12, ((-3, 25, -23), (-7, -15, -7), (11, -12, -17))),
+        (17, ((10, 1, 39), (4, -39, 4), (-8, 9, 15))),
+    ),
+    "shield": (
+        (0, ((18, 8, 40), (4, -58, 8), (-5, 12, 8))),
+        (4, ((12, -12, 36), (2, -75, 8), (-7, 8, 12))),
+        (7, ((-12, 4, 16), (8, -68, 2), (4, 4, -4))),
+        (11, ((4, 15, 28), (4, -60, 5), (-4, 9, 7))),
+        (16, ((18, 8, 40), (4, -58, 8), (-5, 12, 8))),
+    ),
+}
+
 
 def arm_pose(side, direction, rotations):
     for bone, (x, y, z) in zip(ARM_BONES, rotations):
@@ -128,6 +181,22 @@ def carry_motion(name, side, direction, rotations):
     pose = [*arm_pose(side, direction, rotations), *hand_pose(side, direction, 30)]
     keys = [key(bone, frame, rotation) for bone, rotation in pose for frame in (0, 30)]
     write_motion(ASSETS / (name + ".vmd"), keys)
+
+
+def item_swing_motion(category, suffix, side, direction):
+    keys = []
+    for frame, rotations in ITEM_SWING_PHASES[category]:
+        keys.extend(key(bone, frame, rotation) for bone, rotation in arm_pose(side, direction, rotations))
+    grip = 30 if category != "item" else 24
+    for bone, rotation in hand_pose(side, direction, grip):
+        keys.extend(key(bone, frame, rotation) for frame in (0, 17))
+    write_motion(ASSETS / (category + "Swing" + suffix + ".vmd"), keys)
+
+
+def item_swing_motions():
+    for (side, direction), suffix in zip(HANDS, ("Right", "Left")):
+        for category in ITEM_SWING_PHASES:
+            item_swing_motion(category, suffix, side, direction)
 
 
 def battle_idle():
@@ -221,4 +290,7 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    if sys.argv[1:] == ["item-swings"]:
+        item_swing_motions()
+    else:
+        main()

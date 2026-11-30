@@ -32,6 +32,15 @@ class MmdClientResourceBootstrapTest {
     }
 
     @Test
+    void upgradesThePreviousPackagedSwingAndSneakMotions() {
+        var hashes = MmdClientResourceBootstrap.loadReplacedMotionHashes();
+        assertTrue(hashes.get("sneak.vmd").contains("47adb3d1e56fba17b292e5b8dfacb3b0dfb00e8ca90637b969174f2731cc4d2e"));
+        assertTrue(hashes.get("swingRight.vmd").contains("73c3ed23302f75ab54e95278258a837d1234cf3d4aa82aec1df29ccc1c09cd90"));
+        assertTrue(hashes.get("itemActive_minecraft.iron_sword_Right_swinging.vmd")
+                .contains("7c7d66093c502513b88a41e4e4f63b428316b7a8ec183b6d13f0474f22e64331"));
+    }
+
+    @Test
     void replacesOnlyRecognizedStockMotions(@TempDir Path folder) throws Exception {
         Path motion = folder.resolve("jump.vmd");
         byte[] oldStock = {1, 4};

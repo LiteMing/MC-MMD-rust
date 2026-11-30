@@ -510,8 +510,12 @@ public final class PresentationClient {
                     signal.accept(PresentationPacket.declare(next));
                     if (!next.sidecarHash().equals(declaration.sidecarHash())
                             && entry != null && sending.modelName().equals(name)) {
-                        com.shiroha.mmdskin.render.bootstrap.ClientRenderRuntime.get().modelRepository().reloadModel(name);
-                        restoreLocalPresentation = true;
+                        var repository = com.shiroha.mmdskin.render.bootstrap.ClientRenderRuntime.get().modelRepository();
+                        if (sidecar == null || next.contentHash().isEmpty()
+                                || !repository.refreshMaterialSidecar(name, next.contentHash(), ModelSidecar.parse(sidecar))) {
+                            repository.reloadModel(name);
+                            restoreLocalPresentation = true;
+                        }
                     }
                 }
                 declaration = next;

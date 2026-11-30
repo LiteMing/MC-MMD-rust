@@ -8,6 +8,7 @@ import com.shiroha.mmdskin.player.animation.PlayerLocomotion;
 import com.shiroha.mmdskin.player.render.CreativeFlightLean;
 import com.shiroha.mmdskin.bridge.runtime.NativeMatrixPort;
 import java.nio.ByteBuffer;
+import java.util.List;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 
@@ -78,12 +79,14 @@ public class EntityAnimState {
     public String presentationAnimation;
     public int presentationClockTick;
     public String presentationMorph;
+    public long lastBatchPreparedFrame = Long.MIN_VALUE;
     public WorldClothTerrain worldClothTerrain;
     public int lastSwingTime = -1;
     public int gaitTick = Integer.MIN_VALUE;
     public double gaitSide;
     public double gaitForward;
-    public final String[] queuedSwings = new String[4];
+    @SuppressWarnings("unchecked")
+    public final List<String>[] queuedSwings = (List<String>[]) new List<?>[4];
     public final Item[] heldItems = new Item[4];
     public final String[] holdAnimationKeys = new String[4];
     public final int[] holdPoseTick = new int[4];
@@ -91,7 +94,7 @@ public class EntityAnimState {
     public final boolean[] holdBattle = new boolean[4];
     public final String[] fallbackHoldKeys = new String[4];
     public final float[] footIkPositions = new float[6];
-    public final float[] footTerrainOffsets = new float[13];
+    public final float[] footTerrainOffsets = new float[14];
     public final VisualTerrainCache.GroundHit footGroundHit =
             new VisualTerrainCache.GroundHit();
     public final float[] footAnchorYaw = new float[2];

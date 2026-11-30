@@ -10,10 +10,12 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.AbstractClientPlayer;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.world.InteractionHand;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.HumanoidArm;
 import net.minecraft.world.entity.ai.attributes.Attributes;
+import net.minecraft.tags.ItemTags;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.ShieldItem;
 import net.minecraft.world.item.TieredItem;
@@ -84,6 +86,7 @@ public class AnimationStateManager {
         var gesture = model.entityState().gesture;
         if (gesture != null) {
             if (!player.isAlive() || player.isSleeping() || player.isFallFlying() || player.getAbilities().flying
+                    || isSwimmingPose(player) || player.isVisuallyCrawling()
                     || (gesture.upperBody() && (player.swinging || player.isUsingItem()))) {
                 gesture.stop(model);
             } else if (gesture.update(model)) {
@@ -152,7 +155,7 @@ public class AnimationStateManager {
                 if (!player.isInWater() && state.locomotion.shouldLand(state.stateLayers[BODY] == EntityAnimState.State.Land
                         && !model.modelInstance().isLayerAnimationFinished(BODY))) {
                     target = EntityAnimState.State.Land;
-                } else if (player.isShiftKeyDown()) {
+                } else if (player.isCrouching()) {
                     target = moving ? EntityAnimState.State.SneakWalk : EntityAnimState.State.Sneak;
                 } else if (player.isSprinting() && moving) {
                     target = EntityAnimState.State.Sprint;
@@ -222,35 +225,60 @@ public class AnimationStateManager {
         return true;
     }
 
+    /** 统一判定原版游泳姿态（含水下 1 格矮空间静止或飞行时被强制维持的 Pose.SWIMMING）。 */
+    public static boolean isSwimmingPose(Entity entity) {
+        return entity != null && (entity.isSwimming() || (entity.isVisuallySwimming() && entity.isInWater()));
+    }
+
     private static EntityAnimState.State resolveMovement(AbstractClientPlayer player) {
-        if (player.getHealth() <= 0.0f) return EntityAnimState.State.Die;
-        if (player.isFallFlying()) return EntityAnimState.State.ElytraFly;
-        if (player.isSleeping()) return EntityAnimState.State.Sleep;
-        if (player.isPassenger()) return resolveRidingState(player);
-        if (player.isSwimming()) return EntityAnimState.State.Swim;
-        if (player.getAbilities().flying) return EntityAnimState.State.Fly;
-        if (player.onClimbable()) return resolveClimbingState(player);
-        if (player.isVisuallyCrawling()) return resolveCrawlState(player);
-        return null;
-    }
-
-    private static EntityAnimState.State resolveRidingState(AbstractClientPlayer player) {
         var vehicle = player.getVehicle();
-        if (vehicle != null && isHorselike(vehicle.getType()) && hasMovement(player)) {
-            return EntityAnimState.State.OnHorse;
+        boolean ridingHorse = vehicle != null && isHorselike(vehicle.getType());
+        return resolveMovementState(
+                player.getHealth() <= 0.0f || !player.isAlive(),
+                player.isFallFlying(),
+                player.isSleeping(),
+                player.isPassenger(),
+                ridingHorse,
+                isSwimmingPose(player),
+                player.isVisuallyCrawling(),
+                player.getAbilities().flying,
+                player.onClimbable(),
+                player.onGround(),
+                player.getY() - player.yo,
+                hasMovement(player)
+        );
+    }
+
+    static EntityAnimState.State resolveMovementState(
+            boolean dead,
+            boolean fallFlying,
+            boolean sleeping,
+            boolean passenger,
+            boolean ridingHorse,
+            boolean swimmingPose,
+            boolean visuallyCrawling,
+            boolean creativeFlying,
+            boolean onClimbable,
+            boolean onGround,
+            double verticalDelta,
+            boolean horizontalMoving) {
+        if (dead) return EntityAnimState.State.Die;
+        if (fallFlying) return EntityAnimState.State.ElytraFly;
+        if (sleeping) return EntityAnimState.State.Sleep;
+        if (passenger) {
+            return (ridingHorse && horizontalMoving) ? EntityAnimState.State.OnHorse : EntityAnimState.State.Ride;
         }
-        return EntityAnimState.State.Ride;
-    }
-
-    private static EntityAnimState.State resolveClimbingState(AbstractClientPlayer player) {
-        double vy = player.getY() - player.yo;
-        if (vy > 0) return EntityAnimState.State.OnClimbableUp;
-        if (vy < 0) return EntityAnimState.State.OnClimbableDown;
-        return EntityAnimState.State.OnClimbable;
-    }
-
-    private static EntityAnimState.State resolveCrawlState(AbstractClientPlayer player) {
-        return hasMovement(player) ? EntityAnimState.State.Crawl : EntityAnimState.State.LieDown;
+        if (swimmingPose) return EntityAnimState.State.Swim;
+        if (visuallyCrawling) {
+            return horizontalMoving ? EntityAnimState.State.Crawl : EntityAnimState.State.LieDown;
+        }
+        if (creativeFlying) return EntityAnimState.State.Fly;
+        if (onClimbable && (!onGround || verticalDelta > 0.001)) {
+            if (verticalDelta > 0.0) return EntityAnimState.State.OnClimbableUp;
+            if (verticalDelta < 0.0) return EntityAnimState.State.OnClimbableDown;
+            return EntityAnimState.State.OnClimbable;
+        }
+        return null;
     }
 
     private static void updateActions(AbstractClientPlayer player, ManagedModel model, EntityAnimState.State body) {
@@ -307,9 +335,12 @@ public class AnimationStateManager {
         boolean inBattle = BattlePoseApi.isInBattle(player);
         for (int layer = RIGHT; layer <= LEFT; layer++) {
             if (useLayer != layer) {
-                String swing = newSwing && swingLayer == layer
-                        ? buildItemAnimationKey(getItemId(player.getItemInHand(player.swingingArm)), side(layer), "swinging") : null;
-                if (!updateSwing(model, layer, swing)) updateHold(player, model, layer, inBattle);
+                List<String> swingKeys = List.of();
+                if (newSwing && player.swingingArm != null && swingLayer == layer) {
+                    ItemStack swungItem = player.getItemInHand(player.swingingArm);
+                    swingKeys = resolveSwingAnimationKeys(getItemId(swungItem), side(layer), swingCategory(swungItem));
+                }
+                if (!updateSwing(model, layer, swingKeys)) updateHold(player, model, layer, inBattle);
             }
         }
     }
@@ -324,17 +355,17 @@ public class AnimationStateManager {
         return layer == RIGHT ? "Right" : "Left";
     }
 
-    private static boolean updateSwing(ManagedModel model, int layer, String request) {
+    private static boolean updateSwing(ManagedModel model, int layer, List<String> request) {
         var state = model.entityState();
         if (!state.actionMasks[layer]) return false;
         var swingState = layer == RIGHT ? EntityAnimState.State.SwingRight : EntityAnimState.State.SwingLeft;
-        if (request != null) state.queuedSwings[layer] = request;
+        if (!request.isEmpty()) state.queuedSwings[layer] = List.copyOf(request);
         if (state.stateLayers[layer] == swingState && !model.modelInstance().isLayerAnimationFinished(layer)) return true;
-        String queued = state.queuedSwings[layer];
+        List<String> queued = state.queuedSwings[layer];
         if (queued == null) return false;
         state.queuedSwings[layer] = null;
         state.layerAnimationKeys[layer] = null;
-        return startFirstAvailable(model, layer, swingState, List.of(queued), "strike" + side(layer), false);
+        return startFirstAvailable(model, layer, swingState, queued, "strike" + side(layer), false);
     }
 
     private static void updateHold(AbstractClientPlayer player, ManagedModel model, int layer, boolean inBattle) {
@@ -427,9 +458,10 @@ public class AnimationStateManager {
     }
 
     private static boolean shouldStopCustomAnimation(AbstractClientPlayer player) {
-        return player.getHealth() == 0.0f || player.isFallFlying() || player.getAbilities().flying
-                || player.isSleeping() || player.isSwimming()
-                || player.onClimbable() || player.isSprinting()
+        boolean activelyClimbing = player.onClimbable() && (!player.onGround() || player.getY() - player.yo > 0.001);
+        return player.getHealth() <= 0.0f || !player.isAlive() || player.isFallFlying() || player.getAbilities().flying
+                || player.isSleeping() || isSwimmingPose(player)
+                || activelyClimbing || player.isSprinting()
                 || player.isVisuallyCrawling() || player.isPassenger()
                 || hasMovement(player);
     }
@@ -472,6 +504,26 @@ public class AnimationStateManager {
         }
 
         return animationKeys;
+    }
+
+    static List<String> resolveSwingAnimationKeys(String itemName, String activeHand, String category) {
+        List<String> animationKeys = new ArrayList<>();
+        animationKeys.add(buildItemAnimationKey(itemName, activeHand, "swinging"));
+        if (category != null && !category.isBlank()) {
+            animationKeys.add(category + "Swing" + activeHand);
+        }
+        return animationKeys;
+    }
+
+    private static String swingCategory(ItemStack item) {
+        if (item.isEmpty()) return null;
+        if (item.getItem() instanceof ShieldItem) return "shield";
+        if (item.is(ItemTags.SWORDS)) return "sword";
+        if (item.is(ItemTags.AXES)) return "axe";
+        if (item.is(ItemTags.PICKAXES)) return "pickaxe";
+        if (item.is(ItemTags.SHOVELS)) return "shovel";
+        if (item.is(ItemTags.HOES)) return "hoe";
+        return "item";
     }
 
     private static String buildItemAnimationKey(String itemName, String activeHand, String handState) {

@@ -39,6 +39,11 @@ final class MmdClientResourceBootstrap {
             "itemActive_minecraft.bow_Left_using.vmd", "itemActive_minecraft.iron_sword_Right_swinging.vmd",
             "itemActive_minecraft.shield_Left_using.vmd", "itemActive_minecraft.shield_Right_using.vmd",
             "itemActive_minecraft.trident_Left_using.vmd", "itemActive_minecraft.trident_Right_using.vmd",
+            "itemActive_minecraft.trident_Left_swinging.vmd", "itemActive_minecraft.trident_Right_swinging.vmd",
+            "itemSwingLeft.vmd", "itemSwingRight.vmd", "swordSwingLeft.vmd", "swordSwingRight.vmd",
+            "axeSwingLeft.vmd", "axeSwingRight.vmd", "pickaxeSwingLeft.vmd", "pickaxeSwingRight.vmd",
+            "shovelSwingLeft.vmd", "shovelSwingRight.vmd", "hoeSwingLeft.vmd", "hoeSwingRight.vmd",
+            "shieldSwingLeft.vmd", "shieldSwingRight.vmd",
             "lieDown.vmd", "onClimbable.vmd", "onClimbableDown.vmd", "onClimbableUp.vmd",
             "onHorse.vmd", "ride.vmd", "sleep.vmd", "sneak.vmd",
             "sprint.vmd", "swim.vmd", "swingLeft.vmd", "swingRight.vmd", "walk.vmd",
@@ -52,7 +57,8 @@ final class MmdClientResourceBootstrap {
             "gaitWalkNorth.vmd", "gaitWalkNorthEast.vmd", "gaitWalkEast.vmd", "gaitWalkSouthEast.vmd",
             "gaitWalkSouth.vmd", "gaitWalkSouthWest.vmd", "gaitWalkWest.vmd", "gaitWalkNorthWest.vmd",
             "gaitRunNorth.vmd", "gaitRunNorthEast.vmd", "gaitRunEast.vmd", "gaitRunSouthEast.vmd",
-            "gaitRunSouth.vmd", "gaitRunSouthWest.vmd", "gaitRunWest.vmd", "gaitRunNorthWest.vmd"
+            "gaitRunSouth.vmd", "gaitRunSouthWest.vmd", "gaitRunWest.vmd", "gaitRunNorthWest.vmd",
+            "talk_explain.vmd", "talk_left.vmd", "talk_both.vmd", "talk_think.vmd", "talk_emphatic.vmd"
     };
 
     private MmdClientResourceBootstrap() {

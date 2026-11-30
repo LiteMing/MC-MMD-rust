@@ -23,10 +23,11 @@ import com.shiroha.mmdskin.render.backend.BaseModelInstance;
 import net.minecraft.client.player.AbstractClientPlayer;
 import net.minecraft.client.renderer.GameRenderer;
 import net.minecraft.client.renderer.MultiBufferSource;
+import net.minecraft.world.phys.Vec3;
 import org.joml.Vector3f;
 
 /** 文件职责：协调玩家模型在普通视角、第一人称与 VR 场景中的渲染切换。 */
-final class PlayerModelRenderCoordinator {
+public final class PlayerModelRenderCoordinator {
 
     private PlayerModelRenderCoordinator() {
     }
@@ -56,36 +57,56 @@ final class PlayerModelRenderCoordinator {
             FirstPersonManager.preRender(modelHandle, combinedScale, true);
         }
         boolean isFirstPerson = !isVr && selection.isLocalPlayer() && FirstPersonManager.isActive();
+        var state = modelData.entityState();
+        long currentFrame = RenderPriorityService.get().currentFrameIndex();
+        boolean alreadyPrepared = state != null && state.lastBatchPreparedFrame == currentFrame;
 
-        boolean scripted = ScriptedModelStateClient.updateAnimation(player, modelData, !isVr && !player.isSleeping());
-        if (!selection.isLocalPlayer() && !scripted) {
-            com.shiroha.mmdskin.player.sync.PresentationClient.apply(player, modelData);
+        if (!alreadyPrepared) {
+            boolean scripted = ScriptedModelStateClient.updateAnimation(player, modelData, !isVr && !player.isSleeping());
+            if (!selection.isLocalPlayer() && !scripted) {
+                com.shiroha.mmdskin.player.sync.PresentationClient.apply(player, modelData);
+            }
+            if (!isVr && !scripted) {
+                AnimationStateManager.updateAnimationState(player, modelData);
+            }
+            consumePendingSignals(player, modelData, selection.isLocalPlayer());
         }
-        if (!isVr && !scripted) {
-            AnimationStateManager.updateAnimationState(player, modelData);
-        }
-        consumePendingSignals(player, modelData, selection.isLocalPlayer());
 
         MutableRenderPose params = PlayerRenderHelper.calculateMutableRenderPose(player, modelData, tickDelta,
                 !isVr && !isFirstPerson);
-        PlayerRagdollRender.apply(player, modelData, params, size[0], tickDelta, !isVr && !isFirstPerson);
-        if (isVr || isFirstPerson) {
-            PlayerRenderHelper.clearFootTerrain(modelData);
-        } else {
-            PlayerRenderHelper.updateFootTerrain(player, modelData, size[0], params.bodyYaw, tickDelta);
+        if (!alreadyPrepared) {
+            PlayerRagdollRender.apply(player, modelData, params, size[0], tickDelta, !isVr && !isFirstPerson);
+            if (isVr || isFirstPerson) {
+                PlayerRenderHelper.clearFootTerrain(modelData);
+            } else {
+                PlayerRenderHelper.updateFootTerrain(player, modelData, size[0], params.bodyYaw, tickDelta);
+            }
+            if (state != null) {
+                if (!isVr && ConfigManager.isWorldClothCollisionEnabled()
+                        && RenderPriorityService.get().shouldUseWorldClothCollision(player)) {
+                    if (state.worldClothTerrain == null) state.worldClothTerrain = new WorldClothTerrain();
+                    state.worldClothTerrain.update(player, model, params, size[0], tickDelta);
+                } else if (state.worldClothTerrain != null) {
+                    state.worldClothTerrain.clear(model);
+                }
+            }
         }
-        var state = modelData.entityState();
-        if (!isVr && ConfigManager.isWorldClothCollisionEnabled()
-                && RenderPriorityService.get().shouldUseWorldClothCollision(player)) {
-            if (state.worldClothTerrain == null) state.worldClothTerrain = new WorldClothTerrain();
-            state.worldClothTerrain.update(player, model, params, size[0], tickDelta);
-        } else if (state.worldClothTerrain != null) {
-            state.worldClothTerrain.clear(model);
+        if (selection.isLocalPlayer()) {
+            FirstPersonManager.syncRenderTransform(size[0], modelConfig.modelScale, modelData.renderProperties(), params.rotation(), modelData.animationLibrary().sleepYawOffsetDegrees());
         }
         boolean needsPostRenderSync = selection.isLocalPlayer();
 
         matrixStack.pushPose();
         try {
+            if (!isVr) matrixStack.translate(0.0, PlayerRenderHelper.crouchOriginCorrection(player), 0.0);
+            if (isFirstPerson && FirstPersonManager.shouldUseModelShiftAlignment(player)) {
+                FirstPersonManager.refreshEyeBonePosition(modelHandle);
+                Vec3 modelShift = FirstPersonManager.computeFirstPersonModelShift(
+                        player, tickDelta, size[0], modelConfig.modelScale, params);
+                if (modelShift != null && (modelShift.x != 0.0d || modelShift.y != 0.0d || modelShift.z != 0.0d)) {
+                    matrixStack.translate(modelShift.x, modelShift.y, modelShift.z);
+                }
+            }
             matrixStack.scale(size[0], size[0], size[0]);
             RenderSystem.setShader(GameRenderer::getRendertypeEntityTranslucentShader);
             RenderScene context = isFirstPerson ? RenderScene.FIRST_PERSON : RenderScene.WORLD;
@@ -169,6 +190,67 @@ final class PlayerModelRenderCoordinator {
             abstractModel.setVrActive(false);
             MmdSkinRendererPlayerHelper.resetModelAnimationState(player, modelData);
         }
+    }
+
+    /** 供帧首并行批量更新器调用：同步玩家动画、脚步地形、布料地形并返回本帧渲染姿态。 */
+    public static RenderScene prepareWorldStateForBatch(AbstractClientPlayer player,
+                                                        ManagedModel modelData,
+                                                        String selectedModel,
+                                                        boolean isLocalPlayer,
+                                                        float tickDelta,
+                                                        long currentFrame,
+                                                        MutableRenderPose outPose) {
+        ModelInstance model = modelData.modelInstance();
+        VrRuntimePort vrRuntime = FirstPersonManager.vrRuntime();
+        float[] size = PlayerRenderHelper.getModelSize(modelData);
+        boolean isVr = isLocalPlayer && vrRuntime.isLocalPlayerInVr();
+        syncVrState(modelData, player, tickDelta, isVr, vrRuntime);
+
+        ModelConfigData modelConfig = ModelConfigManager.getConfig(selectedModel);
+        float combinedScale = size[0] * modelConfig.modelScale;
+        if (isLocalPlayer) {
+            FirstPersonManager.preRender(model.getModelHandle(), combinedScale, true);
+        }
+        boolean isFirstPerson = !isVr && isLocalPlayer && FirstPersonManager.isActive();
+
+        boolean scripted = ScriptedModelStateClient.updateAnimation(player, modelData, !isVr && !player.isSleeping());
+        if (!isLocalPlayer && !scripted) {
+            com.shiroha.mmdskin.player.sync.PresentationClient.apply(player, modelData);
+        }
+        if (!isVr && !scripted) {
+            AnimationStateManager.updateAnimationState(player, modelData);
+        }
+        consumePendingSignals(player, modelData, isLocalPlayer);
+
+        MutableRenderPose params = PlayerRenderHelper.calculateMutableRenderPose(player, modelData, tickDelta,
+                !isVr && !isFirstPerson);
+        PlayerRagdollRender.apply(player, modelData, params, size[0], tickDelta, !isVr && !isFirstPerson);
+        if (isLocalPlayer) {
+            FirstPersonManager.syncRenderTransform(size[0], modelConfig.modelScale, modelData.renderProperties(), params.rotation(), modelData.animationLibrary().sleepYawOffsetDegrees());
+        }
+        if (isVr || isFirstPerson) {
+            PlayerRenderHelper.clearFootTerrain(modelData);
+        } else {
+            PlayerRenderHelper.updateFootTerrain(player, modelData, size[0], params.bodyYaw, tickDelta);
+        }
+        var state = modelData.entityState();
+        if (state != null) {
+            if (!isVr && ConfigManager.isWorldClothCollisionEnabled()
+                    && RenderPriorityService.get().shouldUseWorldClothCollision(player)) {
+                if (state.worldClothTerrain == null) state.worldClothTerrain = new WorldClothTerrain();
+                state.worldClothTerrain.update(player, model, params, size[0], tickDelta);
+            } else if (state.worldClothTerrain != null) {
+                state.worldClothTerrain.clear(model);
+            }
+            state.lastBatchPreparedFrame = currentFrame;
+        }
+
+        outPose.bodyYaw = params.bodyYaw;
+        outPose.bodyPitch = params.bodyPitch;
+        outPose.glideRotation = params.glideRotation;
+        outPose.bodyRotation = params.bodyRotation;
+        outPose.translation.set(params.translation);
+        return isFirstPerson ? RenderScene.FIRST_PERSON : RenderScene.WORLD;
     }
 
     private static void consumePendingSignals(AbstractClientPlayer player,

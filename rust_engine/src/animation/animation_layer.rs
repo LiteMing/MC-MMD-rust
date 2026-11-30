@@ -198,9 +198,26 @@ impl AnimationLayer {
         self.current_frame = 0.0;
 
         if !snapshot.is_empty() {
-            // 开始过渡
+            // HAST-SEC 自适应角差过渡：姿态跨度大时自动平滑拉长过渡，防止手臂/上身抽动
+            let mut max_gap_rad = 0.0f32;
+            if let Some(ref next_anim) = self.animation {
+                for (&bone_idx, from_pose) in &snapshot.bone_poses {
+                    if let Some(bone) = bone_manager.get_bone(bone_idx) {
+                        if next_anim.contains_bone_track(&bone.name) {
+                            let target_rot = next_anim.get_bone_transform(&bone.name, 0, 0.0).orientation;
+                            let dot = from_pose.rotation.dot(target_rot).abs().clamp(0.0, 1.0);
+                            let gap = 2.0 * dot.acos();
+                            if gap > max_gap_rad {
+                                max_gap_rad = gap;
+                            }
+                        }
+                    }
+                }
+            }
+            let effective_duration = adaptive_transition_duration(transition_time, max_gap_rad);
+
             self.transition_snapshot = Some(snapshot);
-            self.transition_duration = transition_time;
+            self.transition_duration = effective_duration;
             self.transition_progress = 0.0;
             self.state = AnimationLayerState::Transitioning;
             self.effective_weight = self.config.weight;
@@ -652,6 +669,10 @@ impl AnimationLayerManager {
         }
     }
 
+    pub fn has_transition(&self) -> bool {
+        self.layers.iter().any(|layer| layer.enabled && layer.state == AnimationLayerState::Transitioning)
+    }
+
     /// 评估所有层（带权重归一化）
     pub fn evaluate_normalized(
         &mut self,
@@ -724,6 +745,16 @@ impl Default for AnimationLayerManager {
     fn default() -> Self {
         Self::new(4)
     }
+}
+
+/// 根据首帧骨骼角差自适应拉伸过渡时间（小幅切换干脆利落，大幅摆臂自然丝滑）
+fn adaptive_transition_duration(base_duration: f32, max_angular_gap_rad: f32) -> f32 {
+    if base_duration <= 0.0 {
+        return 0.0;
+    }
+    let t = ((max_angular_gap_rad - 0.35) / (1.75 - 0.35)).clamp(0.0, 1.0);
+    let smooth = t * t * (3.0 - 2.0 * t);
+    (base_duration * (1.0 + 0.85 * smooth)).min(0.75_f32.max(base_duration))
 }
 
 #[cfg(test)]
@@ -818,5 +849,16 @@ mod tests {
                 assert!(clip.contains_bone_track("右足ＩＫ"));
             }
         }
+    }
+
+    #[test]
+    fn adaptive_transition_duration_scales_with_pose_angular_gap() {
+        let base = 0.22;
+        let small = adaptive_transition_duration(base, 0.15);
+        let medium = adaptive_transition_duration(base, 1.05);
+        let large = adaptive_transition_duration(base, 2.20);
+        assert!((small - base).abs() < 1e-5);
+        assert!(medium > base && medium < large);
+        assert!(large > base * 1.7 && large <= 0.75);
     }
 }

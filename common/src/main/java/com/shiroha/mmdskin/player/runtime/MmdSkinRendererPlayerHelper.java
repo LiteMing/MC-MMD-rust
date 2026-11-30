@@ -25,8 +25,18 @@ public final class MmdSkinRendererPlayerHelper {
         String playerName = player.getName().getString();
         Minecraft mc = Minecraft.getInstance();
         boolean isLocalPlayer = mc.player != null && mc.player.getUUID().equals(player.getUUID());
+        boolean renderEnabled = isLocalPlayer
+                ? com.shiroha.mmdskin.config.ConfigManager.isOwnPlayerMmdRenderingEnabled()
+                : com.shiroha.mmdskin.config.ConfigManager.isOtherPlayersMmdRenderingEnabled();
         String selectedModel = PlayerModelSyncService.getPlayerModel(player.getUUID(), playerName, isLocalPlayer);
-        return selectedModel != null && !selectedModel.isEmpty() && !selectedModel.equals(UIConstants.DEFAULT_MODEL_NAME);
+        return isUsingMmdModel(selectedModel, renderEnabled);
+    }
+
+    public static boolean isUsingMmdModel(String selectedModel, boolean renderEnabled) {
+        return renderEnabled
+                && selectedModel != null
+                && !selectedModel.isEmpty()
+                && !selectedModel.equals(UIConstants.DEFAULT_MODEL_NAME);
     }
 
     private MmdSkinRendererPlayerHelper() {
@@ -101,6 +111,7 @@ public final class MmdSkinRendererPlayerHelper {
         modelData.entityState().gesture = null;
         clearOverlayLayers(model);
         modelData.entityState().invalidateStateLayers();
+        model.suspendPhysicsForStage();
         model.setLayerLoop(0, true);
         model.transitionAnim(animHandle, 0, STAGE_TRANSITION_TIME);
         modelData.entityState().playCustomAnim = true;
@@ -115,6 +126,8 @@ public final class MmdSkinRendererPlayerHelper {
         if (modelData == null || modelData.modelInstance() == null || modelData.entityState() == null) return;
 
         ModelInstance model = modelData.modelInstance();
+        boolean wasOnStage = modelData.entityState().playStageAnim;
+        if (wasOnStage) model.suspendPhysicsForStageExit();
         modelData.entityState().gesture = null;
         modelData.entityState().playCustomAnim = false;
         modelData.entityState().playStageAnim = false;
@@ -125,6 +138,8 @@ public final class MmdSkinRendererPlayerHelper {
 
         if (player instanceof AbstractClientPlayer clientPlayer) {
             AnimationStateManager.updateAnimationState(clientPlayer, modelData);
+        } else if (wasOnStage) {
+            model.transitionAnim(0, 0, STAGE_TRANSITION_TIME);
         }
     }
 

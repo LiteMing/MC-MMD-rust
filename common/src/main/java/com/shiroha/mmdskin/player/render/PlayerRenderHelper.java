@@ -3,6 +3,7 @@ package com.shiroha.mmdskin.player.render;
 import com.shiroha.mmdskin.model.runtime.ManagedModel;
 import com.shiroha.mmdskin.compat.BarrelRollCompat;
 import com.shiroha.mmdskin.model.runtime.ModelRenderProperties;
+import com.shiroha.mmdskin.player.animation.AnimationStateManager;
 import com.shiroha.mmdskin.player.runtime.FirstPersonManager;
 import com.shiroha.mmdskin.player.runtime.EntityAnimState;
 import com.shiroha.mmdskin.render.scene.MutableRenderPose;
@@ -18,6 +19,11 @@ public final class PlayerRenderHelper {
 
     private PlayerRenderHelper() {}
 
+    /** The VMD pose already lowers the pelvis while keeping its soles planted. */
+    public static double crouchOriginCorrection(net.minecraft.world.entity.player.Player player) {
+        return player.isCrouching() ? 0.125 : 0.0;
+    }
+
     public static MutableRenderPose calculateMutableRenderPose(AbstractClientPlayer player, ManagedModel modelData, float tickDelta) {
         return calculateMutableRenderPose(player, modelData, tickDelta, true);
     }
@@ -27,14 +33,19 @@ public final class PlayerRenderHelper {
         MutableRenderPose params = new MutableRenderPose();
         ModelRenderProperties renderProperties = modelData.renderProperties();
         float vrBodyYaw = FirstPersonManager.vrRuntime().getBodyYawDegrees(player, tickDelta);
-        params.bodyYaw = Float.isFinite(vrBodyYaw) ? vrBodyYaw : player.yBodyRot;
+        params.bodyYaw = Float.isFinite(vrBodyYaw) ? vrBodyYaw : Mth.rotLerp(tickDelta, player.yBodyRotO, player.yBodyRot);
         params.bodyPitch = 0.0f;
         params.translation.zero();
 
         var flightLean = modelData.entityState().flightLean;
+        boolean swimmingPose = AnimationStateManager.isSwimmingPose(player);
         boolean leanAllowed = allowFlightLean && player.isAlive() && !modelData.entityState().playStageAnim
-                && !player.isPassenger() && !player.isSleeping() && !player.isSwimming() && !player.isVisuallyCrawling();
+                && !player.isPassenger() && !player.isSleeping() && !swimmingPose && !player.isVisuallyCrawling();
         if (!leanAllowed || player.isFallFlying()) flightLean.reset();
+
+        if (!player.isAlive()) {
+            return params;
+        }
 
         if (player.isFallFlying()) {
             float duration = player.getFallFlyingTicks() + tickDelta;
@@ -55,11 +66,27 @@ public final class PlayerRenderHelper {
                     .rotateY(bank * Mth.DEG_TO_RAD);
             params.translation.set(renderProperties.flyingTranslation());
         } else if (player.isSleeping()) {
-            params.bodyYaw = player.getBedOrientation().toYRot() + 180.0f;
+            var bedDir = player.getBedOrientation();
+            if (bedDir != null) {
+                params.bodyYaw = bedDir.toYRot() + modelData.animationLibrary().sleepYawOffsetDegrees();
+            }
             params.bodyPitch = renderProperties.sleepingPitch();
             params.translation.set(renderProperties.sleepingTranslation());
-        } else if (player.isSwimming()) {
-            params.bodyPitch = player.getXRot() + renderProperties.swimmingPitch();
+        } else if (player.isPassenger()) {
+            // 骑乘时保持直立姿态，与动画状态机优先级一致
+        } else if (swimmingPose) {
+            float xRot = Mth.lerp(tickDelta, player.xRotO, player.getXRot());
+            if (!Float.isFinite(vrBodyYaw)) {
+                params.bodyYaw = Mth.rotLerp(tickDelta, player.yRotO, player.getYRot());
+            }
+            if (modelData.animationLibrary().isSwimAnimationUpright()) {
+                float swimAmount = player.getSwimAmount(tickDelta);
+                float blend = swimAmount > 0.0f ? swimAmount : 1.0f;
+                params.bodyPitch = blend * (90.0f + xRot) + renderProperties.swimmingPitch();
+                params.glideRotation = new Quaternionf().rotationX(params.bodyPitch * Mth.DEG_TO_RAD);
+            } else {
+                params.bodyPitch = xRot + renderProperties.swimmingPitch();
+            }
             params.translation.set(renderProperties.swimmingTranslation());
         } else if (player.isVisuallyCrawling()) {
             params.bodyPitch = renderProperties.crawlingPitch();
@@ -113,7 +140,9 @@ public final class PlayerRenderHelper {
         var context = CollisionContext.of(player);
         var pos = new BlockPos.MutableBlockPos();
         java.util.Arrays.fill(offsets, 0f);
-        offsets[12] = feet[2] <= 0.12f && feet[5] <= 0.12f && mask == 3 && state != EntityAnimState.State.Sprint
+        boolean plantedCrouch = state == EntityAnimState.State.Sneak;
+        offsets[13] = plantedCrouch ? 1f : 0f;
+        offsets[12] = (plantedCrouch || (feet[2] <= 0.12f && feet[5] <= 0.12f)) && mask == 3 && state != EntityAnimState.State.Sprint
                 && state != EntityAnimState.State.Land
                 && Math.hypot(player.getX() - player.xo, player.getZ() - player.zo) < 0.13
                 ? 1f : 0f;

@@ -20,11 +20,4 @@ public final class PlayerRenderEntrypoint {
         return PlayerMixinDelegate.handleRender(player, entityYaw, tickDelta, poseStack, buffers, packedLight, isYsmActive);
     }
 
-    public static void renderSceneOverlay(
-            AbstractClientPlayer player,
-            float tickDelta,
-            PoseStack poseStack,
-            int packedLight) {
-        PlayerMixinDelegate.renderSceneModel(player, tickDelta, poseStack, packedLight);
-    }
 }

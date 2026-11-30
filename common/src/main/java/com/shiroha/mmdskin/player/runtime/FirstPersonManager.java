@@ -2,9 +2,21 @@ package com.shiroha.mmdskin.player.runtime;
 
 import com.shiroha.mmdskin.bridge.runtime.NativeModelPort;
 import com.shiroha.mmdskin.config.RuntimeConfigPortHolder;
+import com.shiroha.mmdskin.model.runtime.ModelRenderProperties;
+import com.shiroha.mmdskin.config.FirstPersonCameraMode;
+import com.shiroha.mmdskin.config.RuntimeConfigPort;
+import com.shiroha.mmdskin.player.animation.AnimationStateManager;
 import com.shiroha.mmdskin.player.port.VrRuntimePort;
+import com.shiroha.mmdskin.render.scene.MutableRenderPose;
+import org.joml.Quaternionf;
+import org.joml.Quaternionfc;
+import org.joml.Vector3f;
+import org.joml.Vector3fc;
+import net.minecraft.client.Camera;
 import net.minecraft.client.CameraType;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.player.AbstractClientPlayer;
+import net.minecraft.client.renderer.entity.EntityRenderer;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
@@ -37,6 +49,12 @@ public final class FirstPersonManager {
     private static volatile VrRuntimePort vrRuntimePort = VrRuntimePort.noop();
 
     private static float cachedModelScale = 1.0f;
+    private static float cachedOuterScale = 1.0f;
+    private static float cachedConfigModelScale = 1.0f;
+    private static ModelRenderProperties cachedRenderProperties = ModelRenderProperties.DEFAULT;
+    private static final Quaternionf cachedGlideRotation = new Quaternionf();
+    private static boolean hasCachedGlideRotation = false;
+    private static float cachedSleepYawOffset = 180.0f;
     private static long trackedModelHandle = 0;
     private static boolean activeDesktopFirstPerson = false;
     private static boolean activeVrEyeCamera = false;
@@ -111,21 +129,56 @@ public final class FirstPersonManager {
 
         if (desktopFirstPerson || vrModelActive) {
             cachedModelScale = modelScale;
+            cachedConfigModelScale = cachedOuterScale > 0.0f ? (modelScale / cachedOuterScale) : modelScale;
         }
     }
 
-    public static void postRender(long modelHandle, Player player, float tickDelta) {
-        if (activeDesktopFirstPerson && modelHandle != 0 && !player.isFallFlying()) {
+    public static void syncRenderTransform(float outerScale,
+                                           float configModelScale,
+                                           ModelRenderProperties renderProperties,
+                                           Quaternionfc glideRotation) {
+        syncRenderTransform(outerScale, configModelScale, renderProperties, glideRotation, 180.0f);
+    }
+
+    public static void syncRenderTransform(float outerScale,
+                                           float configModelScale,
+                                           ModelRenderProperties renderProperties,
+                                           Quaternionfc glideRotation,
+                                           float sleepYawOffsetDegrees) {
+        cachedSleepYawOffset = Float.isFinite(sleepYawOffsetDegrees) ? sleepYawOffsetDegrees : 180.0f;
+        cachedOuterScale = Float.isFinite(outerScale) && outerScale > 0.0f ? outerScale : 1.0f;
+        cachedConfigModelScale = Float.isFinite(configModelScale) && configModelScale > 0.0f ? configModelScale : 1.0f;
+        cachedModelScale = cachedOuterScale * cachedConfigModelScale;
+        cachedRenderProperties = renderProperties != null ? renderProperties : ModelRenderProperties.DEFAULT;
+        if (glideRotation != null) {
+            cachedGlideRotation.set(glideRotation);
+            hasCachedGlideRotation = true;
+        } else {
+            hasCachedGlideRotation = false;
+        }
+    }
+
+    public static boolean refreshEyeBonePosition(long modelHandle) {
+        if (activeDesktopFirstPerson && modelHandle != 0) {
             try {
                 modelPort.getEyeBonePosition(modelHandle, eyeBonePos);
-                eyeBoneValid = (eyeBonePos[0] != 0.0f || eyeBonePos[1] != 0.0f || eyeBonePos[2] != 0.0f);
+                eyeBoneValid = Float.isFinite(eyeBonePos[0])
+                        && Float.isFinite(eyeBonePos[1])
+                        && Float.isFinite(eyeBonePos[2])
+                        && (eyeBonePos[0] != 0.0f || eyeBonePos[1] != 0.0f || eyeBonePos[2] != 0.0f);
+                return eyeBoneValid;
             } catch (Exception e) {
                 logger.warn("GetEyeBonePosition failed for model {}", modelHandle, e);
                 clearEyeBoneState();
+                return false;
             }
-        } else {
-            clearEyeBoneState();
         }
+        clearEyeBoneState();
+        return false;
+    }
+
+    public static void postRender(long modelHandle, Player player, float tickDelta) {
+        refreshEyeBonePosition(modelHandle);
         updateVrModelRootOffset(player, tickDelta);
     }
 
@@ -134,9 +187,43 @@ public final class FirstPersonManager {
         return activeDesktopFirstPerson;
     }
 
+    /** 判断实体是否处于游泳或鞘翅滑翔等大幅度身体旋转姿态。 */
+    public static boolean isLargeBodyRotationPose(Entity entity) {
+        return entity instanceof Player player && (AnimationStateManager.isSwimmingPose(player) || player.isFallFlying());
+    }
+
+    /** 纯策略判断：桌面第一人称是否采用“原版镜头 + 平移模型头部对齐镜头”。 */
+    public static boolean shouldUseModelShiftAlignment(boolean swimming,
+                                                       boolean fallFlying,
+                                                       FirstPersonCameraMode mode) {
+        if (mode == FirstPersonCameraMode.VANILLA_CAMERA) {
+            return true;
+        }
+        return swimming || fallFlying;
+    }
+
+    /** 判断桌面第一人称在当前实体姿态下是否采用“原版镜头 + 模型头部对齐镜头”。 */
+    public static boolean shouldUseModelShiftAlignment(Entity entity) {
+        if (!isActive()) {
+            return false;
+        }
+        boolean swimming = entity instanceof Player player && AnimationStateManager.isSwimmingPose(player);
+        boolean fallFlying = entity instanceof Player player && player.isFallFlying();
+        return shouldUseModelShiftAlignment(swimming, fallFlying, RuntimeConfigPortHolder.get().getFirstPersonCameraMode());
+    }
+
+    /** 判断桌面第一人称在当前实体姿态下是否应移动相机以跟随模型动画眼睛骨骼。 */
+    public static boolean shouldMoveCameraToEyeBone(Entity entity) {
+        return isActive() && isEyeBoneValid() && !shouldUseModelShiftAlignment(entity);
+    }
+
     public static boolean isEyeCameraActive() {
         ensureActiveState();
-        return activeDesktopFirstPerson || activeVrEyeCamera;
+        if (activeVrEyeCamera) {
+            return true;
+        }
+        Minecraft mc = Minecraft.getInstance();
+        return activeDesktopFirstPerson && mc != null && !shouldUseModelShiftAlignment(mc.player);
     }
 
     public static boolean isVrEyeCameraActive() {
@@ -163,9 +250,144 @@ public final class FirstPersonManager {
         out[2] = eyeBonePos[2] * scale;
     }
 
+    /**
+     * 将模型局部空间的眼睛骨骼坐标按与模型渲染 PoseStack 完全一致的顺序变换到世界空间偏移。
+     * 渲染矩阵顺序：Scale(outerScale) * RotateY(-bodyYaw) * (glideRotation ? rotateGlide : RotateX(bodyPitch)) * Translate(translation) * Scale(innerScale)
+     */
+    public static Vec3 transformEyePositionToWorldOffset(float[] eyeBone,
+                                                         float innerScale,
+                                                         float outerScale,
+                                                         Vector3fc translation,
+                                                         float bodyPitchDegrees,
+                                                         Quaternionfc glideRotation,
+                                                         float bodyYawDegrees) {
+        Vector3f pos = new Vector3f(
+                eyeBone[0] * innerScale,
+                eyeBone[1] * innerScale,
+                eyeBone[2] * innerScale
+        );
+        if (translation != null) {
+            pos.add(translation);
+        }
+        if (glideRotation != null) {
+            pos.y -= 0.86f;
+            glideRotation.transform(pos);
+            pos.y += 0.86f;
+        } else if (bodyPitchDegrees != 0.0f) {
+            pos.rotateX(bodyPitchDegrees * Mth.DEG_TO_RAD);
+        }
+        pos.rotateY(-bodyYawDegrees * Mth.DEG_TO_RAD);
+        pos.mul(outerScale);
+        return new Vec3(pos.x, pos.y, pos.z);
+    }
+
+    /**
+     * 计算桌面第一人称模型世界空间平移量，使模型当前帧动画眼睛骨骼对准原版默认镜头（并应用用户前后/上下偏移）。
+     * 相机保持原版位置不动，避免动画导致镜头穿模方块，同时统一覆盖站立、潜行、游泳、鞘翅滑翔、爬行与自定义动作。
+     */
+    public static Vec3 computeFirstPersonModelShift(Vec3 cameraPos,
+                                                    Vec3 playerOrigin,
+                                                    Vec3 renderOffset,
+                                                    float[] eyeBone,
+                                                    float innerScale,
+                                                    float outerScale,
+                                                    Vector3fc translation,
+                                                    float bodyPitchDegrees,
+                                                    Quaternionfc glideRotation,
+                                                    float bodyYawDegrees,
+                                                    Vec3 cameraForward,
+                                                    Vec3 cameraUp,
+                                                    double forwardOffset,
+                                                    double verticalOffset) {
+        if (cameraPos == null || playerOrigin == null || eyeBone == null || eyeBone.length < 3) {
+            return Vec3.ZERO;
+        }
+        Vec3 effectiveRenderOffset = renderOffset != null ? renderOffset : Vec3.ZERO;
+        Vec3 eyeWorldOffset = transformEyePositionToWorldOffset(
+                eyeBone, innerScale, outerScale, translation, bodyPitchDegrees, glideRotation, bodyYawDegrees);
+        Vec3 eyeWorldPos = playerOrigin.add(effectiveRenderOffset).add(eyeWorldOffset);
+
+        Vec3 camOffset = Vec3.ZERO;
+        if (forwardOffset != 0.0d && cameraForward != null) {
+            camOffset = camOffset.add(cameraForward.scale(forwardOffset));
+        }
+        if (verticalOffset != 0.0d && cameraUp != null) {
+            camOffset = camOffset.add(cameraUp.scale(verticalOffset));
+        }
+
+        Vec3 shift = cameraPos.subtract(eyeWorldPos).subtract(camOffset);
+        if (!Double.isFinite(shift.x) || !Double.isFinite(shift.y) || !Double.isFinite(shift.z)) {
+            return Vec3.ZERO;
+        }
+        return shift;
+    }
+
+    /** 基于当前帧原版主相机与模型渲染姿态，计算桌面第一人称模型世界空间对齐偏移。 */
+    public static Vec3 computeFirstPersonModelShift(AbstractClientPlayer player,
+                                                    float tickDelta,
+                                                    float outerScale,
+                                                    float configModelScale,
+                                                    MutableRenderPose params) {
+        if (player == null || !eyeBoneValid || params == null) {
+            return Vec3.ZERO;
+        }
+
+        Minecraft mc = Minecraft.getInstance();
+        Camera camera = mc.gameRenderer != null ? mc.gameRenderer.getMainCamera() : null;
+        boolean useMainCamera = camera != null && camera.isInitialized() && camera.getEntity() == player;
+        Vec3 cameraPos = useMainCamera ? camera.getPosition() : getVanillaEyePosition(player, tickDelta);
+
+        Vec3 playerOrigin = new Vec3(
+                Mth.lerp(tickDelta, player.xo, player.getX()),
+                Mth.lerp(tickDelta, player.yo, player.getY()),
+                Mth.lerp(tickDelta, player.zo, player.getZ())
+        );
+
+        Vec3 renderOffset = getEntityRenderOffset(player, tickDelta);
+
+        Vec3 cameraForward;
+        Vec3 cameraUp;
+        if (useMainCamera) {
+            Vector3f look = camera.getLookVector();
+            Vector3f up = camera.getUpVector();
+            cameraForward = new Vec3(look.x(), look.y(), look.z());
+            cameraUp = new Vec3(up.x(), up.y(), up.z());
+        } else {
+            float lookPitchRad = player.getViewXRot(tickDelta) * Mth.DEG_TO_RAD;
+            float lookYawRad = player.getViewYRot(tickDelta) * Mth.DEG_TO_RAD;
+            float cosP = Mth.cos(lookPitchRad);
+            float sinP = Mth.sin(lookPitchRad);
+            float cosY = Mth.cos(lookYawRad);
+            float sinY = Mth.sin(lookYawRad);
+            cameraForward = new Vec3(-sinY * cosP, -sinP, cosY * cosP);
+            cameraUp = new Vec3(-sinY * sinP, cosP, cosY * sinP);
+        }
+
+        RuntimeConfigPort runtimeConfig = RuntimeConfigPortHolder.get();
+        double forwardOffset = runtimeConfig.getFirstPersonCameraForwardOffset();
+        double verticalOffset = runtimeConfig.getFirstPersonCameraVerticalOffset();
+        float safeOuterScale = Float.isFinite(outerScale) && outerScale > 0.0f ? outerScale : 1.0f;
+        float safeConfigScale = Float.isFinite(configModelScale) && configModelScale > 0.0f ? configModelScale : 1.0f;
+
+        return computeFirstPersonModelShift(
+                cameraPos,
+                playerOrigin,
+                renderOffset,
+                eyeBonePos,
+                MODEL_SCALE * safeConfigScale,
+                safeOuterScale,
+                params.translation,
+                params.bodyPitch,
+                params.rotation(),
+                params.bodyYaw,
+                cameraForward,
+                cameraUp,
+                forwardOffset,
+                verticalOffset
+        );
+    }
+
     public static Vec3 getRotatedEyePosition(Entity entity, float partialTick) {
-        float[] eyeOffset = new float[3];
-        getEyeWorldOffset(eyeOffset);
         Vec3 renderOrigin = entity instanceof Player player
                 ? fallbackRenderOrigin(player, partialTick)
                 : new Vec3(
@@ -175,22 +397,57 @@ public final class FirstPersonManager {
                 );
         if (entity instanceof Player player) {
             renderOrigin = renderOrigin.add(getLocalVrModelRootOffset(player));
+            if (!isLocalVrMmdModelActive()) {
+                renderOrigin = renderOrigin.add(getEntityRenderOffset(player, partialTick));
+            }
         }
-        double px = renderOrigin.x;
-        double py = renderOrigin.y;
-        double pz = renderOrigin.z;
 
         float bodyYaw = entity instanceof Player player
                 ? fallbackBodyYawDegrees(player, partialTick)
                 : entity instanceof LivingEntity livingEntity
                 ? Mth.rotLerp(partialTick, livingEntity.yBodyRotO, livingEntity.yBodyRot)
                 : Mth.rotLerp(partialTick, entity.yRotO, entity.getYRot());
-        float yawRad = (float) Math.toRadians(bodyYaw);
-        double sinYaw = Math.sin(yawRad);
-        double cosYaw = Math.cos(yawRad);
-        double worldOffX = eyeOffset[0] * cosYaw - eyeOffset[2] * sinYaw;
-        double worldOffZ = eyeOffset[0] * sinYaw + eyeOffset[2] * cosYaw;
-        return new Vec3(px + worldOffX, py + eyeOffset[1], pz + worldOffZ);
+        float bodyPitch = 0.0f;
+        Vector3fc translation = null;
+        Quaternionfc glideRotation = null;
+
+        if (entity instanceof Player player && player.isAlive()) {
+            ModelRenderProperties props = cachedRenderProperties != null
+                    ? cachedRenderProperties : ModelRenderProperties.DEFAULT;
+            if (player.isFallFlying()) {
+                glideRotation = hasCachedGlideRotation ? cachedGlideRotation : null;
+                translation = props.flyingTranslation();
+            } else if (player.isSleeping()) {
+                var bedDir = player.getBedOrientation();
+                if (bedDir != null) {
+                    bodyYaw = bedDir.toYRot() + cachedSleepYawOffset;
+                }
+                bodyPitch = props.sleepingPitch();
+                translation = props.sleepingTranslation();
+            } else if (player.isPassenger()) {
+                // 骑乘时与 PlayerRenderHelper 保持一致，不应用游泳/爬行俯仰
+            } else if (AnimationStateManager.isSwimmingPose(player)) {
+                if (!isLocalVrMmdModelActive()) {
+                    bodyYaw = Mth.rotLerp(partialTick, player.yRotO, player.getYRot());
+                }
+                if (hasCachedGlideRotation) {
+                    glideRotation = cachedGlideRotation;
+                } else {
+                    bodyPitch = Mth.lerp(partialTick, player.xRotO, player.getXRot()) + props.swimmingPitch();
+                }
+                translation = props.swimmingTranslation();
+            } else if (player.isVisuallyCrawling()) {
+                bodyPitch = props.crawlingPitch();
+                translation = props.crawlingTranslation();
+            } else if (hasCachedGlideRotation) {
+                glideRotation = cachedGlideRotation;
+            }
+        }
+
+        float innerScale = MODEL_SCALE * cachedConfigModelScale;
+        Vec3 worldOffset = transformEyePositionToWorldOffset(
+                eyeBonePos, innerScale, cachedOuterScale, translation, bodyPitch, glideRotation, bodyYaw);
+        return renderOrigin.add(worldOffset);
     }
 
     public static Vec3 getVanillaEyePosition(LivingEntity entity, float partialTick) {
@@ -200,11 +457,53 @@ public final class FirstPersonManager {
         return new Vec3(px, py, pz);
     }
 
+    /** 计算“模型视角”模式下基于眼睛骨骼与前后/上下偏移的相机目标世界坐标。 */
+    public static Vec3 computeModelEyeCameraPosition(Entity entity, float partialTick) {
+        Vec3 boneEyePos = getRotatedEyePosition(entity, partialTick);
+        float originalYaw = entity.getViewYRot(partialTick);
+        float originalPitch = entity.getViewXRot(partialTick);
+        float lookPitchRad = originalPitch * Mth.DEG_TO_RAD;
+        float lookYawRad = originalYaw * Mth.DEG_TO_RAD;
+        float cosLookPitch = Mth.cos(lookPitchRad);
+        float sinLookPitch = Mth.sin(lookPitchRad);
+        float cosLookYaw = Mth.cos(lookYawRad);
+        float sinLookYaw = Mth.sin(lookYawRad);
+        RuntimeConfigPort runtimeConfig = RuntimeConfigPortHolder.get();
+
+        double forwardOffset = runtimeConfig.getFirstPersonCameraForwardOffset();
+        double verticalOffset = runtimeConfig.getFirstPersonCameraVerticalOffset();
+
+        double rotatedY = verticalOffset * cosLookPitch - forwardOffset * sinLookPitch;
+        double horizontalDist = verticalOffset * sinLookPitch + forwardOffset * cosLookPitch;
+
+        double targetX = boneEyePos.x + (double) (sinLookYaw * (float) (-horizontalDist));
+        double targetY = boneEyePos.y + (double) rotatedY;
+        double targetZ = boneEyePos.z + (double) (cosLookYaw * (float) horizontalDist);
+        return new Vec3(targetX, targetY, targetZ);
+    }
+
+    /** 仅当桌面第一人称实际移动了相机到模型眼睛骨骼时，启用原版 reach 距离校验。 */
     public static boolean shouldUseVanillaReachValidation(LivingEntity entity) {
-        if (!isActive() || !isEyeBoneValid()) return false;
+        if (!shouldMoveCameraToEyeBone(entity)) return false;
         Minecraft mc = Minecraft.getInstance();
         if (mc.player == null || !mc.player.getUUID().equals(entity.getUUID())) return false;
         return mc.options.getCameraType() == CameraType.FIRST_PERSON;
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Vec3 getEntityRenderOffset(Player player, float tickDelta) {
+        if (player == null) {
+            return Vec3.ZERO;
+        }
+        Minecraft mc = Minecraft.getInstance();
+        if (mc != null && mc.getEntityRenderDispatcher() != null) {
+            EntityRenderer<? super Player> renderer = mc.getEntityRenderDispatcher().getRenderer(player);
+            if (renderer != null) {
+                return renderer.getRenderOffset(player, tickDelta).add(0.0,
+                        com.shiroha.mmdskin.player.render.PlayerRenderHelper.crouchOriginCorrection(player), 0.0);
+            }
+        }
+        return Vec3.ZERO;
     }
 
     public static Vec3 getVrCameraPosition(Entity entity, float partialTick) {
@@ -224,6 +523,11 @@ public final class FirstPersonManager {
         activeVrEyeCamera = false;
         trackedModelHandle = 0;
         cachedModelScale = 1.0f;
+        cachedOuterScale = 1.0f;
+        cachedConfigModelScale = 1.0f;
+        cachedRenderProperties = ModelRenderProperties.DEFAULT;
+        hasCachedGlideRotation = false;
+        cachedSleepYawOffset = 180.0f;
         clearEyeBoneState();
         clearVrModelRootOffset();
         lastCameraPos = Vec3.ZERO;
