@@ -102,7 +102,7 @@ fn main() {
     // MSVC 需要链接 C++ 运行时
     if target.contains("msvc") {
         // cc crate 自动处理
-    } else if target.contains("apple") {
+    } else if target.contains("apple") || target.contains("freebsd") || target.contains("openbsd") {
         println!("cargo:rustc-link-lib=c++");
     } else {
         println!("cargo:rustc-link-lib=stdc++");
