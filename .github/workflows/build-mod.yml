@@ -659,7 +659,7 @@ jobs:
           if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
             TAG="${GITHUB_REF_NAME}"
           else
-            TAG="v1.5.1"
+            TAG="v1.0.6"
           fi
           echo "tag=$TAG" >> $GITHUB_OUTPUT
           echo "发布标签: $TAG"
