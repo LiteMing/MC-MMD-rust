@@ -35,7 +35,7 @@ final class TextureGpuLoader {
             buf.rewind();
             uploadPixels(width, height, hasAlpha, buf);
             configureTexture();
-            return buildTexture(texId, width, height, hasAlpha);
+            return buildTexture(texId, width, height, hasAlpha, buf);
         } catch (RuntimeException | Error e) {
             deleteGlTexture(texId);
             throw e;
@@ -71,7 +71,7 @@ final class TextureGpuLoader {
             GL46C.glBindTexture(GL46C.GL_TEXTURE_2D, texId);
             uploadPixels(pre.width, pre.height, pre.hasAlpha, pre.pixelData());
             configureTexture();
-            return buildTexture(texId, pre.width, pre.height, pre.hasAlpha);
+            return buildTexture(texId, pre.width, pre.height, pre.hasAlpha, pre.pixelData());
         } catch (RuntimeException | Error e) {
             deleteGlTexture(texId);
             throw e;
@@ -158,10 +158,30 @@ final class TextureGpuLoader {
         return texels * channels;
     }
 
-    private static TextureRepository.Texture buildTexture(int texId, int w, int h, boolean hasAlpha) {
+    // Sample the already decoded pixels once. Transparent atlas padding carries no color weight.
+    static int representativeRgb(ByteBuffer pixels, int width, int height, boolean alpha) {
+        int cols = Math.min(width, 12), rows = Math.min(height, 12);
+        int r = 0, g = 0, b = 0, weight = 0;
+        for (int row = 0; row < rows; row++) {
+            int y = (2 * row + 1) * height / (2 * rows);
+            for (int col = 0; col < cols; col++) {
+                int x = (2 * col + 1) * width / (2 * cols);
+                int i = (y * width + x) * (alpha ? 4 : 3);
+                int a = alpha ? pixels.get(i + 3) & 255 : 255;
+                r += a * (pixels.get(i) & 255);
+                g += a * (pixels.get(i + 1) & 255);
+                b += a * (pixels.get(i + 2) & 255);
+                weight += a;
+            }
+        }
+        return weight == 0 ? 0xFFFFFF : (r / weight << 16) | (g / weight << 8) | (b / weight);
+    }
+
+    private static TextureRepository.Texture buildTexture(int texId, int w, int h, boolean hasAlpha, ByteBuffer pixels) {
         TextureRepository.Texture t = new TextureRepository.Texture();
         t.tex = texId;
         t.hasAlpha = hasAlpha;
+        t.representativeRgb = representativeRgb(pixels, w, h, hasAlpha);
         t.width = w;
         t.height = h;
         t.vramSize = (long) w * h * (hasAlpha ? 4 : 3);

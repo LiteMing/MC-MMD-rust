@@ -15,6 +15,8 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.level.biome.Biome;
+import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.phys.shapes.CollisionContext;
 import org.joml.Quaternionfc;
 import org.joml.Vector3f;
@@ -57,10 +59,11 @@ public final class SurfaceRain {
     private long lastStep;
     private long lastWeatherSample;
     private long lastWetnessUpdate;
-    private float exposure;
+    private WeatherExposure exposure = WeatherExposure.NONE;
     private float wetness;
     private float drawWetness;
     private float droplets;
+    private float snowSpecks;
     private int referenceBuffer;
     private int ownedReferenceBuffer;
     private boolean referenceUnavailable;
@@ -89,19 +92,23 @@ public final class SurfaceRain {
                                ModelMaterial[] materials, ByteBuffer submeshes, int submeshCount,
                                SubMeshDrawHelper.AlphaResolver alpha, Supplier<float[]> bounds) {}
 
+    private record WeatherExposure(float rain, float snow) {
+        private static final WeatherExposure NONE = new WeatherExposure(0, 0);
+
+        float strength() { return rain + snow; }
+    }
+
     public SurfaceRain update(Entity entity, NativeRenderBackendPort backend, long handle, int vertexCount,
                               int positions, int normals, int originalPositions, float pitch, Quaternionfc bodyRotation,
                               OccluderMesh occluders) {
         boolean enabled = ConfigManager.isSurfaceRainEnabled();
-        if (enabled && entity != null && vertexCount <= MAX_VERTICES) {
-            ensureReferenceBuffer(backend, handle, vertexCount, originalPositions);
-        }
         if (!enabled || entity == null) {
             if (!enabled && program >= 0) clearShaders();
             clearWetSurface();
             wetness = 0;
-            exposure = 0;
+            exposure = WeatherExposure.NONE;
             droplets = 0;
+            snowSpecks = 0;
             lastWetnessUpdate = 0;
             lastWeatherSample = 0;
             return null;
@@ -115,6 +122,7 @@ public final class SurfaceRain {
         if (elapsed > 1f) {
             wetness = Math.max(0, wetness - (elapsed - 0.2f) / 12f);
             droplets = 0;
+            snowSpecks = 0;
             elapsed = 0.2f;
         }
         lastWetnessUpdate = now;
@@ -122,14 +130,16 @@ public final class SurfaceRain {
             exposure = sampleExposure(entity);
             lastWeatherSample = now;
         }
-        droplets = exposure == 0f ? Math.max(0f, droplets - elapsed / SHELTER_DROPLET_FADE_SECONDS)
-                : Mth.lerp(1f - (float) Math.exp(-elapsed * 4f), droplets, exposure);
-        wetness = Mth.clamp(wetness + elapsed * (0.64f * exposure * (1f - wetness)
-                - (1f - exposure) / 12f), 0f, 1f);
-        if (wetness <= 0.002f) {
+        boolean snowOnly = exposure.snow() > 0f && exposure.rain() == 0f;
+        droplets = snowOnly ? 0f : approachPrecipitation(droplets, exposure.rain(), elapsed);
+        snowSpecks = approachPrecipitation(snowSpecks, exposure.snow(), elapsed);
+        wetness = snowOnly ? 0f : Mth.clamp(wetness + elapsed * (0.64f * exposure.rain() * (1f - wetness)
+                - (1f - exposure.rain()) / 12f), 0f, 1f);
+        if (wetness <= 0.002f && droplets < 0.005f && snowSpecks < 0.005f) {
             clearWetSurface();
             return null;
         }
+        ensureReferenceBuffer(backend, handle, vertexCount, originalPositions);
 
         drawWetness = wetness * (float) Mth.clamp((MAX_DISTANCE_SQUARED - distanceSquared)
                 / (MAX_DISTANCE_SQUARED - FULL_DETAIL_DISTANCE_SQUARED), 0, 1);
@@ -150,7 +160,8 @@ public final class SurfaceRain {
             var profiler = RenderPerformanceProfiler.get();
             long start = profiler.startTimer();
             try {
-                if (adjacency == 0 && exposure > 0.01f && (lastAllocation == 0 || now - lastAllocation >= STEP_NANOS)) {
+                if (adjacency == 0 && exposure.strength() > 0.01f
+                        && (lastAllocation == 0 || now - lastAllocation >= STEP_NANOS)) {
                     int slot = freeSlot(now);
                     if (slot >= 0) {
                         lastAllocation = now;
@@ -170,29 +181,43 @@ public final class SurfaceRain {
         return this;
     }
 
-    private float sampleExposure(Entity entity) {
+    private static float approachPrecipitation(float current, float target, float elapsed) {
+        return target == 0f ? Math.max(0f, current - elapsed / SHELTER_DROPLET_FADE_SECONDS)
+                : Mth.lerp(1f - (float) Math.exp(-elapsed * 4f), current, target);
+    }
+
+    private WeatherExposure sampleExposure(Entity entity) {
         var level = entity.level();
-        float rain = level.getRainLevel(1.0f);
-        if (rain <= 0.01f) return 0;
+        float strength = level.getRainLevel(1.0f);
+        if (strength <= 0.01f || !level.dimensionType().hasSkyLight()) return WeatherExposure.NONE;
         var bounds = entity.getBoundingBox();
         double y = bounds.maxY - Math.min(0.10, bounds.getYsize() * 0.10);
         double insetX = Math.min(0.12, bounds.getXsize() * 0.25);
         double insetZ = Math.min(0.12, bounds.getZsize() * 0.25);
         double minX = bounds.minX + insetX, maxX = bounds.maxX - insetX;
         double minZ = bounds.minZ + insetZ, maxZ = bounds.maxZ - insetZ;
-        int exposed = exposedAt(level, (minX + maxX) * 0.5, y, (minZ + maxZ) * 0.5)
-                + exposedAt(level, minX, y, minZ) + exposedAt(level, minX, y, maxZ)
-                + exposedAt(level, maxX, y, minZ) + exposedAt(level, maxX, y, maxZ);
-        return rain * exposed / 5f;
+        int rain = 0, snow = 0;
+        for (int point = 0; point < 5; point++) {
+            double x = point == 4 ? (minX + maxX) * 0.5 : (point & 1) == 0 ? minX : maxX;
+            double z = point == 4 ? (minZ + maxZ) * 0.5 : (point & 2) == 0 ? minZ : maxZ;
+            switch (exposedAt(level, x, y, z)) {
+                case RAIN -> rain++;
+                case SNOW -> snow++;
+                case NONE -> {}
+            }
+        }
+        return new WeatherExposure(strength * rain / 5f, strength * snow / 5f);
     }
 
-    private int exposedAt(Level level, double x, double y, double z) {
+    private Biome.Precipitation exposedAt(Level level, double x, double y, double z) {
         int bx = Mth.floor(x), by = Mth.floor(y), bz = Mth.floor(z);
         weatherProbe.set(bx, by, bz);
-        if (!level.hasChunkAt(weatherProbe) || !level.isRainingAt(weatherProbe)) return 0;
+        if (!level.hasChunkAt(weatherProbe)
+                || level.getHeight(Heightmap.Types.MOTION_BLOCKING, bx, bz) > by) return Biome.Precipitation.NONE;
+        var precipitation = level.getBiome(weatherProbe).value().getPrecipitationAt(weatherProbe);
+        if (precipitation == Biome.Precipitation.NONE) return precipitation;
 
-        // The vanilla rain check covers the full column using MOTION_BLOCKING.
-        // Check near the head for collision geometry that the heightmap omits.
+        // Also check near the head for collision geometry that the heightmap omits.
         int scanLimit = Math.min(level.getMaxBuildHeight(), by + 12);
         for (int scanY = Math.max(by, level.getMinBuildHeight()); scanY < scanLimit; scanY++) {
             weatherProbe.setY(scanY);
@@ -201,15 +226,16 @@ public final class SurfaceRain {
             var shape = state.getCollisionShape(level, weatherProbe, CollisionContext.empty());
             for (var box : shape.toAabbs()) {
                 if (box.maxY + scanY > y && x >= bx + box.minX && x <= bx + box.maxX
-                        && z >= bz + box.minZ && z <= bz + box.maxZ) return 0;
+                        && z >= bz + box.minZ && z <= bz + box.maxZ) return Biome.Precipitation.NONE;
             }
         }
-        return 1;
+        return precipitation;
     }
 
     public int buffer() { return moisture[active]; }
     public float wetness() { return drawWetness; }
     public float droplets() { return droplets; }
+    public float snowSpecks() { return snowSpecks; }
     public int referenceBuffer() { return referenceBuffer; }
     public float phase() { return phase; }
     public Vector3f up() { return up; }
@@ -230,7 +256,7 @@ public final class SurfaceRain {
     }
 
     private void step(long now, int vertexCount, int positions, int normals, OccluderMesh occluders) {
-        boolean hasTopDepth = exposure > 0.01f && RainTopDepth.draw(up, positions, occluders);
+        boolean hasTopDepth = exposure.strength() > 0.01f && RainTopDepth.draw(up, positions, occluders);
         int previousTextureUnit = 0, previousTexture = 0, previousSampler = 0;
         if (hasTopDepth) {
             previousTextureUnit = GL43C.glGetInteger(GL43C.GL_ACTIVE_TEXTURE);
@@ -254,7 +280,7 @@ public final class SurfaceRain {
             GL43C.glBindBufferBase(target, 3, moisture[active]);
             GL43C.glBindBufferBase(target, 4, moisture[1 - active]);
             GL43C.glUniform1i(countUniform, vertexCount);
-            GL43C.glUniform1f(rainUniform, exposure);
+            GL43C.glUniform1f(rainUniform, exposure.strength());
             float elapsed = lastStep == 0 ? 0.1f : Math.min(0.2f, (now - lastStep) * 1e-9f);
             GL43C.glUniform1f(deltaUniform, elapsed);
             GL43C.glUniform3f(pitchUniform, up.x, up.y, up.z);

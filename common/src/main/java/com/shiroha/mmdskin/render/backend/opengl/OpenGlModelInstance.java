@@ -165,6 +165,16 @@ public class OpenGlModelInstance extends BaseModelInstance {
     }
 
     @Override
+    public boolean supportsBatchAnimationUpdate() {
+        return true;
+    }
+
+    @Override
+    public boolean usesCpuSkinningForBatch() {
+        return true;
+    }
+
+    @Override
     protected void doRenderModel(Entity entityIn,
                                  float entityYaw,
                                  float entityPitch,
@@ -172,7 +182,7 @@ public class OpenGlModelInstance extends BaseModelInstance {
                                  PoseStack deliverStack,
                                  int packedLight,
                                  RenderScene scene, org.joml.Quaternionfc glideRotation) {
-        OpenGlModelRenderer.render(this, entityIn, entityYaw, entityPitch, entityTrans, deliverStack, scene, glideRotation);
+        OpenGlModelRenderer.render(this, entityIn, entityYaw, entityPitch, entityTrans, deliverStack, packedLight, scene, glideRotation);
     }
 
     void updateLocation(int shaderProgram) {
@@ -184,6 +194,7 @@ public class OpenGlModelInstance extends BaseModelInstance {
         normalLocation = GlStateManager._glGetAttribLocation(shaderProgram, "Normal");
         uv0Location = GlStateManager._glGetAttribLocation(shaderProgram, "UV0");
         uv1Location = GlStateManager._glGetAttribLocation(shaderProgram, "UV1");
+        if (uv1Location == -1) uv1Location = GlStateManager._glGetAttribLocation(shaderProgram, "iris_UV1");
         uv2Location = GlStateManager._glGetAttribLocation(shaderProgram, "UV2");
         colorLocation = GlStateManager._glGetAttribLocation(shaderProgram, "Color");
         projMatLocation = GlStateManager._glGetUniformLocation(shaderProgram, "ProjMat");

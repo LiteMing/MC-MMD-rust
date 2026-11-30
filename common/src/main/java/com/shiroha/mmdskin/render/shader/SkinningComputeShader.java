@@ -26,6 +26,7 @@ public class SkinningComputeShader {
     private int morphCountLocation = -1;
     private int maxBonesLocation = -1;
     private int uvMorphCountLocation = -1;
+    private int colliderCountLocation = -1;
 
     private static final int BINDING_ORIG_POSITIONS = 0;
     private static final int BINDING_ORIG_NORMALS = 1;
@@ -40,6 +41,10 @@ public class SkinningComputeShader {
     private static final int BINDING_UV_MORPH_OFFSETS = 10;
     private static final int BINDING_UV_MORPH_WEIGHTS = 11;
     private static final int BINDING_SKINNED_UVS = 12;
+    private static final int BINDING_COLLIDER_DATA = 13;
+    private static final int BINDING_VERTEX_COLLIDER_MASKS = 14;
+    private static final int USED_SSBO_BINDING_COUNT = 15;
+    public static final int MAX_COLLIDERS = 80;
 
     private static final String COMPUTE_SHADER_SOURCE =
             AssetsUtil.getAssetsAsString("shader/compute_skinning.comp.glsl");
@@ -56,6 +61,8 @@ public class SkinningComputeShader {
             int morphOffsetsSSBO, int morphWeightsSSBO, int morphCount,
 
             int uvMorphOffsetsSSBO, int uvMorphWeightsSSBO, int uvMorphCount,
+
+            int colliderDataSSBO, int vertexColliderMasksSSBO,
 
             int vertexCount
     ) {
@@ -74,6 +81,7 @@ public class SkinningComputeShader {
                     boneMatrixSSBO,
                     morphOffsetsSSBO, morphWeightsSSBO, morphCount,
                     0, 0, -1,
+                    0, 0,
                     vertexCount);
         }
     }
@@ -89,6 +97,7 @@ public class SkinningComputeShader {
             morphCountLocation = GL43C.glGetUniformLocation(program, "MorphCount");
             maxBonesLocation = GL43C.glGetUniformLocation(program, "MaxBones");
             uvMorphCountLocation = GL43C.glGetUniformLocation(program, "UvMorphCount");
+            colliderCountLocation = GL43C.glGetUniformLocation(program, "ColliderCount");
 
             initialized = true;
             return true;
@@ -115,17 +124,28 @@ public class SkinningComputeShader {
     }
 
     public void dispatch(DispatchParams p) {
+        dispatch(p, 0);
+    }
+
+    public void dispatch(DispatchParams p, int activeColliderCount) {
         if (!initialized || program == 0) return;
 
         int savedProgram = GL46C.glGetInteger(GL46C.GL_CURRENT_PROGRAM);
-        var savedSSBO = new SSBOBindings();
+        var savedSSBO = new SSBOBindings(USED_SSBO_BINDING_COUNT);
 
         GL43C.glUseProgram(program);
+
+        int effectiveColliders = (activeColliderCount > 0
+                && p.colliderDataSSBO() != 0
+                && p.vertexColliderMasksSSBO() != 0)
+                ? Math.min(activeColliderCount, MAX_COLLIDERS)
+                : 0;
 
         if (vertexCountLocation >= 0) GL43C.glUniform1i(vertexCountLocation, p.vertexCount());
         if (morphCountLocation >= 0) GL43C.glUniform1i(morphCountLocation, p.morphCount());
         if (maxBonesLocation >= 0) GL43C.glUniform1i(maxBonesLocation, MAX_BONES);
         if (uvMorphCountLocation >= 0) GL43C.glUniform1i(uvMorphCountLocation, p.uvMorphCount());
+        if (colliderCountLocation >= 0) GL43C.glUniform1i(colliderCountLocation, effectiveColliders);
 
         GL43C.glBindBufferBase(GL43C.GL_SHADER_STORAGE_BUFFER, BINDING_ORIG_POSITIONS, p.origPosBuffer());
         GL43C.glBindBufferBase(GL43C.GL_SHADER_STORAGE_BUFFER, BINDING_ORIG_NORMALS, p.origNorBuffer());
@@ -149,6 +169,10 @@ public class SkinningComputeShader {
             GL43C.glBindBufferBase(GL43C.GL_SHADER_STORAGE_BUFFER, BINDING_UV_MORPH_WEIGHTS, p.uvMorphWeightsSSBO());
         }
         GL43C.glBindBufferBase(GL43C.GL_SHADER_STORAGE_BUFFER, BINDING_SKINNED_UVS, p.outSkinnedUvBuffer());
+        if (effectiveColliders > 0) {
+            GL43C.glBindBufferBase(GL43C.GL_SHADER_STORAGE_BUFFER, BINDING_COLLIDER_DATA, p.colliderDataSSBO());
+            GL43C.glBindBufferBase(GL43C.GL_SHADER_STORAGE_BUFFER, BINDING_VERTEX_COLLIDER_MASKS, p.vertexColliderMasksSSBO());
+        }
 
         int groupCount = (p.vertexCount() + LOCAL_SIZE_X - 1) / LOCAL_SIZE_X;
         GL43C.glDispatchCompute(groupCount, 1, 1);
@@ -232,6 +256,34 @@ public class SkinningComputeShader {
 
     public boolean isInitialized() {
         return initialized;
+    }
+
+    public static int createColliderDataBuffer() {
+        int ssbo = GL46C.glGenBuffers();
+        GL46C.glBindBuffer(GL46C.GL_COPY_WRITE_BUFFER, ssbo);
+        GL46C.glBufferData(GL46C.GL_COPY_WRITE_BUFFER, (long) MAX_COLLIDERS * 32, GL46C.GL_DYNAMIC_DRAW);
+        GL46C.glBindBuffer(GL46C.GL_COPY_WRITE_BUFFER, 0);
+        return ssbo;
+    }
+
+    public static int createVertexColliderMaskBuffer(ByteBuffer maskData) {
+        int ssbo = GL46C.glGenBuffers();
+        GL46C.glBindBuffer(GL46C.GL_COPY_WRITE_BUFFER, ssbo);
+        GL46C.glBufferData(GL46C.GL_COPY_WRITE_BUFFER, maskData, GL46C.GL_STATIC_DRAW);
+        GL46C.glBindBuffer(GL46C.GL_COPY_WRITE_BUFFER, 0);
+        return ssbo;
+    }
+
+    public void uploadColliderData(int colliderDataSSBO, ByteBuffer data, int colliderCount) {
+        if (!initialized || colliderDataSSBO == 0 || colliderCount <= 0) return;
+        int actual = Math.min(colliderCount, MAX_COLLIDERS);
+        int savedLimit = data.limit();
+        data.position(0);
+        data.limit(actual * 32);
+        GL46C.glBindBuffer(GL46C.GL_COPY_WRITE_BUFFER, colliderDataSSBO);
+        GL46C.glBufferSubData(GL46C.GL_COPY_WRITE_BUFFER, 0, data);
+        GL46C.glBindBuffer(GL46C.GL_COPY_WRITE_BUFFER, 0);
+        data.limit(savedLimit);
     }
 
     public static int createBoneMatrixBuffer() {

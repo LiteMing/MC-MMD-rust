@@ -1,5 +1,7 @@
 package com.shiroha.mmdskin.render.backend.opengl;
 
+import com.shiroha.mmdskin.render.shader.ModelPartPicker;
+
 import com.mojang.blaze3d.platform.GlStateManager;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.BufferUploader;
@@ -7,10 +9,12 @@ import com.mojang.blaze3d.vertex.PoseStack;
 import com.shiroha.mmdskin.config.ConfigManager;
 import com.shiroha.mmdskin.compat.iris.IrisCompat;
 import com.shiroha.mmdskin.render.bootstrap.ClientRenderRuntime;
+import com.shiroha.mmdskin.render.shader.IrisEntityMaterial;
 import com.shiroha.mmdskin.render.shader.ToonShaderCpu;
 import com.shiroha.mmdskin.render.shader.SurfaceRain;
 import com.shiroha.mmdskin.render.shader.ToonRenderHelper;
 import com.shiroha.mmdskin.render.shader.ToonMultisampleTarget;
+import com.shiroha.mmdskin.render.shader.ToonGlowBloom;
 import com.shiroha.mmdskin.render.scene.RenderScene;
 import com.shiroha.mmdskin.render.pipeline.LightingHelper;
 import com.shiroha.mmdskin.render.pipeline.RenderPerformanceProfiler;
@@ -32,9 +36,9 @@ final class OpenGlModelRenderer {
     }
 
     static void render(OpenGlModelInstance target, Entity entityIn, float entityYaw, float entityPitch,
-                       Vector3f entityTrans, PoseStack deliverStack, RenderScene scene, org.joml.Quaternionfc glideRotation) {
+                       Vector3f entityTrans, PoseStack deliverStack, int packedLight, RenderScene scene, org.joml.Quaternionfc glideRotation) {
         Minecraft minecraft = Minecraft.getInstance();
-        LightingHelper.LightData light = LightingHelper.sampleLight(entityIn, minecraft);
+        LightingHelper.LightData light = LightingHelper.sampleLight(entityIn, minecraft, packedLight, scene != null && scene.isWorldScene());
         var workingQuat = target.workingQuaternion();
         var nativeBackend = target.nativeBackendPort();
         long modelHandle = target.nativeModelHandle();
@@ -64,11 +68,11 @@ final class OpenGlModelRenderer {
         nativeBackend.batchGetSubMeshData(modelHandle, target.subMeshDataBuf);
         RenderPerformanceProfiler.get().endTimer(RenderPerformanceProfiler.SECTION_SUB_MESH_FETCH, subMeshTimer);
 
-        boolean useToon = !IrisCompat.isIrisShaderActive() && initializeToonShaderIfNeeded();
+        boolean useToon = !IrisCompat.isIrisShaderActive() && initializeToonShaderIfNeeded(light.glowing());
         if (useToon) {
             long drawTimer = RenderPerformanceProfiler.get().startTimer();
             try {
-                renderToon(target, light.intensity(), deliverStack, scene, entityIn, entityPitch, glideRotation);
+                renderToon(target, light, deliverStack, scene, entityIn, entityPitch, glideRotation);
             } finally {
                 RenderPerformanceProfiler.get().endTimer(RenderPerformanceProfiler.SECTION_DRAW, drawTimer);
             }
@@ -77,14 +81,23 @@ final class OpenGlModelRenderer {
 
         long drawTimer = RenderPerformanceProfiler.get().startTimer();
         try {
-            renderStandard(target, minecraft, light, deliverStack);
+            renderStandard(target, minecraft, light, deliverStack, entityIn, scene, entityPitch, glideRotation);
         } finally {
             RenderPerformanceProfiler.get().endTimer(RenderPerformanceProfiler.SECTION_DRAW, drawTimer);
         }
     }
 
-    private static boolean initializeToonShaderIfNeeded() {
-        if (!ConfigManager.isToonRenderingEnabled()) {
+    private static void pickIfRequested(OpenGlModelInstance target, RenderScene scene) {
+        if (ModelPartPicker.requested(target.nativeModelHandle(), scene)) {
+            ModelPartPicker.draw(target.vertexBufferObject, target.texcoordBufferObject,
+                    target.drawIndexBuffer(scene, target.indexBufferObject), target.indexElementSize, target.indexType,
+                    target.mats, target.subMeshDataBuf, target.subMeshCount, target::effectiveMaterialAlpha,
+                    target.modelViewMatBuff, target.projMatBuff);
+        }
+    }
+
+    private static boolean initializeToonShaderIfNeeded(boolean glowing) {
+        if (!glowing && !ConfigManager.isToonRenderingEnabled()) {
             return false;
         }
 
@@ -105,7 +118,8 @@ final class OpenGlModelRenderer {
     }
 
     private static void renderStandard(OpenGlModelInstance target, Minecraft minecraft,
-                                       LightingHelper.LightData light, PoseStack deliverStack) {
+                                       LightingHelper.LightData light, PoseStack deliverStack, Entity entity,
+                                       RenderScene scene, float pitch, org.joml.Quaternionfc glideRotation) {
         boolean irisActive = IrisCompat.isIrisShaderActive();
         float colorFactor = irisActive ? 1.0f : light.intensity();
         RenderSystem.setShaderColor(colorFactor, colorFactor, colorFactor, 1.0f);
@@ -124,13 +138,30 @@ final class OpenGlModelRenderer {
         RenderSystem.blendEquation(GL46C.GL_FUNC_ADD);
         RenderSystem.blendFunc(GlStateManager.SourceFactor.SRC_ALPHA, GlStateManager.DestFactor.ONE_MINUS_SRC_ALPHA);
 
-        uploadDynamicBuffers(target, light.blockLight(), light.skyLight(), light.skyDarken(), irisActive);
+        ShaderInstance shader = RenderSystem.getShader();
+        IrisEntityMaterial irisMaterial = irisActive && !IrisCompat.isRenderingShadows()
+                && shader != null && shader.getId() == target.shaderProgram ? IrisEntityMaterial.forShader(shader) : null;
+        int blockLight = irisMaterial == null ? light.fallbackBlockLight() : light.blockLight();
+        uploadDynamicBuffers(target, blockLight, light.skyLight(), light.skyDarken(), irisActive);
         uploadMatrixUniforms(target, deliverStack);
-        bindStandardAttributes(target);
+        bindStandardAttributes(target, scene);
+        pickIfRequested(target, scene);
         bindCustomShaderAttributes(target);
         bindIrisAttributes(target);
-        drawSubMeshes(target, minecraft);
-        clearStandardRenderState(target);
+        try {
+            if (irisMaterial != null) {
+                ToonRenderHelper.resolveNeckFaceBlend(target, target.nativeBackendPort(), target.nativeModelHandle(),
+                        target.vertexCount, target.mats, target.subMeshDataBuf, target.subMeshCount, target.surfaceRain);
+                SurfaceRain water = updateRain(target, entity, scene, pitch, glideRotation);
+                var cameraFade = ToonRenderHelper.cameraFadeParams(target, entity, scene, target.modelViewMatBuff, 0, 0);
+                irisMaterial.begin(target.modelViewMatBuff, target.projMatBuff, target.light0Direction,
+                        target.surfaceRain.referenceBuffer(), water, cameraFade, target.nativeModelHandle(), target.getNativeUpdateRevision(), light.statusLight(), light.glowing());
+            }
+            drawSubMeshes(target, minecraft, irisMaterial);
+        } finally {
+            if (irisMaterial != null) irisMaterial.end();
+            clearStandardRenderState(target);
+        }
     }
 
     private static boolean bindActiveShader(OpenGlModelInstance target, PoseStack deliverStack) {
@@ -166,11 +197,14 @@ final class OpenGlModelRenderer {
             long posData = nativeBackend.getPositionDataAddress(modelHandle);
             nativeBackend.copyNativeDataToBuffer(target.posBuffer, posData, posAndNorSize);
             GL46C.glBindBuffer(GL46C.GL_ARRAY_BUFFER, target.vertexBufferObject);
+            // VBO buffer orphaning avoids implicit driver pipeline stalls waiting on previous-frame draws.
+            GL46C.glBufferData(GL46C.GL_ARRAY_BUFFER, (long) posAndNorSize, GL46C.GL_STREAM_DRAW);
             GL46C.glBufferSubData(GL46C.GL_ARRAY_BUFFER, 0, target.posBuffer);
 
             long normalData = nativeBackend.getNormalDataAddress(modelHandle);
             nativeBackend.copyNativeDataToBuffer(target.norBuffer, normalData, posAndNorSize);
             GL46C.glBindBuffer(GL46C.GL_ARRAY_BUFFER, target.normalBufferObject);
+            GL46C.glBufferData(GL46C.GL_ARRAY_BUFFER, (long) posAndNorSize, GL46C.GL_STREAM_DRAW);
             GL46C.glBufferSubData(GL46C.GL_ARRAY_BUFFER, 0, target.norBuffer);
 
             if (target.hasUvMorph) {
@@ -178,6 +212,7 @@ final class OpenGlModelRenderer {
                 long uv0Data = nativeBackend.getUvDataAddress(modelHandle);
                 nativeBackend.copyNativeDataToBuffer(target.uv0Buffer, uv0Data, uv0Size);
                 GL46C.glBindBuffer(GL46C.GL_ARRAY_BUFFER, target.texcoordBufferObject);
+                GL46C.glBufferData(GL46C.GL_ARRAY_BUFFER, (long) uv0Size, GL46C.GL_STREAM_DRAW);
                 GL46C.glBufferSubData(GL46C.GL_ARRAY_BUFFER, 0, target.uv0Buffer);
             }
 
@@ -203,6 +238,7 @@ final class OpenGlModelRenderer {
         target.uv2Buffer.position(target.vertexCount * 8);
         target.uv2Buffer.flip();
         GL46C.glBindBuffer(GL46C.GL_ARRAY_BUFFER, target.uv2BufferObject);
+        GL46C.glBufferData(GL46C.GL_ARRAY_BUFFER, (long) target.vertexCount * 8L, GL46C.GL_STREAM_DRAW);
         GL46C.glBufferSubData(GL46C.GL_ARRAY_BUFFER, 0, target.uv2Buffer);
         target.lastBlockBrightness = blockBrightness;
         target.lastSkyBrightness = skyBrightness;
@@ -252,7 +288,7 @@ final class OpenGlModelRenderer {
         }
     }
 
-    private static void bindStandardAttributes(OpenGlModelInstance target) {
+    private static void bindStandardAttributes(OpenGlModelInstance target, RenderScene scene) {
         if (target.uv2Location != -1) {
             GL46C.glEnableVertexAttribArray(target.uv2Location);
             GL46C.glBindBuffer(GL46C.GL_ARRAY_BUFFER, target.uv2BufferObject);
@@ -284,7 +320,7 @@ final class OpenGlModelRenderer {
             GL46C.glVertexAttribIPointer(target.uv1Location, 2, GL46C.GL_INT, 0, 0);
         }
 
-        GL46C.glBindBuffer(GL46C.GL_ELEMENT_ARRAY_BUFFER, target.indexBufferObject);
+        GL46C.glBindBuffer(GL46C.GL_ELEMENT_ARRAY_BUFFER, target.drawIndexBuffer(scene, target.indexBufferObject));
     }
 
     private static void bindCustomShaderAttributes(OpenGlModelInstance target) {
@@ -360,17 +396,31 @@ final class OpenGlModelRenderer {
         }
     }
 
-    private static void drawSubMeshes(OpenGlModelInstance target, Minecraft minecraft) {
+    private static void drawSubMeshes(OpenGlModelInstance target, Minecraft minecraft, IrisEntityMaterial irisMaterial) {
         int missingTextureId = minecraft.getTextureManager()
                 .getTexture(TextureManager.INTENTIONAL_MISSING_TEXTURE)
                 .getId();
+        SubMeshDrawHelper.TextureResolver textures =
+                id -> target.mats[id].tex == 0 ? missingTextureId : target.mats[id].tex;
+        if (irisMaterial != null) {
+            irisMaterial.drawOutline(target.mats, target.subMeshDataBuf, target.subMeshCount,
+                    target.indexElementSize, target.indexType, textures, target::effectiveMaterialAlpha);
+        }
+        SubMeshDrawHelper.MaterialBinder binder = irisMaterial == null ? null
+                : (id, alpha) -> irisMaterial.bindMaterial(target.mats[id], alpha);
+        if (irisMaterial != null) {
+            SubMeshDrawHelper.drawFaceLayers(target.mats, target.subMeshDataBuf, target.subMeshCount,
+                    target.indexElementSize, target.indexType, textures, target::effectiveMaterialAlpha, binder, null, binder);
+            return;
+        }
         SubMeshDrawHelper.draw(
                 target.subMeshDataBuf,
                 target.subMeshCount,
                 target.indexElementSize,
                 target.indexType,
-                materialId -> target.mats[materialId].tex == 0 ? missingTextureId : target.mats[materialId].tex,
-                target::effectiveMaterialAlpha);
+                textures,
+                target::effectiveMaterialAlpha,
+                binder);
     }
 
     private static void clearStandardRenderState(OpenGlModelInstance target) {
@@ -406,7 +456,7 @@ final class OpenGlModelRenderer {
         RenderSystem.setShaderColor(1.0f, 1.0f, 1.0f, 1.0f);
     }
 
-    private static void renderToon(OpenGlModelInstance target, float lightIntensity, PoseStack deliverStack,
+    private static void renderToon(OpenGlModelInstance target, LightingHelper.LightData light, PoseStack deliverStack,
                                    RenderScene scene, Entity entity, float pitch, org.joml.Quaternionfc glideRotation) {
         BufferUploader.reset();
         GL46C.glBindVertexArray(target.vertexArrayObject);
@@ -444,30 +494,32 @@ final class OpenGlModelRenderer {
         target.projMatBuff.clear();
         com.shiroha.mmdskin.player.render.InventoryRenderHelper.modelView(deliverStack.last().pose()).get(target.modelViewMatBuff);
         RenderSystem.getProjectionMatrix().get(target.projMatBuff);
-        GL46C.glBindBuffer(GL46C.GL_ELEMENT_ARRAY_BUFFER, target.indexBufferObject);
+        GL46C.glBindBuffer(GL46C.GL_ELEMENT_ARRAY_BUFFER, target.drawIndexBuffer(scene, target.indexBufferObject));
 
+        pickIfRequested(target, scene);
         ToonRenderHelper.resolveNeckFaceBlend(target, target.nativeBackendPort(), target.nativeModelHandle(),
                 target.vertexCount, target.mats, target.subMeshDataBuf, target.subMeshCount, target.surfaceRain);
-        SurfaceRain water = scene != null && scene.isWorldScene() && !IrisCompat.isRenderingShadows()
-                ? target.surfaceRain.update(entity, target.nativeBackendPort(), target.nativeModelHandle(), target.vertexCount,
-                        target.vertexBufferObject, target.normalBufferObject, 0, pitch, glideRotation,
-                        new SurfaceRain.OccluderMesh(target.texcoordBufferObject, target.indexBufferObject,
-                                target.indexElementSize, target.indexType, target.mats, target.subMeshDataBuf,
-                                target.subMeshCount, target::effectiveMaterialAlpha, () -> target.renderBounds(0, 0))) : null;
-        boolean outline = OpenGlModelInstance.toonConfig.isOutlineEnabled();
+        SurfaceRain water = updateRain(target, entity, scene, pitch, glideRotation);
+        boolean outline = !light.glowing() && OpenGlModelInstance.toonConfig.isOutlineEnabled();
         var mainTarget = Minecraft.getInstance().getMainRenderTarget();
         boolean multisampled = ToonMultisampleTarget.begin(mainTarget, outline, target, 0, 0, target.mats,
                 target.modelViewMatBuff, target.projMatBuff);
         var cameraFade = ToonRenderHelper.cameraFadeParams(target, entity, scene,
                 target.modelViewMatBuff, 0, 0);
         boolean drawn = false;
+        boolean bloom = light.glowing() && ToonGlowBloom.begin(mainTarget, multisampled);
         try {
-            renderToonMainPass(target, lightIntensity, water, false, cameraFade);
+            renderToonMainPass(target, light, water, false, cameraFade);
             if (outline) renderOutlinePass(target, cameraFade);
-            renderToonMainPass(target, lightIntensity, water, true, cameraFade);
+            renderToonMainPass(target, light, water, true, cameraFade);
             drawn = true;
         } finally {
-            if (multisampled) ToonMultisampleTarget.end(mainTarget, drawn);
+            try {
+                if (bloom) ToonGlowBloom.finishMask(drawn);
+            } finally {
+                if (multisampled) ToonMultisampleTarget.end(mainTarget, drawn);
+            }
+            if (bloom && drawn) ToonGlowBloom.composite();
         }
 
         GL46C.glBindBuffer(GL46C.GL_ARRAY_BUFFER, 0);
@@ -476,6 +528,16 @@ final class OpenGlModelRenderer {
         GL46C.glUseProgram(0);
         RenderSystem.activeTexture(GL46C.GL_TEXTURE0);
         BufferUploader.reset();
+    }
+
+    private static SurfaceRain updateRain(OpenGlModelInstance target, Entity entity, RenderScene scene,
+                                          float pitch, org.joml.Quaternionfc glideRotation) {
+        if (scene == null || !scene.isWorldScene() || IrisCompat.isRenderingShadows()) return null;
+        return target.surfaceRain.update(entity, target.nativeBackendPort(), target.nativeModelHandle(), target.vertexCount,
+                target.vertexBufferObject, target.normalBufferObject, 0, pitch, glideRotation,
+                new SurfaceRain.OccluderMesh(target.texcoordBufferObject, target.indexBufferObject,
+                        target.indexElementSize, target.indexType, target.mats, target.subMeshDataBuf,
+                        target.subMeshCount, target::effectiveMaterialAlpha, () -> target.renderBounds(0, 0)));
     }
 
     private static void renderOutlinePass(OpenGlModelInstance target,
@@ -523,7 +585,7 @@ final class OpenGlModelRenderer {
         if (uvLoc != -1) GL46C.glDisableVertexAttribArray(uvLoc);
     }
 
-    private static void renderToonMainPass(OpenGlModelInstance target, float lightIntensity, SurfaceRain water,
+    private static void renderToonMainPass(OpenGlModelInstance target, LightingHelper.LightData light, SurfaceRain water,
                                             boolean translucent, ToonRenderHelper.CameraFadeParams cameraFade) {
         OpenGlModelInstance.toonShaderCpu.useMain();
         int posLoc = OpenGlModelInstance.toonShaderCpu.getPositionLocation();
@@ -548,7 +610,9 @@ final class OpenGlModelRenderer {
 
         OpenGlModelInstance.toonShaderCpu.setProjectionMatrix(target.projMatBuff);
         OpenGlModelInstance.toonShaderCpu.setModelViewMatrix(target.modelViewMatBuff);
-        ToonRenderHelper.setupToonUniforms(OpenGlModelInstance.toonShaderCpu, lightIntensity, target.light0Direction);
+        ToonRenderHelper.setupToonUniforms(OpenGlModelInstance.toonShaderCpu, light.intensity(), target.light0Direction);
+        OpenGlModelInstance.toonShaderCpu.setEntityGlowing(light.glowing());
+        ToonRenderHelper.setupFaceNormalMatrix(OpenGlModelInstance.toonShaderCpu, target.modelViewMatBuff, target.nativeModelHandle(), target.getNativeUpdateRevision());
         OpenGlModelInstance.toonShaderCpu.setCameraFadeParams(
                 cameraFade.nearStart(), cameraFade.nearEnd(), cameraFade.entityAlpha());
 

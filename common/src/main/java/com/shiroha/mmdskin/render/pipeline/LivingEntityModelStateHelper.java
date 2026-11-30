@@ -61,7 +61,7 @@ public final class LivingEntityModelStateHelper {
             scenePort.setHeadAngle(modelHandle, 0.0f, 0.0f, 0.0f, context.isWorldScene());
         } else if (!vrActive) {
             HeadAngleHelper.updateHeadAngle(scenePort, modelHandle, entity, entityYaw, tickDelta, context);
-            EyeTrackingHelper.updateEyeTracking(scenePort, modelHandle, entity, entityYaw, tickDelta, modelName);
+            EyeTrackingHelper.updateEyeTracking(scenePort, modelHandle, entity, entityYaw, tickDelta, modelName, context);
         }
 
         Vec3 renderOrigin = entity instanceof Player player

@@ -1,5 +1,7 @@
 package com.shiroha.mmdskin.render.backend.gpu;
 
+import com.shiroha.mmdskin.render.shader.ModelPartPicker;
+
 import com.mojang.blaze3d.platform.GlStateManager;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.BufferUploader;
@@ -10,11 +12,13 @@ import com.shiroha.mmdskin.config.ConfigManager;
 import com.shiroha.mmdskin.render.material.SubMeshDrawHelper;
 import com.shiroha.mmdskin.render.pipeline.LightingHelper;
 import com.shiroha.mmdskin.render.pipeline.RenderPerformanceProfiler;
-import com.shiroha.mmdskin.render.shader.SkinningComputeShader;
+import com.shiroha.mmdskin.render.shader.ClothComputeShader;
+import com.shiroha.mmdskin.render.shader.IrisEntityMaterial;
 import com.shiroha.mmdskin.render.shader.ShaderConstants;
 import com.shiroha.mmdskin.render.shader.SurfaceRain;
 import com.shiroha.mmdskin.render.shader.ToonRenderHelper;
 import com.shiroha.mmdskin.render.shader.ToonMultisampleTarget;
+import com.shiroha.mmdskin.render.shader.ToonGlowBloom;
 import com.shiroha.mmdskin.render.shader.ToonShaderCpu;
 import com.shiroha.mmdskin.render.scene.RenderScene;
 import net.minecraft.client.Minecraft;
@@ -40,10 +44,11 @@ final class GpuSkinningModelRenderer {
                        float entityPitch,
                        Vector3f entityTrans,
                        PoseStack deliverStack,
+                       int packedLight,
                        RenderScene scene,
                        org.joml.Quaternionfc glideRotation) {
         Minecraft minecraft = Minecraft.getInstance();
-        LightingHelper.LightData light = LightingHelper.sampleLight(entityIn, minecraft);
+        LightingHelper.LightData light = LightingHelper.sampleLight(entityIn, minecraft, packedLight, scene != null && scene.isWorldScene());
         var workingQuat = target.workingQuaternion();
         var nativeBackend = target.nativeBackendPort();
         long modelHandle = target.nativeModelHandle();
@@ -64,10 +69,13 @@ final class GpuSkinningModelRenderer {
         float baseScale = target.modelScaleValue();
         deliverStack.scale(baseScale, baseScale, baseScale);
 
-        boolean useToon = !IrisCompat.isIrisShaderActive() && initializeToonShaderIfNeeded();
-        updateGpuStateIfDirty(target, nativeBackend, modelHandle);
+        boolean irisActive = IrisCompat.isIrisShaderActive();
+        boolean useToon = !irisActive && initializeToonShaderIfNeeded(light.glowing());
+        IrisEntityMaterial irisMaterial = irisActive && !IrisCompat.isRenderingShadows()
+                ? IrisEntityMaterial.forShader(RenderSystem.getShader()) : null;
+        updateGpuStateIfDirty(target, nativeBackend, modelHandle, entityIn, scene);
 
-        if (useToon) {
+        if (useToon || irisMaterial != null) {
             ToonRenderHelper.resolveNeckFaceBlend(target, nativeBackend, modelHandle, target.vertexCount,
                     target.mats, target.subMeshDataBuf, target.subMeshCount, target.surfaceRain);
         }
@@ -84,24 +92,25 @@ final class GpuSkinningModelRenderer {
         com.shiroha.mmdskin.player.render.InventoryRenderHelper.modelView(deliverStack.last().pose()).get(target.modelViewMatBuff);
         RenderSystem.getProjectionMatrix().get(target.projMatBuff);
 
-        GL46C.glBindBuffer(GL46C.GL_ELEMENT_ARRAY_BUFFER, target.indexBufferObject);
+        GL46C.glBindBuffer(GL46C.GL_ELEMENT_ARRAY_BUFFER, target.drawIndexBuffer(scene, target.indexBufferObject));
+        if (ModelPartPicker.requested(modelHandle, scene)) {
+            ModelPartPicker.draw(target.skinnedPositionsBuffer,
+                    target.skinnedUvBuffer > 0 ? target.skinnedUvBuffer : target.uv0BufferObject,
+                    target.drawIndexBuffer(scene, target.indexBufferObject), target.indexElementSize, target.indexType,
+                    target.mats, target.subMeshDataBuf, target.subMeshCount, target::effectiveMaterialAlpha,
+                    target.modelViewMatBuff, target.projMatBuff);
+        }
         target.currentDeliverStack = deliverStack;
+
+        SurfaceRain water = useToon || irisMaterial != null
+                ? updateRain(target, entityIn, scene, entityPitch, glideRotation) : null;
 
         long drawTimer = RenderPerformanceProfiler.get().startTimer();
         try {
             if (useToon && GpuSkinningModelInstance.toonShaderCpu != null && GpuSkinningModelInstance.toonShaderCpu.isInitialized()) {
-                SurfaceRain water = scene != null && scene.isWorldScene() && !IrisCompat.isRenderingShadows()
-                        ? target.surfaceRain.update(entityIn, nativeBackend, modelHandle, target.vertexCount,
-                                target.skinnedPositionsBuffer, target.skinnedNormalsBuffer, target.positionBufferObject,
-                                entityPitch, glideRotation, new SurfaceRain.OccluderMesh(
-                                        target.skinnedUvBuffer > 0 ? target.skinnedUvBuffer : target.uv0BufferObject,
-                                        target.indexBufferObject, target.indexElementSize, target.indexType, target.mats,
-                                        target.subMeshDataBuf, target.subMeshCount, target::effectiveMaterialAlpha,
-                                        () -> target.renderBounds(ShaderConstants.MAX_BONES,
-                                                Math.min(128, target.cachedDispatchParams.morphCount())))) : null;
-                renderToon(target, light.intensity(), water, scene, entityIn);
+                renderToon(target, light, water, scene, entityIn);
             } else {
-                renderNormal(target, minecraft, light.intensity(), light.blockLight(), light.skyLight(), light.skyDarken());
+                renderNormal(target, minecraft, light, irisActive, irisMaterial, water, scene, entityIn);
             }
         } finally {
             RenderPerformanceProfiler.get().endTimer(RenderPerformanceProfiler.SECTION_DRAW, drawTimer);
@@ -121,8 +130,21 @@ final class GpuSkinningModelRenderer {
         RenderSystem.setShaderColor(1.0f, 1.0f, 1.0f, 1.0f);
     }
 
-    private static boolean initializeToonShaderIfNeeded() {
-        if (!ConfigManager.isToonRenderingEnabled()) {
+    private static SurfaceRain updateRain(GpuSkinningModelInstance target, Entity entity, RenderScene scene,
+                                          float pitch, org.joml.Quaternionfc glideRotation) {
+        if (scene == null || !scene.isWorldScene() || IrisCompat.isRenderingShadows()) return null;
+        return target.surfaceRain.update(entity, target.nativeBackendPort(), target.nativeModelHandle(),
+                target.vertexCount, target.skinnedPositionsBuffer, target.skinnedNormalsBuffer,
+                target.positionBufferObject, pitch, glideRotation, new SurfaceRain.OccluderMesh(
+                        target.skinnedUvBuffer > 0 ? target.skinnedUvBuffer : target.uv0BufferObject,
+                        target.indexBufferObject, target.indexElementSize, target.indexType, target.mats,
+                        target.subMeshDataBuf, target.subMeshCount, target::effectiveMaterialAlpha,
+                        () -> target.renderBounds(ShaderConstants.MAX_BONES,
+                                target.cachedDispatchParams.morphCount())));
+    }
+
+    private static boolean initializeToonShaderIfNeeded(boolean glowing) {
+        if (!glowing && !ConfigManager.isToonRenderingEnabled()) {
             return false;
         }
         if (GpuSkinningModelInstance.toonShaderCpu == null) {
@@ -140,9 +162,36 @@ final class GpuSkinningModelRenderer {
         return true;
     }
 
+    private static boolean initializeClothShaderIfNeeded() {
+        if (GpuSkinningModelInstance.clothComputeShader != null) {
+            return GpuSkinningModelInstance.clothComputeShader.isInitialized();
+        }
+        if (GpuSkinningModelInstance.clothShaderInitAttempted) {
+            return false;
+        }
+        synchronized (GpuSkinningModelInstance.class) {
+            if (GpuSkinningModelInstance.clothComputeShader != null) {
+                return GpuSkinningModelInstance.clothComputeShader.isInitialized();
+            }
+            if (GpuSkinningModelInstance.clothShaderInitAttempted) {
+                return false;
+            }
+            GpuSkinningModelInstance.clothShaderInitAttempted = true;
+            ClothComputeShader shader = new ClothComputeShader();
+            if (!shader.init()) {
+                logger.warn("ClothComputeShader initialization failed, falling back to standard anti-clipping");
+                return false;
+            }
+            GpuSkinningModelInstance.clothComputeShader = shader;
+            return true;
+        }
+    }
+
     private static void updateGpuStateIfDirty(GpuSkinningModelInstance target,
                                               NativeRenderBackendPort nativeBackend,
-                                              long modelHandle) {
+                                              long modelHandle,
+                                              Entity entityIn,
+                                              RenderScene scene) {
         long currentRevision = target.nativeUpdateRevisionValue();
         if (target.lastGpuUploadRevision == currentRevision) {
             return;
@@ -169,8 +218,35 @@ final class GpuSkinningModelRenderer {
             RenderPerformanceProfiler.get().endTimer(RenderPerformanceProfiler.SECTION_MATERIAL_MORPH_FETCH, materialMorphTimer);
         }
 
+        boolean meshClothRequested = target.meshClothThisFrame
+                && target.meshClothPreparedFrame == com.shiroha.mmdskin.render.policy.RenderPriorityService.get().currentFrameIndex()
+                && scene != null && scene.isWorldScene() && !target.stagePhysicsSuspended()
+                && entityIn == Minecraft.getInstance().player;
+        boolean useMeshCloth = meshClothRequested && initializeClothShaderIfNeeded();
+
+        int activeColliders = useMeshCloth
+                ? GpuSkinningModelUploader.uploadBodyCollidersOnly(target)
+                : GpuSkinningModelUploader.uploadAntiClippingColliders(target);
+
         long computeTimer = RenderPerformanceProfiler.get().startTimer();
-        GpuSkinningModelInstance.computeShader.dispatch(target.cachedDispatchParams);
+        GpuSkinningModelInstance.computeShader.dispatch(target.cachedDispatchParams, activeColliders);
+        if (useMeshCloth) {
+            boolean solved = GpuSkinningModelInstance.clothComputeShader.dispatch(
+                    target.clothState,
+                    nativeBackend,
+                    modelHandle,
+                    target.skinnedPositionsBuffer,
+                    target.skinnedNormalsBuffer,
+                    target.colliderDataSSBO,
+                    target.vertexColliderMasksSSBO,
+                    activeColliders);
+            if (!solved) {
+                int fastColliders = GpuSkinningModelUploader.uploadAntiClippingColliders(target);
+                GpuSkinningModelInstance.computeShader.dispatch(target.cachedDispatchParams, fastColliders);
+            }
+        } else {
+            target.clothState.markReset();
+        }
         RenderPerformanceProfiler.get().endTimer(RenderPerformanceProfiler.SECTION_COMPUTE_DISPATCH, computeTimer);
 
         long subMeshTimer = RenderPerformanceProfiler.get().startTimer();
@@ -197,10 +273,8 @@ final class GpuSkinningModelRenderer {
 
     private static void renderNormal(GpuSkinningModelInstance target,
                                      Minecraft minecraft,
-                                     float lightIntensity,
-                                     int blockLight,
-                                     int skyLight,
-                                     float skyDarken) {
+                                     LightingHelper.LightData light, boolean irisActive,
+                                     IrisEntityMaterial irisMaterial, SurfaceRain water, RenderScene scene, Entity entity) {
         ShaderInstance shader = RenderSystem.getShader();
         if (shader == null) {
             logger.error("[GPU skinning] RenderSystem.getShader() returned null; skipping render");
@@ -208,8 +282,7 @@ final class GpuSkinningModelRenderer {
         }
         target.shaderProgram = shader.getId();
 
-        boolean irisActive = IrisCompat.isIrisShaderActive();
-        float colorFactor = irisActive ? 1.0f : lightIntensity;
+        float colorFactor = irisActive ? 1.0f : light.intensity();
         RenderSystem.setShaderColor(colorFactor, colorFactor, colorFactor, 1.0f);
 
         target.setUniforms(shader, target.currentDeliverStack);
@@ -218,8 +291,8 @@ final class GpuSkinningModelRenderer {
         GL46C.glUseProgram(target.shaderProgram);
         target.updateLocation(target.shaderProgram);
 
-        int blockBrightness = LightingHelper.computeBlockBrightness(blockLight);
-        int skyBrightness = LightingHelper.computeSkyBrightness(skyLight, skyDarken, irisActive);
+        int blockBrightness = LightingHelper.computeBlockBrightness(irisMaterial == null ? light.fallbackBlockLight() : light.blockLight());
+        int skyBrightness = LightingHelper.computeSkyBrightness(light.skyLight(), light.skyDarken(), irisActive);
         uploadLightBufferIfNeeded(target, blockBrightness, skyBrightness);
 
         if (target.uv2Location != -1) {
@@ -279,7 +352,17 @@ final class GpuSkinningModelRenderer {
             GL46C.glVertexAttribPointer(target.I_uv0Location, 2, GL46C.GL_FLOAT, false, 0, 0);
         }
 
-        drawAllSubMeshes(target, minecraft);
+        try {
+            if (irisMaterial != null) {
+                var cameraFade = ToonRenderHelper.cameraFadeParams(target, entity, scene, target.modelViewMatBuff,
+                        ShaderConstants.MAX_BONES, Math.min(128, target.cachedDispatchParams.morphCount()));
+                irisMaterial.begin(target.modelViewMatBuff, target.projMatBuff, target.light0Direction,
+                        target.positionBufferObject, water, cameraFade, target.nativeModelHandle(), target.nativeUpdateRevisionValue(), light.statusLight(), light.glowing());
+            }
+            drawAllSubMeshes(target, minecraft, irisMaterial);
+        } finally {
+            if (irisMaterial != null) irisMaterial.end();
+        }
     }
 
     private static void uploadLightBufferIfNeeded(GpuSkinningModelInstance target, int blockBrightness, int skyBrightness) {
@@ -301,9 +384,9 @@ final class GpuSkinningModelRenderer {
         target.lastSkyBrightness = skyBrightness;
     }
 
-    private static void renderToon(GpuSkinningModelInstance target, float lightIntensity, SurfaceRain water,
+    private static void renderToon(GpuSkinningModelInstance target, LightingHelper.LightData light, SurfaceRain water,
                                     RenderScene scene, Entity entity) {
-        boolean outline = GpuSkinningModelInstance.toonConfig.isOutlineEnabled();
+        boolean outline = !light.glowing() && GpuSkinningModelInstance.toonConfig.isOutlineEnabled();
         var mainTarget = Minecraft.getInstance().getMainRenderTarget();
         boolean multisampled = ToonMultisampleTarget.begin(mainTarget, outline, target, ShaderConstants.MAX_BONES,
                 Math.min(128, target.cachedDispatchParams.morphCount()), target.mats,
@@ -312,18 +395,24 @@ final class GpuSkinningModelRenderer {
                 target.modelViewMatBuff, ShaderConstants.MAX_BONES,
                 Math.min(128, target.cachedDispatchParams.morphCount()));
         boolean drawn = false;
+        boolean bloom = light.glowing() && ToonGlowBloom.begin(mainTarget, multisampled);
         try {
-            renderToonMainPass(target, lightIntensity, water, false, cameraFade);
+            renderToonMainPass(target, light, water, false, cameraFade);
             if (outline) renderOutlinePass(target, cameraFade);
-            renderToonMainPass(target, lightIntensity, water, true, cameraFade);
+            renderToonMainPass(target, light, water, true, cameraFade);
             drawn = true;
         } finally {
-            if (multisampled) ToonMultisampleTarget.end(mainTarget, drawn);
+            try {
+                if (bloom) ToonGlowBloom.finishMask(drawn);
+            } finally {
+                if (multisampled) ToonMultisampleTarget.end(mainTarget, drawn);
+            }
+            if (bloom && drawn) ToonGlowBloom.composite();
         }
         GL46C.glUseProgram(0);
     }
 
-    private static void renderToonMainPass(GpuSkinningModelInstance target, float lightIntensity,
+    private static void renderToonMainPass(GpuSkinningModelInstance target, LightingHelper.LightData light,
                                            SurfaceRain water, boolean translucent,
                                            ToonRenderHelper.CameraFadeParams cameraFade) {
         GpuSkinningModelInstance.toonShaderCpu.useMain();
@@ -350,7 +439,9 @@ final class GpuSkinningModelRenderer {
 
         GpuSkinningModelInstance.toonShaderCpu.setProjectionMatrix(target.projMatBuff);
         GpuSkinningModelInstance.toonShaderCpu.setModelViewMatrix(target.modelViewMatBuff);
-        ToonRenderHelper.setupToonUniforms(GpuSkinningModelInstance.toonShaderCpu, lightIntensity, target.light0Direction);
+        ToonRenderHelper.setupToonUniforms(GpuSkinningModelInstance.toonShaderCpu, light.intensity(), target.light0Direction);
+        GpuSkinningModelInstance.toonShaderCpu.setEntityGlowing(light.glowing());
+        ToonRenderHelper.setupFaceNormalMatrix(GpuSkinningModelInstance.toonShaderCpu, target.modelViewMatBuff, target.nativeModelHandle(), target.nativeUpdateRevisionValue());
         GpuSkinningModelInstance.toonShaderCpu.setCameraFadeParams(
                 cameraFade.nearStart(), cameraFade.nearEnd(), cameraFade.entityAlpha());
 
@@ -416,18 +507,31 @@ final class GpuSkinningModelRenderer {
         if (uvLoc != -1) GL46C.glDisableVertexAttribArray(uvLoc);
     }
 
-    private static void drawAllSubMeshes(GpuSkinningModelInstance target, Minecraft minecraft) {
+    private static void drawAllSubMeshes(GpuSkinningModelInstance target, Minecraft minecraft, IrisEntityMaterial irisMaterial) {
         int missingTextureId = minecraft.getTextureManager()
                 .getTexture(TextureManager.INTENTIONAL_MISSING_TEXTURE)
                 .getId();
+        SubMeshDrawHelper.TextureResolver textures =
+                id -> target.mats[id].tex == 0 ? missingTextureId : target.mats[id].tex;
+        if (irisMaterial != null) {
+            irisMaterial.drawOutline(target.mats, target.subMeshDataBuf, target.subMeshCount,
+                    target.indexElementSize, target.indexType, textures, target::effectiveMaterialAlpha);
+        }
+        SubMeshDrawHelper.MaterialBinder binder = irisMaterial == null ? null
+                : (id, alpha) -> irisMaterial.bindMaterial(target.mats[id], alpha);
+        if (irisMaterial != null) {
+            SubMeshDrawHelper.drawFaceLayers(target.mats, target.subMeshDataBuf, target.subMeshCount,
+                    target.indexElementSize, target.indexType, textures, target::effectiveMaterialAlpha, binder, null, binder);
+            return;
+        }
         SubMeshDrawHelper.draw(
                 target.subMeshDataBuf,
                 target.subMeshCount,
                 target.indexElementSize,
                 target.indexType,
-                materialId -> target.mats[materialId].tex == 0 ? missingTextureId : target.mats[materialId].tex,
-                target::effectiveMaterialAlpha
-        );
+                textures,
+                target::effectiveMaterialAlpha,
+                binder);
     }
 
 }

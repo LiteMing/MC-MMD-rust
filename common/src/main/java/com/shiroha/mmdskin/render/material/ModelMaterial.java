@@ -23,28 +23,75 @@ public class ModelMaterial {
     public int sphereTexture;
     public int sphereMode;
     public int toonTexture;
+    public int pbrNormal, pbrPacked, emissionTexture, faceSdfTexture, hairAnisoTexture;
+    public PbrMaterialMaps pbrMaps = PbrMaterialMaps.EMPTY;
+    private float generatedToonWarmth;
     public boolean pupilParallax;
+    private boolean authoredPupilParallax;
     public PmxParameters pmx;
     public boolean noRain;
+    public boolean suppressPackNormal;
     public boolean emissive;
+    public boolean emissionDisabled;
+    boolean faceShadowOverlay;
+
+    public boolean isFaceShadowOverlay() { return faceShadowOverlay; }
     private Boolean explicitFace;
     private float faceBlendLowerY = 1.0e9f;
     private float faceBlendUpperY = 1.0e9f;
+    private float faceColorMatchR = 1.0f;
+    private float faceColorMatchG = 1.0f;
+    private float faceColorMatchB = 1.0f;
+    private float neckBlendCenterX = 0.0f;
+    private float neckBlendCenterZ = 0.0f;
+    private float neckBlendInnerRadius = 0.0f;
+    private float neckBlendOuterRadius = 0.0f;
+    private float faceEllipsoidCenterX = 0.0f;
+    private float faceEllipsoidCenterY = 0.0f;
+    private float faceEllipsoidCenterZ = 0.0f;
+    private float faceEllipsoidInvRadiusX = 0.0f;
+    private float faceEllipsoidInvRadiusY = 0.0f;
+    private float faceEllipsoidInvRadiusZ = 0.0f;
 
     public void applySidecar(com.shiroha.mmdskin.asset.catalog.ModelSidecar.Material flags) {
+        faceShading = -1;
+        cachedIsAlphaHair = null;
         explicitFace = flags.face();
         if (explicitFace != null) faceShading = explicitFace ? 1 : 0;
         if (Boolean.TRUE.equals(flags.pupil()) && !Boolean.FALSE.equals(explicitFace)) faceShading = 2;
-        if (flags.pupil() != null) pupilParallax = flags.pupil() && tex != 0;
+        pupilParallax = flags.pupil() != null ? flags.pupil() && tex != 0 : authoredPupilParallax;
         if (flags.alphaHair() != null) cachedIsAlphaHair = flags.alphaHair();
         cachedIsFacialFeature = explicitFace;
         noRain = Boolean.TRUE.equals(flags.noRain());
+        suppressPackNormal = flags.pbr() != null && (Boolean.FALSE.equals(flags.pbr().enabled())
+                || !flags.pbr().normal().isEmpty());
         emissive = Boolean.TRUE.equals(flags.emissive());
+        emissionDisabled = Boolean.FALSE.equals(flags.emissive());
     }
 
     public record PmxParameters(float[] values) {
         public float edgeScale() { return values[14]; }
         public boolean hasEdge() { return values[15] != 0.0f; }
+    }
+
+    public void bindPbrMaps(PbrMaterialMaps maps, List<String> textureKeys) {
+        if (maps.equals(pbrMaps)) return;
+        pbrNormal = replaceMap(pbrMaps.normal(), pbrNormal, maps.normal(), textureKeys);
+        pbrPacked = replaceMap(pbrMaps.packed(), pbrPacked, maps.packed(), textureKeys);
+        emissionTexture = replaceMap(pbrMaps.emission(), emissionTexture, maps.emission(), textureKeys);
+        faceSdfTexture = replaceMap(pbrMaps.faceSdf(), faceSdfTexture, maps.faceSdf(), textureKeys);
+        hairAnisoTexture = replaceMap(pbrMaps.hairAniso(), hairAnisoTexture, maps.hairAniso(), textureKeys);
+        pbrMaps = maps;
+    }
+
+    private static int replaceMap(String previous, int id, String next, List<String> keys) {
+        if (previous.equals(next)) return id;
+        var texture = acquire(next, keys, false);
+        if (id != 0) {
+            TextureRepository.release(previous);
+            keys.remove(previous);
+        }
+        return texture == null ? 0 : texture.tex;
     }
 
     public static ModelMaterial load(NativeRenderBackendPort backend, long model, int index, List<String> keys) {
@@ -77,10 +124,23 @@ public class ModelMaterial {
         if (toon != null) {
             material.toonTexture = toon.tex;
         }
+        if (material.pmx != null && material.toonTexture == 0) {
+            int rgb = base != null ? base.representativeRgb : 0xFFFFFF;
+            float red = parameters[0] * ((rgb >>> 16) & 255);
+            float blue = parameters[2] * (rgb & 255);
+            // Relative chroma keeps the palette stable across light and dark base textures.
+            material.generatedToonWarmth = Math.max(0f, Math.min(1f, 3f * (red - blue) / Math.max(32f, Math.max(red, blue))));
+        }
         String label = (material.name + " " + material.texturePath).toLowerCase(Locale.ROOT);
         material.pupilParallax = base != null && (label.contains("pupil") || label.contains("iris") || label.contains("瞳"))
                 && !label.contains("highlight") && !label.contains("ハイライト");
+        material.authoredPupilParallax = material.pupilParallax;
         return material;
+    }
+
+    /** A negative value selects the original material shading. Sidecar flags may change after load. */
+    public float autoToonWarmth() {
+        return pmx != null && toonTexture == 0 && !emissive && faceShading() == 0 ? generatedToonWarmth : -1f;
     }
 
     private static TextureRepository.Texture acquire(String path, List<String> keys, boolean diffuse) {
@@ -99,10 +159,12 @@ public class ModelMaterial {
 
     public int faceShading() {
         if (faceShading < 0) {
-            String materialName = name == null ? "" : name.toLowerCase(Locale.ROOT);
+            String materialName = name == null ? "" : name.strip().toLowerCase(Locale.ROOT);
             boolean face = materialName.contains("顔") || materialName.contains("脸") || materialName.contains("臉")
-                    || materialName.equals("face") || materialName.startsWith("face_") || materialName.startsWith("face ");
-            faceShading = containsFacialToken(materialName) ? 2 : face ? 1 : 0;
+                    || materialName.equals("面") || materialName.equals("face")
+                    || materialName.matches("face[0-9]+")
+                    || materialName.startsWith("face_") || materialName.startsWith("face ");
+            faceShading = containsFacialToken(materialName) || materialName.equals("face-expression") ? 2 : face ? 1 : 0;
         }
         return faceShading;
     }
@@ -121,6 +183,59 @@ public class ModelMaterial {
     public float faceBlendUpperY() {
         return faceBlendUpperY;
     }
+
+    public void setFaceColorMatch(float r, float g, float b) {
+        if (Float.isFinite(r) && Float.isFinite(g) && Float.isFinite(b)) {
+            faceColorMatchR = r;
+            faceColorMatchG = g;
+            faceColorMatchB = b;
+        }
+    }
+
+    public float faceColorMatchR() { return faceColorMatchR; }
+    public float faceColorMatchG() { return faceColorMatchG; }
+    public float faceColorMatchB() { return faceColorMatchB; }
+
+    public void setNeckBlendBounds(float centerX, float centerZ, float innerRadius, float outerRadius) {
+        if (Float.isFinite(centerX) && Float.isFinite(centerZ)
+                && Float.isFinite(innerRadius) && Float.isFinite(outerRadius)
+                && innerRadius > 0.0f && outerRadius > innerRadius) {
+            neckBlendCenterX = centerX;
+            neckBlendCenterZ = centerZ;
+            neckBlendInnerRadius = innerRadius;
+            neckBlendOuterRadius = outerRadius;
+        }
+    }
+
+    public float neckBlendCenterX() { return neckBlendCenterX; }
+    public float neckBlendCenterZ() { return neckBlendCenterZ; }
+    public float neckBlendInnerRadius() { return neckBlendInnerRadius; }
+    public float neckBlendOuterRadius() { return neckBlendOuterRadius; }
+
+    public void setFaceEllipsoid(float centerX, float centerY, float centerZ,
+                                 float invRadiusX, float invRadiusY, float invRadiusZ) {
+        if (Float.isFinite(centerX) && Float.isFinite(centerY) && Float.isFinite(centerZ)
+                && Float.isFinite(invRadiusX) && Float.isFinite(invRadiusY) && Float.isFinite(invRadiusZ)
+                && invRadiusX > 0.0f && invRadiusY > 0.0f && invRadiusZ > 0.0f) {
+            faceEllipsoidCenterX = centerX;
+            faceEllipsoidCenterY = centerY;
+            faceEllipsoidCenterZ = centerZ;
+            faceEllipsoidInvRadiusX = invRadiusX;
+            faceEllipsoidInvRadiusY = invRadiusY;
+            faceEllipsoidInvRadiusZ = invRadiusZ;
+        }
+    }
+
+    public boolean hasFaceEllipsoid() {
+        return faceEllipsoidInvRadiusX > 0.0f && faceEllipsoidInvRadiusY > 0.0f && faceEllipsoidInvRadiusZ > 0.0f;
+    }
+
+    public float faceEllipsoidCenterX() { return faceEllipsoidCenterX; }
+    public float faceEllipsoidCenterY() { return faceEllipsoidCenterY; }
+    public float faceEllipsoidCenterZ() { return faceEllipsoidCenterZ; }
+    public float faceEllipsoidInvRadiusX() { return faceEllipsoidInvRadiusX; }
+    public float faceEllipsoidInvRadiusY() { return faceEllipsoidInvRadiusY; }
+    public float faceEllipsoidInvRadiusZ() { return faceEllipsoidInvRadiusZ; }
 
     public boolean isFacialFeature() {
         if (cachedIsFacialFeature == null) {

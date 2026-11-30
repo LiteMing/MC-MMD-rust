@@ -11,6 +11,7 @@ uniform mat4 ProjMat;
 uniform mat4 ModelViewMat;
 uniform vec3 LightDir;
 uniform float RainWetness;
+uniform float SnowSpecks;
 uniform vec3 RainUp;
 
 out vec2 texCoord0;
@@ -33,7 +34,7 @@ void main() {
     sphereUV = SphereUV;
     surfaceWater = SurfaceWater;
     rainAnchor = RainReference;
-    viewRainUp = RainWetness > 0.0 ? normalize(normalMatrix * RainUp) : vec3(0, 1, 0);
+    viewRainUp = RainWetness > 0.0 || SnowSpecks >= 0.005 ? normalize(normalMatrix * RainUp) : vec3(0, 1, 0);
 
     gl_Position = ProjMat * viewPosition;
 }

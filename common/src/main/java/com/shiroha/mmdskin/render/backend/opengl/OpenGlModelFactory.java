@@ -154,27 +154,28 @@ final class OpenGlModelFactory {
             colorBuffer.flip();
 
             for (int i = 0; i < vertexCount; i++) {
-                uv1Buffer.putInt(15);
-                uv1Buffer.putInt(15);
+                uv1Buffer.putInt(0);
+                uv1Buffer.putInt(net.minecraft.client.renderer.texture.OverlayTexture.WHITE_OVERLAY_V);
             }
             uv1Buffer.flip();
 
             int posAndNorSize = vertexCount * 12;
             int uv0Size = vertexCount * 8;
+            boolean hasUvMorph = nativeBackend.getUvMorphCount(model) > 0;
             GL46C.glBindBuffer(GL46C.GL_ARRAY_BUFFER, positionBufferObject);
-            GL46C.glBufferData(GL46C.GL_ARRAY_BUFFER, posAndNorSize, GL46C.GL_DYNAMIC_DRAW);
+            GL46C.glBufferData(GL46C.GL_ARRAY_BUFFER, posAndNorSize, GL46C.GL_STREAM_DRAW);
             GL46C.glBindBuffer(GL46C.GL_ARRAY_BUFFER, normalBufferObject);
-            GL46C.glBufferData(GL46C.GL_ARRAY_BUFFER, posAndNorSize, GL46C.GL_DYNAMIC_DRAW);
+            GL46C.glBufferData(GL46C.GL_ARRAY_BUFFER, posAndNorSize, GL46C.GL_STREAM_DRAW);
             long uv0Data = nativeBackend.getUvDataAddress(model);
             nativeBackend.copyNativeDataToBuffer(uv0Buffer, uv0Data, uv0Size);
             GL46C.glBindBuffer(GL46C.GL_ARRAY_BUFFER, uv0BufferObject);
-            GL46C.glBufferData(GL46C.GL_ARRAY_BUFFER, uv0Buffer, GL46C.GL_DYNAMIC_DRAW);
+            GL46C.glBufferData(GL46C.GL_ARRAY_BUFFER, uv0Buffer, hasUvMorph ? GL46C.GL_STREAM_DRAW : GL46C.GL_STATIC_DRAW);
             GL46C.glBindBuffer(GL46C.GL_ARRAY_BUFFER, uv1BufferObject);
             GL46C.glBufferData(GL46C.GL_ARRAY_BUFFER, uv1Buffer, GL46C.GL_STATIC_DRAW);
             GL46C.glBindBuffer(GL46C.GL_ARRAY_BUFFER, colorBufferObject);
             GL46C.glBufferData(GL46C.GL_ARRAY_BUFFER, colorBuffer, GL46C.GL_STATIC_DRAW);
             GL46C.glBindBuffer(GL46C.GL_ARRAY_BUFFER, uv2BufferObject);
-            GL46C.glBufferData(GL46C.GL_ARRAY_BUFFER, vertexCount * 8, GL46C.GL_DYNAMIC_DRAW);
+            GL46C.glBufferData(GL46C.GL_ARRAY_BUFFER, vertexCount * 8, GL46C.GL_STREAM_DRAW);
             GL46C.glBindBuffer(GL46C.GL_ARRAY_BUFFER, 0);
 
             OpenGlModelInstance result = new OpenGlModelInstance();
@@ -199,7 +200,7 @@ final class OpenGlModelFactory {
             result.indexType = indexType;
             result.mats = mats;
             result.lightMapMaterial = lightMapMaterial;
-            result.hasUvMorph = nativeBackend.getUvMorphCount(model) > 0;
+            result.hasUvMorph = hasUvMorph;
 
             modelViewMatBuff = MemoryUtil.memAllocFloat(16);
             projMatBuff = MemoryUtil.memAllocFloat(16);

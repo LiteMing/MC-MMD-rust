@@ -1,5 +1,7 @@
 package com.shiroha.mmdskin.render.bootstrap;
 
+import com.shiroha.mmdskin.render.shader.ModelPartPicker;
+
 import com.shiroha.mmdskin.bridge.runtime.NativeAnimationBridgeHolder;
 import com.shiroha.mmdskin.bridge.runtime.NativeBoneOverridePort;
 import com.shiroha.mmdskin.bridge.runtime.NativeModelLoadPort;
@@ -16,6 +18,8 @@ import com.shiroha.mmdskin.compat.vr.DefaultVrRuntimePort;
 import com.shiroha.mmdskin.config.PhysicsConfigSnapshot;
 import com.shiroha.mmdskin.config.RuntimeConfigPort;
 import com.shiroha.mmdskin.config.RuntimeConfigPortHolder;
+import com.shiroha.mmdskin.compat.cchat.CChatPresentationAdapter;
+import com.shiroha.mmdskin.digitalhuman.DigitalHumanClientController;
 import com.shiroha.mmdskin.expression.ExpressionApplicationService;
 import com.shiroha.mmdskin.expression.ModelMorphCatalog;
 import com.shiroha.mmdskin.compat.maid.model.MaidModelRepositoryExtension;
@@ -31,6 +35,7 @@ import com.shiroha.mmdskin.compat.vr.VRBoneDriver;
 import com.shiroha.mmdskin.debug.client.PerformanceHud;
 import com.shiroha.mmdskin.render.backend.RenderBackendRegistry;
 import com.shiroha.mmdskin.render.backend.gpu.GpuSkinningModelInstance;
+import com.shiroha.mmdskin.render.shader.IrisEntityMaterial;
 import com.shiroha.mmdskin.render.shader.SurfaceRain;
 import com.shiroha.mmdskin.render.backend.opengl.OpenGlModelInstance;
 import com.shiroha.mmdskin.render.pipeline.LivingEntityModelStateHelper;
@@ -75,6 +80,8 @@ public final class ClientRenderRuntime {
         LivingEntityModelStateHelper.configureRuntimeCollaborators(scenePort);
         SceneModelManager.getInstance().configureRuntimeCollaborators(scenePort);
         ExpressionApplicationService.configureRuntimeCollaborators(morphPort);
+        DigitalHumanClientController.configureRuntimeCollaborators(morphPort);
+        CChatPresentationAdapter.registerIfAvailable();
         ModelMorphCatalog.configureRuntimeCollaborators(modelQueryPort);
         MmdSkinApi.configureRuntimeCollaborators(modelPort, modelQueryPort, boneOverridePort);
     }
@@ -83,6 +90,9 @@ public final class ClientRenderRuntime {
         GpuSkinningModelInstance.clearToonShader();
         OpenGlModelInstance.clearToonShader();
         SurfaceRain.clearShaders();
+        ModelPartPicker.clear();
+        com.shiroha.mmdskin.render.shader.ToonGlowBloom.clear();
+        IrisEntityMaterial.clear();
     }
 
     public static synchronized void initialize() {

@@ -23,7 +23,11 @@ public class SSBOBindings {
     private final long[] bufferBindingSizes;
 
     public SSBOBindings() {
-        int bindings = getMaxBindings();
+        this(getMaxBindings());
+    }
+
+    public SSBOBindings(int bindingCount) {
+        int bindings = Math.min(Math.max(0, bindingCount), getMaxBindings());
         this.bufferHandles        = new int [bindings];
         this.bufferBindingOffsets  = new long[bindings];
         this.bufferBindingSizes    = new long[bindings];

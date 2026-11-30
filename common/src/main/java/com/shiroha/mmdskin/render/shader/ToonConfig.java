@@ -1,6 +1,7 @@
 package com.shiroha.mmdskin.render.shader;
 
 import com.shiroha.mmdskin.config.ConfigManager;
+import com.shiroha.mmdskin.config.ToonStyle;
 
 /**
  * Toon 渲染配置代理。
@@ -17,6 +18,10 @@ public class ToonConfig {
 
     public boolean isEnabled() {
         return ConfigManager.isToonRenderingEnabled();
+    }
+
+    public ToonStyle getToonStyle() {
+        return ConfigManager.getToonStyle();
     }
 
     public int getToonLevels() {

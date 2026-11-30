@@ -5,6 +5,8 @@ import java.nio.ByteOrder;
 import java.nio.FloatBuffer;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
+import com.shiroha.mmdskin.config.ConfigManager;
+import com.shiroha.mmdskin.render.shader.SkinningComputeShader;
 import org.lwjgl.system.MemoryUtil;
 
 /** 文件职责：同步 GPU skinning 模型实例需要的骨骼与 morph 数据。 */
@@ -100,5 +102,47 @@ final class GpuSkinningModelUploader {
             target.uvMorphWeightsBuffer.flip();
             GpuSkinningModelInstance.computeShader.updateUvMorphWeights(target.uvMorphWeightsSSBO, target.uvMorphWeightsBuffer);
         }
+    }
+
+    static int uploadAntiClippingColliders(GpuSkinningModelInstance target) {
+        if (!ConfigManager.isAntiClippingEnabled()
+                || target.colliderDataSSBO == 0
+                || target.vertexColliderMasksSSBO == 0
+                || target.colliderDataByteBuffer == null) {
+            return 0;
+        }
+        target.colliderDataByteBuffer.clear();
+        int count = target.nativeBackendPort().copyGpuCollidersToBuffer(
+                target.nativeModelHandle(),
+                target.colliderDataByteBuffer,
+                SkinningComputeShader.MAX_COLLIDERS);
+        if (count > 0) {
+            GpuSkinningModelInstance.computeShader.uploadColliderData(
+                    target.colliderDataSSBO,
+                    target.colliderDataByteBuffer,
+                    count);
+        }
+        return count;
+    }
+
+    static int uploadBodyCollidersOnly(GpuSkinningModelInstance target) {
+        if (!ConfigManager.isAntiClippingEnabled()
+                || target.colliderDataSSBO == 0
+                || target.vertexColliderMasksSSBO == 0
+                || target.colliderDataByteBuffer == null) {
+            return 0;
+        }
+        target.colliderDataByteBuffer.clear();
+        int count = target.nativeBackendPort().copyGpuBodyCollidersToBuffer(
+                target.nativeModelHandle(),
+                target.colliderDataByteBuffer,
+                SkinningComputeShader.MAX_COLLIDERS);
+        if (count > 0) {
+            GpuSkinningModelInstance.computeShader.uploadColliderData(
+                    target.colliderDataSSBO,
+                    target.colliderDataByteBuffer,
+                    count);
+        }
+        return count;
     }
 }

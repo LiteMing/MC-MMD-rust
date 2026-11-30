@@ -7,15 +7,20 @@ import org.apache.logging.log4j.Logger;
 import java.io.File;
 import java.io.FileFilter;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /** 文件职责：扫描并缓存本地模型目录的元数据条目。 */
 public class ModelCatalogEntry {
     private static final Logger logger = LogManager.getLogger();
 
-    private record CacheSnapshot(List<ModelCatalogEntry> models, long timestamp) {}
+    private record CacheSnapshot(List<ModelCatalogEntry> models, Map<String, ModelCatalogEntry> byFolderName, long timestamp) {}
     private static volatile CacheSnapshot cache = null;
-    private static final long CACHE_TTL = 5000;
+    private static final AtomicBoolean REFRESHING = new AtomicBoolean(false);
+    private static final long CACHE_TTL = 15_000;
     private static volatile java.util.Map<ModelSidecar.Height, ModelCatalogEntry> fallbacks = java.util.Map.of();
 
     public static ModelCatalogEntry findFallback(ModelSidecar.Height height) { return fallbacks.get(height); }
@@ -78,36 +83,57 @@ public class ModelCatalogEntry {
     }
 
     public static List<ModelCatalogEntry> scanModels() {
+        return getOrRefreshSnapshot().models();
+    }
+
+    private static CacheSnapshot getOrRefreshSnapshot() {
         CacheSnapshot snapshot = cache;
         long now = System.currentTimeMillis();
-        if (snapshot != null && (now - snapshot.timestamp()) < CACHE_TTL) {
-            return snapshot.models();
+        if (snapshot != null) {
+            if ((now - snapshot.timestamp()) >= CACHE_TTL && REFRESHING.compareAndSet(false, true)) {
+                CompletableFuture.runAsync(() -> {
+                    try {
+                        cache = scanModelsFromDisk();
+                    } catch (Throwable t) {
+                        logger.debug("Background model catalog refresh failed", t);
+                    } finally {
+                        REFRESHING.set(false);
+                    }
+                });
+            }
+            return snapshot;
         }
+        CacheSnapshot fresh = scanModelsFromDisk();
+        cache = fresh;
+        return fresh;
+    }
 
+    private static CacheSnapshot scanModelsFromDisk() {
         List<ModelCatalogEntry> models = new ArrayList<>();
         File entityPlayerDir = PathConstants.getEntityPlayerDir();
 
         if (!entityPlayerDir.exists() || !entityPlayerDir.isDirectory()) {
             logger.warn("EntityPlayer 目录不存在: {}", entityPlayerDir.getAbsolutePath());
-            return models;
+            return new CacheSnapshot(List.of(), Map.of(), System.currentTimeMillis());
         }
 
         File[] modelDirs = entityPlayerDir.listFiles(File::isDirectory);
         if (modelDirs == null) {
-            return models;
+            return new CacheSnapshot(List.of(), Map.of(), System.currentTimeMillis());
         }
 
+        Map<String, ModelCatalogEntry> byFolder = new HashMap<>(modelDirs.length * 2);
         for (File modelDir : modelDirs) {
             ModelCatalogEntry info = scanModelFolder(modelDir);
             if (info != null) {
                 models.add(info);
+                byFolder.putIfAbsent(info.getFolderName(), info);
                 logger.debug("发现模型: {} -> {}", info.getFolderName(), info.getModelFileName());
             }
         }
 
         models.sort((a, b) -> a.getFolderName().compareToIgnoreCase(b.getFolderName()));
-        cache = new CacheSnapshot(models, System.currentTimeMillis());
-        return models;
+        return new CacheSnapshot(List.copyOf(models), Map.copyOf(byFolder), System.currentTimeMillis());
     }
 
     public static void invalidateCache() {
@@ -163,13 +189,7 @@ public class ModelCatalogEntry {
             try { return findFallback(ModelSidecar.Height.valueOf(folderName.substring(10))); }
             catch (IllegalArgumentException e) { return null; }
         }
-        List<ModelCatalogEntry> models = scanModels();
-        for (ModelCatalogEntry info : models) {
-            if (info.getFolderName().equals(folderName)) {
-                return info;
-            }
-        }
-        return null;
+        return getOrRefreshSnapshot().byFolderName().get(folderName);
     }
 
     public static ModelCatalogEntry findEquipment(String folderName) {

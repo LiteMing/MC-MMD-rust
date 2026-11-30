@@ -2,6 +2,9 @@ package com.shiroha.mmdskin.render.shader;
 
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.shiroha.mmdskin.config.ConfigManager;
+import com.shiroha.mmdskin.config.ToonStyle;
+import org.joml.Matrix3f;
+import org.lwjgl.system.MemoryStack;
 import com.shiroha.mmdskin.render.material.ModelMaterial;
 import com.shiroha.mmdskin.util.AssetsUtil;
 import org.apache.logging.log4j.LogManager;
@@ -25,10 +28,14 @@ public abstract class ToonShaderBase {
     private static String mainFragmentSource() {
         String body = AssetsUtil.getAssetsAsString("shader/toon_main_body.frag.glsl");
         String rainSurface = AssetsUtil.getAssetsAsString("shader/rain_surface.glsl");
-        if (body == null || rainSurface == null || !body.contains(RAIN_SURFACE_MARKER)) {
-            throw new IllegalStateException("Missing Toon fragment shader or rain material modifier");
+        String clearcoat = AssetsUtil.getAssetsAsString("shader/rain_clearcoat.glsl");
+        String toonRamp = AssetsUtil.getAssetsAsString("shader/toon_ramp.glsl");
+        String pbr = AssetsUtil.getAssetsAsString("shader/material_pbr.glsl");
+        if (body == null || rainSurface == null || clearcoat == null || toonRamp == null || pbr == null) {
+            throw new IllegalStateException("Missing Toon fragment shader resources");
         }
-        return body.replace(RAIN_SURFACE_MARKER, rainSurface);
+        return body.replace(RAIN_SURFACE_MARKER, rainSurface).replace("/* MMD_RAIN_CLEARCOAT */", clearcoat)
+                .replace("/* MMD_TOON_RAMP */", toonRamp).replace("/* MMD_PBR */", pbr);
     }
 
     protected static final String OUTLINE_FRAGMENT_SHADER_BODY =
@@ -38,6 +45,7 @@ public abstract class ToonShaderBase {
     protected int modelViewMatLocation = -1;
     protected int sampler0Location = -1;
     protected int lightIntensityLocation = -1;
+    private int entityGlowingLocation = -1;
     protected int toonLevelsLocation = -1;
     protected int rimPowerLocation = -1;
     protected int rimIntensityLocation = -1;
@@ -50,12 +58,15 @@ public abstract class ToonShaderBase {
     private int toonSamplerLocation;
     private int sphereModeLocation;
     private int hasToonLocation;
+    private int autoToonWarmthLocation;
+    PbrTextureBindings pbrTextures;
     private int hasDiffuseLocation;
     private int parallaxLocation;
     private int surfaceRainLocation;
     private int rainMeshLocation;
     private int rainReferenceLocation;
     private int rainDropletsLocation;
+    private int snowSpecksLocation;
     private int rainPhaseLocation;
     private int rainDropSettingsLocation;
     private int rainTrailSamplerLocation;
@@ -64,9 +75,9 @@ public abstract class ToonShaderBase {
     private RainAtlas rainAtlas;
     private boolean sampleRainAtlas;
     private int rainUpLocation;
+    private int environmentUpLocation;
     private int faceShadingLocation;
     private int materialNoRainLocation;
-    private int materialEmissiveLocation;
     private int translucentPassLocation;
     private int materialAlphaLocation;
     private int pmxMaterialLocation;
@@ -78,6 +89,14 @@ public abstract class ToonShaderBase {
     private int cameraFadeLocation;
     private int outlineCameraFadeLocation;
     private int faceBlendRangeLocation;
+    private int faceColorMatchLocation;
+    private int neckBlendBoundsLocation;
+    private int faceEllipsoidCenterLocation;
+    private int faceEllipsoidInvRadiiLocation;
+    private int faceNormalMatrixLocation;
+    private int toonWidthLocation;
+    private int toonStyleParamsLocation;
+    private int faceStyleParamsLocation;
 
     protected int outlineProjMatLocation = -1;
     protected int outlineModelViewMatLocation = -1;
@@ -144,6 +163,7 @@ public abstract class ToonShaderBase {
         modelViewMatLocation = GL46C.glGetUniformLocation(mainProgram, "ModelViewMat");
         sampler0Location = GL46C.glGetUniformLocation(mainProgram, "Sampler0");
         lightIntensityLocation = GL46C.glGetUniformLocation(mainProgram, "LightIntensity");
+        entityGlowingLocation = GL46C.glGetUniformLocation(mainProgram, "EntityGlowing");
         toonLevelsLocation = GL46C.glGetUniformLocation(mainProgram, "ToonLevels");
         rimPowerLocation = GL46C.glGetUniformLocation(mainProgram, "RimPower");
         rimIntensityLocation = GL46C.glGetUniformLocation(mainProgram, "RimIntensity");
@@ -156,22 +176,25 @@ public abstract class ToonShaderBase {
         toonSamplerLocation = GL46C.glGetUniformLocation(mainProgram, "ToonSampler");
         sphereModeLocation = GL46C.glGetUniformLocation(mainProgram, "SphereMode");
         hasToonLocation = GL46C.glGetUniformLocation(mainProgram, "HasToon");
+        pbrTextures = new PbrTextureBindings(mainProgram);
+        autoToonWarmthLocation = GL46C.glGetUniformLocation(mainProgram, "AutoToonWarmth");
         hasDiffuseLocation = GL46C.glGetUniformLocation(mainProgram, "HasDiffuse");
         parallaxLocation = GL46C.glGetUniformLocation(mainProgram, "PupilParallax");
         surfaceRainLocation = GL46C.glGetUniformLocation(mainProgram, "RainWetness");
         rainMeshLocation = GL46C.glGetUniformLocation(mainProgram, "HasRainMesh");
         rainReferenceLocation = GL46C.glGetUniformLocation(mainProgram, "HasRainReference");
         rainDropletsLocation = GL46C.glGetUniformLocation(mainProgram, "RainDroplets");
+        snowSpecksLocation = GL46C.glGetUniformLocation(mainProgram, "SnowSpecks");
         rainPhaseLocation = GL46C.glGetUniformLocation(mainProgram, "RainPhase");
         rainDropSettingsLocation = GL46C.glGetUniformLocation(mainProgram, "RainDropSettings");
         rainTrailSamplerLocation = GL46C.glGetUniformLocation(mainProgram, "RainTrailSampler");
         rainNormalSamplerLocation = GL46C.glGetUniformLocation(mainProgram, "RainNormalSampler");
         rainAtlasLocation = GL46C.glGetUniformLocation(mainProgram, "HasRainAtlas");
         rainUpLocation = GL46C.glGetUniformLocation(mainProgram, "RainUp");
+        environmentUpLocation = GL46C.glGetUniformLocation(mainProgram, "EnvironmentUp");
         faceShadingLocation = GL46C.glGetUniformLocation(mainProgram, "FaceShading");
         materialNoRainLocation = GL46C.glGetUniformLocation(mainProgram, "MaterialNoRain");
-        materialEmissiveLocation = GL46C.glGetUniformLocation(mainProgram, "MaterialEmissive");
-        translucentPassLocation = GL46C.glGetUniformLocation(mainProgram, "TranslucentPass");
+        translucentPassLocation = GL46C.glGetUniformLocation(mainProgram, "MaterialPass");
         materialAlphaLocation = GL46C.glGetUniformLocation(mainProgram, "MaterialAlpha");
         pmxMaterialLocation = GL46C.glGetUniformLocation(mainProgram, "PmxMaterial");
         materialDiffuseLocation = GL46C.glGetUniformLocation(mainProgram, "MaterialDiffuse");
@@ -188,6 +211,14 @@ public abstract class ToonShaderBase {
         cameraFadeLocation = GL46C.glGetUniformLocation(mainProgram, "CameraFadeParams");
         outlineCameraFadeLocation = GL46C.glGetUniformLocation(outlineProgram, "CameraFadeParams");
         faceBlendRangeLocation = GL46C.glGetUniformLocation(mainProgram, "FaceBlendRange");
+        faceColorMatchLocation = GL46C.glGetUniformLocation(mainProgram, "FaceColorMatch");
+        neckBlendBoundsLocation = GL46C.glGetUniformLocation(mainProgram, "NeckBlendBounds");
+        faceEllipsoidCenterLocation = GL46C.glGetUniformLocation(mainProgram, "FaceEllipsoidCenter");
+        faceEllipsoidInvRadiiLocation = GL46C.glGetUniformLocation(mainProgram, "FaceEllipsoidInvRadii");
+        faceNormalMatrixLocation = GL46C.glGetUniformLocation(mainProgram, "FaceNormalMatrix");
+        toonWidthLocation = GL46C.glGetUniformLocation(mainProgram, "ToonWidth");
+        toonStyleParamsLocation = GL46C.glGetUniformLocation(mainProgram, "ToonStyleParams");
+        faceStyleParamsLocation = GL46C.glGetUniformLocation(mainProgram, "FaceStyleParams");
     }
 
     private void initCommonAttributes() {
@@ -210,6 +241,10 @@ public abstract class ToonShaderBase {
             GL46C.glUseProgram(mainProgram);
             GL46C.glUniform1i(sphereSamplerLocation, 3);
             GL46C.glUniform1i(toonSamplerLocation, 4);
+            pbrTextures.setUnits(7, 8, 9, 10);
+            // Row Y of view-to-world is world up expressed in view space.
+            var invView = RenderSystem.getInverseViewRotationMatrix();
+            GL46C.glUniform3f(environmentUpLocation, invView.m01(), invView.m11(), invView.m21());
             GL46C.glUniform1i(rainTrailSamplerLocation, 5);
             GL46C.glUniform1i(rainNormalSamplerLocation, 6);
         }
@@ -217,9 +252,10 @@ public abstract class ToonShaderBase {
 
     public void bindSurfaceRain(SurfaceRain rain) {
         GL46C.glUniform1f(surfaceRainLocation, rain == null ? 0f : rain.wetness());
+        GL46C.glUniform1f(snowSpecksLocation, rain == null ? 0f : rain.snowSpecks());
         float density = ConfigManager.getRainDropDensity();
         sampleRainAtlas = rainAtlas != null && rain != null && rain.referenceBuffer() != 0
-                && rain.droplets() >= 0.005f && density > 0f;
+                && Math.max(rain.droplets(), rain.snowSpecks()) >= 0.005f && density > 0f;
         GL46C.glUniform1i(rainAtlasLocation, sampleRainAtlas ? 1 : 0);
         if (rain == null) return;
         int buffer = rain.buffer();
@@ -243,7 +279,6 @@ public abstract class ToonShaderBase {
     public void bindMaterial(ModelMaterial material, float alpha) {
         GL46C.glUniform1i(faceShadingLocation, material.faceShading());
         GL46C.glUniform1i(materialNoRainLocation, material.noRain ? 1 : 0);
-        GL46C.glUniform1i(materialEmissiveLocation, material.emissive ? 1 : 0);
         GL46C.glUniform1f(materialAlphaLocation, alpha);
         GL46C.glUniform1i(pmxMaterialLocation, material.pmx == null ? 0 : 1);
         if (material.pmx != null) {
@@ -254,10 +289,27 @@ public abstract class ToonShaderBase {
         }
         GL46C.glUniform1i(sphereModeLocation, material.sphereMode);
         GL46C.glUniform1i(hasToonLocation, material.toonTexture == 0 ? 0 : 1);
+        GL46C.glUniform1f(autoToonWarmthLocation, material.autoToonWarmth());
         GL46C.glUniform1i(hasDiffuseLocation, material.tex == 0 ? 0 : 1);
         GL46C.glUniform1i(parallaxLocation, material.pupilParallax ? 1 : 0);
         GL46C.glUniform2f(faceBlendRangeLocation, material.faceBlendLowerY(), material.faceBlendUpperY());
+        if (faceColorMatchLocation >= 0) {
+            GL46C.glUniform3f(faceColorMatchLocation, material.faceColorMatchR(), material.faceColorMatchG(), material.faceColorMatchB());
+        }
+        if (neckBlendBoundsLocation >= 0) {
+            GL46C.glUniform4f(neckBlendBoundsLocation, material.neckBlendCenterX(), material.neckBlendCenterZ(),
+                    material.neckBlendInnerRadius(), material.neckBlendOuterRadius());
+        }
+        if (faceEllipsoidCenterLocation >= 0) {
+            GL46C.glUniform3f(faceEllipsoidCenterLocation, material.faceEllipsoidCenterX(),
+                    material.faceEllipsoidCenterY(), material.faceEllipsoidCenterZ());
+        }
+        if (faceEllipsoidInvRadiiLocation >= 0) {
+            GL46C.glUniform3f(faceEllipsoidInvRadiiLocation, material.faceEllipsoidInvRadiusX(),
+                    material.faceEllipsoidInvRadiusY(), material.faceEllipsoidInvRadiusZ());
+        }
         bindAuxiliaryTextures(material.sphereTexture, material.toonTexture);
+        pbrTextures.bind(material);
     }
 
     public void bindRainReference(int referenceBuffer) {
@@ -285,6 +337,10 @@ public abstract class ToonShaderBase {
 
     public void setTranslucentPass(boolean translucent) {
         GL46C.glUniform1i(translucentPassLocation, translucent ? 1 : 0);
+    }
+
+    public void setFaceDecalPass() {
+        GL46C.glUniform1i(translucentPassLocation, 2);
     }
 
     public void bindOutlineMaterial(ModelMaterial material, float alpha, float width) {
@@ -333,6 +389,10 @@ public abstract class ToonShaderBase {
         }
     }
 
+    public void setEntityGlowing(boolean glowing) {
+        GL46C.glUniform1i(entityGlowingLocation, glowing ? 1 : 0);
+    }
+
     public void setLightIntensity(float intensity) {
         if (lightIntensityLocation >= 0) {
             GL46C.glUniform1f(lightIntensityLocation, intensity);
@@ -342,6 +402,34 @@ public abstract class ToonShaderBase {
     public void setToonLevels(int levels) {
         if (toonLevelsLocation >= 0) {
             GL46C.glUniform1i(toonLevelsLocation, Math.max(2, Math.min(5, levels)));
+        }
+    }
+
+    public void setToonStyle(ToonStyle style, int levels) {
+        ToonStyle resolved = style != null ? style : ToonStyle.ANIME_CEL;
+        int clampedLevels = Math.max(2, Math.min(5, levels));
+        if (toonWidthLocation >= 0) {
+            GL46C.glUniform1f(toonWidthLocation, resolved.celEdgeWidth(clampedLevels));
+        }
+        if (toonStyleParamsLocation >= 0) {
+            GL46C.glUniform4f(toonStyleParamsLocation,
+                    resolved.multiBandThreshold(),
+                    resolved.multiBandDepth(clampedLevels),
+                    resolved.pmxToonBlend(),
+                    resolved.pmxToonBlurScale());
+        }
+        if (faceStyleParamsLocation >= 0) {
+            GL46C.glUniform2f(faceStyleParamsLocation,
+                    resolved.faceSmoothNormalWeight(),
+                    resolved.faceShadowStrength());
+        }
+    }
+
+    public void setFaceNormalMatrix(Matrix3f matrix) {
+        if (faceNormalMatrixLocation >= 0 && matrix != null) {
+            try (var stack = MemoryStack.stackPush()) {
+                GL46C.glUniformMatrix3fv(faceNormalMatrixLocation, false, matrix.get(stack.mallocFloat(9)));
+            }
         }
     }
 

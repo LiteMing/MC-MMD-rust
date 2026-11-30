@@ -1,6 +1,8 @@
 /* 职责：以原生 GuiGraphics 渲染材质显隐设置界面。 */
 package com.shiroha.mmdskin.ui.selector;
 
+import com.shiroha.mmdskin.render.shader.ModelPartPicker;
+
 import com.shiroha.mmdskin.ui.chrome.TranslucentTrayChrome;
 import com.shiroha.mmdskin.ui.selector.application.MaterialVisibilityApplicationService;
 import com.shiroha.mmdskin.ui.selector.application.MaterialVisibilityApplicationService.MaterialEntryState;
@@ -28,7 +30,7 @@ public class MaterialVisibilityScreen extends Screen {
     private static final int WINDOW_MARGIN = 10;
     private static final int MIN_WINDOW_WIDTH = 150;
     private static final int MAX_WINDOW_WIDTH = 190;
-    private static final int MIN_WINDOW_HEIGHT = 220;
+
 
     private static final int HEADER_HEIGHT = 42;
     private static final int BUTTON_HEIGHT = 16;
@@ -37,14 +39,30 @@ public class MaterialVisibilityScreen extends Screen {
     private static final int CARD_HEIGHT = 14;
     private static final int CARD_GAP = 4;
 
-    private final MaterialScreenContext context;
+    private MaterialScreenContext context;
+    private final java.util.function.Supplier<java.util.Optional<MaterialScreenContext>> liveContext;
+    private int selectedMorph = -1;
     private final List<MaterialEntryState> materials = new ArrayList<>();
     private final Set<Integer> initialHiddenMaterials = new HashSet<>();
 
     private boolean pendingClose;
+    private boolean modelLoading;
+    private final SelectorSearch<MaterialEntryState> search = new SelectorSearch<>(MaterialEntryState::name,
+            "gui.mmdskin.search.materials");
+    private net.minecraft.client.gui.components.EditBox searchField;
     private float targetScroll;
     private float animatedScroll;
     private int hoveredCard = -1;
+    private boolean editingMaps;
+    private final SkinEditorCamera camera;
+    private int cameraButton = -1;
+    private double pressX, pressY;
+    private long pressTime;
+    private boolean cameraDragged;
+    public SkinEditorCamera editorCamera() { return camera; }
+    private ModelPartPicker.Hit picked;
+    private ModelMorphPanel morphPanel;
+    private boolean morphOpen;
     private ButtonTarget hoveredButton = ButtonTarget.NONE;
     private Layout layout = Layout.empty();
 
@@ -57,13 +75,20 @@ public class MaterialVisibilityScreen extends Screen {
     }
 
     public MaterialVisibilityScreen(MaterialScreenContext context) {
+        this(context, () -> java.util.Optional.of(context), null);
+    }
+
+    private MaterialVisibilityScreen(MaterialScreenContext context,
+            java.util.function.Supplier<java.util.Optional<MaterialScreenContext>> liveContext, UUID subject) {
         super(Component.translatable("gui.mmdskin.material_visibility.title"));
+        camera = new SkinEditorCamera(subject);
+        this.liveContext = liveContext;
         this.context = context;
         loadMaterials();
     }
 
     public static MaterialVisibilityScreen createForPlayer() {
-        return SERVICE.createPlayerContext().map(MaterialVisibilityScreen::new).orElse(null);
+        return SERVICE.createPlayerContext().map(ctx -> new MaterialVisibilityScreen(ctx, SERVICE::createPlayerContext, null)).orElse(null);
     }
 
     public static void openFromHotkey(Minecraft client, KeyMapping key) {
@@ -74,13 +99,58 @@ public class MaterialVisibilityScreen extends Screen {
     }
 
     public static MaterialVisibilityScreen createForMaid(UUID maidUUID, String maidName) {
-        return SERVICE.createMaidContext(maidUUID, maidName).map(MaterialVisibilityScreen::new).orElse(null);
+        return SERVICE.createMaidContext(maidUUID, maidName).map(ctx -> new MaterialVisibilityScreen(ctx, () -> SERVICE.createMaidContext(maidUUID, maidName), maidUUID)).orElse(null);
+    }
+
+    com.shiroha.mmdskin.render.backend.BaseModelInstance editorModel() {
+        return liveContext.get().map(MaterialScreenContext::model)
+                .filter(com.shiroha.mmdskin.render.backend.BaseModelInstance.class::isInstance)
+                .map(com.shiroha.mmdskin.render.backend.BaseModelInstance.class::cast).orElse(null);
+    }
+
+    @Override
+    public void tick() {
+        refreshContext();
+    }
+
+    private void refreshContext() {
+        var current = liveContext.get().orElse(null);
+        modelLoading = current == null || current.modelHandle() == 0;
+        if (modelLoading || current.modelHandle() == context.modelHandle() && current.model() == context.model()) return;
+        boolean sameAsset = current.configModelName().equals(context.configModelName());
+        boolean reopenMorphs = sameAsset && morphOpen;
+        int previousMorph = selectedMorph;
+        if (morphPanel != null) morphPanel.save();
+        closeMorphPanel();
+        ModelPartPicker.cancel(this);
+        morphPanel = null;
+        if (!sameAsset) picked = null;
+        selectedMorph = -1;
+        context = current;
+        // Carry in-progress visibility edits across a sidecar-triggered model reload.
+        var hidden = SERVICE.snapshotHiddenMaterials(materials);
+        if (sameAsset && !hidden.equals(initialHiddenMaterials)) saveMaterialVisibility();
+        loadMaterials();
+        if (picked != null && materials.stream().noneMatch(m -> m.index() == picked.material())) picked = null;
+        if (reopenMorphs) {
+            openMorphPanel();
+            selectedMorph = previousMorph;
+        }
+        updateSelection();
+    }
+
+    private void updateSelection() {
+        ModelPartPicker.select(this, context.modelHandle(), picked == null ? -1 : picked.material(), selectedMorph);
     }
 
     @Override
     protected void init() {
         super.init();
+        camera.open(minecraft);
+        updateSelection();
         updateLayout();
+        if (morphOpen) morphPanel.layout(layout.panel.w, height);
+        addSearchField();
     }
 
     @Override
@@ -90,7 +160,24 @@ public class MaterialVisibilityScreen extends Screen {
             updateLayout();
             updateHoverState(mouseX, mouseY);
             updateScrollAnimation();
+            ModelPartPicker.finishFrame(this);
+            if (modelLoading) {
+                TranslucentTrayChrome.drawPanel(guiGraphics, layout.panel.x, layout.panel.y, layout.panel.w, layout.panel.h);
+                guiGraphics.drawString(font, Component.translatable("gui.mmdskin.material_visibility.loading"),
+                        layout.header.x, layout.header.y, TranslucentTrayChrome.BODY_TEXT);
+                return;
+            }
+            ModelPartPicker.drawOutline(this);
             renderFallback(guiGraphics);
+            if (morphOpen) {
+                morphPanel.draw(guiGraphics);
+            }
+            super.render(guiGraphics, mouseX, mouseY, partialTick);
+            if (layout.header.contains(mouseX, mouseY)) {
+                guiGraphics.renderComponentTooltip(font, List.of(Component.translatable("gui.mmdskin.skin.orbit"),
+                        Component.translatable("gui.mmdskin.skin.pan"), Component.translatable("gui.mmdskin.skin.zoom")),
+                        mouseX, mouseY);
+            }
             flushPendingActions(minecraft);
         } catch (Throwable throwable) {
             closeAfterFailure(throwable);
@@ -99,12 +186,30 @@ public class MaterialVisibilityScreen extends Screen {
 
     @Override
     public boolean mouseClicked(double mouseX, double mouseY, int button) {
+        if (modelLoading) return true;
+        if ((button == 1 || button == 2) && inViewport(mouseX, mouseY)) {
+            cameraButton = button;
+            pressX = mouseX;
+            pressY = mouseY;
+            pressTime = net.minecraft.Util.getMillis();
+            cameraDragged = false;
+            setFocused(null);
+            return true;
+        }
         if (button != 0) {
             return super.mouseClicked(mouseX, mouseY, button);
         }
-        if (!layout.panel.contains(mouseX, mouseY)) {
+        if (searchField.isMouseOver(mouseX, mouseY)) return super.mouseClicked(mouseX, mouseY, button);
+        if (morphOpen && morphPanel.contains(mouseX, mouseY)) {
             return super.mouseClicked(mouseX, mouseY, button);
         }
+        if (!layout.panel.contains(mouseX, mouseY)) {
+            setFocused(null);
+            ModelPartPicker.request(this, context.modelHandle(), mouseX, mouseY, this::selectPart);
+            return true;
+        }
+        setFocused(null);
+        updateHoverState((int) mouseX, (int) mouseY);
 
         if (layout.showAllButton.contains(mouseX, mouseY)) {
             SERVICE.setAllVisible(context, materials, true);
@@ -122,17 +227,70 @@ public class MaterialVisibilityScreen extends Screen {
             pendingClose = true;
             return true;
         }
+        if (layout.morphButton.contains(mouseX, mouseY) && context.model() != null) {
+            if (morphOpen) closeMorphPanel();
+            else openMorphPanel();
+            return true;
+        }
 
-        if (layout.listBox.contains(mouseX, mouseY) && hoveredCard >= 0 && hoveredCard < materials.size()) {
-            SERVICE.toggleMaterial(context, materials, hoveredCard);
+        if (layout.listBox.contains(mouseX, mouseY) && hoveredCard >= 0 && hoveredCard < search.results().size()) {
+            var material = search.results().get(hoveredCard);
+            if (mouseX >= layout.listBox.x + layout.listBox.w - 29
+                    && context.model() instanceof com.shiroha.mmdskin.render.backend.BaseModelInstance model
+                    && model.supportsMaterialMaps(material.index())) {
+                try {
+                    var editor = new MaterialMapsScreen(this, model, material);
+                    editingMaps = true;
+                    minecraft.setScreen(editor);
+                } catch (java.io.IOException | RuntimeException e) {
+                    LOGGER.warn("Could not open material editor", e);
+                    minecraft.gui.setOverlayMessage(Component.translatable("gui.mmdskin.material_maps.save_failed"), false);
+                }
+                return true;
+            }
+            SERVICE.toggleMaterial(context, search.results(), hoveredCard);
             return true;
         }
 
         return true;
     }
 
+    private boolean inViewport(double x, double y) {
+        return !layout.panel.contains(x, y) && !(morphOpen && morphPanel.contains(x, y));
+    }
+
+    @Override
+    public boolean mouseDragged(double x, double y, int button, double dx, double dy) {
+        if (button != cameraButton) return super.mouseDragged(x, y, button, dx, dy);
+        if (!cameraDragged) {
+            dx = x - pressX;
+            dy = y - pressY;
+            if (dx * dx + dy * dy < 9.0) return true;
+            cameraDragged = true;
+        }
+        if (button == 1) camera.orbit(dx, dy);
+        else camera.pan(dx, dy, height);
+        return true;
+    }
+
+    @Override
+    public boolean mouseReleased(double x, double y, int button) {
+        if (button != cameraButton) return super.mouseReleased(x, y, button);
+        cameraButton = -1;
+        if (!cameraDragged && net.minecraft.Util.getMillis() - pressTime < 350 && inViewport(x, y)) {
+            if (button == 1) selectPart(null);
+            else ModelPartPicker.requestFocus(this, context.modelHandle(), x, y, camera::focus);
+        }
+        return true;
+    }
+
     @Override
     public boolean mouseScrolled(double mouseX, double mouseY, double delta) {
+        if (inViewport(mouseX, mouseY)) {
+            camera.zoom(delta);
+            return true;
+        }
+        if (morphOpen && morphPanel.scroll(mouseX, mouseY, delta)) return true;
         if (!layout.listBox.contains(mouseX, mouseY)) {
             return super.mouseScrolled(mouseX, mouseY, delta);
         }
@@ -158,7 +316,12 @@ public class MaterialVisibilityScreen extends Screen {
 
     @Override
     public void removed() {
-        saveMaterialVisibility();
+        cameraButton = -1;
+        camera.close(minecraft);
+        ModelPartPicker.cancel(this);
+        if (morphPanel != null) morphPanel.save();
+        if (editingMaps) editingMaps = false;
+        else saveMaterialVisibility();
         super.removed();
     }
 
@@ -167,9 +330,59 @@ public class MaterialVisibilityScreen extends Screen {
         return false;
     }
 
+    private void selectPart(ModelPartPicker.Hit hit) {
+        picked = hit;
+        selectedMorph = -1;
+        updateSelection();
+        if (hit == null) {
+            closeMorphPanel();
+            return;
+        }
+        if (search.results().stream().noneMatch(m -> m.index() == hit.material())) searchField.setValue("");
+        for (int i = 0; i < search.results().size(); i++) {
+            if (search.results().get(i).index() == hit.material()) {
+                openMorphPanel();
+                targetScroll = animatedScroll = Mth.clamp(LIST_PADDING + i * (CARD_HEIGHT + CARD_GAP)
+                        - (layout.listBox.h - CARD_HEIGHT) / 2f, 0f, maxScroll());
+                break;
+            }
+        }
+    }
+
+    private void openMorphPanel() {
+        if (context.model() == null) return;
+        if (morphPanel == null) morphPanel = new ModelMorphPanel(context, font, this::addRenderableWidget,
+                this::removeWidget, index -> { selectedMorph = index; updateSelection(); });
+        if (!morphOpen) {
+            morphOpen = true;
+            updateLayout();
+            morphPanel.layout(layout.panel.w, height);
+        }
+        String name = picked == null ? "" : materials.stream().filter(m -> m.index() == picked.material())
+                .map(MaterialEntryState::name).findFirst().orElse("");
+        morphPanel.select(picked, name);
+    }
+
+    private void closeMorphPanel() {
+        if (!morphOpen) return;
+        morphOpen = false;
+        selectedMorph = -1;
+        updateSelection();
+        setFocused(null);
+        clearWidgets();
+        updateLayout();
+        addSearchField();
+    }
+
+    private void addSearchField() {
+        searchField = addRenderableWidget(search.field(font, layout.header.x, layout.listBox.y - 20, layout.header.w,
+                () -> { targetScroll = animatedScroll = 0f; hoveredCard = -1; }));
+    }
+
     private void updateLayout() {
         int panelWidth = Mth.clamp(Math.round(this.width * 0.14f), MIN_WINDOW_WIDTH, MAX_WINDOW_WIDTH);
-        int panelHeight = Math.max(MIN_WINDOW_HEIGHT, this.height - WINDOW_MARGIN * 2);
+        if (morphOpen) panelWidth = Math.min(panelWidth, Math.max(84, (this.width - 36) / 3));
+        int panelHeight = this.height - WINDOW_MARGIN * 2;
         int panelX = this.width - panelWidth - WINDOW_MARGIN;
         int panelY = WINDOW_MARGIN;
 
@@ -185,11 +398,16 @@ public class MaterialVisibilityScreen extends Screen {
         UiRect hideAllButton = new UiRect(header.x + rowButtonWidth + BUTTON_GAP, rowY, rowButtonWidth, BUTTON_HEIGHT);
         UiRect invertButton = new UiRect(header.x + (rowButtonWidth + BUTTON_GAP) * 2, rowY, rowButtonWidth, BUTTON_HEIGHT);
 
-        int listY = header.y + header.h + 2;
-        int listBottom = rowY - 4;
+        int listY = header.y + header.h + 22;
+        UiRect morphButton = new UiRect(header.x, rowY - BUTTON_HEIGHT - BUTTON_GAP, header.w, BUTTON_HEIGHT);
+        int listBottom = morphButton.y - 4;
         int listHeight = Math.max(48, listBottom - listY);
         UiRect listBox = new UiRect(header.x, listY, header.w, listHeight);
-        layout = new Layout(panel, header, listBox, showAllButton, hideAllButton, invertButton, doneButton);
+        layout = new Layout(panel, header, listBox, showAllButton, hideAllButton, invertButton, doneButton, morphButton);
+        if (searchField != null) {
+            searchField.setX(header.x);
+            searchField.setWidth(header.w);
+        }
 
         float maxScroll = maxScroll();
         targetScroll = Mth.clamp(targetScroll, 0.0f, maxScroll);
@@ -217,7 +435,7 @@ public class MaterialVisibilityScreen extends Screen {
             return;
         }
 
-        if (!layout.listBox.contains(mouseX, mouseY) || materials.isEmpty()) {
+        if (!layout.listBox.contains(mouseX, mouseY) || search.results().isEmpty()) {
             return;
         }
         float listTop = layout.listBox.y + LIST_PADDING;
@@ -227,7 +445,7 @@ public class MaterialVisibilityScreen extends Screen {
             return;
         }
         int index = (int) (localY / itemStride);
-        if (index < 0 || index >= materials.size()) {
+        if (index < 0 || index >= search.results().size()) {
             return;
         }
         float offsetInItem = localY - index * itemStride;
@@ -245,7 +463,7 @@ public class MaterialVisibilityScreen extends Screen {
     }
 
     private float maxScroll() {
-        int count = materials.size();
+        int count = search.results().size();
         float contentHeight = count <= 0
                 ? 0.0f
                 : LIST_PADDING * 2.0f + count * CARD_HEIGHT + Math.max(0, count - 1) * CARD_GAP;
@@ -260,21 +478,26 @@ public class MaterialVisibilityScreen extends Screen {
         guiGraphics.drawString(this.font, shorten(context.modelName(), 8), layout.header.x, layout.header.y + 10, TranslucentTrayChrome.SUBTITLE_TEXT, false);
         guiGraphics.drawString(this.font, visibleCount() + " / " + materials.size(), layout.header.x, layout.header.y + 19, TranslucentTrayChrome.DETAIL_TEXT, false);
 
+        guiGraphics.drawString(font, Component.translatable("gui.mmdskin.material_visibility.pick"),
+                layout.header.x, layout.header.y + 30, TranslucentTrayChrome.DETAIL_TEXT, false);
         drawFallbackButton(guiGraphics, layout.showAllButton, Component.translatable("gui.mmdskin.material_visibility.show_all").getString(), hoveredButton == ButtonTarget.SHOW_ALL);
         drawFallbackButton(guiGraphics, layout.hideAllButton, Component.translatable("gui.mmdskin.material_visibility.hide_all").getString(), hoveredButton == ButtonTarget.HIDE_ALL);
         drawFallbackButton(guiGraphics, layout.invertButton, Component.translatable("gui.mmdskin.material_visibility.invert").getString(), hoveredButton == ButtonTarget.INVERT);
         drawFallbackButton(guiGraphics, layout.doneButton, Component.translatable("gui.done").getString(), hoveredButton == ButtonTarget.DONE);
+        if (context.model() != null) drawFallbackButton(guiGraphics, layout.morphButton,
+Component.translatable(morphOpen ? "gui.mmdskin.model_morph.close" : "gui.mmdskin.model_morph.title").getString(), false);
 
         UiRect list = layout.listBox;
         TranslucentTrayChrome.fillListArea(guiGraphics, list.x, list.y, list.w, list.h);
-        if (materials.isEmpty()) {
-            guiGraphics.drawCenteredString(this.font, "-", list.centerX(), list.centerY() - 4, TranslucentTrayChrome.BODY_TEXT);
+        if (search.results().isEmpty()) {
+            guiGraphics.drawCenteredString(this.font, Component.translatable("gui.mmdskin.search.empty"), list.centerX(), list.centerY() - 4, TranslucentTrayChrome.BODY_TEXT);
             return;
         }
 
         int y = Math.round(list.y + LIST_PADDING - animatedScroll);
-        for (int i = 0; i < materials.size(); i++) {
-            MaterialEntryState card = materials.get(i);
+        guiGraphics.enableScissor(list.x, list.y, list.x + list.w, list.y + list.h);
+        for (int i = 0; i < search.results().size(); i++) {
+            MaterialEntryState card = search.results().get(i);
             if (y + CARD_HEIGHT < list.y) {
                 y += CARD_HEIGHT + CARD_GAP;
                 continue;
@@ -287,9 +510,20 @@ public class MaterialVisibilityScreen extends Screen {
                     ? TranslucentTrayChrome.cardBackground(false, hovered)
                     : (hovered ? 0x66FFFFFF : TranslucentTrayChrome.BUTTON_HOVER);
             guiGraphics.fill(list.x + 4, y, list.x + list.w - 4, y + CARD_HEIGHT, bg);
-            guiGraphics.drawString(this.font, buildMaterialLabel(card), list.x + 7, y + 3, TranslucentTrayChrome.BODY_TEXT, false);
+            if (picked != null && picked.material() == card.index()) {
+                guiGraphics.fill(list.x + 4, y, list.x + list.w - 4, y + CARD_HEIGHT, TranslucentTrayChrome.ACCENT_STRIP);
+                guiGraphics.fill(list.x + 4, y, list.x + 6, y + CARD_HEIGHT, TranslucentTrayChrome.ACCENT);
+            }
+            guiGraphics.drawString(this.font, font.plainSubstrByWidth(buildMaterialLabel(card), list.w - 38),
+                    list.x + 7, y + 3, TranslucentTrayChrome.BODY_TEXT, false);
+            if (context.model() instanceof com.shiroha.mmdskin.render.backend.BaseModelInstance model
+                    && model.supportsMaterialMaps(card.index())) {
+                var rect = new UiRect(list.x + list.w - 29, y, 25, CARD_HEIGHT);
+                drawFallbackButton(guiGraphics, rect, "PBR", hovered);
+            }
             y += CARD_HEIGHT + CARD_GAP;
         }
+        guiGraphics.disableScissor();
     }
 
     private void drawFallbackButton(GuiGraphics guiGraphics, UiRect rect, String text, boolean hovered) {
@@ -299,6 +533,7 @@ public class MaterialVisibilityScreen extends Screen {
     private void loadMaterials() {
         materials.clear();
         materials.addAll(SERVICE.loadMaterials(context));
+        search.update(materials);
         initialHiddenMaterials.clear();
         initialHiddenMaterials.addAll(SERVICE.snapshotHiddenMaterials(materials));
     }
@@ -379,11 +614,12 @@ public class MaterialVisibilityScreen extends Screen {
             UiRect showAllButton,
             UiRect hideAllButton,
             UiRect invertButton,
-            UiRect doneButton
+            UiRect doneButton,
+            UiRect morphButton
     ) {
         static Layout empty() {
             UiRect empty = UiRect.empty();
-            return new Layout(empty, empty, empty, empty, empty, empty, empty);
+            return new Layout(empty, empty, empty, empty, empty, empty, empty, empty);
         }
     }
 }

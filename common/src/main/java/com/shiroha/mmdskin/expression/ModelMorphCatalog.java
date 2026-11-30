@@ -1,11 +1,14 @@
 package com.shiroha.mmdskin.expression;
 
 import com.shiroha.mmdskin.bridge.runtime.NativeModelQueryPort;
+import com.shiroha.mmdskin.compat.cchat.SpeechMorphResolver;
+import com.shiroha.mmdskin.digitalhuman.DigitalHumanMorphResolver;
 
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
+import java.text.Normalizer;
 import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -35,6 +38,8 @@ public final class ModelMorphCatalog {
 
     public static void invalidate(long modelHandle) {
         CACHE.remove(modelHandle);
+        SpeechMorphResolver.invalidate(modelHandle);
+        DigitalHumanMorphResolver.invalidate(modelHandle);
     }
 
     public static void configureRuntimeCollaborators(NativeModelQueryPort modelQueryPort) {
@@ -90,6 +95,27 @@ public final class ModelMorphCatalog {
         return bestScore > 0 ? bestIndex : -1;
     }
 
+    public int findExactIndex(String morphName) {
+        if (morphName == null || morphName.isBlank()) {
+            return -1;
+        }
+        Integer exact = exactIndexByNormalizedName.get(normalizeName(morphName));
+        if (exact != null) {
+            return exact;
+        }
+        String trimmed = morphName.trim();
+        for (MorphEntry entry : entries) {
+            if (entry.originalName().equals(trimmed)) {
+                return entry.index();
+            }
+        }
+        return -1;
+    }
+
+    public List<MorphEntry> entries() {
+        return List.copyOf(entries);
+    }
+
     public MorphEntry getEntry(int index) {
         for (MorphEntry entry : entries) {
             if (entry.index() == index) {
@@ -104,7 +130,9 @@ public final class ModelMorphCatalog {
             return "";
         }
 
-        String normalized = name.toLowerCase(Locale.ROOT).trim();
+        String normalized = Normalizer.normalize(name, Normalizer.Form.NFKC)
+                .toLowerCase(Locale.ROOT)
+                .trim();
         for (String prefix : PREFIXES) {
             if (normalized.startsWith(prefix)) {
                 normalized = normalized.substring(prefix.length());

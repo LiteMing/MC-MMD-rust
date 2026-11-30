@@ -13,14 +13,15 @@ import java.security.NoSuchAlgorithmException;
 import java.util.HashMap;
 import java.util.HexFormat;
 import java.util.Map;
+import java.util.List;
 import org.joml.Quaternionf;
 
 public record ModelSidecar(Scale scale, Map<String, Socket> sockets, Map<String, Material> materials,
-                           Physics physics, SharingPolicy sharingPolicy, String hash) {
+                           Map<String, Pbr> texturePbr, Physics physics, SharingPolicy sharingPolicy, String hash) {
     public static final String FILE_NAME = "model.mmdskin.json";
     public static final int MAX_BYTES = 32 * 1024;
     private static final float RAD = (float) Math.PI / 180;
-    public static final ModelSidecar EMPTY = new ModelSidecar(new Scale(1, Height.NORMAL), Map.of(), Map.of(),
+    public static final ModelSidecar EMPTY = new ModelSidecar(new Scale(1, Height.NORMAL), Map.of(), Map.of(), Map.of(),
             new Physics(new int[0], 1, 1), SharingPolicy.PRIVATE, "");
 
     public enum Height { SHORT, NORMAL, TALL }
@@ -36,16 +37,30 @@ public record ModelSidecar(Scale scale, Map<String, Socket> sockets, Map<String,
         }
     }
 
-    public record Material(Boolean face, Boolean pupil, Boolean alphaHair, Boolean noRain, Boolean emissive) {}
+    public record Pbr(Boolean enabled, String normal, String packed, String layout, Boolean flipNormalY, String emission,
+                      String faceSdf, String hairAniso) {
+        public Pbr(Boolean enabled, String normal, String packed, String layout, Boolean flipNormalY, String emission) {
+            this(enabled, normal, packed, layout, flipNormalY, emission, "", "");
+        }
+    }
+    public record Material(Boolean face, Boolean pupil, Boolean alphaHair, Boolean noRain, Boolean emissive, Pbr pbr) {
+        public static final Material DEFAULT = new Material(null, null, null, null, null, null);
+    }
 
-    public record Physics(int[] exclusions, float damping, float inertia) {
-        public Physics { exclusions = exclusions.clone(); }
+    public record Physics(int[] exclusions, float damping, float inertia, List<String> meshClothExcludedRoots) {
+        public Physics(int[] exclusions, float damping, float inertia) {
+            this(exclusions, damping, inertia, List.of());
+        }
+        public Physics {
+            exclusions = exclusions.clone();
+            meshClothExcludedRoots = List.copyOf(meshClothExcludedRoots);
+        }
         @Override public int[] exclusions() { return exclusions.clone(); }
         public boolean customized() { return exclusions.length > 0 || damping != 1 || inertia != 1; }
     }
 
     public ModelSidecar withScale(Scale override) {
-        return new ModelSidecar(override, sockets, materials, physics, sharingPolicy, hash);
+        return new ModelSidecar(override, sockets, materials, texturePbr, physics, sharingPolicy, hash);
     }
 
     public static byte[] read(Path folder) throws IOException {
@@ -84,7 +99,14 @@ public record ModelSidecar(Scale scale, Map<String, Socket> sockets, Map<String,
             if (materials.size() >= 512) break;
             var flags = entry.getValue().getAsJsonObject();
             materials.put(entry.getKey(), new Material(bool(flags, "face"), bool(flags, "pupil"),
-                    bool(flags, "alphaHair"), bool(flags, "noRain"), bool(flags, "emissive")));
+                    bool(flags, "alphaHair"), bool(flags, "noRain"), bool(flags, "emissive"),
+                    parsePbr(object(flags, "pbr"))));
+        }
+        Map<String, Pbr> texturePbr = new HashMap<>();
+        for (var entry : object(root, "texturePbr").entrySet()) {
+            if (texturePbr.size() >= 512) break;
+            if (ModelContent.validRelativePath(entry.getKey()) && entry.getValue().isJsonObject())
+                texturePbr.put(entry.getKey(), parsePbr(entry.getValue().getAsJsonObject()));
         }
         JsonObject physics = object(root, "physics");
         int[] exclusions = new int[0];
@@ -97,10 +119,24 @@ public record ModelSidecar(Scale scale, Map<String, Socket> sockets, Map<String,
                 for (int j = 0; j < 2; j++) exclusions[i * 2 + j] = pair.get(j).getAsInt();
             }
         }
-        return new ModelSidecar(scale, Map.copyOf(sockets), Map.copyOf(materials),
+        var roots = new java.util.ArrayList<String>();
+        if (physics.get("meshClothExcludedRoots") instanceof com.google.gson.JsonArray names) {
+            for (var name : names) {
+                if (roots.size() >= 64) break;
+                String value = text(name);
+                if (!value.isBlank() && value.length() <= 96 && value.indexOf('\n') < 0) roots.add(value);
+            }
+        }
+        return new ModelSidecar(scale, Map.copyOf(sockets), Map.copyOf(materials), Map.copyOf(texturePbr),
                 new Physics(exclusions, number(physics.get("dampingMultiplier"), 1, 0, 3),
-                        number(physics.get("inertiaMultiplier"), 1, 0, 3)),
+                        number(physics.get("inertiaMultiplier"), 1, 0, 3), roots),
                 value(SharingPolicy.class, root.get("sharingPolicy"), SharingPolicy.PRIVATE), sha256(bytes));
+    }
+
+    private static Pbr parsePbr(JsonObject p) {
+        return new Pbr(bool(p, "enabled"), text(p.get("normal")), text(p.get("packed")),
+                text(p.get("layout")), bool(p, "flipNormalY"), text(p.get("emission")),
+                text(p.get("faceSdf")), text(p.get("hairAniso")));
     }
 
     private static JsonObject object(JsonObject json, String key) {

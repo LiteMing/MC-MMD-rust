@@ -77,18 +77,17 @@ public class DefaultMaterialVisibilityGateway implements MaterialVisibilityGatew
         ManagedModel model = ClientRenderRuntime.get().modelRepository()
                 .acquire(ModelRequestKey.player(minecraft.player, modelName));
         if (model == null) {
-            LOGGER.warn("Cannot resolve player model {}", modelName);
             return Optional.empty();
         }
 
-        return Optional.of(new MaterialScreenContext(model.modelInstance().getModelHandle(), modelName, modelName));
+        return Optional.of(new MaterialScreenContext(model.modelInstance().getModelHandle(), modelName, modelName,
+                model.modelInstance()));
     }
 
     @Override
     public Optional<MaterialScreenContext> createMaidContext(UUID maidUuid, String maidName) {
         ManagedModel model = MaidMMDModelManager.getModel(maidUuid);
         if (model == null) {
-            LOGGER.warn("Cannot resolve maid model {}", maidUuid);
             return Optional.empty();
         }
 
@@ -98,7 +97,7 @@ public class DefaultMaterialVisibilityGateway implements MaterialVisibilityGatew
         return Optional.of(new MaterialScreenContext(
                 model.modelInstance().getModelHandle(),
                 displayName,
-                model.modelInstance().getModelName()));
+                model.modelInstance().getModelName(), model.modelInstance()));
     }
 
     @Override

@@ -28,6 +28,7 @@ public final class RenderPriorityService {
     private final Set<UUID> prioritizedPhysicsEntities = new HashSet<>();
 
     private final Set<UUID> clothCollisionPlayers = new HashSet<>();
+    private final List<PrioritizedModelTarget> prioritizedVisibleTargets = new ArrayList<>();
 
     private long currentFrameKey = Long.MIN_VALUE;
     private long currentFrameIndex = 0L;
@@ -39,6 +40,11 @@ public final class RenderPriorityService {
 
     public static RenderPriorityService get() {
         return INSTANCE;
+    }
+
+    public synchronized long currentFrameIndex() {
+        beginWorldFrame();
+        return currentFrameIndex;
     }
 
     public synchronized void beginWorldFrame() {
@@ -111,6 +117,20 @@ public final class RenderPriorityService {
         return clothCollisionPlayers.contains(player.getUUID());
     }
 
+    public synchronized void snapshotVisibleTargets(List<PrioritizedModelTarget> out) {
+        beginWorldFrame();
+        out.clear();
+        out.addAll(prioritizedVisibleTargets);
+    }
+
+    /** 距离物理步频 LOD：本地玩家及 8 格内保持配置步频，更远的非本地角色平滑限制在 60Hz 以避免 120Hz 多子步雪崩。 */
+    public static float resolvePhysicsFpsCap(boolean localPlayer, double distanceSq) {
+        if (localPlayer || distanceSq <= 64.0d) {
+            return 0.0f;
+        }
+        return 60.0f;
+    }
+
     public double distanceSqToCamera(Entity entity, boolean localPlayer) {
         if (entity == null || localPlayer) {
             return 0.0d;
@@ -151,6 +171,7 @@ public final class RenderPriorityService {
         prioritizedVisibleEntities.clear();
         prioritizedPhysicsEntities.clear();
         clothCollisionPlayers.clear();
+        prioritizedVisibleTargets.clear();
         visibleModelsThisFrame = 0;
         physicsModelsThisFrame = 0;
 
@@ -162,9 +183,10 @@ public final class RenderPriorityService {
         List<PrioritizedEntity> candidates = new ArrayList<>();
 
         for (AbstractClientPlayer player : minecraft.level.players()) {
-            if (shouldConsiderPlayer(player)) {
-                boolean localPlayer = minecraft.player != null && minecraft.player.getUUID().equals(player.getUUID());
-                candidates.add(new PrioritizedEntity(player, distanceSqToCamera(player, localPlayer), localPlayer));
+            boolean localPlayer = minecraft.player != null && minecraft.player.getUUID().equals(player.getUUID());
+            String selectedModel = resolvePlayerModelName(player, localPlayer);
+            if (selectedModel != null) {
+                candidates.add(new PrioritizedEntity(player, selectedModel, distanceSqToCamera(player, localPlayer), localPlayer));
             }
         }
 
@@ -172,7 +194,7 @@ public final class RenderPriorityService {
             if (entity instanceof LivingEntity living && !(entity instanceof AbstractClientPlayer)) {
                 String replacementModel = MobReplacementService.getReplacementModelName(living);
                 if (replacementModel != null) {
-                    candidates.add(new PrioritizedEntity(living, distanceSqToCamera(living, false), false));
+                    candidates.add(new PrioritizedEntity(living, replacementModel, distanceSqToCamera(living, false), false));
                 }
             }
         }
@@ -189,22 +211,26 @@ public final class RenderPriorityService {
         for (PrioritizedEntity candidate : candidates) {
             Entity entity = candidate.entity();
             UUID uuid = entity.getUUID();
-            if (candidate.localPlayer() || visibleCap <= 0 || prioritizedVisibleEntities.size() < visibleCap) {
+            boolean visible = candidate.localPlayer() || visibleCap <= 0 || prioritizedVisibleEntities.size() < visibleCap;
+            if (visible) {
                 prioritizedVisibleEntities.add(uuid);
             }
 
-            if (!config.isPhysicsEnabled()) {
-                continue;
+            boolean physicsAllowed = false;
+            if (config.isPhysicsEnabled()) {
+                if (candidate.localPlayer()) {
+                    prioritizedPhysicsEntities.add(uuid);
+                    physicsAllowed = true;
+                } else if ((physicsDistance <= 0.0d || candidate.distanceSq() <= physicsDistanceSq)
+                        && (physicsCap <= 0 || prioritizedPhysicsEntities.size() < physicsCap)) {
+                    prioritizedPhysicsEntities.add(uuid);
+                    physicsAllowed = true;
+                }
             }
-            if (candidate.localPlayer()) {
-                prioritizedPhysicsEntities.add(uuid);
-                continue;
-            }
-            if (physicsDistance > 0.0d && candidate.distanceSq() > physicsDistanceSq) {
-                continue;
-            }
-            if (physicsCap <= 0 || prioritizedPhysicsEntities.size() < physicsCap) {
-                prioritizedPhysicsEntities.add(uuid);
+
+            if (visible) {
+                prioritizedVisibleTargets.add(new PrioritizedModelTarget(
+                        entity, candidate.modelName(), candidate.distanceSq(), candidate.localPlayer(), physicsAllowed));
             }
         }
 
@@ -225,19 +251,22 @@ public final class RenderPriorityService {
         physicsModelsThisFrame = prioritizedPhysicsEntities.size();
     }
 
-    private boolean shouldConsiderPlayer(AbstractClientPlayer player) {
+    private String resolvePlayerModelName(AbstractClientPlayer player, boolean localPlayer) {
         if (player == null || player.isSpectator()) {
-            return false;
+            return null;
         }
 
-        Minecraft minecraft = Minecraft.getInstance();
-        boolean localPlayer = minecraft.player != null && minecraft.player.getUUID().equals(player.getUUID());
         String selectedModel = PlayerModelSyncService.getPlayerModel(player.getUUID(), player.getName().getString(), localPlayer);
-        return selectedModel != null
-                && !selectedModel.isBlank()
-                && !UIConstants.DEFAULT_MODEL_NAME.equals(selectedModel);
+        if (selectedModel == null || selectedModel.isBlank() || UIConstants.DEFAULT_MODEL_NAME.equals(selectedModel)) {
+            return null;
+        }
+        return selectedModel;
     }
 
-    private record PrioritizedEntity(Entity entity, double distanceSq, boolean localPlayer) {
+    public record PrioritizedModelTarget(Entity entity, String modelName, double distanceSq,
+                                         boolean localPlayer, boolean physicsEnabled) {
+    }
+
+    private record PrioritizedEntity(Entity entity, String modelName, double distanceSq, boolean localPlayer) {
     }
 }

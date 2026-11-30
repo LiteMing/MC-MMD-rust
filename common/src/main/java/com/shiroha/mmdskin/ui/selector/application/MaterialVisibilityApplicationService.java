@@ -91,7 +91,11 @@ public class MaterialVisibilityApplicationService {
         return hiddenMaterials;
     }
 
-    public record MaterialScreenContext(long modelHandle, String modelName, String configModelName) {
+    public record MaterialScreenContext(long modelHandle, String modelName, String configModelName,
+                                        com.shiroha.mmdskin.model.runtime.ModelInstance model) {
+        public MaterialScreenContext(long modelHandle, String modelName, String configModelName) {
+            this(modelHandle, modelName, configModelName, null);
+        }
     }
 
     public static final class MaterialEntryState {

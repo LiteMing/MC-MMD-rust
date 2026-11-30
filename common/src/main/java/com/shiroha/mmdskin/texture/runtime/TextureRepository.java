@@ -275,6 +275,7 @@ public class TextureRepository {
     public static class Texture {
         public int tex;
         public boolean hasAlpha;
+        public int representativeRgb = 0xFFFFFF;
         public long vramSize;
         int width;
         int height;

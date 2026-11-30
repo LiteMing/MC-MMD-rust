@@ -7,6 +7,9 @@ import com.shiroha.mmdskin.render.scene.RenderScene;
 import com.shiroha.mmdskin.render.pipeline.LivingEntityModelStateHelper;
 import com.shiroha.mmdskin.render.pipeline.RenderPerformanceProfiler;
 import com.shiroha.mmdskin.render.policy.WorldRenderPolicy;
+import com.shiroha.mmdskin.render.policy.RenderPriorityService;
+import com.shiroha.mmdskin.compat.iris.IrisCompat;
+import com.shiroha.mmdskin.player.render.InventoryRenderHelper;
 import com.shiroha.mmdskin.stage.client.camera.MMDCameraController;
 import com.shiroha.mmdskin.texture.runtime.TextureRepository;
 import com.mojang.blaze3d.platform.Window;
@@ -22,6 +25,7 @@ import org.joml.Quaternionf;
 import org.joml.Vector3f;
 import org.joml.Quaternionfc;
 import org.lwjgl.system.MemoryUtil;
+import org.lwjgl.opengl.GL46C;
 
 import java.nio.ByteBuffer;
 import java.util.List;
@@ -31,6 +35,28 @@ import java.util.concurrent.atomic.AtomicLong;
  * MMD 模型抽象基类。
  */
 public abstract class BaseModelInstance implements ModelInstance {
+    private int firstPersonIndices = -1;
+
+    public final int drawIndexBuffer(RenderScene scene, int original) {
+        if (scene != RenderScene.FIRST_PERSON || IrisCompat.isRenderingShadows()) return original;
+        if (firstPersonIndices < 0) {
+            int bytes = backendPort().copyFirstPersonIndices(model, null);
+            firstPersonIndices = 0;
+            if (bytes > 0) {
+                ByteBuffer data = MemoryUtil.memAlloc(bytes);
+                try {
+                    if (backendPort().copyFirstPersonIndices(model, data) == bytes) {
+                        firstPersonIndices = GL46C.glGenBuffers();
+                        GL46C.glBindBuffer(GL46C.GL_ELEMENT_ARRAY_BUFFER, firstPersonIndices);
+                        GL46C.glBufferData(GL46C.GL_ELEMENT_ARRAY_BUFFER, data, GL46C.GL_STATIC_DRAW);
+                    }
+                } finally {
+                    MemoryUtil.memFree(data);
+                }
+            }
+        }
+        return firstPersonIndices == 0 ? original : firstPersonIndices;
+    }
     public static void rotateGlide(PoseStack stack, Quaternionfc rotation) {
         // Rotate about the torso so a barrel roll doesn't swing the model around its feet.
         stack.translate(0, 0.86, 0);
@@ -47,6 +73,8 @@ public abstract class BaseModelInstance implements ModelInstance {
     private String cachedModelName;
 
     protected long lastUpdateTime = -1;
+    private long lastUpdateFrame = Long.MIN_VALUE;
+    private long lastWorldRenderFrame = Long.MIN_VALUE;
 
     protected final Quaternionf tempQuat = new Quaternionf();
 
@@ -107,14 +135,19 @@ public abstract class BaseModelInstance implements ModelInstance {
             return;
         }
 
-        WorldRenderPolicy.Decision worldDecision = nonWorldDecision();
+        WorldRenderPolicy.Decision worldDecision = nonWorldDecision(context);
         if (context != null && context.isWorldScene()) {
             worldDecision = WorldRenderPolicy.get().resolve(model, entityIn);
             if (!worldDecision.shouldRender()) {
                 return;
             }
+            if (IrisCompat.isRenderingShadows()) {
+                lastWorldRenderFrame = RenderPriorityService.get().currentFrameIndex();
+                doRenderModel(entityIn, entityYaw, entityPitch, entityTrans, mat, packedLight, context, glideRotation);
+                return;
+            }
         } else {
-            applyPhysicsState(RuntimeConfigPortHolder.get().isPhysicsEnabled());
+            applyPhysicsState(worldDecision.physicsEnabled());
         }
 
         if (entityIn instanceof LivingEntity living) {
@@ -125,7 +158,7 @@ public abstract class BaseModelInstance implements ModelInstance {
 
         applyPhysicsState(worldDecision.physicsEnabled());
         if (worldDecision.shouldUpdate()) {
-            update();
+            update(shouldDedupFrame(context));
         }
         doRenderModel(entityIn, entityYaw, entityPitch, entityTrans, mat, packedLight, context, glideRotation);
     }
@@ -143,6 +176,11 @@ public abstract class BaseModelInstance implements ModelInstance {
     @Override
     public void setLayerLoop(long layer, boolean loop) {
         if (model != 0) backendPort().setLayerLoop(model, layer, loop);
+    }
+
+    @Override
+    public void setLayerWeight(long layer, float weight) {
+        if (model != 0) backendPort().setLayerWeight(model, layer, weight);
     }
 
     @Override
@@ -189,18 +227,48 @@ public abstract class BaseModelInstance implements ModelInstance {
 
     @Override
     public void applySidecar(com.shiroha.mmdskin.asset.catalog.ModelSidecar sidecar) {
-        if (sidecar.materials().isEmpty()) return;
         neckFaceBlendResolved = false;
+        var pbr = new com.shiroha.mmdskin.render.material.PbrMaterialMaps.Resolver(java.nio.file.Path.of(modelDir), sidecar.texturePbr());
         var materials = sidecarMaterials();
+        int withNormals = 0, withPacked = 0, withEmission = 0, withFaceSdf = 0, withHairAniso = 0;
         for (int i = 0; i < materials.length; i++) {
             var material = materials[i];
             var flags = sidecar.materials().get(Integer.toString(i));
             if (flags == null) flags = sidecar.materials().get(material.name);
-            if (flags != null) material.applySidecar(flags);
+            material.applySidecar(flags == null ? com.shiroha.mmdskin.asset.catalog.ModelSidecar.Material.DEFAULT : flags);
+            if (material.pmx != null) {
+                material.bindPbrMaps(pbr.resolve(material.texturePath, flags == null ? null : flags.pbr()), textureKeys);
+                if (material.pbrNormal != 0) withNormals++;
+                if (material.pbrPacked != 0) withPacked++;
+                if (material.emissionTexture != 0) withEmission++;
+                if (material.faceSdfTexture != 0 && material.faceShading() == 1) withFaceSdf++;
+                if (material.hairAnisoTexture != 0 && material.faceShading() == 0) withHairAniso++;
+            }
+        }
+        if (withNormals + withPacked + withEmission + withFaceSdf + withHairAniso > 0) {
+            org.apache.logging.log4j.LogManager.getLogger(BaseModelInstance.class).info(
+                    "PMX PBR materials in {}: {} with normals, {} with packed maps, {} with emission maps, {} face SDF, {} hair anisotropy",
+                    modelDir, withNormals, withPacked, withEmission, withFaceSdf, withHairAniso);
         }
     }
 
     protected abstract com.shiroha.mmdskin.render.material.ModelMaterial[] sidecarMaterials();
+
+    public boolean supportsMaterialMaps(int index) {
+        var materials = sidecarMaterials();
+        return model != 0 && index >= 0 && index < materials.length && materials[index].pmx != null;
+    }
+
+    public com.shiroha.mmdskin.render.material.PbrMaterialMaps loadedMaterialMaps(int index) {
+        var materials = sidecarMaterials();
+        if (!supportsMaterialMaps(index)) return null;
+        var material = materials[index];
+        var maps = material.pbrMaps;
+        return new com.shiroha.mmdskin.render.material.PbrMaterialMaps(
+                material.pbrNormal != 0 ? maps.normal() : "",
+                material.pbrPacked != 0 ? maps.packed() : "", maps.layout(), maps.flipNormalY(),
+                material.emissionTexture != 0 ? maps.emission() : "");
+    }
 
     @Override
     public float modelSpaceScale() {
@@ -249,33 +317,65 @@ public abstract class BaseModelInstance implements ModelInstance {
                                      Vector3f entityTrans, float tickDelta, PoseStack mat,
                                      int packedLight, RenderScene context, WorldRenderPolicy.Decision worldDecision,
                                      Quaternionfc glideRotation) {
-        boolean stagePlaying = MMDCameraController.getInstance().isStagePlayingModel(model);
+        if (IrisCompat.isRenderingShadows()) {
+            if (context != null && context.isWorldScene()) {
+                lastWorldRenderFrame = RenderPriorityService.get().currentFrameIndex();
+            }
+            doRenderModel(entityIn, entityYaw, entityPitch, entityTrans, mat, packedLight, context, glideRotation);
+            return;
+        }
+        boolean dedupFrame = shouldDedupFrame(context);
+        long currentFrame = (context != null && context.isWorldScene())
+                ? RenderPriorityService.get().currentFrameIndex()
+                : Long.MIN_VALUE;
+        if (currentFrame != Long.MIN_VALUE) {
+            lastWorldRenderFrame = currentFrame;
+        }
 
-        applyPhysicsState(worldDecision.physicsEnabled());
+        boolean alreadyUpdatedThisFrame = dedupFrame && currentFrame != Long.MIN_VALUE && lastUpdateFrame == currentFrame;
+        if (!alreadyUpdatedThisFrame) {
+            boolean stagePlaying = MMDCameraController.getInstance().isStagePlayingModel(model);
 
-        if (worldDecision.shouldUpdate()) {
-            long syncTimer = RenderPerformanceProfiler.get().startTimer();
-            LivingEntityModelStateHelper.syncModelState(
-                    model,
-                    entityIn,
-                    entityYaw,
-                    tickDelta,
-                    context,
-                    getModelName(),
-                    stagePlaying,
-                    vrActive,
-                    glideRotation);
-            RenderPerformanceProfiler.get().endTimer(RenderPerformanceProfiler.SECTION_LIVING_STATE_SYNC, syncTimer);
+            applyPhysicsState(worldDecision.physicsEnabled());
 
-            update();
+            if (worldDecision.shouldUpdate()) {
+                long syncTimer = RenderPerformanceProfiler.get().startTimer();
+                LivingEntityModelStateHelper.syncModelState(
+                        model,
+                        entityIn,
+                        entityYaw,
+                        tickDelta,
+                        context,
+                        getModelName(),
+                        stagePlaying,
+                        vrActive,
+                        glideRotation);
+                RenderPerformanceProfiler.get().endTimer(RenderPerformanceProfiler.SECTION_LIVING_STATE_SYNC, syncTimer);
+
+                update(dedupFrame);
+            }
         }
         doRenderModel(entityIn, entityYaw, entityPitch, entityTrans, mat, packedLight, context, glideRotation);
     }
 
+    private static boolean shouldDedupFrame(RenderScene context) {
+        return context != null && context.isWorldScene()
+                && !InventoryRenderHelper.isRenderingPreview()
+                && !Minecraft.getInstance().isPaused();
+    }
+
     protected boolean update() {
+        return update(false);
+    }
+
+    protected boolean update(boolean dedupByWorldFrame) {
+        if (IrisCompat.isRenderingShadows()) return false;
+        long frame = dedupByWorldFrame ? RenderPriorityService.get().currentFrameIndex() : Long.MIN_VALUE;
+        if (dedupByWorldFrame && lastUpdateFrame == frame) return false;
         long currentTime = System.currentTimeMillis();
         if (lastUpdateTime < 0) {
             lastUpdateTime = currentTime;
+            if (dedupByWorldFrame) lastUpdateFrame = frame;
             return false;
         }
 
@@ -289,11 +389,85 @@ public abstract class BaseModelInstance implements ModelInstance {
         onUpdate(deltaTime);
         RenderPerformanceProfiler.get().endTimer(RenderPerformanceProfiler.SECTION_NATIVE_MODEL_UPDATE, updateTimer);
         nativeUpdateRevision.incrementAndGet();
+        if (dedupByWorldFrame) lastUpdateFrame = frame;
         return true;
     }
 
-    protected long getNativeUpdateRevision() {
+    public final long getNativeUpdateRevision() {
         return nativeUpdateRevision.get();
+    }
+
+    public boolean supportsBatchAnimationUpdate() {
+        return false;
+    }
+
+    public boolean usesCpuSkinningForBatch() {
+        return false;
+    }
+
+    public final boolean isModelReady() {
+        return model != 0L && isReady();
+    }
+
+    public final boolean wasRenderedInWorldRecently(long currentFrame, long maxAgeFrames) {
+        return lastWorldRenderFrame != Long.MIN_VALUE
+                && currentFrame >= lastWorldRenderFrame
+                && (currentFrame - lastWorldRenderFrame) <= maxAgeFrames;
+    }
+
+    public final boolean isUpdatedForFrame(long frame) {
+        return lastUpdateFrame == frame;
+    }
+
+    public final void applyWorldPhysicsState(boolean enabled) {
+        applyPhysicsState(enabled);
+    }
+
+    private long stagePhysicsResumeAt;
+    private boolean stagePhysicsWaitingForAnimation;
+
+    @Override
+    public final void suspendPhysicsForStage() {
+        stagePhysicsWaitingForAnimation = false;
+        stagePhysicsResumeAt = System.nanoTime() + 500_000_000L;
+        applyPhysicsState(false);
+        resetPhysics();
+    }
+
+    @Override
+    public final void suspendPhysicsForStageExit() {
+        stagePhysicsResumeAt = 0;
+        applyPhysicsState(false);
+        resetPhysics();
+        stagePhysicsWaitingForAnimation = true;
+    }
+
+    public final boolean stagePhysicsSuspended() {
+        return stagePhysicsWaitingForAnimation
+                || (stagePhysicsResumeAt != 0 && System.nanoTime() - stagePhysicsResumeAt < 0);
+    }
+
+    public final float consumeBatchDeltaTime(long frame) {
+        if (IrisCompat.isRenderingShadows() || lastUpdateFrame == frame) {
+            return 0.0f;
+        }
+        long currentTime = System.currentTimeMillis();
+        if (lastUpdateTime < 0) {
+            lastUpdateTime = currentTime;
+            lastUpdateFrame = frame;
+            return 0.0f;
+        }
+        float deltaTime = (currentTime - lastUpdateTime) / 1000.0f;
+        lastUpdateTime = currentTime;
+        if (deltaTime <= 0.0f) {
+            return 0.0f;
+        }
+        return Math.min(deltaTime, MAX_DELTA_TIME);
+    }
+
+    public final void markBatchUpdated(long frame) {
+        nativeUpdateRevision.incrementAndGet();
+        lastUpdateFrame = frame;
     }
 
     protected void fetchMaterialMorphResults() {
@@ -323,7 +497,10 @@ public abstract class BaseModelInstance implements ModelInstance {
     }
 
     protected void disposeModelHandle() {
+        if (firstPersonIndices > 0) GL46C.glDeleteBuffers(firstPersonIndices);
+        firstPersonIndices = -1;
         if (model != 0) {
+            com.shiroha.mmdskin.render.shader.ToonRenderHelper.invalidateHeadRotationCache(model);
             backendPort().deleteModel(model);
             model = 0;
         }
@@ -398,6 +575,10 @@ public abstract class BaseModelInstance implements ModelInstance {
             return;
         }
 
+        if (stagePhysicsWaitingForAnimation && !backendPort().hasAnimationTransition(model)) {
+            stagePhysicsWaitingForAnimation = false;
+        }
+        enabled = enabled && !stagePhysicsSuspended();
         if (!physicsStateInitialized || physicsEnabled != enabled) {
             backendPort().setPhysicsEnabled(model, enabled);
             physicsEnabled = enabled;
@@ -408,7 +589,10 @@ public abstract class BaseModelInstance implements ModelInstance {
     private static final WorldRenderPolicy.Decision NON_WORLD_DECISION =
             new WorldRenderPolicy.Decision(true, true, true);
 
-    private WorldRenderPolicy.Decision nonWorldDecision() {
+    private WorldRenderPolicy.Decision nonWorldDecision(RenderScene context) {
+        if (context == RenderScene.INVENTORY) {
+            return new WorldRenderPolicy.Decision(true, true, false);
+        }
         boolean physics = RuntimeConfigPortHolder.get().isPhysicsEnabled();
         if (physics) {
             return NON_WORLD_DECISION;

@@ -16,13 +16,16 @@ public final class WorldRenderPolicy {
     }
 
     public Decision resolve(long modelHandle, Entity entity) {
+        if (com.shiroha.mmdskin.compat.iris.IrisCompat.isRenderingShadows()) {
+            return new Decision(true, false, false);
+        }
         RenderPriorityService priorityService = RenderPriorityService.get();
         priorityService.beginWorldFrame();
 
         boolean localPlayer = isLocalPlayer(entity);
         double distanceSq = priorityService.distanceSqToCamera(entity, localPlayer);
         boolean shouldUpdate = priorityService.shouldUpdateAnimation(modelHandle, distanceSq, localPlayer);
-        boolean physicsEnabled = shouldUpdate && priorityService.shouldEnablePhysics(entity, localPlayer);
+        boolean physicsEnabled = priorityService.shouldEnablePhysics(entity, localPlayer);
         return new Decision(true, shouldUpdate, physicsEnabled);
     }
 

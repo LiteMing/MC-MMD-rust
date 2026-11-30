@@ -7,6 +7,7 @@ uniform bool HasRainMesh;
 uniform bool MaterialNoRain;
 uniform float RainWetness;
 uniform float RainDroplets;
+uniform float SnowSpecks;
 uniform float RainPhase;
 uniform vec2 RainDropSettings;
 
@@ -18,6 +19,7 @@ struct RainSurfaceState {
     float trailMask;
     float splashMask;
     float dropLip;
+    float snowMask;
 };
 
 struct RainChart {
@@ -36,6 +38,20 @@ vec3 rainSeed(vec2 cell) {
     vec3 seed = fract(vec3(cell.xyx) * vec3(0.163, 0.127, 0.119));
     seed += dot(seed, seed.yxz + 17.41);
     return fract((seed.xxy + seed.yzz) * seed.zyx);
+}
+
+float speckPulse(float seed, vec2 tile, vec2 shift, bool snow) {
+    // One pulse per cycle on average. Change its onset, duration and brightness
+    // every cycle, and wrap the cycle ID with the same period as RainPhase.
+    vec3 offset = rainSeed(tile + seed * vec2(87.7, 127.3) + shift * 31.0);
+    float cycleCount = 176.0 + floor(offset.x * 33.0);
+    if (snow) cycleCount = floor(cycleCount * 0.5);
+    float time = RainPhase * (cycleCount / 128.0) + offset.y;
+    vec3 event = rainSeed(vec2(seed * 251.0 + offset.z * 63.0, mod(floor(time), cycleCount)));
+    float age = fract(time) - 0.34 * event.x;
+    float peak = mix(0.055, 0.135, event.y);
+    float finish = mix(0.38, 0.65, event.z);
+    return smoothstep(0.0, peak, age) * (1.0 - smoothstep(peak, finish, age)) * mix(0.72, 1.0, event.x);
 }
 
 RainChart rainChart(vec2 uv, vec2 ax, vec2 ay, vec3 screenX, vec3 screenY, vec3 down) {
@@ -83,20 +99,34 @@ vec2 rainTrackPhase(vec2 uv, out float support) {
 }
 
 void sampleRainOctave(RainChart chart, float repeatScale, vec2 shift, float speed, float chartWeight,
-                      float trailVisibility, float beadVisibility, bool face,
+                      float trailVisibility, float beadVisibility, float snowVisibility, bool face,
                       inout RainSurfaceState rain) {
     vec2 uv = chart.uv * repeatScale + shift;
     vec2 ax = chart.dx * repeatScale;
     vec2 ay = chart.dy * repeatScale;
     float footprint = float(RAIN_ATLAS_SIZE) * max(length(ax), length(ay));
     vec4 tracks = textureGrad(RainTrailSampler, uv, ax, ay);
+    // Use the nearest seed for timing so filtering the bead's edges does
+    // not assign a different event to neighboring fragments.
+    bool hasSpeck = tracks.b > 0.002;
+    float seed = hasSpeck ? rainPhaseTexel(ivec2(floor(uv * float(RAIN_ATLAS_SIZE)))).a : 0.0;
+    vec2 tile = floor(uv);
+    if (snowVisibility > 0.0 && hasSpeck) {
+        float snowDensity = 0.5 * clamp(SnowSpecks * RainDropSettings.y * (face ? 0.50 : 0.86), 0.0, 1.0);
+        float snow = smoothstep(0.045, 0.48, tracks.b) * rainCoverage(tracks.a, snowDensity, footprint);
+        rain.snowMask += chartWeight * snowVisibility * snow * speckPulse(seed, tile, shift, true);
+    }
+    if (RainDroplets < 0.005 || RainWetness <= 0.0) return;
+
     vec4 bakedNormal = textureGrad(RainNormalSampler, uv, ax, ay);
     vec2 slopes = (bakedNormal.rg * 255.0 - 128.0) / 127.0;
 
     float density = RainDroplets * RainDropSettings.y;
-    float beadProbability = (face ? 0.43 : 0.76) * density;
+    float beadProbability = (face ? 0.55 : 0.92) * density;
+    float spark = hasSpeck ? speckPulse(seed, tile, shift, false) : 0.0;
     // Static beads and the wet track residue share the atlas, but only drops affect the lip.
-    float pinned = pow(tracks.b, 0.66) * beadVisibility * rainCoverage(tracks.a, beadProbability, footprint);
+    float beadCoverage = rainCoverage(tracks.a, beadProbability, footprint) * mix(0.42, 1.0, spark);
+    float pinned = pow(tracks.b, 0.66) * beadVisibility * beadCoverage;
     float trailCoverage = rainCoverage(tracks.a, density * 0.67, footprint);
     float falling = trailVisibility * smoothstep(0.12, 0.72, chart.gravity);
     float track = sqrt(tracks.r);
@@ -127,7 +157,7 @@ void sampleRainOctave(RainChart chart, float repeatScale, vec2 shift, float spee
 
     float movingBead = head * track * (0.50 + 0.50 * bakedNormal.b);
     float trail = wetTrack * 0.16 + track * (0.58 * wake);
-    float normalGate = max(beadVisibility * rainCoverage(tracks.a, beadProbability, footprint)
+    float normalGate = max(beadVisibility * beadCoverage
                            * smoothstep(0.015, 0.23, tracks.b),
                            max(0.18 * wetTrack, head + 0.55 * wake) * smoothstep(0.012, 0.16, tracks.r));
     float normalDetail = 1.0 - smoothstep(6.0, 19.0, footprint);
@@ -160,13 +190,13 @@ void impactSplash(RainChart chart, float visibility, inout RainSurfaceState rain
 
 RainSurfaceState evaluateRainSurface(vec3 normal, vec3 position, vec3 anchor, vec3 rainUp,
                                     float surfaceWater, int faceShading, float faceWeight) {
-    RainSurfaceState rain = RainSurfaceState(0.0, vec3(0.0), 0.0, 0.0, 0.0, 0.0, 0.0);
-    if (RainWetness <= 0.0 || MaterialNoRain || faceShading == 2) return rain;
+    RainSurfaceState rain = RainSurfaceState(0.0, vec3(0.0), 0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
+    if ((RainWetness <= 0.0 && SnowSpecks < 0.005) || MaterialNoRain || faceShading == 2) return rain;
     float localWater = clamp(surfaceWater, 0.0, 1.0);
     float film = RainWetness * (HasRainMesh ? mix(0.32, 1.0, smoothstep(0.02, 0.65, localWater)) : 0.92);
     rain.albedoDarken = mix(0.065, 0.035, faceWeight) * film;
     rain.wetFilm = film;
-    if (!HasRainAtlas || !HasRainReference || RainDroplets < 0.005 || RainDropSettings.y <= 0.0) return rain;
+    if (!HasRainAtlas || !HasRainReference || RainDropSettings.y <= 0.0) return rain;
 
     vec3 dx = dFdx(position), dy = dFdy(position);
     vec3 ax = dFdx(anchor), ay = dFdy(anchor);
@@ -191,11 +221,13 @@ RainSurfaceState evaluateRainSurface(vec3 normal, vec3 position, vec3 anchor, ve
     bool face = faceShading == 1;
     float beadDistance = face ? 1.0 - smoothstep(2.6, 4.8, distanceToEye)
                               : 1.0 - smoothstep(4.5, 8.0, distanceToEye);
+    float localSnowMask = HasRainMesh ? smoothstep(0.04, 0.22, localWater) : 1.0;
+    float snowVisibility = SnowSpecks * localSnowMask * beadDistance * smoothstep(-0.18, 0.42, facing);
     float trailDistance = face ? 0.0 : 1.0 - smoothstep(7.3, 12.2, distanceToEye);
     float vertical = 1.0 - smoothstep(0.65, 0.85, facing);
-    float splashVisibility = face ? 0.0 : smoothstep(0.80, 0.94, facing)
+    float splashVisibility = face || wet < 0.001 ? 0.0 : smoothstep(0.80, 0.94, facing)
                                            * (1.0 - smoothstep(5.5, 8.5, distanceToEye));
-    if (wet < 0.001 || beadDistance + trailDistance + splashVisibility < 0.001) return rain;
+    if (snowVisibility < 0.001 && (wet < 0.001 || beadDistance + trailDistance + splashVisibility < 0.001)) return rain;
 
     float scale = 0.087 * inversesqrt(max(0.30, RainDropSettings.x));
     RainChart x = rainChart(vec2(anchor.z, -anchor.y), vec2(ax.z, -ax.y), vec2(ay.z, -ay.y), screenX, screenY, -up);
@@ -203,19 +235,21 @@ RainSurfaceState evaluateRainSurface(vec3 normal, vec3 position, vec3 anchor, ve
     RainChart y = rainChart(anchor.xz, ax.xz, ay.xz, screenX, screenY, -up);
     if (weight.x > 0.0) {
         sampleRainOctave(x, scale, vec2(0.08, 0.47), 0.2421875, weight.x,
-                         trailDistance * vertical, beadDistance, face, rain);
+                         trailDistance * vertical, beadDistance, snowVisibility, face, rain);
         if (!face) sampleRainOctave(x, scale * 1.78, vec2(0.43, 0.73), 0.4140625, 0.47 * weight.x,
-                                    trailDistance * vertical, beadDistance * 0.73, face, rain);
+                                    trailDistance * vertical, beadDistance * 0.73, snowVisibility * 0.74, face, rain);
     }
     if (weight.z > 0.0) {
         sampleRainOctave(z, scale, vec2(0.63, 0.19), 0.2421875, weight.z,
-                         trailDistance * vertical, beadDistance, face, rain);
+                         trailDistance * vertical, beadDistance, snowVisibility, face, rain);
         if (!face) sampleRainOctave(z, scale * 1.78, vec2(0.27, 0.84), 0.4140625, 0.47 * weight.z,
-                                    trailDistance * vertical, beadDistance * 0.73, face, rain);
+                                    trailDistance * vertical, beadDistance * 0.73, snowVisibility * 0.74, face, rain);
     }
     if (weight.y > 0.0) {
         sampleRainOctave(y, scale * 1.27, vec2(0.31, 0.57), 0.0, weight.y,
-                         0.0, beadDistance, face, rain);
+                         0.0, beadDistance, snowVisibility, face, rain);
+        if (!face) sampleRainOctave(y, scale * 2.04, vec2(0.76, 0.11), 0.0, 0.46 * weight.y,
+                                    0.0, beadDistance * 0.68, snowVisibility * 0.78, face, rain);
         if (splashVisibility > 0.0) impactSplash(y, weight.y * splashVisibility, rain);
     }
 
@@ -224,5 +258,6 @@ RainSurfaceState evaluateRainSurface(vec3 normal, vec3 position, vec3 anchor, ve
     rain.trailMask = clamp(rain.trailMask * wet, 0.0, 1.0);
     rain.splashMask = clamp(rain.splashMask * wet, 0.0, 1.0);
     rain.dropLip = min(0.075, rain.dropLip * wet);
+    rain.snowMask = clamp(rain.snowMask, 0.0, 1.0);
     return rain;
 }

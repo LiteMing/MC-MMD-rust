@@ -1,5 +1,6 @@
 package com.shiroha.mmdskin.render.entity;
 
+import com.shiroha.mmdskin.compat.cchat.NpcSpeechPresentationController;
 import com.shiroha.mmdskin.model.runtime.ManagedModel;
 import com.shiroha.mmdskin.model.runtime.ScriptedModelStateClient;
 import com.shiroha.mmdskin.player.runtime.EntityAnimState;
@@ -29,16 +30,24 @@ public final class EntityAnimationResolver {
         params.translation.zero();
 
         if (entity instanceof LivingEntity living) {
-            if (ScriptedModelStateClient.updateAnimation(living, model, !living.isSleeping())) return;
+            if (ScriptedModelStateClient.updateAnimation(living, model, !living.isSleeping())) {
+                NpcSpeechPresentationController.update(living, model);
+                return;
+            }
             if (living.getHealth() <= 0.0f) {
                 changeAnimOnce(model, EntityAnimState.State.Die, 0);
+                NpcSpeechPresentationController.update(living, model);
                 return;
             }
             if (living.isSleeping()) {
-                params.bodyYaw = living.getBedOrientation().toYRot() + 180.0f;
+                var bedDir = living.getBedOrientation();
+                if (bedDir != null) {
+                    params.bodyYaw = bedDir.toYRot() + model.animationLibrary().sleepYawOffsetDegrees();
+                }
                 params.bodyPitch = model.renderProperties().sleepingPitch();
                 params.translation.set(model.renderProperties().sleepingTranslation());
                 changeAnimOnce(model, EntityAnimState.State.Sleep, 0);
+                NpcSpeechPresentationController.update(living, model);
                 return;
             }
         }
@@ -56,6 +65,10 @@ public final class EntityAnimationResolver {
             changeAnimOnce(model, EntityAnimState.State.Walk, 0);
         } else {
             changeAnimOnce(model, EntityAnimState.State.Idle, 0);
+        }
+
+        if (entity instanceof LivingEntity living) {
+            NpcSpeechPresentationController.update(living, model);
         }
     }
 

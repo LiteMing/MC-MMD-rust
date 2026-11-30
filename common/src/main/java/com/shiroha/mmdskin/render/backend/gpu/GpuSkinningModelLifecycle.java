@@ -35,6 +35,13 @@ final class GpuSkinningModelLifecycle {
         if (target.skinnedUvBuffer > 0) {
             total += (long) target.vertexCount * 8;
         }
+        if (target.vertexColliderMasksSSBO > 0) {
+            total += (long) target.vertexCount * 4;
+        }
+        if (target.colliderDataSSBO > 0) {
+            total += (long) com.shiroha.mmdskin.render.shader.SkinningComputeShader.MAX_COLLIDERS * 32;
+        }
+        total += target.clothState.getVramBytes();
         return total;
     }
 
@@ -70,6 +77,9 @@ final class GpuSkinningModelLifecycle {
         if (target.subMeshDataBuf != null) {
             javaRam += target.subMeshDataBuf.capacity();
         }
+        if (target.colliderDataByteBuffer != null) {
+            javaRam += target.colliderDataByteBuffer.capacity();
+        }
         return rustRam + javaRam;
     }
 
@@ -79,6 +89,7 @@ final class GpuSkinningModelLifecycle {
         }
 
         target.initialized = false;
+        target.clothState.dispose();
         target.releaseBaseResources();
 
         GL46C.glDeleteVertexArrays(target.vertexArrayObject);
@@ -101,12 +112,16 @@ final class GpuSkinningModelLifecycle {
         if (target.uvMorphOffsetsSSBO > 0) GL46C.glDeleteBuffers(target.uvMorphOffsetsSSBO);
         if (target.uvMorphWeightsSSBO > 0) GL46C.glDeleteBuffers(target.uvMorphWeightsSSBO);
         if (target.skinnedUvBuffer > 0) GL46C.glDeleteBuffers(target.skinnedUvBuffer);
+        if (target.colliderDataSSBO > 0) GL46C.glDeleteBuffers(target.colliderDataSSBO);
+        if (target.vertexColliderMasksSSBO > 0) GL46C.glDeleteBuffers(target.vertexColliderMasksSSBO);
         target.boneMatrixSSBO = 0;
         target.morphOffsetsSSBO = 0;
         target.morphWeightsSSBO = 0;
         target.uvMorphOffsetsSSBO = 0;
         target.uvMorphWeightsSSBO = 0;
         target.skinnedUvBuffer = 0;
+        target.colliderDataSSBO = 0;
+        target.vertexColliderMasksSSBO = 0;
 
         if (target.lightMapMaterial != null && target.lightMapMaterial.ownsTexture && target.lightMapMaterial.tex > 0) {
             GL46C.glDeleteTextures(target.lightMapMaterial.tex);
@@ -142,6 +157,10 @@ final class GpuSkinningModelLifecycle {
         if (target.subMeshDataBuf != null) {
             MemoryUtil.memFree(target.subMeshDataBuf);
             target.subMeshDataBuf = null;
+        }
+        if (target.colliderDataByteBuffer != null) {
+            MemoryUtil.memFree(target.colliderDataByteBuffer);
+            target.colliderDataByteBuffer = null;
         }
     }
 }

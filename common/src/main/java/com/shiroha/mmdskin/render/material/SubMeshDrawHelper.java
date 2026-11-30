@@ -77,8 +77,9 @@ public final class SubMeshDrawHelper {
 
             int textureId = textureResolver.resolve(materialId);
             if (textureId != lastBoundTexture) {
-                RenderSystem.setShaderTexture(0, textureId);
+                // Create the texture object on first bind before Iris sees its name via the DSA callback.
                 GL46C.glBindTexture(GL46C.GL_TEXTURE_2D, textureId);
+                RenderSystem.setShaderTexture(0, textureId);
                 lastBoundTexture = textureId;
             }
 
@@ -86,6 +87,44 @@ public final class SubMeshDrawHelper {
             long startPos = (long) beginIndex * indexElementSize;
             GL46C.glDrawElements(GL46C.GL_TRIANGLES, vertexCount, indexType, startPos);
         }
+    }
+
+    public static boolean hasVisibleFaceShadow(ModelMaterial[] materials, ByteBuffer meshes, int count,
+                                               AlphaResolver alpha) {
+        boolean shadow = false, face = false;
+        for (int i = 0; i < count; i++) {
+            int base = i * SUB_MESH_STRIDE;
+            if (meshes.get(base + 16) == 0) continue;
+            int id = meshes.getInt(base);
+            ModelMaterial material = materials[id];
+            if (material.isFaceShadowOverlay()) shadow |= alpha.resolve(id, meshes.getFloat(base + 12)) >= 0.001f;
+            else if (material.faceShading() == 1) face |= alpha.resolve(id, meshes.getFloat(base + 12)) >= 0.99f;
+            if (face && shadow) return true;
+        }
+        return false;
+    }
+
+    /** Composite authored face shadows before hair, leaving the face's depth in place. */
+    public static void drawFaceLayers(ModelMaterial[] materials, ByteBuffer meshes, int count, int indexSize,
+                                      int indexType, TextureResolver textures, AlphaResolver alpha,
+                                      MaterialBinder binder, MaterialFilter filter, MaterialBinder shadowBinder) {
+        if (!hasVisibleFaceShadow(materials, meshes, count, alpha)) {
+            draw(meshes, count, indexSize, indexType, textures, alpha, binder, filter);
+            return;
+        }
+        draw(meshes, count, indexSize, indexType, textures, alpha, binder,
+                (id, a) -> materials[id].faceShading() != 0 && (filter == null || filter.include(id, a)));
+        boolean writeDepth = GL46C.glGetBoolean(GL46C.GL_DEPTH_WRITEMASK);
+        try {
+            RenderSystem.depthMask(false);
+            draw(meshes, count, indexSize, indexType, textures, alpha, shadowBinder,
+                    (id, a) -> materials[id].isFaceShadowOverlay());
+        } finally {
+            RenderSystem.depthMask(writeDepth);
+        }
+        draw(meshes, count, indexSize, indexType, textures, alpha, binder, (id, a) ->
+                materials[id].faceShading() == 0 && !materials[id].isFaceShadowOverlay()
+                        && (filter == null || filter.include(id, a)));
     }
 
     /** Draw solid rain coverage without changing RenderSystem's cached texture or cull state. */
@@ -137,8 +176,8 @@ public final class SubMeshDrawHelper {
 
             int textureId = textureResolver.resolve(materialId);
             if (textureId != lastBoundTexture) {
-                RenderSystem.setShaderTexture(0, textureId);
                 GL46C.glBindTexture(GL46C.GL_TEXTURE_2D, textureId);
+                RenderSystem.setShaderTexture(0, textureId);
                 lastBoundTexture = textureId;
             }
 

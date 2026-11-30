@@ -93,13 +93,17 @@ final class RainAtlas implements AutoCloseable {
     }
 
     void bind() {
-        // Draw scope restores the raw bindings before returning to Minecraft.
-        GL46C.glActiveTexture(GL46C.GL_TEXTURE5);
+        bind(5, 6);
+    }
+
+    void bind(int trailUnit, int normalUnit) {
+        // The draw scope restores the raw bindings after sampling.
+        GL46C.glActiveTexture(GL46C.GL_TEXTURE0 + trailUnit);
         GL46C.glBindTexture(GL46C.GL_TEXTURE_2D, trails);
-        GL46C.glBindSampler(5, 0);
-        GL46C.glActiveTexture(GL46C.GL_TEXTURE6);
+        GL46C.glBindSampler(trailUnit, 0);
+        GL46C.glActiveTexture(GL46C.GL_TEXTURE0 + normalUnit);
         GL46C.glBindTexture(GL46C.GL_TEXTURE_2D, normals);
-        GL46C.glBindSampler(6, 0);
+        GL46C.glBindSampler(normalUnit, 0);
     }
 
     @Override

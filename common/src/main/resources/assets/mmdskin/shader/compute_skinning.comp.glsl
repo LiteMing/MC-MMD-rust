@@ -17,9 +17,10 @@ layout(std430, binding = 3) readonly buffer BoneWeightsBuffer {
 layout(std430, binding = 4) readonly buffer BoneMatrices {
     mat4 boneMatrices[];
 };
-// 顶点 Morph 数据（只读）
+// 顶点 Morph 数据（只读，按顶点压缩的稀疏 CSR 布局）：
+// [0 .. VertexCount] 为每顶点的起始/结束条目索引，[VertexCount + 1 ..] 为每条 4 uint: (morphIdx, dx_bits, dy_bits, dz_bits)
 layout(std430, binding = 5) readonly buffer MorphOffsets {
-    float morphOffsets[];
+    uint morphOffsets[];
 };
 layout(std430, binding = 6) readonly buffer MorphWeights {
     float morphWeights[];
@@ -35,8 +36,9 @@ layout(std430, binding = 8) writeonly buffer SkinnedNormals {
 layout(std430, binding = 9) readonly buffer OriginalUVs {
     float origUVs[];
 };
+// [0 .. VertexCount] 为每顶点的起始/结束条目索引，[VertexCount + 1 ..] 为每条 3 uint: (morphIdx, du_bits, dv_bits)
 layout(std430, binding = 10) readonly buffer UvMorphOffsets {
-    float uvMorphOffsets[];
+    uint uvMorphOffsets[];
 };
 layout(std430, binding = 11) readonly buffer UvMorphWeights {
     float uvMorphWeights[];
@@ -45,10 +47,56 @@ layout(std430, binding = 11) readonly buffer UvMorphWeights {
 layout(std430, binding = 12) writeonly buffer SkinnedUVs {
     float skinnedUVs[];
 };
+// 防穿模代理胶囊数据（只读）：每个胶囊 2 个 vec4 -> [p0.xyz, radius], [p1.xyz, group_f32]
+layout(std430, binding = 13) readonly buffer ColliderData {
+    vec4 colliderData[];
+};
+// 每顶点防穿模掩码（只读）：bits 0..15=groupMask, 16..23=pushWeight, 24..31=restAllowance
+layout(std430, binding = 14) readonly buffer VertexColliderMasks {
+    uint vertexColliderMasks[];
+};
 uniform int VertexCount;
 uniform int MorphCount;
 uniform int MaxBones;
 uniform int UvMorphCount;
+uniform int ColliderCount;
+
+vec4 boneQuaternion(mat4 m) {
+    vec3 x = normalize(m[0].xyz), y = normalize(m[1].xyz), z = normalize(m[2].xyz);
+    float trace = x.x + y.y + z.z;
+    if (trace > 0.0) {
+        float s = 2.0 * sqrt(1.0 + trace);
+        return normalize(vec4(vec3(y.z - z.y, z.x - x.z, x.y - y.x) / s, 0.25 * s));
+    }
+    if (x.x > y.y && x.x > z.z) {
+        float s = 2.0 * sqrt(1.0 + x.x - y.y - z.z);
+        return normalize(vec4(0.25 * s, (y.x + x.y) / s, (z.x + x.z) / s, (y.z - z.y) / s));
+    }
+    if (y.y > z.z) {
+        float s = 2.0 * sqrt(1.0 + y.y - x.x - z.z);
+        return normalize(vec4((y.x + x.y) / s, 0.25 * s, (z.y + y.z) / s, (z.x - x.z) / s));
+    }
+    float s = 2.0 * sqrt(1.0 + z.z - x.x - y.y);
+    return normalize(vec4((z.x + x.z) / s, (z.y + y.z) / s, 0.25 * s, (x.y - y.x) / s));
+}
+
+vec4 blendBoneRotation(vec4 a, vec4 b, float t) {
+    float similarity = dot(a, b);
+    if (similarity < 0.0) b = -b;
+    similarity = clamp(abs(similarity), 0.0, 1.0);
+    if (similarity > 0.9995) return normalize(mix(a, b, t));
+    float angle = acos(similarity);
+    return normalize(a * sin((1.0 - t) * angle) + b * sin(t * angle));
+}
+
+vec3 rotateBoneVector(vec4 q, vec3 v) {
+    vec3 crossTerm = 2.0 * cross(q.xyz, v);
+    return v + crossTerm * q.w + cross(q.xyz, crossTerm);
+}
+
+vec3 weightVector(uint i) {
+    return vec3(boneWeights[i], boneWeights[i + 1u], boneWeights[i + 2u]);
+}
 
 void main() {
     uint vid = gl_GlobalInvocationID.x;
@@ -62,15 +110,21 @@ void main() {
     vec3 pos = vec3(origPositions[base3], origPositions[base3 + 1], origPositions[base3 + 2]);
     vec3 nor = vec3(origNormals[base3], origNormals[base3 + 1], origNormals[base3 + 2]);
 
-    // 应用顶点 Morph 偏移
+    // 应用顶点 Morph 偏移（稀疏 CSR：仅遍历影响当前顶点的非零 Morph，无 128 上限）
     if (MorphCount > 0) {
-        for (int m = 0; m < MorphCount && m < 128; m++) {
-            float w = morphWeights[m];
-            if (w > 0.001) {
-                uint offsetIdx = uint(m) * uint(VertexCount) * 3u + vid * 3u;
-                pos.x += morphOffsets[offsetIdx] * w;
-                pos.y += morphOffsets[offsetIdx + 1u] * w;
-                pos.z += morphOffsets[offsetIdx + 2u] * w;
+        uint start = morphOffsets[vid];
+        uint end = morphOffsets[vid + 1u];
+        uint dataBase = uint(VertexCount) + 1u;
+        for (uint e = start; e < end; e++) {
+            uint entryIdx = dataBase + e * 4u;
+            uint m = morphOffsets[entryIdx];
+            if (m < uint(MorphCount)) {
+                float w = morphWeights[m];
+                if (abs(w) > 0.001) {
+                    pos.x += uintBitsToFloat(morphOffsets[entryIdx + 1u]) * w;
+                    pos.y += uintBitsToFloat(morphOffsets[entryIdx + 2u]) * w;
+                    pos.z += uintBitsToFloat(morphOffsets[entryIdx + 3u]) * w;
+                }
             }
         }
     }
@@ -109,6 +163,115 @@ void main() {
     vec4 skinnedPos = skinMatrix * vec4(pos, 1.0);
     mat3 normalMat = mat3(skinMatrix);
     vec3 skinnedNor = normalize(normalMat * nor);
+    // The optional tail of the weight SSBO contains SDEF records. PMX meshes
+    // without SDEF keep the existing buffer size and linear path.
+    uint sdef = uint(VertexCount) * 4u + vid * 10u;
+    if (sdef + 9u < uint(boneWeights.length()) && boneWeights[sdef] > 0.5
+            && bi.x >= 0 && bi.y >= 0 && bi.x < MaxBones && bi.y < MaxBones) {
+        mat4 m0 = boneMatrices[bi.x], m1 = boneMatrices[bi.y];
+        vec3 c = weightVector(sdef + 1u), r0 = weightVector(sdef + 4u), r1 = weightVector(sdef + 7u);
+        vec3 radius = r0 * bw.x + r1 * bw.y;
+        vec4 rotation = blendBoneRotation(boneQuaternion(m0), boneQuaternion(m1), bw.y);
+        vec3 center = (m0 * vec4(c + (r0 - radius) * 0.5, 1.0)).xyz * bw.x
+                    + (m1 * vec4(c + (r1 - radius) * 0.5, 1.0)).xyz * bw.y;
+        skinnedPos.xyz = center + rotateBoneVector(rotation, pos - c);
+        skinnedNor = normalize(rotateBoneVector(rotation, nor));
+    }
+
+    // 轻量级 GPU 防穿模（Pass 1: 身体代理胶囊 c1.w >= -0.5；Pass 2: 可行走方块顶面 C1 软地板 c1.w < -0.5）
+    if (ColliderCount > 0) {
+        uint packedMask = vertexColliderMasks[vid];
+        if (packedMask != 0u) {
+            uint maskBits = packedMask & 0xFFFFu;
+            float pushWeight = float((packedMask >> 16u) & 0xFFu) * (1.0 / 255.0);
+            float restAllowance = float((packedMask >> 24u) & 0xFFu) * 0.015;
+            vec3 p = skinnedPos.xyz;
+            int count = min(ColliderCount, 80);
+
+            if (maskBits != 0u) {
+                vec3 totalPush = vec3(0.0);
+                for (int c = 0; c < count; c++) {
+                    vec4 c1 = colliderData[c * 2 + 1];
+                    if (c1.w < -0.5) continue;
+                    uint groupBit = 1u << uint(clamp(int(c1.w + 0.5), 0, 15));
+                    if ((maskBits & groupBit) == 0u) continue;
+                    vec4 c0 = colliderData[c * 2];
+                    vec3 a = c0.xyz;
+                    vec3 b = c1.xyz;
+                    float r = c0.w;
+                    float effRadius = r - restAllowance + (restAllowance <= 0.001 ? 0.015 : 0.0);
+                    if (effRadius <= 0.001) continue;
+                    vec3 ab = b - a;
+                    float abLenSq = dot(ab, ab);
+                    float t = abLenSq > 1e-6 ? clamp(dot(p - a, ab) / abLenSq, 0.0, 1.0) : 0.0;
+                    vec3 closest = a + ab * t;
+                    vec3 delta = p - closest;
+                    float dist = length(delta);
+                    if (dist < effRadius) {
+                        vec3 dir = dist > 1e-4 ? (delta / dist) : (length(skinnedNor) > 1e-4 ? skinnedNor : vec3(0.0, 0.0, 1.0));
+                        totalPush += dir * (effRadius - dist);
+                    }
+                }
+                float pushLen = length(totalPush);
+                if (pushLen > 1e-5) {
+                    float clampedLen = 1.1 * tanh(pushLen / 1.1) * pushWeight;
+                    p += (totalPush / pushLen) * clampedLen;
+                }
+            }
+
+            float groundWeight = smoothstep(0.05, 0.35, pushWeight);
+            if (groundWeight > 0.001) {
+                for (int c = 0; c < count; c++) {
+                    vec4 c1 = colliderData[c * 2 + 1];
+                    if (c1.w >= -0.5) continue;
+                    vec4 c0 = colliderData[c * 2];
+                    float pmxPerMeter = -c1.w;
+                    float skinTop = 0.008 * pmxPerMeter;
+                    float skinSide = 0.022 * pmxPerMeter;
+                    float hx = c1.x + skinSide;
+                    float hy = c1.y + skinTop;
+                    float hz = c1.z + skinSide;
+
+                    vec3 rel = p - c0.xyz;
+                    float cy = cos(c0.w);
+                    float sy = sin(c0.w);
+                    float lx = rel.x * cy + rel.z * sy;
+                    float lz = -rel.x * sy + rel.z * cy;
+                    float ly = rel.y;
+
+                    if (abs(lx) < hx && abs(ly) < hy && abs(lz) < hz) {
+                        float penX = hx - abs(lx);
+                        float penZ = hz - abs(lz);
+                        float penTop = hy - ly;
+                        float maxTop = 0.45 * pmxPerMeter;
+                        float maxSide = 0.55 * pmxPerMeter;
+
+                        vec3 localPush = vec3(0.0);
+                        if (penTop <= penX && penTop <= penZ && penTop < maxTop) {
+                            float cushionMax = 0.004 * pmxPerMeter;
+                            float depth = max(0.0, penTop - cushionMax);
+                            float cushion = cushionMax * (1.0 - exp(-depth / (0.04 * pmxPerMeter)));
+                            localPush.y = max(0.0, penTop - cushion);
+                        } else if (penX <= penZ && penX < maxSide) {
+                            localPush.x = lx >= 0.0 ? penX : -penX;
+                        } else if (penZ < maxSide) {
+                            localPush.z = lz >= 0.0 ? penZ : -penZ;
+                        }
+
+                        if (dot(localPush, localPush) > 1e-10) {
+                            float wx = localPush.x * cy - localPush.z * sy;
+                            float wz = localPush.x * sy + localPush.z * cy;
+                            p.x += wx * groundWeight;
+                            p.y += localPush.y * groundWeight;
+                            p.z += wz * groundWeight;
+                        }
+                    }
+                }
+            }
+
+            skinnedPos.xyz = p;
+        }
+    }
 
     // 写入位置/法线输出
     skinnedPositions[base3] = skinnedPos.x;
@@ -124,12 +287,18 @@ void main() {
         float u = origUVs[base2];
         float v = origUVs[base2 + 1];
         if (UvMorphCount > 0) {
-            for (int m = 0; m < UvMorphCount && m < 32; m++) {
-                float w = uvMorphWeights[m];
-                if (abs(w) > 0.001) {
-                    uint uvIdx = uint(m) * uint(VertexCount) * 2u + vid * 2u;
-                    u += uvMorphOffsets[uvIdx] * w;
-                    v += uvMorphOffsets[uvIdx + 1u] * w;
+            uint start = uvMorphOffsets[vid];
+            uint end = uvMorphOffsets[vid + 1u];
+            uint dataBase = uint(VertexCount) + 1u;
+            for (uint e = start; e < end; e++) {
+                uint entryIdx = dataBase + e * 3u;
+                uint m = uvMorphOffsets[entryIdx];
+                if (m < uint(UvMorphCount)) {
+                    float w = uvMorphWeights[m];
+                    if (abs(w) > 0.001) {
+                        u += uintBitsToFloat(uvMorphOffsets[entryIdx + 1u]) * w;
+                        v += uintBitsToFloat(uvMorphOffsets[entryIdx + 2u]) * w;
+                    }
                 }
             }
         }

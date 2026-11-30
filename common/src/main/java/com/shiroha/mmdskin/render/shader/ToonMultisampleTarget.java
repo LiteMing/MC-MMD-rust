@@ -43,7 +43,52 @@ public final class ToonMultisampleTarget {
     private final Vector3f maxView = new Vector3f();
     private final Vector4f clip = new Vector4f();
 
+    private static final float GPU_BODY_ANTI_CLIPPING_MAX_PMX_PUSH = 1.1f;
+    private static final float GPU_TERRAIN_ANTI_CLIPPING_MAX_METERS = 0.55f;
+    private static final float GPU_MESH_CLOTH_MAX_METERS = 0.85f;
+
     private ToonMultisampleTarget() {}
+
+    static float maxLinearScale(Matrix4f matrix) {
+        if (matrix == null) return 0f;
+        float sx = (float) Math.sqrt(matrix.m00() * matrix.m00() + matrix.m01() * matrix.m01() + matrix.m02() * matrix.m02());
+        float sy = (float) Math.sqrt(matrix.m10() * matrix.m10() + matrix.m11() * matrix.m11() + matrix.m12() * matrix.m12());
+        float sz = (float) Math.sqrt(matrix.m20() * matrix.m20() + matrix.m21() * matrix.m21() + matrix.m22() * matrix.m22());
+        float max = Math.max(sx, Math.max(sy, sz));
+        return Float.isFinite(max) && max > 0f ? max : 0f;
+    }
+
+    static float effectiveModelToViewScale(float modelSpaceScale, Matrix4f modelViewMatrix) {
+        float baseScale = (Float.isFinite(modelSpaceScale) && modelSpaceScale > 0f) ? modelSpaceScale : 0.09f;
+        float viewScale = maxLinearScale(modelViewMatrix);
+        return viewScale > 0f ? Math.max(baseScale, viewScale) : baseScale;
+    }
+
+    static float antiClippingBoundsPadding(boolean gpuSkinning,
+                                           boolean antiClippingEnabled,
+                                           boolean worldClothCollisionEnabled,
+                                           float modelToViewScale) {
+        return antiClippingBoundsPadding(gpuSkinning, antiClippingEnabled, worldClothCollisionEnabled, false, modelToViewScale);
+    }
+
+    static float antiClippingBoundsPadding(boolean gpuSkinning,
+                                           boolean antiClippingEnabled,
+                                           boolean worldClothCollisionEnabled,
+                                           boolean meshClothEnabled,
+                                           float modelToViewScale) {
+        if (!gpuSkinning) {
+            return 0f;
+        }
+        float pad = 0f;
+        if (antiClippingEnabled) {
+            float scale = (Float.isFinite(modelToViewScale) && modelToViewScale > 0f) ? modelToViewScale : 0.09f;
+            pad += GPU_BODY_ANTI_CLIPPING_MAX_PMX_PUSH * scale;
+        }
+        if (worldClothCollisionEnabled) {
+            pad += meshClothEnabled ? GPU_MESH_CLOTH_MAX_METERS : GPU_TERRAIN_ANTI_CLIPPING_MAX_METERS;
+        }
+        return pad;
+    }
 
     public static boolean begin(RenderTarget source, boolean outlines, BaseModelInstance model,
                                 int gpuBones, int gpuMorphs, ModelMaterial[] materials,
@@ -63,6 +108,14 @@ public final class ToonMultisampleTarget {
         }
         float padding = outlines ? ToonRenderHelper.outlineBoundsPadding(materials) : 0f;
         if (!Float.isFinite(padding) || padding < 0f) return false;
+        INSTANCE.modelView.set(0, modelView);
+        float effectiveScale = effectiveModelToViewScale(model.modelSpaceScale(), INSTANCE.modelView);
+        padding += antiClippingBoundsPadding(
+                gpuBones > 0,
+                ConfigManager.isAntiClippingEnabled(),
+                ConfigManager.isWorldClothCollisionEnabled(),
+                ConfigManager.isMeshClothSimulationEnabled(),
+                effectiveScale);
         float[] bounds = model.renderBounds(gpuBones, gpuMorphs);
         if (bounds == null || !INSTANCE.projectRegion(bounds, padding, modelView, projection, source.width, source.height)) {
             return false;

@@ -17,11 +17,15 @@ import com.shiroha.mmdskin.render.material.ModelMaterial;
 import com.shiroha.mmdskin.render.backend.BaseModelInstance;
 import com.shiroha.mmdskin.render.scene.RenderScene;
 import net.minecraft.world.entity.Entity;
+import org.joml.Matrix3f;
 import org.joml.Matrix4f;
+import java.nio.FloatBuffer;
 import com.shiroha.mmdskin.render.material.SubMeshDrawHelper;
 import com.shiroha.mmdskin.render.material.NeckFaceBlendDetector;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
+import java.util.HashMap;
+import java.util.Map;
 
 /**
  * Toon 渲染辅助类。
@@ -30,6 +34,26 @@ public class ToonRenderHelper {
 
     private static final Logger logger = LogManager.getLogger();
     private static final ToonConfig toonConfig = ToonConfig.getInstance();
+    private static final String[] HEAD_BONE_NAMES = { "頭", "head", "Head" };
+    private static final float[] HEAD_BONE_MATRIX = new float[16];
+    private static final String NO_HEAD_BONE = "";
+    private static final int MAX_HEAD_CACHE_ENTRIES = 256;
+    private static final java.util.Map<Long, HeadRotationCacheEntry> HEAD_ROTATION_CACHE = new java.util.HashMap<>();
+
+    private static final class HeadRotationCacheEntry {
+        String boneName;
+        long revision = Long.MIN_VALUE;
+        final Matrix3f rotation = new Matrix3f();
+    }
+
+    public static void invalidateHeadRotationCache(long modelHandle) {
+        if (modelHandle != 0L) {
+            HEAD_ROTATION_CACHE.remove(modelHandle);
+        }
+    }
+    private static final Matrix4f WORK_MODEL_VIEW = new Matrix4f();
+    private static final Matrix3f WORK_NORMAL_MATRIX = new Matrix3f();
+    private static final Matrix3f WORK_HEAD_ROTATION = new Matrix3f();
     private static final float ALPHA_CUTOFF = 1.0f / 255.0f;
 
     public record CameraFadeParams(float nearStart, float nearEnd, float entityAlpha) {
@@ -44,7 +68,8 @@ public class ToonRenderHelper {
         }
 
         Minecraft minecraft = Minecraft.getInstance();
-        if (entity != minecraft.player || minecraft.getCameraEntity() != entity) {
+        if (entity != minecraft.player || minecraft.getCameraEntity() != entity
+                || minecraft.screen instanceof com.shiroha.mmdskin.ui.selector.MaterialVisibilityScreen) {
             return CameraFadeParams.DISABLED;
         }
 
@@ -100,6 +125,8 @@ public class ToonRenderHelper {
 
         ByteBuffer positions = null;
         ByteBuffer indices = null;
+        ByteBuffer uvs = null;
+        GlTextureReadbackCache textureCache = new GlTextureReadbackCache();
         try {
             positions = MemoryUtil.memAlloc(Math.multiplyExact(vertexCount, 3 * Float.BYTES))
                     .order(ByteOrder.LITTLE_ENDIAN);
@@ -109,16 +136,25 @@ public class ToonRenderHelper {
             long indexAddress = backend.getIndexDataAddress(modelHandle);
             if (indexAddress == 0) return;
             backend.copyNativeDataToBuffer(indices, indexAddress, indices.capacity());
+            long uvAddress = backend.getUvDataAddress(modelHandle);
+            if (uvAddress != 0) {
+                uvs = MemoryUtil.memAlloc(Math.multiplyExact(vertexCount, 2 * Float.BYTES))
+                        .order(ByteOrder.LITTLE_ENDIAN);
+                backend.copyNativeDataToBuffer(uvs, uvAddress, uvs.capacity());
+                uvs.position(0);
+            }
             positions.position(0);
             indices.position(0);
             NeckFaceBlendDetector.apply(materials, submeshes, submeshCount,
                     positions, indices, indexSize, vertexCount,
-                    neckFaceBlendBandHeight(modelHandle));
+                    neckFaceBlendBandHeight(modelHandle), uvs, uvs != null ? textureCache : null);
         } catch (RuntimeException e) {
             logger.warn("Unable to resolve face-to-neck shading blend for this model", e);
         } finally {
+            textureCache.close();
             if (positions != null) MemoryUtil.memFree(positions);
             if (indices != null) MemoryUtil.memFree(indices);
+            if (uvs != null) MemoryUtil.memFree(uvs);
         }
     }
 
@@ -130,12 +166,12 @@ public class ToonRenderHelper {
             if (NativeFunc.GetInst().GetBoneRestPosition(modelHandle, name, position)) {
                 float distance = Math.abs(headY - position[1]);
                 if (Float.isFinite(distance) && distance >= 0.25f && distance <= 1.3f) {
-                    return distance * 2.1f;
+                    return distance * 0.65f;
                 }
                 break;
             }
         }
-        return 1.4f;
+        return 0.42f;
     }
 
     public static int uploadSphereUv(NativeRenderBackendPort backend, long model, int vertexCount) {
@@ -192,10 +228,24 @@ public class ToonRenderHelper {
             }
             shader.setTranslucentPass(translucent);
             RenderSystem.depthMask(!translucent);
-            SubMeshDrawHelper.draw(meshes, count, indexSize, indexType, id -> materials[id].tex, alpha,
-                    (id, opacity) -> shader.bindMaterial(materials[id], opacity),
-                    (id, opacity) -> translucent ? opacity < 0.99f || materials[id].hasAlpha : opacity >= 0.99f);
+            if (translucent) {
+                boolean layered = SubMeshDrawHelper.hasVisibleFaceShadow(materials, meshes, count, alpha);
+                SubMeshDrawHelper.draw(meshes, count, indexSize, indexType, id -> materials[id].tex, alpha,
+                        (id, opacity) -> shader.bindMaterial(materials[id], opacity),
+                        (id, opacity) -> !(layered && materials[id].isFaceShadowOverlay())
+                                && (opacity < 0.99f || materials[id].hasAlpha));
+            } else {
+                SubMeshDrawHelper.drawFaceLayers(materials, meshes, count, indexSize, indexType,
+                        id -> materials[id].tex, alpha, (id, opacity) -> {
+                            shader.setTranslucentPass(false);
+                            shader.bindMaterial(materials[id], opacity);
+                        }, (id, opacity) -> opacity >= 0.99f, (id, opacity) -> {
+                            shader.setFaceDecalPass();
+                            shader.bindMaterial(materials[id], opacity);
+                        });
+            }
         } finally {
+            shader.pbrTextures.restore();
             if (atlas != null) {
                 int drawActive = GL46C.glGetInteger(GL46C.GL_ACTIVE_TEXTURE);
                 GL46C.glActiveTexture(GL46C.GL_TEXTURE5);
@@ -219,14 +269,15 @@ public class ToonRenderHelper {
                 (id, baseAlpha) -> {
                     ModelMaterial material = materials[id];
                     float opacity = alpha.resolve(id, baseAlpha);
-                    if (material.isFacialFeature() || material.isAlphaHair() || opacity < 0.99f || material.pmx != null
-                            && (!material.pmx.hasEdge() || material.pmx.edgeScale() <= 0f
-                            || material.pmx.values()[13] <= 0f)) {
-                        return 0f;
-                    }
-                    return opacity;
+                    return hasOutline(material, opacity) ? opacity : 0f;
                 },
                 (id, opacity) -> shader.bindOutlineMaterial(materials[id], opacity, width));
+    }
+
+    static boolean hasOutline(ModelMaterial material, float opacity) {
+        return !material.isFaceShadowOverlay() && !material.isFacialFeature() && !material.isAlphaHair() && opacity >= 0.99f
+                && (material.pmx == null || material.pmx.hasEdge() && material.pmx.edgeScale() > 0f
+                    && material.pmx.values()[13] > 0f);
     }
 
     static float outlineBoundsPadding(ModelMaterial[] materials) {
@@ -260,7 +311,9 @@ public class ToonRenderHelper {
 
         shader.setSampler0(0);
         shader.setLightIntensity(lightIntensity);
-        shader.setToonLevels(toonConfig.getToonLevels());
+        int levels = toonConfig.getToonLevels();
+        shader.setToonLevels(levels);
+        shader.setToonStyle(toonConfig.getToonStyle(), levels);
         shader.setRimLight(toonConfig.getRimPower(), toonConfig.getRimIntensity());
         shader.setShadowColor(
             toonConfig.getShadowColorR(),
@@ -270,6 +323,97 @@ public class ToonRenderHelper {
         shader.setSpecular(toonConfig.getSpecularPower(), toonConfig.getSpecularIntensity());
         shader.setLightDirection(lightX, lightY, lightZ);
         shader.setAlphaCutoff(ALPHA_CUTOFF);
+    }
+
+    public static void resolveHeadRotationMatrix(long modelHandle, Matrix3f out) {
+        resolveHeadRotationMatrix(modelHandle, Long.MIN_VALUE, out);
+    }
+
+    public static void resolveHeadRotationMatrix(long modelHandle, long revision, Matrix3f out) {
+        if (out == null) return;
+        out.identity();
+        if (modelHandle == 0L) return;
+        HeadRotationCacheEntry entry = HEAD_ROTATION_CACHE.get(modelHandle);
+        if (entry != null) {
+            if (NO_HEAD_BONE.equals(entry.boneName)) {
+                return;
+            }
+            if (revision != Long.MIN_VALUE && entry.revision == revision) {
+                out.set(entry.rotation);
+                return;
+            }
+        }
+        try {
+            NativeFunc nativeFunc = NativeFunc.GetInst();
+            String matchedBone = null;
+            if (entry != null && entry.boneName != null) {
+                if (nativeFunc.GetBoneTransform(modelHandle, entry.boneName, HEAD_BONE_MATRIX)) {
+                    matchedBone = entry.boneName;
+                }
+            }
+            if (matchedBone == null) {
+                for (String boneName : HEAD_BONE_NAMES) {
+                    if (nativeFunc.GetBoneTransform(modelHandle, boneName, HEAD_BONE_MATRIX)) {
+                        matchedBone = boneName;
+                        break;
+                    }
+                }
+            }
+            if (entry == null) {
+                if (HEAD_ROTATION_CACHE.size() >= MAX_HEAD_CACHE_ENTRIES) {
+                    HEAD_ROTATION_CACHE.clear();
+                }
+                entry = new HeadRotationCacheEntry();
+                HEAD_ROTATION_CACHE.put(modelHandle, entry);
+            }
+            if (matchedBone == null) {
+                entry.boneName = NO_HEAD_BONE;
+                entry.revision = revision;
+                entry.rotation.identity();
+                return;
+            }
+            extractOrthonormalRotation(HEAD_BONE_MATRIX, out);
+            entry.boneName = matchedBone;
+            entry.revision = revision;
+            entry.rotation.set(out);
+        } catch (RuntimeException | UnsatisfiedLinkError ignored) {
+            out.identity();
+        }
+    }
+
+    private static void extractOrthonormalRotation(float[] m, Matrix3f out) {
+        float c0x = m[0], c0y = m[1], c0z = m[2];
+        float c1x = m[4], c1y = m[5], c1z = m[6];
+        float c2x = m[8], c2y = m[9], c2z = m[10];
+        float l0 = (float) Math.sqrt(c0x * c0x + c0y * c0y + c0z * c0z);
+        float l1 = (float) Math.sqrt(c1x * c1x + c1y * c1y + c1z * c1z);
+        float l2 = (float) Math.sqrt(c2x * c2x + c2y * c2y + c2z * c2z);
+        if (l0 > 1.0e-4f && l1 > 1.0e-4f && l2 > 1.0e-4f
+                && Float.isFinite(l0) && Float.isFinite(l1) && Float.isFinite(l2)) {
+            out.set(
+                    c0x / l0, c0y / l0, c0z / l0,
+                    c1x / l1, c1y / l1, c1z / l1,
+                    c2x / l2, c2y / l2, c2z / l2
+            );
+            if (!Float.isFinite(out.determinant()) || Math.abs(out.determinant()) < 0.25f) {
+                out.identity();
+            }
+        } else {
+            out.identity();
+        }
+    }
+
+    public static void setupFaceNormalMatrix(ToonShaderBase shader, FloatBuffer modelViewMatrix, long modelHandle) {
+        setupFaceNormalMatrix(shader, modelViewMatrix, modelHandle, Long.MIN_VALUE);
+    }
+
+    public static void setupFaceNormalMatrix(ToonShaderBase shader, FloatBuffer modelViewMatrix, long modelHandle, long revision) {
+        if (shader == null || modelViewMatrix == null) return;
+        modelViewMatrix.position(0);
+        WORK_MODEL_VIEW.set(modelViewMatrix).normal(WORK_NORMAL_MATRIX);
+        resolveHeadRotationMatrix(modelHandle, revision, WORK_HEAD_ROTATION);
+        WORK_NORMAL_MATRIX.mul(WORK_HEAD_ROTATION);
+        shader.setFaceNormalMatrix(WORK_NORMAL_MATRIX);
     }
 
     public static void setupOutlineUniforms(ToonShaderBase shader) {
@@ -386,6 +530,66 @@ public class ToonRenderHelper {
             GL46C.glBindBuffer(GL46C.GL_ARRAY_BUFFER, vbo);
             GL46C.glBufferData(GL46C.GL_ARRAY_BUFFER, data, GL46C.GL_DYNAMIC_DRAW);
             GL46C.glVertexAttribIPointer(location, size, GL46C.GL_INT, 0, 0);
+        }
+    }
+
+    private static final class GlTextureReadbackCache implements NeckFaceBlendDetector.TextureSampler, AutoCloseable {
+        private static final int MAX_READBACK_DIM = 4096;
+        private final Map<Integer, CachedTexture> cache = new HashMap<>();
+
+        private record CachedTexture(int width, int height, ByteBuffer pixels) {}
+
+        @Override
+        public boolean sample(ModelMaterial material, float u, float v, float[] rgbaOut) {
+            if (material == null || material.tex <= 0) return false;
+            CachedTexture tex = cache.computeIfAbsent(material.tex, GlTextureReadbackCache::readTexture);
+            if (tex == null || tex.pixels == null || tex.width <= 0 || tex.height <= 0) return false;
+            float wu = u - (float) Math.floor(u);
+            float wv = v - (float) Math.floor(v);
+            int px = Math.min(tex.width - 1, Math.max(0, (int) (wu * tex.width)));
+            int py = Math.min(tex.height - 1, Math.max(0, (int) (wv * tex.height)));
+            int offset = (py * tex.width + px) * 4;
+            if (offset < 0 || offset + 3 >= tex.pixels.limit()) return false;
+            rgbaOut[0] = (tex.pixels.get(offset) & 0xFF) / 255.0f;
+            rgbaOut[1] = (tex.pixels.get(offset + 1) & 0xFF) / 255.0f;
+            rgbaOut[2] = (tex.pixels.get(offset + 2) & 0xFF) / 255.0f;
+            rgbaOut[3] = (tex.pixels.get(offset + 3) & 0xFF) / 255.0f;
+            return true;
+        }
+
+        private static CachedTexture readTexture(int texId) {
+            int prevTex = GL46C.glGetInteger(GL46C.GL_TEXTURE_BINDING_2D);
+            int prevAlign = GL46C.glGetInteger(GL46C.GL_PACK_ALIGNMENT);
+            int prevPbo = GL46C.glGetInteger(GL46C.GL_PIXEL_PACK_BUFFER_BINDING);
+            try {
+                if (prevPbo != 0) GL46C.glBindBuffer(GL46C.GL_PIXEL_PACK_BUFFER, 0);
+                GL46C.glBindTexture(GL46C.GL_TEXTURE_2D, texId);
+                int w = GL46C.glGetTexLevelParameteri(GL46C.GL_TEXTURE_2D, 0, GL46C.GL_TEXTURE_WIDTH);
+                int h = GL46C.glGetTexLevelParameteri(GL46C.GL_TEXTURE_2D, 0, GL46C.GL_TEXTURE_HEIGHT);
+                if (w <= 0 || h <= 0 || w > MAX_READBACK_DIM || h > MAX_READBACK_DIM) return null;
+                ByteBuffer buf = MemoryUtil.memAlloc(w * h * 4);
+                GL46C.glPixelStorei(GL46C.GL_PACK_ALIGNMENT, 1);
+                GL46C.glGetTexImage(GL46C.GL_TEXTURE_2D, 0, GL46C.GL_RGBA, GL46C.GL_UNSIGNED_BYTE, buf);
+                buf.position(0);
+                buf.limit(w * h * 4);
+                return new CachedTexture(w, h, buf);
+            } catch (RuntimeException e) {
+                return null;
+            } finally {
+                GL46C.glPixelStorei(GL46C.GL_PACK_ALIGNMENT, prevAlign);
+                GL46C.glBindTexture(GL46C.GL_TEXTURE_2D, prevTex);
+                if (prevPbo != 0) GL46C.glBindBuffer(GL46C.GL_PIXEL_PACK_BUFFER, prevPbo);
+            }
+        }
+
+        @Override
+        public void close() {
+            for (CachedTexture tex : cache.values()) {
+                if (tex != null && tex.pixels != null) {
+                    MemoryUtil.memFree(tex.pixels);
+                }
+            }
+            cache.clear();
         }
     }
 }

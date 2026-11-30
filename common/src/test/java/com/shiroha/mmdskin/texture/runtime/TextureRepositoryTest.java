@@ -18,6 +18,19 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /** 文件职责：验证纹理仓库的待回收票据状态机与预解码释放一致性。 */
 class TextureRepositoryTest {
 
+    @Test
+    void paletteUsesVisibleTexelsAndPreservesUploadBufferPosition() {
+        ByteBuffer pixels = ByteBuffer.wrap(new byte[] {
+                0, 0, -1, 0, -1, 0, 0, -1, 0, -1, 0, 85
+        });
+        pixels.position(4);
+        assertEquals(0xBF3F00, TextureGpuLoader.representativeRgb(pixels, 3, 1, true));
+        assertEquals(4, pixels.position());
+        assertEquals(0xFFFFFF, TextureGpuLoader.representativeRgb(ByteBuffer.allocate(4), 1, 1, true));
+        assertEquals(0x123456, TextureGpuLoader.representativeRgb(
+                ByteBuffer.wrap(new byte[] {0x12, 0x34, 0x56}), 1, 1, false));
+    }
+
     @AfterEach
     void tearDown() {
         TextureRepository.Init();

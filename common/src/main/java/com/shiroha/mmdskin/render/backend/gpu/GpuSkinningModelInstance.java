@@ -8,11 +8,13 @@ import com.shiroha.mmdskin.render.backend.BaseModelInstance;
 import com.shiroha.mmdskin.render.material.ModelMaterial;
 import com.shiroha.mmdskin.render.shader.ToonRenderHelper;
 import com.shiroha.mmdskin.render.shader.ShaderConstants;
+import com.shiroha.mmdskin.render.shader.ClothComputeShader;
 import com.shiroha.mmdskin.render.shader.SkinningComputeShader;
 import com.shiroha.mmdskin.render.shader.ToonConfig;
 import com.shiroha.mmdskin.render.shader.ToonShaderCpu;
 import com.shiroha.mmdskin.render.shader.SurfaceRain;
 import com.shiroha.mmdskin.render.scene.RenderScene;
+import com.shiroha.mmdskin.render.policy.RenderPriorityService;
 import com.shiroha.mmdskin.texture.runtime.TextureRepository;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
@@ -30,6 +32,8 @@ import org.lwjgl.system.MemoryUtil;
 /** 文件职责：承载 GPU skinning 模型实例状态。 */
 public class GpuSkinningModelInstance extends BaseModelInstance {
     static volatile SkinningComputeShader computeShader;
+    static volatile ClothComputeShader clothComputeShader;
+    static volatile boolean clothShaderInitAttempted;
     static volatile ToonShaderCpu toonShaderCpu;
 
     public static void clearToonShader() {
@@ -40,6 +44,25 @@ public class GpuSkinningModelInstance extends BaseModelInstance {
     }
     static final ToonConfig toonConfig = ToonConfig.getInstance();
     final SurfaceRain surfaceRain = new SurfaceRain();
+    final ClothComputeShader.ModelState clothState = new ClothComputeShader.ModelState();
+    long meshClothPreparedFrame = Long.MIN_VALUE;
+    boolean meshClothThisFrame;
+
+    @Override
+    public boolean prepareWorldMeshCloth(double x, double y, double z, boolean terrainChanged) {
+        long frame = RenderPriorityService.get().currentFrameIndex();
+        if (meshClothPreparedFrame != frame) {
+            meshClothPreparedFrame = frame;
+            meshClothThisFrame = clothState.prepareFrame(x, y, z, terrainChanged);
+        }
+        return meshClothThisFrame;
+    }
+
+    @Override
+    public void suspendWorldMeshCloth() {
+        meshClothThisFrame = false;
+        clothState.suspendFrame();
+    }
 
     int vertexCount;
 
@@ -93,6 +116,10 @@ public class GpuSkinningModelInstance extends BaseModelInstance {
     int uvMorphOffsetsSSBO;
     int uvMorphWeightsSSBO;
     int skinnedUvBuffer;
+
+    int colliderDataSSBO;
+    int vertexColliderMasksSSBO;
+    ByteBuffer colliderDataByteBuffer;
 
     int indexElementSize;
     int indexType;
@@ -167,7 +194,7 @@ public class GpuSkinningModelInstance extends BaseModelInstance {
         }
 
         if (!nativeBackend.gpuMorphsFitBudget(model)) {
-            logger.info("Using CPU skinning for a model whose dense GPU morphs exceed the memory budget");
+            logger.info("Using CPU skinning for a model whose GPU morphs exceed the memory budget");
             return null;
         }
 
@@ -193,6 +220,9 @@ public class GpuSkinningModelInstance extends BaseModelInstance {
         int[] uvMorphBuffers = null;
         FloatBuffer uvMorphWeightsBuf = null;
         int skinnedUvBuf = 0;
+        int colliderDataSsbo = 0;
+        int vertexColliderMasksSsbo = 0;
+        ByteBuffer colliderDataByteBufLocal = null;
         ByteBuffer matMorphResultsByteBuf = null;
         ByteBuffer subMeshDataBufLocal = null;
         ModelMaterial lightMapMaterial = null;
@@ -278,7 +308,22 @@ public class GpuSkinningModelInstance extends BaseModelInstance {
             }
             FloatBuffer boneWeightsFloatBuffer = boneWeightsByteBuffer.asFloatBuffer();
             GL46C.glBindBuffer(GL46C.GL_ARRAY_BUFFER, boneWgtVbo);
-            GL46C.glBufferData(GL46C.GL_ARRAY_BUFFER, boneWeightsFloatBuffer, GL46C.GL_STATIC_DRAW);
+            var nativeFunc = com.shiroha.mmdskin.NativeFunc.GetInst();
+            int sdefFloats = nativeFunc.CopySdefData(model, null);
+            if (sdefFloats == 0) {
+                GL46C.glBufferData(GL46C.GL_ARRAY_BUFFER, boneWeightsFloatBuffer, GL46C.GL_STATIC_DRAW);
+            } else {
+                var sdef = org.lwjgl.system.MemoryUtil.memAlloc(sdefFloats * Float.BYTES);
+                try {
+                    if (nativeFunc.CopySdefData(model, sdef) != sdefFloats) throw new IllegalStateException("SDEF upload failed");
+                    long weightBytes = (long) vertexCount * 16;
+                    GL46C.glBufferData(GL46C.GL_ARRAY_BUFFER, weightBytes + sdef.capacity(), GL46C.GL_STATIC_DRAW);
+                    GL46C.glBufferSubData(GL46C.GL_ARRAY_BUFFER, 0, boneWeightsFloatBuffer);
+                    GL46C.glBufferSubData(GL46C.GL_ARRAY_BUFFER, weightBytes, sdef);
+                } finally {
+                    org.lwjgl.system.MemoryUtil.memFree(sdef);
+                }
+            }
 
             ByteBuffer colorBuffer = ByteBuffer.allocateDirect(vertexCount * 16);
             colorBuffer.order(ByteOrder.LITTLE_ENDIAN);
@@ -293,8 +338,8 @@ public class GpuSkinningModelInstance extends BaseModelInstance {
             ByteBuffer uv1Buffer = ByteBuffer.allocateDirect(vertexCount * 8);
             uv1Buffer.order(ByteOrder.LITTLE_ENDIAN);
             for (int i = 0; i < vertexCount; i++) {
-                uv1Buffer.putInt(15);
-                uv1Buffer.putInt(15);
+                uv1Buffer.putInt(0);
+                uv1Buffer.putInt(net.minecraft.client.renderer.texture.OverlayTexture.WHITE_OVERLAY_V);
             }
             uv1Buffer.flip();
             GL46C.glBindBuffer(GL46C.GL_ARRAY_BUFFER, uv1Vbo);
@@ -371,6 +416,22 @@ public class GpuSkinningModelInstance extends BaseModelInstance {
                 skinnedUvBuf = SkinningComputeShader.createSkinnedUvBuffer(vertexCount);
             }
 
+            ByteBuffer maskTmpBuf = MemoryUtil.memAlloc(vertexCount * 4);
+            maskTmpBuf.order(ByteOrder.LITTLE_ENDIAN);
+            try {
+                int copiedMasks = nativeBackend.copyAntiClippingVertexMasksToBuffer(model, maskTmpBuf, vertexCount);
+                if (copiedMasks == vertexCount) {
+                    maskTmpBuf.position(0);
+                    maskTmpBuf.limit(vertexCount * 4);
+                    vertexColliderMasksSsbo = SkinningComputeShader.createVertexColliderMaskBuffer(maskTmpBuf);
+                    colliderDataSsbo = SkinningComputeShader.createColliderDataBuffer();
+                    colliderDataByteBufLocal = MemoryUtil.memAlloc(SkinningComputeShader.MAX_COLLIDERS * 32);
+                    colliderDataByteBufLocal.order(ByteOrder.LITTLE_ENDIAN);
+                }
+            } finally {
+                MemoryUtil.memFree(maskTmpBuf);
+            }
+
             int materialMorphCount = nativeBackend.getMaterialMorphResultCount(model);
             if (materialMorphCount > 0) {
                 int floatCount = materialMorphCount * 56;
@@ -437,6 +498,9 @@ public class GpuSkinningModelInstance extends BaseModelInstance {
             subMeshDataBufLocal = MemoryUtil.memAlloc(result.subMeshCount * 20);
             subMeshDataBufLocal.order(ByteOrder.LITTLE_ENDIAN);
             result.subMeshDataBuf = subMeshDataBufLocal;
+            result.colliderDataSSBO = colliderDataSsbo;
+            result.vertexColliderMasksSSBO = vertexColliderMasksSsbo;
+            result.colliderDataByteBuffer = colliderDataByteBufLocal;
 
             result.cachedDispatchParams = new SkinningComputeShader.DispatchParams(
                     result.positionBufferObject,
@@ -454,6 +518,8 @@ public class GpuSkinningModelInstance extends BaseModelInstance {
                     result.uvMorphOffsetsSSBO,
                     result.uvMorphWeightsSSBO,
                     result.uvMorphCount,
+                    result.colliderDataSSBO,
+                    result.vertexColliderMasksSSBO,
                     result.vertexCount
             );
 
@@ -490,6 +556,8 @@ public class GpuSkinningModelInstance extends BaseModelInstance {
                 GL46C.glDeleteBuffers(uvMorphBuffers[1]);
             }
             if (skinnedUvBuf > 0) GL46C.glDeleteBuffers(skinnedUvBuf);
+            if (colliderDataSsbo > 0) GL46C.glDeleteBuffers(colliderDataSsbo);
+            if (vertexColliderMasksSsbo > 0) GL46C.glDeleteBuffers(vertexColliderMasksSsbo);
             if (lightMapMaterial != null && lightMapMaterial.ownsTexture && lightMapMaterial.tex > 0) {
                 GL46C.glDeleteTextures(lightMapMaterial.tex);
             }
@@ -502,6 +570,7 @@ public class GpuSkinningModelInstance extends BaseModelInstance {
             if (uvMorphWeightsBuf != null) MemoryUtil.memFree(uvMorphWeightsBuf);
             if (matMorphResultsByteBuf != null) MemoryUtil.memFree(matMorphResultsByteBuf);
             if (subMeshDataBufLocal != null) MemoryUtil.memFree(subMeshDataBufLocal);
+            if (colliderDataByteBufLocal != null) MemoryUtil.memFree(colliderDataByteBufLocal);
             if (!textureKeys.isEmpty()) TextureRepository.releaseAll(textureKeys);
             return null;
         }
@@ -531,6 +600,11 @@ public class GpuSkinningModelInstance extends BaseModelInstance {
     }
 
     @Override
+    public boolean supportsBatchAnimationUpdate() {
+        return true;
+    }
+
+    @Override
     protected void onUpdate(float deltaTime) {
         backendPort().updateAnimationOnly(model, deltaTime);
     }
@@ -543,7 +617,7 @@ public class GpuSkinningModelInstance extends BaseModelInstance {
                                  PoseStack deliverStack,
                                  int packedLight,
                                  RenderScene scene, org.joml.Quaternionfc glideRotation) {
-        GpuSkinningModelRenderer.render(this, entityIn, entityYaw, entityPitch, entityTrans, deliverStack, scene, glideRotation);
+        GpuSkinningModelRenderer.render(this, entityIn, entityYaw, entityPitch, entityTrans, deliverStack, packedLight, scene, glideRotation);
     }
 
     void updateLocation(int program) {
@@ -556,6 +630,7 @@ public class GpuSkinningModelInstance extends BaseModelInstance {
         normalLocation = GlStateManager._glGetAttribLocation(program, "Normal");
         uv0Location = GlStateManager._glGetAttribLocation(program, "UV0");
         uv1Location = GlStateManager._glGetAttribLocation(program, "UV1");
+        if (uv1Location == -1) uv1Location = GlStateManager._glGetAttribLocation(program, "iris_UV1");
         uv2Location = GlStateManager._glGetAttribLocation(program, "UV2");
         colorLocation = GlStateManager._glGetAttribLocation(program, "Color");
 
