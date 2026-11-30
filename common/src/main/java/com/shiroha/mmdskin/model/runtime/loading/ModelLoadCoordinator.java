@@ -4,6 +4,8 @@ import com.shiroha.mmdskin.asset.catalog.ModelCatalogEntry;
 import com.shiroha.mmdskin.asset.catalog.ModelSidecar;
 import com.shiroha.mmdskin.model.port.ModelRuntimeAccessPort;
 import com.shiroha.mmdskin.model.runtime.ManagedModel;
+import com.shiroha.mmdskin.model.runtime.ModelSubjectKind;
+import com.shiroha.mmdskin.scene.client.SceneModelCatalog;
 import java.util.Set;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.ConcurrentHashMap;
@@ -108,7 +110,7 @@ public final class ModelLoadCoordinator {
 
     public ManagedModel resolveOrQueue(String fullCacheKey,
                                        String modelName,
-                                       boolean equipment,
+                                       ModelSubjectKind subject,
                                        String sidecarHash,
                                        Function<AsyncLoadResult, ManagedModel> finalizer) {
         PendingLoad pendingLoad = pendingLoads.get(fullCacheKey);
@@ -127,8 +129,11 @@ public final class ModelLoadCoordinator {
         }
         failedLoads.remove(fullCacheKey);
 
-        ModelCatalogEntry modelInfo = equipment ? ModelCatalogEntry.findEquipment(modelName)
-                : ModelCatalogEntry.findByFolderName(modelName);
+        ModelCatalogEntry modelInfo = switch (subject) {
+            case EQUIPMENT -> ModelCatalogEntry.findEquipment(modelName);
+            case SCENE -> SceneModelCatalog.getInstance().findByFolderName(modelName).orElse(null);
+            default -> ModelCatalogEntry.findByFolderName(modelName);
+        };
         if (modelInfo == null) {
             if (missingModels.add(modelName)) {
                 logger.warn("模型本地不存在，跳过加载: {}", modelName);
@@ -240,6 +245,10 @@ public final class ModelLoadCoordinator {
                 var physics = sidecar.physics();
                 com.shiroha.mmdskin.NativeFunc.GetInst().ApplyModelPhysicsSidecar(handle, physics.exclusions(),
                         physics.damping(), physics.inertia());
+            }
+            if (!sidecar.physics().meshClothExcludedRoots().isEmpty() && !modelInfo.isVRM() && !modelInfo.isPMD()) {
+                com.shiroha.mmdskin.NativeFunc.GetInst().SetMeshClothExcludedRoots(handle,
+                        String.join("\n", sidecar.physics().meshClothExcludedRoots()));
             }
             if (modelName.startsWith("@relay:") && com.shiroha.mmdskin.config.ConfigManager.isGpuSkinningEnabled()) {
                 var nativeFunc = com.shiroha.mmdskin.NativeFunc.GetInst();

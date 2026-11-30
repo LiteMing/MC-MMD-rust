@@ -5,6 +5,7 @@ import com.shiroha.mmdskin.asset.catalog.ModelCatalogEntry;
 import com.shiroha.mmdskin.stage.client.camera.MMDCameraController;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.Objects;
 import java.util.UUID;
 import net.minecraft.client.Minecraft;
 import net.minecraft.world.entity.LivingEntity;
@@ -19,7 +20,7 @@ public final class ScriptedModelStateClient {
     private ScriptedModelStateClient() {}
 
     public static void receive(UUID entity, State state) {
-        if (state == null || ModelCatalogEntry.findByFolderName(state.modelId()) == null) {
+        if (state == null) {
             STATES.remove(entity);
         } else if (!state.equals(STATES.get(entity))) {
             STATES.put(entity, state);
@@ -30,9 +31,18 @@ public final class ScriptedModelStateClient {
         STATES.clear();
     }
 
+    public static State getState(UUID entityId) {
+        return entityId == null ? null : STATES.get(entityId);
+    }
+
+    public static boolean hasState(UUID entityId) {
+        return entityId != null && STATES.containsKey(entityId);
+    }
+
     public static String modelId(UUID entityId) {
         State state = STATES.get(entityId);
         if (state == null) return null;
+        if (ModelCatalogEntry.findByFolderName(state.modelId()) == null) return null;
         var local = Minecraft.getInstance().player;
         if (local != null && local.getUUID().equals(entityId) && MMDCameraController.getInstance().isInStageMode()) {
             return null;
@@ -52,7 +62,7 @@ public final class ScriptedModelStateClient {
         if (request != null && (!request.modelId().equals(managed.modelName()) || request.animationId().isEmpty())) {
             request = null;
         }
-        if (data.scriptedModelState == request) return data.scriptedAnimationPlaying;
+        if (Objects.equals(data.scriptedModelState, request)) return data.scriptedAnimationPlaying;
 
         var model = managed.modelInstance();
         if (data.scriptedAnimationPlaying) {

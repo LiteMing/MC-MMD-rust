@@ -1,5 +1,6 @@
 package com.shiroha.mmdskin;
 
+import com.shiroha.mmdskin.command.ClientEntityTargetSuggestions;
 import com.shiroha.mmdskin.render.bootstrap.ClientRenderRuntime;
 import com.shiroha.mmdskin.stage.client.bootstrap.StageClientBootstrap;
 import com.shiroha.mmdskin.util.VectorParseUtil;
@@ -14,6 +15,7 @@ public class MmdSkinClient {
         StageClientBootstrap.initialize();
         MmdClientResourceBootstrap.initialize();
         ClientRenderRuntime.initialize();
+        ClientEntityTargetSuggestions.registerClientHooks();
     }
 
     public static String calledFrom(int i){

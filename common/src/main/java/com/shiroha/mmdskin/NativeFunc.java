@@ -70,6 +70,8 @@ public class NativeFunc {
 
     public native long GetIndices(long model);
 
+    public native int CopyFirstPersonIndices(long model, java.nio.ByteBuffer buffer);
+
     public native long GetMaterialCount(long model);
 
     public native String GetMaterialTex(long model, long pos);
@@ -119,6 +121,9 @@ public class NativeFunc {
     public native void TransitionLayerTo(long model, long layer, long anim, float transitionTime);
 
     public native void SetLayerLoop(long model, long layer, boolean loop);
+    public native boolean HasAnimationTransition(long model);
+
+    public native void SetLayerWeight(long model, long layer, float weight);
 
     public native void SetLayerSpeed(long model, long layer, float speed);
 
@@ -212,6 +217,8 @@ public class NativeFunc {
     public native void SetBlinkParams(long model, float interval, float duration);
 
     public native boolean InitPhysics(long model);
+    public native void SetMeshClothExcludedRoots(long model, String roots);
+
     public native void ApplyModelPhysicsSidecar(long model, int[] exclusions, float damping, float inertia);
 
     public native void ResetPhysics(long model);
@@ -250,6 +257,8 @@ public class NativeFunc {
 
     public native int CopyBoneWeightsToBuffer(long model, java.nio.ByteBuffer buffer, int vertexCount);
 
+    public native int CopySdefData(long model, java.nio.ByteBuffer buffer);
+
     public native long GetOriginalPositions(long model);
 
     public native int CopyOriginalPositionsToBuffer(long model, java.nio.ByteBuffer buffer, int vertexCount);
@@ -261,6 +270,10 @@ public class NativeFunc {
     public native String GetGpuSkinningDebugInfo(long model);
 
     public native void UpdateAnimationOnly(long model, float deltaTime);
+    public native void BatchUpdateAnimationOnly(long[] models, float[] deltaTimes, float[] physicsFpsCaps, int count);
+    public native void BatchUpdateModels(long[] models, float[] deltaTimes, float[] physicsFpsCaps, byte[] cpuSkinningFlags, int count);
+    public native void BeginBatchUpdateModels(long[] models, float[] deltaTimes, float[] physicsFpsCaps, byte[] cpuSkinningFlags, int count);
+    public native void AwaitBatchUpdates();
 
     public native void InitGpuSkinningData(long model);
 
@@ -311,6 +324,11 @@ public class NativeFunc {
 
     public native float GetMorphWeight(long model, int index);
 
+    public native int[] GetMorphTriangleMask(long model, int morph);
+    public native int[] GetTriangleMorphs(long model, int firstIndex, int material);
+
+    public native void SetModelMorphOverride(long model, int index, float weight);
+
     public native void SetMorphWeight(long model, int index, float weight);
 
     public native void InitGpuUvMorphData(long model);
@@ -341,6 +359,33 @@ public class NativeFunc {
         boolean jointsEnabled,
         boolean debugLog
     );
+
+    public native void SetBreastAndAntiClippingConfig(
+        boolean breastPhysicsEnabled,
+        float breastPhysicsStrength,
+        float breastPhysicsStiffness,
+        float breastPhysicsDamping,
+        boolean antiClippingEnabled
+    );
+
+    public native int GetAntiClippingColliderCount(long model);
+
+    public native int CopyAntiClippingVertexMasksToBuffer(long model, java.nio.ByteBuffer buffer, int vertexCount);
+
+    public native int CopyGpuCollidersToBuffer(long model, java.nio.ByteBuffer buffer, int maxColliders);
+
+    // GPU 网格级 XPBD 布料解算与 3D 方块 SDF
+    public native int GetClothMeshHeader(long model, java.nio.ByteBuffer outHeader);
+
+    public native int CopyClothMeshBuffer(long model, int bufferKind, java.nio.ByteBuffer outBuf);
+
+    public native boolean CopyClothTerrainFrameUniforms(long model, java.nio.ByteBuffer outUniforms, boolean consumeReset);
+
+    public native int CopyClothTerrainSdf(long model, java.nio.ByteBuffer outSdf);
+
+    public native int CopyClothTerrainSdfBoxes(long model, java.nio.ByteBuffer outBoxes, int maxBoxes);
+
+    public native int CopyGpuBodyCollidersToBuffer(long model, java.nio.ByteBuffer buffer, int maxColliders);
 
     public native void SetFirstPersonMode(long model, boolean enabled);
 

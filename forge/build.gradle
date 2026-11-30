@@ -70,6 +70,7 @@ shadowJar {
 remapJar {
 	inputFile.set shadowJar.archiveFile
 	dependsOn shadowJar
+	archiveVersion.set("${project.version}-${rootProject.distributionVersionSuffix}")
 }
 
 jar {

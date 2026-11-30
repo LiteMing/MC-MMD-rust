@@ -8,6 +8,10 @@ architectury {
 	minecraft = '1.20.1'
 }
 
+ext.distributionVersionSuffix = providers.gradleProperty("prebuiltNativesDir").isPresent()
+		? 'HCDRS_0.5.3'
+		: 'HCDRS_0.5.3-local'
+
 allprojects {
 	apply plugin: 'java'
 	apply plugin: 'architectury-plugin'

@@ -47,6 +47,15 @@ public final class ModelRepository implements ModelRepositoryPort, ModelDiagnost
     }
 
     @Override
+    public ManagedModel findLoaded(ModelRequestKey requestKey) {
+        if (requestKey == null || "unknown".equals(requestKey.modelName())) {
+            return null;
+        }
+        ModelCache.CacheEntry<ManagedModel> cached = modelCache.get(requestKey.cacheKey());
+        return cached != null ? cached.value : null;
+    }
+
+    @Override
     public ManagedModel acquire(ModelRequestKey requestKey) {
         if (requestKey == null || "unknown".equals(requestKey.modelName())) {
             return null;
@@ -64,7 +73,7 @@ public final class ModelRepository implements ModelRepositoryPort, ModelDiagnost
         ManagedModel loadedModel = loadCoordinator.resolveOrQueue(
                 requestKey.cacheKey(),
                 requestKey.modelName(),
-                requestKey.subjectKind() == ModelSubjectKind.EQUIPMENT,
+                requestKey.subjectKind(),
                 requestKey.sidecarHash(),
                 result -> {
                     if (!requestKey.modelName().startsWith("@relay:")) return finalizeLoadedModel(requestKey, result);
@@ -81,6 +90,29 @@ public final class ModelRepository implements ModelRepositoryPort, ModelDiagnost
     @Override
     public boolean isPending(ModelRequestKey requestKey) {
         return requestKey != null && (pendingGpu.containsKey(requestKey.cacheKey()) || loadCoordinator.isPending(requestKey.cacheKey()));
+    }
+
+    @Override
+    public boolean refreshMaterialSidecar(String name, String coreHash, com.shiroha.mmdskin.asset.catalog.ModelSidecar next) {
+        var matching = new java.util.ArrayList<ManagedModel>();
+        modelCache.forEachRetained((key, entry) -> {
+            var model = entry.value;
+            if (name.equals(model.modelName()) && model.requestKey().sidecarHash().isEmpty()) matching.add(model);
+        });
+        if (matching.isEmpty()) return false;
+        for (var model : matching) {
+            var previous = model.sidecar();
+            if (!model.contentHash().equals(coreHash) || !previous.scale().equals(next.scale())
+                    || !previous.sockets().equals(next.sockets()) || previous.sharingPolicy() != next.sharingPolicy()
+                    || previous.physics().damping() != next.physics().damping()
+                    || previous.physics().inertia() != next.physics().inertia()
+                    || !previous.physics().meshClothExcludedRoots().equals(next.physics().meshClothExcludedRoots())
+                    || !java.util.Arrays.equals(previous.physics().exclusions(), next.physics().exclusions())) return false;
+        }
+        // An unfinished load may have read the previous sidecar before the edit.
+        loadCoordinator.removeMatching(key -> key.endsWith("::" + name), this::cleanupLoadedResult);
+        for (var model : matching) model.applySidecar(next, coreHash);
+        return true;
     }
 
     @Override
@@ -197,10 +229,20 @@ public final class ModelRepository implements ModelRepositoryPort, ModelDiagnost
                 properties,
                 ModelRenderProperties.from(properties).scaled(result.sidecar.scale().multiplier()));
         managedModel.applySidecar(result.sidecar, result.contentHash);
-        if (!equipment) {
+        if (!equipment && requestKey.subjectKind() != ModelSubjectKind.SCENE) {
             modelInstance.resetPhysics();
             modelInstance.changeAnim(managedModel.animationLibrary().animation("idle"), 0);
             applyMaterialVisibility(modelInstance.getModelHandle(), requestKey.modelName());
+            var config = ModelConfigManager.getConfig(requestKey.modelName());
+            if (!config.morphWeights.isEmpty()) {
+                long handle = modelInstance.getModelHandle();
+                var catalog = com.shiroha.mmdskin.expression.ModelMorphCatalog.getOrCreate(handle);
+                for (var morph : catalog.entries()) {
+                    Float weight = config.morphWeights.get(morph.originalName());
+                    if (weight != null) com.shiroha.mmdskin.NativeFunc.GetInst()
+                            .SetModelMorphOverride(handle, morph.index(), weight);
+                }
+            }
         }
         return managedModel;
     }

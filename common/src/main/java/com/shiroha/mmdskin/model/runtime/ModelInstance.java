@@ -31,6 +31,9 @@ public interface ModelInstance {
     default void setLayerLoop(long layer, boolean loop) {
     }
 
+    default void setLayerWeight(long layer, float weight) {
+    }
+
     default boolean isLayerAnimationFinished(long layer) {
         return true;
     }
@@ -42,6 +45,8 @@ public interface ModelInstance {
     default int getFootIkPositions(float[] positions) { return 0; }
 
     default void setFootTerrain(float[] offsets) { }
+    default boolean prepareWorldMeshCloth(double x, double y, double z, boolean terrainChanged) { return false; }
+    default void suspendWorldMeshCloth() { }
     default void setWorldClothTerrain(float[] boxes, int count, double x, double y, double z,
                                       int originX, int originY, int originZ, float scale, org.joml.Quaternionfc rotation) { }
 
@@ -55,6 +60,9 @@ public interface ModelInstance {
     default float modelSpaceScale() { return 1.0f; }
 
     void resetPhysics();
+
+    default void suspendPhysicsForStage() { }
+    default void suspendPhysicsForStageExit() { }
 
     long getModelHandle();
 

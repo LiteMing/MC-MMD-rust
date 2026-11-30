@@ -11,6 +11,9 @@ public interface NativeRenderBackendPort extends NativeModelPort, NativeModelLoa
 
     void setLayerLoop(long modelHandle, long layer, boolean loop);
 
+    default void setLayerWeight(long modelHandle, long layer, float weight) {
+    }
+
     void resetModelPhysics(long modelHandle);
 
     void setPhysicsEnabled(long modelHandle, boolean enabled);
@@ -19,7 +22,32 @@ public interface NativeRenderBackendPort extends NativeModelPort, NativeModelLoa
 
     void updateAnimationOnly(long modelHandle, float deltaTime);
 
+    default void batchUpdateAnimationOnly(long[] modelHandles, float[] deltaTimes, float[] physicsFpsCaps, int count) {
+        for (int i = 0; i < count; i++) {
+            updateAnimationOnly(modelHandles[i], deltaTimes[i]);
+        }
+    }
+
+    default void batchUpdateModels(long[] modelHandles, float[] deltaTimes, float[] physicsFpsCaps, byte[] cpuSkinningFlags, int count) {
+        for (int i = 0; i < count; i++) {
+            if (cpuSkinningFlags != null && cpuSkinningFlags[i] != 0) {
+                updateModel(modelHandles[i], deltaTimes[i]);
+            } else {
+                updateAnimationOnly(modelHandles[i], deltaTimes[i]);
+            }
+        }
+    }
+
+    default void beginBatchUpdateModels(long[] modelHandles, float[] deltaTimes, float[] physicsFpsCaps, byte[] cpuSkinningFlags, int count) {
+        batchUpdateModels(modelHandles, deltaTimes, physicsFpsCaps, cpuSkinningFlags, count);
+    }
+
+    default void awaitBatchUpdates() {
+    }
+
     int getIndexElementSize(long modelHandle);
+
+    int copyFirstPersonIndices(long modelHandle, ByteBuffer buffer);
 
     long getIndexDataAddress(long modelHandle);
 
@@ -35,6 +63,7 @@ public interface NativeRenderBackendPort extends NativeModelPort, NativeModelLoa
     int getMaterialSphereMode(long modelHandle, int materialIndex);
     boolean getPmxRenderMaterial(long modelHandle, int materialIndex, float[] values);
     boolean isLayerAnimationFinished(long modelHandle, long layer);
+    boolean hasAnimationTransition(long modelHandle);
     float getLocomotionPhase(long modelHandle);
     void setLocomotion(long modelHandle, float phase, float speed);
     int getFootIkPositions(long modelHandle, float[] positions);
@@ -80,4 +109,40 @@ public interface NativeRenderBackendPort extends NativeModelPort, NativeModelLoa
     int getSubMeshCount(long modelHandle);
 
     int batchGetSubMeshData(long modelHandle, ByteBuffer targetBuffer);
+
+    default int getAntiClippingColliderCount(long modelHandle) {
+        return 0;
+    }
+
+    default int copyAntiClippingVertexMasksToBuffer(long modelHandle, ByteBuffer targetBuffer, int vertexCount) {
+        return 0;
+    }
+
+    default int copyGpuCollidersToBuffer(long modelHandle, ByteBuffer targetBuffer, int maxColliders) {
+        return 0;
+    }
+
+    default int getClothMeshHeader(long modelHandle, ByteBuffer outHeader) {
+        return 0;
+    }
+
+    default int copyClothMeshBuffer(long modelHandle, int bufferKind, ByteBuffer outBuf) {
+        return 0;
+    }
+
+    default boolean copyClothTerrainFrameUniforms(long modelHandle, ByteBuffer outUniforms, boolean consumeReset) {
+        return false;
+    }
+
+    default int copyClothTerrainSdf(long modelHandle, ByteBuffer outSdf) {
+        return 0;
+    }
+
+    default int copyClothTerrainSdfBoxes(long modelHandle, ByteBuffer outBoxes, int maxBoxes) {
+        return 0;
+    }
+
+    default int copyGpuBodyCollidersToBuffer(long modelHandle, ByteBuffer targetBuffer, int maxColliders) {
+        return 0;
+    }
 }

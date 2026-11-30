@@ -44,6 +44,12 @@ public final class NativeRuntimeBridge implements
                     physicsConfig.maxAngularVelocity(),
                     physicsConfig.jointsEnabled(),
                     physicsConfig.debugLog());
+            nativeFunc().SetBreastAndAntiClippingConfig(
+                    physicsConfig.breastPhysicsEnabled(),
+                    physicsConfig.breastPhysicsStrength(),
+                    physicsConfig.breastPhysicsStiffness(),
+                    physicsConfig.breastPhysicsDamping(),
+                    physicsConfig.antiClippingEnabled());
         } catch (UnsatisfiedLinkError e) {
             logger.warn("物理配置 JNI 方法未找到，请重新编译 Rust 库");
         }
@@ -90,6 +96,11 @@ public final class NativeRuntimeBridge implements
     }
 
     @Override
+    public void setLayerWeight(long modelHandle, long layer, float weight) {
+        nativeFunc().SetLayerWeight(modelHandle, layer, weight);
+    }
+
+    @Override
     public void resetModelPhysics(long modelHandle) {
         nativeFunc().ResetModelPhysics(modelHandle);
     }
@@ -104,9 +115,81 @@ public final class NativeRuntimeBridge implements
         nativeFunc().UpdateModel(modelHandle, deltaTime);
     }
 
+    private volatile boolean batchUpdateSupported = true;
+    private volatile boolean batchUpdateModelsSupported = true;
+    private volatile boolean asyncBatchUpdateModelsSupported = true;
+
     @Override
     public void updateAnimationOnly(long modelHandle, float deltaTime) {
         nativeFunc().UpdateAnimationOnly(modelHandle, deltaTime);
+    }
+
+    @Override
+    public void batchUpdateAnimationOnly(long[] modelHandles, float[] deltaTimes, float[] physicsFpsCaps, int count) {
+        if (count <= 0) {
+            return;
+        }
+        if (batchUpdateSupported) {
+            try {
+                nativeFunc().BatchUpdateAnimationOnly(modelHandles, deltaTimes, physicsFpsCaps, count);
+                return;
+            } catch (UnsatisfiedLinkError ignored) {
+                batchUpdateSupported = false;
+            }
+        }
+        for (int i = 0; i < count; i++) {
+            nativeFunc().UpdateAnimationOnly(modelHandles[i], deltaTimes[i]);
+        }
+    }
+
+    @Override
+    public void batchUpdateModels(long[] modelHandles, float[] deltaTimes, float[] physicsFpsCaps, byte[] cpuSkinningFlags, int count) {
+        if (count <= 0) {
+            return;
+        }
+        if (batchUpdateModelsSupported) {
+            try {
+                nativeFunc().BatchUpdateModels(modelHandles, deltaTimes, physicsFpsCaps, cpuSkinningFlags, count);
+                return;
+            } catch (UnsatisfiedLinkError ignored) {
+                batchUpdateModelsSupported = false;
+            }
+        }
+        for (int i = 0; i < count; i++) {
+            if (cpuSkinningFlags != null && cpuSkinningFlags[i] != 0) {
+                nativeFunc().UpdateModel(modelHandles[i], deltaTimes[i]);
+            } else {
+                nativeFunc().UpdateAnimationOnly(modelHandles[i], deltaTimes[i]);
+            }
+        }
+    }
+
+    @Override
+    public void beginBatchUpdateModels(long[] modelHandles, float[] deltaTimes, float[] physicsFpsCaps, byte[] cpuSkinningFlags, int count) {
+        if (count <= 0) {
+            return;
+        }
+        if (asyncBatchUpdateModelsSupported) {
+            try {
+                nativeFunc().BeginBatchUpdateModels(modelHandles, deltaTimes, physicsFpsCaps, cpuSkinningFlags, count);
+                return;
+            } catch (UnsatisfiedLinkError ignored) {
+                asyncBatchUpdateModelsSupported = false;
+            }
+        }
+        batchUpdateModels(modelHandles, deltaTimes, physicsFpsCaps, cpuSkinningFlags, count);
+    }
+
+    @Override
+    public void awaitBatchUpdates() {
+        if (!asyncBatchUpdateModelsSupported) {
+            return;
+        }
+        try {
+            nativeFunc().AwaitBatchUpdates();
+        } catch (UnsatisfiedLinkError ignored) {
+            asyncBatchUpdateModelsSupported = false;
+        }
     }
 
     @Override
@@ -209,6 +292,11 @@ public final class NativeRuntimeBridge implements
     }
 
     @Override
+    public int copyFirstPersonIndices(long modelHandle, ByteBuffer buffer) {
+        return nativeFunc().CopyFirstPersonIndices(modelHandle, buffer);
+    }
+
+    @Override
     public int getIndexElementSize(long modelHandle) {
         return (int) nativeFunc().GetIndexElementSize(modelHandle);
     }
@@ -266,6 +354,11 @@ public final class NativeRuntimeBridge implements
     @Override
     public boolean isLayerAnimationFinished(long modelHandle, long layer) {
         return nativeFunc().IsLayerAnimationFinished(modelHandle, layer);
+    }
+
+    @Override
+    public boolean hasAnimationTransition(long modelHandle) {
+        return nativeFunc().HasAnimationTransition(modelHandle);
     }
 
     @Override
@@ -553,5 +646,86 @@ public final class NativeRuntimeBridge implements
     @Override
     public void setEyeAngle(long modelHandle, float eyeX, float eyeY) {
         nativeFunc().SetEyeAngle(modelHandle, eyeX, eyeY);
+    }
+
+    @Override
+    public int getAntiClippingColliderCount(long modelHandle) {
+        try {
+            return nativeFunc().GetAntiClippingColliderCount(modelHandle);
+        } catch (UnsatisfiedLinkError e) {
+            return 0;
+        }
+    }
+
+    @Override
+    public int copyAntiClippingVertexMasksToBuffer(long modelHandle, ByteBuffer targetBuffer, int vertexCount) {
+        try {
+            return nativeFunc().CopyAntiClippingVertexMasksToBuffer(modelHandle, targetBuffer, vertexCount);
+        } catch (UnsatisfiedLinkError e) {
+            return 0;
+        }
+    }
+
+    @Override
+    public int copyGpuCollidersToBuffer(long modelHandle, ByteBuffer targetBuffer, int maxColliders) {
+        try {
+            return nativeFunc().CopyGpuCollidersToBuffer(modelHandle, targetBuffer, maxColliders);
+        } catch (UnsatisfiedLinkError e) {
+            return 0;
+        }
+    }
+
+    @Override
+    public int getClothMeshHeader(long modelHandle, ByteBuffer outHeader) {
+        try {
+            return nativeFunc().GetClothMeshHeader(modelHandle, outHeader);
+        } catch (UnsatisfiedLinkError e) {
+            return 0;
+        }
+    }
+
+    @Override
+    public int copyClothMeshBuffer(long modelHandle, int bufferKind, ByteBuffer outBuf) {
+        try {
+            return nativeFunc().CopyClothMeshBuffer(modelHandle, bufferKind, outBuf);
+        } catch (UnsatisfiedLinkError e) {
+            return 0;
+        }
+    }
+
+    @Override
+    public boolean copyClothTerrainFrameUniforms(long modelHandle, ByteBuffer outUniforms, boolean consumeReset) {
+        try {
+            return nativeFunc().CopyClothTerrainFrameUniforms(modelHandle, outUniforms, consumeReset);
+        } catch (UnsatisfiedLinkError e) {
+            return false;
+        }
+    }
+
+    @Override
+    public int copyClothTerrainSdf(long modelHandle, ByteBuffer outSdf) {
+        try {
+            return nativeFunc().CopyClothTerrainSdf(modelHandle, outSdf);
+        } catch (UnsatisfiedLinkError e) {
+            return 0;
+        }
+    }
+
+    @Override
+    public int copyClothTerrainSdfBoxes(long modelHandle, ByteBuffer outBoxes, int maxBoxes) {
+        try {
+            return nativeFunc().CopyClothTerrainSdfBoxes(modelHandle, outBoxes, maxBoxes);
+        } catch (UnsatisfiedLinkError e) {
+            return 0;
+        }
+    }
+
+    @Override
+    public int copyGpuBodyCollidersToBuffer(long modelHandle, ByteBuffer targetBuffer, int maxColliders) {
+        try {
+            return nativeFunc().CopyGpuBodyCollidersToBuffer(modelHandle, targetBuffer, maxColliders);
+        } catch (UnsatisfiedLinkError e) {
+            return 0;
+        }
     }
 }

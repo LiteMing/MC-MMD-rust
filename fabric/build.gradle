@@ -155,6 +155,7 @@ remapJar {
 	inputFile.set shadowJar.archiveFile
 	dependsOn shadowJar
 	archiveClassifier.set(null)
+	archiveVersion.set("${project.version}-${rootProject.distributionVersionSuffix}")
 }
 
 jar {

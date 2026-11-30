@@ -166,6 +166,11 @@ public class ModelCache<T> {
         pendingRelease.clear();
     }
 
+    public void forEachRetained(BiConsumer<String, CacheEntry<T>> action) {
+        active.forEach(action);
+        pendingRelease.forEach(action);
+    }
+
     public void forEach(BiConsumer<String, CacheEntry<T>> action) {
         active.forEach(action);
     }

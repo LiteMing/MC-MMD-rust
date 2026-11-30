@@ -3,6 +3,7 @@ architectury {
 }
 
 def nativeResourcesDir = layout.buildDirectory.dir("generated/native-resources")
+def prebuiltNativesDir = providers.gradleProperty("prebuiltNativesDir").map { rootProject.file(it) }
 
 def currentOs = System.getProperty("os.name").toLowerCase()
 def currentArch = System.getProperty("os.arch").toLowerCase()
@@ -66,18 +67,30 @@ tasks.register("buildRustNative", Exec) {
     commandLine cargoExecutable(), "build", "--release", "--manifest-path", "rust_engine/Cargo.toml"
 }
 
-tasks.register("prepareNativeResources", Copy) {
+tasks.register("prepareNativeResources", Sync) {
     group = "build"
-    description = "Copy the current platform native library into generated resources."
-    dependsOn tasks.named("buildRustNative")
+    description = "Stage bundled native libraries from the host build or a distribution directory."
+    into(nativeResourcesDir)
 
-    if (nativeOutputFile == null || nativeOutputDir == null) {
-        enabled = false
-        return
+    if (prebuiltNativesDir.isPresent()) {
+        def nativeDir = prebuiltNativesDir.get()
+        def requiredLibraries = ["windows-x64/mmd_engine.dll", "linux-x64/libmmd_engine.so"]
+        requiredLibraries.each { path ->
+            def library = new File(nativeDir, path)
+            if (!library.isFile() || library.length() == 0) {
+                throw new GradleException("Distribution native library missing or empty: ${library}")
+            }
+        }
+        from(nativeDir) {
+            include "*/*.dll", "*/*.so", "*/*.dylib"
+            into "natives"
+        }
+    } else if (nativeOutputFile != null && nativeOutputDir != null) {
+        dependsOn tasks.named("buildRustNative")
+        from(nativeOutputFile) {
+            into "natives/${nativeOutputDir}"
+        }
     }
-
-    from(nativeOutputFile)
-    into(nativeResourcesDir.map { it.dir("natives/${nativeOutputDir}") })
 }
 
 dependencies {

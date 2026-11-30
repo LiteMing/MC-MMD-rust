@@ -8,9 +8,17 @@ public interface ModelRepositoryPort {
 
     ManagedModel acquire(ModelRequestKey requestKey);
 
+    default ManagedModel findLoaded(ModelRequestKey requestKey) {
+        return null;
+    }
+
     boolean isPending(ModelRequestKey requestKey);
 
     void reloadModel(String modelName);
+
+    default boolean refreshMaterialSidecar(String name, String coreHash, com.shiroha.mmdskin.asset.catalog.ModelSidecar sidecar) {
+        return false;
+    }
 
     void reloadSubject(ModelRequestKey requestKey);
 
