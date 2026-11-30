@@ -40,10 +40,6 @@ public final class PathConstants {
     public static final String PMD_EXTENSION = ".pmd";
     public static final String[] AUDIO_EXTENSIONS = {".mp3", ".ogg", ".wav"};
 
-    public static final String RESOURCE_DOWNLOAD_URL =
-        "https://github.com/Gengorou-C/3d-skin-C/releases/download/requiredFiles/3d-skin.zip";
-    public static final String RESOURCE_ZIP_NAME = "3d-skin.zip";
-
     private PathConstants() {}
 
     public static String getGameDirectory() {

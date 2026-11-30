@@ -15,6 +15,29 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  # ==================== 安全审计 ====================
+  audit-rust:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Install cargo-audit
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-audit
+
+      - name: Generate lockfile if missing
+        run: |
+          if [ ! -f rust_engine/Cargo.lock ]; then
+            cargo generate-lockfile --manifest-path rust_engine/Cargo.toml
+          fi
+
+      - name: Run cargo audit
+        run: cargo audit --file rust_engine/Cargo.lock
+
   # ==================== Rust 原生库构建 ====================
   build-rust-windows-x64:
     runs-on: windows-latest
