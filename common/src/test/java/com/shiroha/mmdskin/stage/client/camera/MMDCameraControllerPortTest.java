@@ -38,7 +38,6 @@ class MMDCameraControllerPortTest {
 
         invokePrivate(controller, "forceCleanupForWatch");
 
-        assertEquals(1, playerStageAnimationPort.clearCalls);
         assertEquals(1, playerStageAnimationPort.restoreCalls);
     }
 
@@ -183,10 +182,6 @@ class MMDCameraControllerPortTest {
         INSTANCE;
 
         @Override
-        public void clearLocalStageFlags() {
-        }
-
-        @Override
         public void restoreLocalModelState() {
         }
     }
@@ -254,18 +249,12 @@ class MMDCameraControllerPortTest {
     private static final class FakePlayerStageAnimationPort implements PlayerStageAnimationPort {
         private long lastPreparedModelHandle;
         private int prepareCalls;
-        private int clearCalls;
         private int restoreCalls;
 
         @Override
         public void prepareLocalModelForStage(long modelHandle) {
             lastPreparedModelHandle = modelHandle;
             prepareCalls++;
-        }
-
-        @Override
-        public void clearLocalStageFlags() {
-            clearCalls++;
         }
 
         @Override

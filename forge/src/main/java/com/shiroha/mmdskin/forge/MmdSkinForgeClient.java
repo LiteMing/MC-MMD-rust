@@ -6,7 +6,11 @@ import com.shiroha.mmdskin.forge.config.MmdSkinConfig;
 import com.shiroha.mmdskin.forge.entity.MobReplacementRenderEventHandler;
 import com.shiroha.mmdskin.forge.maid.MaidRenderEventHandler;
 import com.shiroha.mmdskin.forge.register.MmdSkinRegisterClient;
+import com.shiroha.mmdskin.compat.cchat.NpcSpeechPresentationController;
+import com.shiroha.mmdskin.model.runtime.ScriptedModelStateClient;
 import com.shiroha.mmdskin.render.bootstrap.ClientRenderRuntime;
+import com.shiroha.mmdskin.render.pipeline.EyeTrackingHelper;
+import net.minecraftforge.client.event.ClientPlayerNetworkEvent;
 
 import net.minecraftforge.api.distmarker.Dist;
 import net.minecraftforge.client.event.EntityRenderersEvent;
@@ -49,8 +53,12 @@ public class MmdSkinForgeClient {
         MmdSkinConfig.init();
         MmdSkinClient.initClient();
         MmdSkinRegisterClient.Register();
-        ClientRenderRuntime.get().renderBackendSettings().setShaderEnabled(com.shiroha.mmdskin.config.ConfigManager.isMMDShaderEnabled());
         MinecraftForge.EVENT_BUS.register(new MobReplacementRenderEventHandler());
         MinecraftForge.EVENT_BUS.register(new MaidRenderEventHandler());
+        MinecraftForge.EVENT_BUS.addListener((ClientPlayerNetworkEvent.LoggingOut e) -> {
+            ScriptedModelStateClient.clear();
+            NpcSpeechPresentationController.clear();
+            EyeTrackingHelper.clear();
+        });
     }
 }

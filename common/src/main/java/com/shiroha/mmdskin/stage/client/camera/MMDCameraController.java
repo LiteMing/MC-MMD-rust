@@ -473,7 +473,6 @@ public final class MMDCameraController {
         }
 
         computeIntroAndStandby(minecraft);
-        playerStageAnimationPort.clearLocalStageFlags();
         playerStageAnimationPort.restoreLocalModelState();
         if (playbackSession.motionAnimHandle() != 0L) {
             animationPort.deleteAnimation(playbackSession.motionAnimHandle());
@@ -667,7 +666,6 @@ public final class MMDCameraController {
         if (cinematicMode) {
             environmentController.leaveCinematicMode(Minecraft.getInstance());
         }
-        playerStageAnimationPort.clearLocalStageFlags();
         playerStageAnimationPort.restoreLocalModelState();
         if (playbackSession.motionAnimHandle() != 0L) {
             animationPort.deleteAnimation(playbackSession.motionAnimHandle());

@@ -108,6 +108,7 @@ final class ForgeClientRuntimeHooks {
     }
 
     void onPlayerLoggedOut(ClientPlayerNetworkEvent.LoggingOut event) {
+        com.shiroha.mmdskin.scene.client.SceneModelManager.getInstance().disconnect();
         MMDCameraController.getInstance().exitStageMode();
         PlayerModelSyncService.onDisconnect();
         MmdSkinRendererPlayerHelper.onDisconnect();

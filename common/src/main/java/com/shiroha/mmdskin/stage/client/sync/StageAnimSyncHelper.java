@@ -20,18 +20,19 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.CopyOnWriteArrayList;
 
 /** 文件职责：同步远端舞台动画到本地玩家模型并管理临时动画句柄。 */
 public final class StageAnimSyncHelper {
     private static final Logger LOGGER = LogManager.getLogger();
     private static final int MAX_RETRY_TICKS = 100;
 
-    private final Map<UUID, List<Long>> remoteStageAnims = new ConcurrentHashMap<>();
-    private final Map<UUID, Long> remoteStageModels = new ConcurrentHashMap<>();
+    private final Map<UUID, RemoteStageBinding> remoteStageModels = new ConcurrentHashMap<>();
     private final Map<UUID, PendingStageAnim> pendingAnims = new ConcurrentHashMap<>();
     private final StageFrameQueryPort frameQueryPort;
     private final NativeAnimationPort animationPort;
+    private UUID remoteSessionId;
+
+    private record RemoteStageBinding(ManagedModel model, long motionHandle) {}
 
     private record PendingStageAnim(UUID playerUUID, StageDescriptor descriptor, int ticksWaited, Long startTime) {
         private PendingStageAnim nextTick() {
@@ -100,23 +101,24 @@ public final class StageAnimSyncHelper {
         if (player == null) {
             return;
         }
-        end(player.getUUID());
-
-        PlayerModelResolver.Result resolved = PlayerModelResolver.resolve(player);
-        if (resolved != null) {
-            MmdSkinRendererPlayerHelper.resetModelAnimationState(player, resolved.model());
-        }
+        end(player.getUUID(), player);
     }
 
     public void end(UUID playerUUID) {
         if (playerUUID == null) {
             return;
         }
+        var level = Minecraft.getInstance().level;
+        end(playerUUID, level == null ? null : level.getPlayerByUUID(playerUUID));
+    }
+
+    private void end(UUID playerUUID, Player player) {
         pendingAnims.remove(playerUUID);
-        cleanupRemoteStageAnim(playerUUID);
+        cleanupRemoteStageAnim(playerUUID, player);
     }
 
     public void tickPending() {
+        synchronizeSession(StageClientRuntime.get().sessionService().getSessionId());
         if (pendingAnims.isEmpty()) {
             return;
         }
@@ -153,12 +155,23 @@ public final class StageAnimSyncHelper {
         }
     }
 
+    public void synchronizeSession(UUID sessionId) {
+        if (Objects.equals(remoteSessionId, sessionId)) return;
+        remoteSessionId = sessionId;
+        pendingAnims.clear();
+        var level = Minecraft.getInstance().level;
+        for (UUID playerId : remoteStageModels.keySet()) {
+            cleanupRemoteStageAnim(playerId, level == null ? null : level.getPlayerByUUID(playerId));
+        }
+    }
+
     public void syncRemoteFrame(float frame) {
         if (remoteStageModels.isEmpty()) {
             return;
         }
-        for (Long modelHandle : remoteStageModels.values()) {
-            if (modelHandle != null && modelHandle != 0L) {
+        for (RemoteStageBinding binding : remoteStageModels.values()) {
+            long modelHandle = binding.model().modelInstance().getModelHandle();
+            if (modelHandle != 0L) {
                 animationPort.seekLayer(modelHandle, 0, frame);
             }
         }
@@ -180,23 +193,16 @@ public final class StageAnimSyncHelper {
     }
 
     public void disconnect() {
+        remoteSessionId = null;
         pendingAnims.clear();
-        remoteStageModels.clear();
-        if (remoteStageAnims.isEmpty()) {
-            return;
+        for (UUID playerId : remoteStageModels.keySet()) {
+            cleanupRemoteStageAnim(playerId, null);
         }
-        for (List<Long> handles : remoteStageAnims.values()) {
-            for (long handle : handles) {
-                if (handle != 0L) {
-                    animationPort.deleteAnimation(handle);
-                }
-            }
-        }
-        remoteStageAnims.clear();
     }
 
     private void applyStageAnim(UUID playerUUID, PlayerModelResolver.Result resolved, StageDescriptor descriptor, Long startTime) {
-        cleanupRemoteStageAnim(playerUUID);
+        var level = Minecraft.getInstance().level;
+        cleanupRemoteStageAnim(playerUUID, level == null ? null : level.getPlayerByUUID(playerUUID));
 
         File stageDir = new File(PathConstants.getStageAnimDir(), descriptor.getPackName());
         if (!stageDir.exists() || !stageDir.isDirectory()) {
@@ -213,10 +219,7 @@ public final class StageAnimSyncHelper {
         long modelHandle = modelData.modelInstance().getModelHandle();
         MmdSkinRendererPlayerHelper.startStageAnimation(modelData, mergedAnim);
 
-        List<Long> tracked = new CopyOnWriteArrayList<>();
-        tracked.add(mergedAnim);
-        remoteStageAnims.put(playerUUID, tracked);
-        remoteStageModels.put(playerUUID, modelHandle);
+        remoteStageModels.put(playerUUID, new RemoteStageBinding(modelData, mergedAnim));
 
         if (frameQueryPort.isStagePresentationActive()) {
             animationPort.seekLayer(modelHandle, 0, frameQueryPort.getCurrentFrame());
@@ -257,17 +260,15 @@ public final class StageAnimSyncHelper {
         return mergedAnimation;
     }
 
-    private void cleanupRemoteStageAnim(UUID playerUUID) {
-        remoteStageModels.remove(playerUUID);
-        List<Long> animations = remoteStageAnims.remove(playerUUID);
-        if (animations == null) {
-            return;
-        }
-
-        for (long handle : animations) {
-            if (handle != 0L) {
-                animationPort.deleteAnimation(handle);
+    private void cleanupRemoteStageAnim(UUID playerUUID, Player player) {
+        RemoteStageBinding binding = remoteStageModels.remove(playerUUID);
+        if (binding == null) return;
+        try {
+            if (binding.model().modelInstance().getModelHandle() != 0L) {
+                MmdSkinRendererPlayerHelper.resetModelAnimationState(player, binding.model());
             }
+        } finally {
+            animationPort.deleteAnimation(binding.motionHandle());
         }
     }
 }

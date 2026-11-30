@@ -44,8 +44,6 @@ public abstract class VivecraftVRPlayerRendererMixin {
                 player, entityYaw, tickDelta, matrixStack, vertexConsumers, packedLight,
                 YsmCompat.isYsmActive(player));
 
-        PlayerRenderEntrypoint.renderSceneOverlay(player, tickDelta, matrixStack, packedLight);
-
         if (action == PlayerRenderAction.CANCEL) {
             ci.cancel();
         }

@@ -43,8 +43,6 @@ public abstract class ForgePlayerRendererMixin extends LivingEntityRenderer<Abst
                 player, entityYaw, tickDelta, matrixStack, vertexConsumers, packedLight,
                 YsmCompat.isYsmActive(player));
 
-        PlayerRenderEntrypoint.renderSceneOverlay(player, tickDelta, matrixStack, packedLight);
-
         switch (action) {
             case CANCEL -> ci.cancel();
             case SUPER_RENDER -> {

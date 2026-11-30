@@ -2,6 +2,7 @@ package com.shiroha.mmdskin.mixin.forge;
 
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.shiroha.mmdskin.player.runtime.FirstPersonManager;
+import com.shiroha.mmdskin.render.pipeline.WorldModelBatchUpdater;
 import com.shiroha.mmdskin.stage.client.camera.MMDCameraController;
 import net.minecraft.client.Camera;
 import net.minecraft.client.Minecraft;
@@ -40,8 +41,7 @@ public abstract class GameRendererMixin {
             method = "renderLevel",
             at = @At(
                     value = "INVOKE",
-                    target = "Lcom/mojang/blaze3d/vertex/PoseStack;mulPose(Lorg/joml/Quaternionf;)V",
-                    ordinal = 1,
+                    target = "Lnet/minecraft/client/Camera;setup(Lnet/minecraft/world/level/BlockGetter;Lnet/minecraft/world/entity/Entity;ZZF)V",
                     shift = At.Shift.AFTER
             )
     )
@@ -53,6 +53,30 @@ public abstract class GameRendererMixin {
                 poseStack.mulPose(new Quaternionf().rotationZ(roll));
             }
         }
+    }
+
+    @Inject(
+            method = "renderLevel",
+            at = @At(
+                    value = "INVOKE",
+                    target = "Lnet/minecraft/client/renderer/LevelRenderer;renderLevel(Lcom/mojang/blaze3d/vertex/PoseStack;FJZLnet/minecraft/client/Camera;Lnet/minecraft/client/renderer/GameRenderer;Lnet/minecraft/client/renderer/LightTexture;Lorg/joml/Matrix4f;)V",
+                    shift = At.Shift.BEFORE
+            )
+    )
+    private void mmdskin$prepareWorldBatch(float partialTick, long finishTimeNano, PoseStack poseStack, CallbackInfo ci) {
+        WorldModelBatchUpdater.prepareWorldFrame(partialTick);
+    }
+
+    @Inject(
+            method = "renderLevel",
+            at = @At(
+                    value = "INVOKE",
+                    target = "Lnet/minecraft/client/renderer/LevelRenderer;renderLevel(Lcom/mojang/blaze3d/vertex/PoseStack;FJZLnet/minecraft/client/Camera;Lnet/minecraft/client/renderer/GameRenderer;Lnet/minecraft/client/renderer/LightTexture;Lorg/joml/Matrix4f;)V",
+                    shift = At.Shift.AFTER
+            )
+    )
+    private void mmdskin$finishWorldBatch(float partialTick, long finishTimeNano, PoseStack poseStack, CallbackInfo ci) {
+        WorldModelBatchUpdater.finishWorldFrame();
     }
 
     @Inject(method = "pick", at = @At("RETURN"), require = 0)

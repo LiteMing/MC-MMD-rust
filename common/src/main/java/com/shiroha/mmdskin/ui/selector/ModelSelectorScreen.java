@@ -37,6 +37,9 @@ public class ModelSelectorScreen extends Screen {
     private boolean pendingClose;
     private String pendingSettingsModel;
 
+    private final SelectorSearch<ModelSelectionApplicationService.ModelCard> search = new SelectorSearch<>(ModelSelectionApplicationService.ModelCard::displayName,
+            "gui.mmdskin.search.models");
+    private net.minecraft.client.gui.components.EditBox searchField;
     private float targetScroll;
     private float animatedScroll;
     private int hoveredCard = -1;
@@ -59,6 +62,8 @@ public class ModelSelectorScreen extends Screen {
     protected void init() {
         super.init();
         updateLayout();
+        searchField = addRenderableWidget(search.field(font, layout.header.x, layout.listBox.y - 20, layout.header.w,
+                () -> { targetScroll = animatedScroll = 0f; hoveredCard = -1; }));
     }
 
     @Override
@@ -69,6 +74,7 @@ public class ModelSelectorScreen extends Screen {
             updateHoverState(mouseX, mouseY);
             updateScrollAnimation();
             renderFallback(guiGraphics);
+            super.render(guiGraphics, mouseX, mouseY, partialTick);
             flushPendingActions(minecraft);
         } catch (Throwable throwable) {
             closeAfterFailure(throwable);
@@ -81,6 +87,9 @@ public class ModelSelectorScreen extends Screen {
             return super.mouseClicked(mouseX, mouseY, button);
         }
 
+        if (searchField.isMouseOver(mouseX, mouseY)) return super.mouseClicked(mouseX, mouseY, button);
+        setFocused(null);
+        updateHoverState((int) mouseX, (int) mouseY);
         if (!layout.panel.contains(mouseX, mouseY)) {
             return super.mouseClicked(mouseX, mouseY, button);
         }
@@ -102,8 +111,8 @@ public class ModelSelectorScreen extends Screen {
             return true;
         }
 
-        if (layout.listBox.contains(mouseX, mouseY) && hoveredCard >= 0 && hoveredCard < modelCards.size()) {
-            selectModel(modelCards.get(hoveredCard).displayName());
+        if (layout.listBox.contains(mouseX, mouseY) && hoveredCard >= 0 && hoveredCard < search.results().size()) {
+            selectModel(search.results().get(hoveredCard).displayName());
             return true;
         }
 
@@ -150,7 +159,7 @@ public class ModelSelectorScreen extends Screen {
         UiRect refreshButton = new UiRect(header.x + buttonWidth + BUTTON_GAP, buttonY, buttonWidth, BUTTON_HEIGHT);
         UiRect settingsButton = new UiRect(header.x + (buttonWidth + BUTTON_GAP) * 2, buttonY, buttonWidth, BUTTON_HEIGHT);
 
-        int listY = header.y + header.h + 2;
+        int listY = header.y + header.h + 22;
         int listBottom = buttonY - 4;
         int listHeight = Math.max(48, listBottom - listY);
         UiRect listBox = new UiRect(header.x, listY, header.w, listHeight);
@@ -181,7 +190,7 @@ public class ModelSelectorScreen extends Screen {
             return;
         }
 
-        if (!layout.listBox.contains(mouseX, mouseY) || modelCards.isEmpty()) {
+        if (!layout.listBox.contains(mouseX, mouseY) || search.results().isEmpty()) {
             return;
         }
 
@@ -192,7 +201,7 @@ public class ModelSelectorScreen extends Screen {
             return;
         }
         int index = (int) (localY / itemStride);
-        if (index < 0 || index >= modelCards.size()) {
+        if (index < 0 || index >= search.results().size()) {
             return;
         }
 
@@ -211,7 +220,7 @@ public class ModelSelectorScreen extends Screen {
     }
 
     private float maxScroll() {
-        int count = modelCards.size();
+        int count = search.results().size();
         float contentHeight = count <= 0
                 ? 0.0f
                 : LIST_PADDING * 2.0f + count * CARD_HEIGHT + Math.max(0, count - 1) * CARD_GAP;
@@ -235,14 +244,15 @@ public class ModelSelectorScreen extends Screen {
 
         UiRect list = layout.listBox;
         TranslucentTrayChrome.fillListArea(guiGraphics, list.x, list.y, list.w, list.h);
-        if (modelCards.isEmpty()) {
-            guiGraphics.drawCenteredString(this.font, "No models", list.centerX(), list.centerY() - 4, TranslucentTrayChrome.BODY_TEXT);
+        if (search.results().isEmpty()) {
+            guiGraphics.drawCenteredString(this.font, Component.translatable("gui.mmdskin.search.empty"), list.centerX(), list.centerY() - 4, TranslucentTrayChrome.BODY_TEXT);
             return;
         }
 
         int y = Math.round(list.y + LIST_PADDING - animatedScroll);
-        for (int i = 0; i < modelCards.size(); i++) {
-            ModelSelectionApplicationService.ModelCard card = modelCards.get(i);
+        guiGraphics.enableScissor(list.x, list.y, list.x + list.w, list.y + list.h);
+        for (int i = 0; i < search.results().size(); i++) {
+            ModelSelectionApplicationService.ModelCard card = search.results().get(i);
             if (y + CARD_HEIGHT < list.y) {
                 y += CARD_HEIGHT + CARD_GAP;
                 continue;
@@ -257,6 +267,7 @@ public class ModelSelectorScreen extends Screen {
             guiGraphics.drawString(this.font, buildCardLabel(card), list.x + 7, y + 3, TranslucentTrayChrome.BODY_TEXT, false);
             y += CARD_HEIGHT + CARD_GAP;
         }
+        guiGraphics.disableScissor();
     }
 
     private void drawFallbackButton(GuiGraphics guiGraphics, UiRect rect, String text, boolean hovered, boolean enabled) {
@@ -266,6 +277,7 @@ public class ModelSelectorScreen extends Screen {
     private void reloadModelCards() {
         modelCards.clear();
         modelCards.addAll(SERVICE.loadModelCards());
+        search.update(modelCards);
         currentModel = SERVICE.getCurrentModel();
     }
 

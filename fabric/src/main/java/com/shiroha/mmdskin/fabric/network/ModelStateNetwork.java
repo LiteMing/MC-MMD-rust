@@ -1,0 +1,162 @@
+package com.shiroha.mmdskin.fabric.network;
+
+import com.shiroha.mmdskin.MmdSkin;
+import com.shiroha.mmdskin.api.DigitalHumanApi;
+import com.shiroha.mmdskin.api.ModelStateApi;
+import com.shiroha.mmdskin.digitalhuman.DigitalHumanAction;
+import com.shiroha.mmdskin.digitalhuman.DigitalHumanClientController;
+import com.shiroha.mmdskin.api.ModelStateApi.State;
+import com.shiroha.mmdskin.command.MmdSkinCommandSuggestions;
+import com.shiroha.mmdskin.entity.EntityTypeModelRuleService;
+import com.shiroha.mmdskin.compat.cchat.NpcSpeechPresentationController;
+import com.shiroha.mmdskin.model.runtime.ScriptedModelStateClient;
+import com.shiroha.mmdskin.render.pipeline.EyeTrackingHelper;
+import java.util.UUID;
+import net.fabricmc.api.EnvType;
+import net.fabricmc.api.Environment;
+import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientEntityEvents;
+import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
+import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
+import net.fabricmc.fabric.api.entity.event.v1.ServerEntityWorldChangeEvents;
+import net.fabricmc.fabric.api.entity.event.v1.ServerPlayerEvents;
+import net.fabricmc.fabric.api.event.lifecycle.v1.ServerEntityEvents;
+import net.fabricmc.fabric.api.networking.v1.EntityTrackingEvents;
+import net.fabricmc.fabric.api.networking.v1.PacketByteBufs;
+import net.fabricmc.fabric.api.networking.v1.PlayerLookup;
+import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
+import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
+import net.minecraft.network.FriendlyByteBuf;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.entity.LivingEntity;
+
+public final class ModelStateNetwork {
+    public static final ResourceLocation CHANNEL = new ResourceLocation(MmdSkin.MOD_ID, "model_state");
+    public static final ResourceLocation DIGITAL_HUMAN_CHANNEL = new ResourceLocation(MmdSkin.MOD_ID, "digital_human");
+
+    private ModelStateNetwork() {}
+
+    public static void registerServer() {
+        MmdSkinCommandSuggestions.register();
+        ModelStateApi.bindTransport(ModelStateNetwork::broadcast);
+        DigitalHumanApi.bindTransport(ModelStateNetwork::broadcastDigitalHuman);
+
+        ServerEntityEvents.ENTITY_LOAD.register((entity, world) -> {
+            if (entity instanceof LivingEntity living) {
+                EntityTypeModelRuleService.reconcile(living);
+            }
+        });
+
+        EntityTrackingEvents.START_TRACKING.register((tracked, player) -> {
+            if (tracked instanceof LivingEntity living) {
+                EntityTypeModelRuleService.reconcile(living);
+                State state = ModelStateApi.getState(living);
+                if (state != null) {
+                    send(player, living.getUUID(), state);
+                }
+                for (DigitalHumanAction action : DigitalHumanApi.snapshotForNewObserver(living)) {
+                    sendDigitalHuman(player, action);
+                }
+            }
+        });
+
+        EntityTrackingEvents.STOP_TRACKING.register((tracked, player) -> {
+            if (tracked instanceof LivingEntity living && ModelStateApi.getState(living) != null) {
+                send(player, living.getUUID(), null);
+            }
+        });
+
+        ServerPlayConnectionEvents.JOIN.register((handler, sender, server) -> syncSelf(handler.getPlayer()));
+        ServerEntityWorldChangeEvents.AFTER_PLAYER_CHANGE_WORLD.register((player, origin, destination) -> syncSelf(player));
+        ServerPlayerEvents.COPY_FROM.register((oldPlayer, newPlayer, alive) -> ModelStateApi.copyPersistentState(oldPlayer, newPlayer));
+        ServerPlayerEvents.AFTER_RESPAWN.register((oldPlayer, newPlayer, alive) -> syncSelf(newPlayer));
+    }
+
+    @Environment(EnvType.CLIENT)
+    public static void registerClient() {
+        ClientPlayNetworking.registerGlobalReceiver(CHANNEL, (client, handler, buf, responseSender) -> {
+            UUID entityId = buf.readUUID();
+            State state = buf.readBoolean()
+                    ? new State(buf.readUtf(ModelStateApi.MAX_ID_LENGTH),
+                            buf.readUtf(ModelStateApi.MAX_ID_LENGTH),
+                            buf.readBoolean())
+                    : null;
+            client.execute(() -> ScriptedModelStateClient.receive(entityId, state));
+        });
+
+        ClientPlayNetworking.registerGlobalReceiver(DIGITAL_HUMAN_CHANNEL, (client, handler, buf, responseSender) -> {
+            DigitalHumanAction action = DigitalHumanAction.decode(buf);
+            client.execute(() -> DigitalHumanClientController.receiveAction(action));
+        });
+
+        ClientEntityEvents.ENTITY_UNLOAD.register((entity, world) -> {
+            if (entity instanceof LivingEntity living) {
+                ScriptedModelStateClient.receive(living.getUUID(), null);
+                NpcSpeechPresentationController.removeEntity(living.getUUID());
+                EyeTrackingHelper.removeEntity(living.getUUID());
+            }
+        });
+
+        ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> client.execute(() -> {
+            ScriptedModelStateClient.clear();
+            NpcSpeechPresentationController.clear();
+            EyeTrackingHelper.clear();
+        }));
+    }
+
+    private static void syncSelf(ServerPlayer player) {
+        State state = ModelStateApi.getState(player);
+        if (state != null) {
+            send(player, player.getUUID(), state);
+        }
+        for (DigitalHumanAction action : DigitalHumanApi.snapshotForNewObserver(player)) {
+            sendDigitalHuman(player, action);
+        }
+    }
+
+    private static void broadcast(LivingEntity entity, State state) {
+        for (ServerPlayer observer : PlayerLookup.tracking(entity)) {
+            if (observer != entity) {
+                send(observer, entity.getUUID(), state);
+            }
+        }
+        if (entity instanceof ServerPlayer player) {
+            send(player, player.getUUID(), state);
+        }
+    }
+
+    private static void send(ServerPlayer player, UUID entityId, State state) {
+        if (!ServerPlayNetworking.canSend(player, CHANNEL)) {
+            return;
+        }
+        FriendlyByteBuf out = PacketByteBufs.create();
+        out.writeUUID(entityId);
+        out.writeBoolean(state != null);
+        if (state != null) {
+            out.writeUtf(state.modelId(), ModelStateApi.MAX_ID_LENGTH);
+            out.writeUtf(state.animationId(), ModelStateApi.MAX_ID_LENGTH);
+            out.writeBoolean(state.loop());
+        }
+        ServerPlayNetworking.send(player, CHANNEL, out);
+    }
+
+    private static void broadcastDigitalHuman(LivingEntity entity, DigitalHumanAction action) {
+        for (ServerPlayer observer : PlayerLookup.tracking(entity)) {
+            if (observer != entity) {
+                sendDigitalHuman(observer, action);
+            }
+        }
+        if (entity instanceof ServerPlayer player) {
+            sendDigitalHuman(player, action);
+        }
+    }
+
+    private static void sendDigitalHuman(ServerPlayer player, DigitalHumanAction action) {
+        if (!ServerPlayNetworking.canSend(player, DIGITAL_HUMAN_CHANNEL)) {
+            return;
+        }
+        FriendlyByteBuf out = PacketByteBufs.create();
+        action.encode(out);
+        ServerPlayNetworking.send(player, DIGITAL_HUMAN_CHANNEL, out);
+    }
+}

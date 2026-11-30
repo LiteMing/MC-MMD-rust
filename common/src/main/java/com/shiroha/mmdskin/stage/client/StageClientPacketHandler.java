@@ -83,6 +83,7 @@ public final class StageClientPacketHandler {
                         || !packet.descriptor.isValid()) {
                     return;
                 }
+                animSyncHelper.synchronizeSession(sessionId);
                 Player target = minecraft.level.getPlayerByUUID(senderUUID);
                 if (target != null) {
                     animSyncHelper.start(target, packet.descriptor, packet.playbackServerGameTime);
@@ -96,9 +97,9 @@ public final class StageClientPacketHandler {
                 }
                 Player target = minecraft.level != null ? minecraft.level.getPlayerByUUID(senderUUID) : null;
                 if (target != null) {
-                    animSyncHelper.endStageAnim(target);
+                    animSyncHelper.end(target);
                 } else {
-                    animSyncHelper.endStageAnim(senderUUID);
+                    animSyncHelper.end(senderUUID);
                 }
             }
             default -> LOGGER.warn("[多人舞台] 未处理的数据包类型 {}", packet.type);

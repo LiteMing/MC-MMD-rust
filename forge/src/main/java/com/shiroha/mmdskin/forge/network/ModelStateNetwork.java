@@ -1,9 +1,16 @@
 package com.shiroha.mmdskin.forge.network;
 
-import com.shiroha.mmdskin.api.ModelStateApi;
-import com.shiroha.mmdskin.api.ModelStateApi.State;
-import com.shiroha.mmdskin.model.runtime.ScriptedModelStateClient;
 import com.shiroha.mmdskin.MmdSkin;
+import com.shiroha.mmdskin.api.DigitalHumanApi;
+import com.shiroha.mmdskin.api.ModelStateApi;
+import com.shiroha.mmdskin.digitalhuman.DigitalHumanAction;
+import com.shiroha.mmdskin.digitalhuman.DigitalHumanClientController;
+import com.shiroha.mmdskin.api.ModelStateApi.State;
+import com.shiroha.mmdskin.command.MmdSkinCommandSuggestions;
+import com.shiroha.mmdskin.entity.EntityTypeModelRuleService;
+import com.shiroha.mmdskin.compat.cchat.NpcSpeechPresentationController;
+import com.shiroha.mmdskin.model.runtime.ScriptedModelStateClient;
+import com.shiroha.mmdskin.render.pipeline.EyeTrackingHelper;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.function.Supplier;
@@ -13,6 +20,7 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraftforge.common.MinecraftForge;
+import net.minecraftforge.event.entity.EntityJoinLevelEvent;
 import net.minecraftforge.event.entity.EntityLeaveLevelEvent;
 import net.minecraftforge.event.entity.player.PlayerEvent;
 import net.minecraftforge.network.NetworkDirection;
@@ -28,20 +36,39 @@ public final class ModelStateNetwork {
     private ModelStateNetwork() {}
 
     public static void register() {
+        MmdSkinCommandSuggestions.register();
         channel = NetworkRegistry.newSimpleChannel(new ResourceLocation(MmdSkin.MOD_ID, "model_state"), () -> VERSION,
                 NetworkRegistry.acceptMissingOr(VERSION), NetworkRegistry.acceptMissingOr(VERSION));
         channel.registerMessage(0, Snapshot.class, Snapshot::encode, Snapshot::decode, Snapshot::handle,
                 Optional.of(NetworkDirection.PLAY_TO_CLIENT));
+        channel.registerMessage(1, DigitalHumanPacket.class, DigitalHumanPacket::encode, DigitalHumanPacket::decode,
+                DigitalHumanPacket::handle, Optional.of(NetworkDirection.PLAY_TO_CLIENT));
         ModelStateApi.bindTransport(ModelStateNetwork::broadcast);
+        DigitalHumanApi.bindTransport(ModelStateNetwork::broadcastDigitalHuman);
+        MinecraftForge.EVENT_BUS.addListener(ModelStateNetwork::entityJoined);
         MinecraftForge.EVENT_BUS.addListener(ModelStateNetwork::startTracking);
         MinecraftForge.EVENT_BUS.addListener(ModelStateNetwork::stopTracking);
         MinecraftForge.EVENT_BUS.addListener(ModelStateNetwork::entityLeft);
+        MinecraftForge.EVENT_BUS.addListener(ModelStateNetwork::playerLoggedIn);
+        MinecraftForge.EVENT_BUS.addListener(ModelStateNetwork::playerChangedDimension);
+        MinecraftForge.EVENT_BUS.addListener(ModelStateNetwork::playerRespawn);
+        MinecraftForge.EVENT_BUS.addListener(ModelStateNetwork::playerClone);
+    }
+
+    private static void entityJoined(EntityJoinLevelEvent event) {
+        if (!event.getLevel().isClientSide() && event.getEntity() instanceof LivingEntity living) {
+            EntityTypeModelRuleService.reconcile(living);
+        }
     }
 
     private static void startTracking(PlayerEvent.StartTracking event) {
         if (event.getEntity() instanceof ServerPlayer player && event.getTarget() instanceof LivingEntity target) {
+            EntityTypeModelRuleService.reconcile(target);
             State state = ModelStateApi.getState(target);
             if (state != null) send(player, new Snapshot(target.getUUID(), state));
+            for (DigitalHumanAction action : DigitalHumanApi.snapshotForNewObserver(target)) {
+                sendDigitalHuman(player, action);
+            }
         }
     }
 
@@ -55,6 +82,42 @@ public final class ModelStateNetwork {
     private static void entityLeft(EntityLeaveLevelEvent event) {
         if (event.getLevel().isClientSide() && event.getEntity() instanceof LivingEntity entity) {
             ScriptedModelStateClient.receive(entity.getUUID(), null);
+            NpcSpeechPresentationController.removeEntity(entity.getUUID());
+            EyeTrackingHelper.removeEntity(entity.getUUID());
+        }
+    }
+
+    private static void playerLoggedIn(PlayerEvent.PlayerLoggedInEvent event) {
+        if (event.getEntity() instanceof ServerPlayer player) {
+            syncSelf(player);
+        }
+    }
+
+    private static void playerChangedDimension(PlayerEvent.PlayerChangedDimensionEvent event) {
+        if (event.getEntity() instanceof ServerPlayer player) {
+            syncSelf(player);
+        }
+    }
+
+    private static void playerRespawn(PlayerEvent.PlayerRespawnEvent event) {
+        if (event.getEntity() instanceof ServerPlayer player) {
+            syncSelf(player);
+        }
+    }
+
+    private static void playerClone(PlayerEvent.Clone event) {
+        if (event.getOriginal() instanceof ServerPlayer from && event.getEntity() instanceof ServerPlayer to) {
+            ModelStateApi.copyPersistentState(from, to);
+        }
+    }
+
+    private static void syncSelf(ServerPlayer player) {
+        State state = ModelStateApi.getState(player);
+        if (state != null) {
+            send(player, new Snapshot(player.getUUID(), state));
+        }
+        for (DigitalHumanAction action : DigitalHumanApi.snapshotForNewObserver(player)) {
+            sendDigitalHuman(player, action);
         }
     }
 
@@ -70,6 +133,41 @@ public final class ModelStateNetwork {
     private static void send(ServerPlayer player, Snapshot snapshot) {
         if (player.connection != null && channel.isRemotePresent(player.connection.connection)) {
             channel.send(PacketDistributor.PLAYER.with(() -> player), snapshot);
+        }
+    }
+
+    private static void broadcastDigitalHuman(LivingEntity entity, DigitalHumanAction action) {
+        if (!(entity.level() instanceof ServerLevel level)) return;
+        var packet = new DigitalHumanPacket(action);
+        for (ServerPlayer observer : level.getChunkSource().chunkMap.getPlayers(entity.chunkPosition(), false)) {
+            if (observer != entity) sendDigitalHumanPacket(observer, packet);
+        }
+        if (entity instanceof ServerPlayer player) sendDigitalHumanPacket(player, packet);
+    }
+
+    private static void sendDigitalHuman(ServerPlayer player, DigitalHumanAction action) {
+        sendDigitalHumanPacket(player, new DigitalHumanPacket(action));
+    }
+
+    private static void sendDigitalHumanPacket(ServerPlayer player, DigitalHumanPacket packet) {
+        if (player.connection != null && channel.isRemotePresent(player.connection.connection)) {
+            channel.send(PacketDistributor.PLAYER.with(() -> player), packet);
+        }
+    }
+
+    private record DigitalHumanPacket(DigitalHumanAction action) {
+        void encode(FriendlyByteBuf out) {
+            action.encode(out);
+        }
+
+        static DigitalHumanPacket decode(FriendlyByteBuf in) {
+            return new DigitalHumanPacket(DigitalHumanAction.decode(in));
+        }
+
+        void handle(Supplier<NetworkEvent.Context> context) {
+            var ctx = context.get();
+            ctx.enqueueWork(() -> DigitalHumanClientController.receiveAction(action));
+            ctx.setPacketHandled(true);
         }
     }
 

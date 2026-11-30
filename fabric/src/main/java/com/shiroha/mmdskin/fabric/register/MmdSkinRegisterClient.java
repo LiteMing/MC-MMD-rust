@@ -80,6 +80,18 @@ public class MmdSkinRegisterClient {
         ConfigWheelScreen.setCameraScreenFactory(() -> new ThirdPersonCameraScreen(MmdSkinConfig.getData(), MmdSkinConfig::save));
         var control = com.shiroha.mmdskin.fabric.network.PresentationNetwork.CONTROL;
         var assets = com.shiroha.mmdskin.fabric.network.PresentationNetwork.ASSETS;
+        var sceneLayout = com.shiroha.mmdskin.fabric.network.PresentationNetwork.SCENE;
+        ClientPlayNetworking.registerGlobalReceiver(sceneLayout, (client, handler, in, response) -> {
+            var layout = com.shiroha.mmdskin.scene.ScenePlacement.read(in);
+            client.execute(() -> com.shiroha.mmdskin.scene.client.SceneModelManager.getInstance().receive(layout));
+        });
+        com.shiroha.mmdskin.scene.client.SceneModelManager.bindNetwork(model -> {
+            if (!ClientPlayNetworking.canSend(sceneLayout)) return false;
+            var out = net.fabricmc.fabric.api.networking.v1.PacketByteBufs.create();
+            out.writeUtf(model, 240);
+            ClientPlayNetworking.send(sceneLayout, out);
+            return true;
+        });
         ClientPlayNetworking.registerGlobalReceiver(control, (client, handler, in, response) -> {
             var packet = com.shiroha.mmdskin.player.sync.PresentationPacket.read(in);
             client.execute(() -> com.shiroha.mmdskin.player.sync.PresentationClient.receive(packet));

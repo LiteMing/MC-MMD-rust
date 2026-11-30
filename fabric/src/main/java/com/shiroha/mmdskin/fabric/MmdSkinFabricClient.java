@@ -30,6 +30,6 @@ public class MmdSkinFabricClient implements ClientModInitializer {
         MmdSkinConfig.init();
         MmdSkinClient.initClient();
         MmdSkinRegisterClient.Register();
-        ClientRenderRuntime.get().renderBackendSettings().setShaderEnabled(com.shiroha.mmdskin.config.ConfigManager.isMMDShaderEnabled());
+        com.shiroha.mmdskin.fabric.network.ModelStateNetwork.registerClient();
     }
 }

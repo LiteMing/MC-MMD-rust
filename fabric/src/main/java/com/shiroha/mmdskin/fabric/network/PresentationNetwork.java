@@ -17,10 +17,15 @@ import net.minecraft.server.level.ServerPlayer;
 public final class PresentationNetwork {
     public static final ResourceLocation CONTROL = new ResourceLocation(MmdSkin.MOD_ID, "presentation");
     public static final ResourceLocation ASSETS = new ResourceLocation(MmdSkin.MOD_ID, "presentation_assets");
+    public static final ResourceLocation SCENE = new ResourceLocation(MmdSkin.MOD_ID, "scene_layout");
 
     private PresentationNetwork() {}
 
     public static void register() {
+        ServerPlayNetworking.registerGlobalReceiver(SCENE, (server, player, handler, in, response) -> {
+            var model = in.readUtf(240);
+            server.execute(() -> com.shiroha.mmdskin.scene.ServerSceneLayout.update(player, model, PresentationNetwork::sendScene));
+        });
         ServerPlayNetworking.registerGlobalReceiver(CONTROL, (server, player, handler, in, response) -> {
             var packet = PresentationPacket.read(in);
             server.execute(() -> ServerModelRegistry.declare(player, packet, PresentationNetwork::send));
@@ -31,7 +36,12 @@ public final class PresentationNetwork {
         });
         ServerLifecycleEvents.SERVER_STARTED.register(server -> PresentationAssetServer.start(server, PresentationNetwork::sendAsset));
         ServerLifecycleEvents.SERVER_STOPPED.register(server -> ServerModelRegistry.clear());
-        ServerPlayConnectionEvents.JOIN.register((handler, sender, server) -> send(handler.getPlayer(), PresentationAssetServer.hello()));
+        ServerPlayConnectionEvents.JOIN.register((handler, sender, server) -> {
+            send(handler.getPlayer(), PresentationAssetServer.hello());
+            com.shiroha.mmdskin.scene.ServerSceneLayout.sync(handler.getPlayer(), PresentationNetwork::sendScene);
+        });
+        net.fabricmc.fabric.api.entity.event.v1.ServerEntityWorldChangeEvents.AFTER_PLAYER_CHANGE_WORLD
+                .register((player, origin, destination) -> com.shiroha.mmdskin.scene.ServerSceneLayout.sync(player, PresentationNetwork::sendScene));
         EntityTrackingEvents.START_TRACKING.register((entity, observer) -> {
             if (entity instanceof ServerPlayer owner) {
                 ServerModelRegistry.tracking(observer, owner, true, PresentationNetwork::send);
@@ -46,6 +56,13 @@ public final class PresentationNetwork {
     }
 
     public static boolean supports(ServerPlayer player) { return ServerPlayNetworking.canSend(player, CONTROL); }
+
+    private static void sendScene(ServerPlayer player, com.shiroha.mmdskin.scene.ScenePlacement placement) {
+        if (!ServerPlayNetworking.canSend(player, SCENE)) return;
+        var out = PacketByteBufs.create();
+        placement.write(out);
+        ServerPlayNetworking.send(player, SCENE, out);
+    }
 
     private static void send(ServerPlayer player, PresentationPacket packet) {
         if (!supports(player)) return;

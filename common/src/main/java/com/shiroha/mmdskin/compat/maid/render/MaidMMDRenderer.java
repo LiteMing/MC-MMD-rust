@@ -3,6 +3,7 @@ package com.shiroha.mmdskin.compat.maid.render;
 
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.PoseStack;
+import com.shiroha.mmdskin.compat.cchat.NpcSpeechPresentationController;
 import com.shiroha.mmdskin.compat.maid.runtime.MaidMMDModelManager;
 import com.shiroha.mmdskin.model.runtime.ManagedModel;
 import com.shiroha.mmdskin.player.runtime.EntityAnimState;
@@ -35,6 +36,7 @@ public class MaidMMDRenderer {
 
         try {
             updateAnimationState(entity, modelData);
+            NpcSpeechPresentationController.update(entity, modelData);
             Vector3f entityTrans = getEntityTranslation(modelData);
             float modelSize = modelData.renderProperties().modelScale();
             poseStack.scale(modelSize, modelSize, modelSize);
@@ -94,7 +96,8 @@ public class MaidMMDRenderer {
         if (entityData.stateLayers[0] != targetState) {
             entityData.stateLayers[0] = targetState;
             String animationName = EntityAnimState.getPropertyName(targetState);
-            modelData.modelInstance().changeAnim(modelData.animationLibrary().animation(animationName), 0);
+            modelData.modelInstance().setLayerLoop(0, targetState != EntityAnimState.State.Die);
+            modelData.modelInstance().transitionAnim(modelData.animationLibrary().animation(animationName), 0, 0.20f);
         }
     }
 

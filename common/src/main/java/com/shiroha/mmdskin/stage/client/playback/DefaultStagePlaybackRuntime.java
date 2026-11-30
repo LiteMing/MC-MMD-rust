@@ -153,6 +153,7 @@ public final class DefaultStagePlaybackRuntime implements StagePlaybackRuntimePo
                 cameraHeightOffset
         );
         if (!started) {
+            if (localModelBinding.modelHandle() != 0L) localModelBindingPort.restoreLocalModelState();
             cleanupHandles(mergedAnim, cameraAnim);
             LOGGER.warn("[舞台模式] 相机控制器启动失败，已释放动画句柄");
             return HostStartResult.failed();
@@ -182,6 +183,7 @@ public final class DefaultStagePlaybackRuntime implements StagePlaybackRuntimePo
 
         long mergedAnim = 0;
         long cameraAnim = 0;
+        StageLocalModelBindingPort.StageLocalModelBinding localModelBinding = StageLocalModelBindingPort.StageLocalModelBinding.empty();
 
         try {
             for (String motionFile : effectiveDescriptor.getMotionFiles()) {
@@ -216,10 +218,6 @@ public final class DefaultStagePlaybackRuntime implements StagePlaybackRuntimePo
                 return GuestStartResult.failed();
             }
 
-            StageLocalModelBindingPort.StageLocalModelBinding localModelBinding = mergedAnim != 0
-                    ? localModelBindingPort.bindLocalModel(mergedAnim)
-                    : StageLocalModelBindingPort.StageLocalModelBinding.empty();
-
             String audioPath = effectiveDescriptor.resolveAudioPath(hostStageDir);
             if (audioPath == null) {
                 audioPath = findFirstAudio(hostStageDir);
@@ -238,6 +236,7 @@ public final class DefaultStagePlaybackRuntime implements StagePlaybackRuntimePo
                 if (cameraAnim != 0) {
                     cameraController.setWatchCamera(cameraAnim, effectiveHeight);
                 }
+                if (mergedAnim != 0) localModelBinding = localModelBindingPort.bindLocalModel(mergedAnim);
                 cameraController.setWatchMotion(mergedAnim, localModelBinding.modelHandle(), localModelBinding.modelName());
                 if (audioPath != null && !audioPath.isEmpty()) {
                     cameraController.loadWatchAudio(audioPath);
@@ -248,6 +247,7 @@ public final class DefaultStagePlaybackRuntime implements StagePlaybackRuntimePo
                 );
             }
 
+            if (mergedAnim != 0) localModelBinding = localModelBindingPort.bindLocalModel(mergedAnim);
             boolean started = cameraController.startStage(
                     mergedAnim != 0 ? mergedAnim : cameraAnim,
                     cameraAnim,
@@ -258,6 +258,7 @@ public final class DefaultStagePlaybackRuntime implements StagePlaybackRuntimePo
                     effectiveHeight
             );
             if (!started) {
+                if (localModelBinding.modelHandle() != 0L) localModelBindingPort.restoreLocalModelState();
                 cleanupHandles(mergedAnim, cameraAnim);
                 LOGGER.warn("[多人舞台] 启动播放失败");
                 return GuestStartResult.failed();
@@ -268,6 +269,7 @@ public final class DefaultStagePlaybackRuntime implements StagePlaybackRuntimePo
             );
         } catch (Exception e) {
             LOGGER.error("[多人舞台] 启动来宾播放失败", e);
+            if (localModelBinding.modelHandle() != 0L) localModelBindingPort.restoreLocalModelState();
             cleanupHandles(mergedAnim, cameraAnim);
             return GuestStartResult.failed();
         }

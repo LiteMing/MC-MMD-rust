@@ -27,6 +27,8 @@ public class MmdSkinRegisterCommon {
 
     public static void Register() {
         com.shiroha.mmdskin.fabric.network.PresentationNetwork.register();
+        com.shiroha.mmdskin.fabric.network.ModelStateNetwork.registerServer();
+        net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback.EVENT.register((dispatcher, registryAccess, environment) -> com.shiroha.mmdskin.command.MmdSkinCommands.register(dispatcher));
         ServerPlayNetworking.registerGlobalReceiver(SKIN_C2S, (server, player, handler, buf, responseSender) -> {
             int opCode = buf.readInt();
             UUID claimedUUID = buf.readUUID();

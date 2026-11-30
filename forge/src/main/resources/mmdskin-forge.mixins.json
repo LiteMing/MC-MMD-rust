@@ -4,10 +4,13 @@
   "package": "com.shiroha.mmdskin.mixin.forge",
   "compatibilityLevel": "JAVA_17",
   "refmap": "mmdskin-forge-refmap.json",
-  "mixins": [],
+  "mixins": [
+    "EntityModelStateMixin"
+  ],
   "client": [
     "ForgePlayerRendererMixin",
     "InventoryScreenMixin",
+    "compat.IrisProgramResourceMixin",
     "compat.VivecraftVRArmHelperMixin",
     "compat.VivecraftVRPlayerRendererMixin",
     "CameraMixin",
@@ -17,7 +20,8 @@
     "MinecraftMixin",
     "MouseHandlerMixin",
     "KeyboardInputMixin",
-    "EntityMixin"
+    "EntityMixin",
+    "CommandSuggestionsMixin"
   ],
   "injectors": {
     "defaultRequire": 1

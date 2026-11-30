@@ -15,6 +15,9 @@ import org.apache.logging.log4j.Logger;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.nio.file.Path;
+import java.util.concurrent.CompletableFuture;
+import org.lwjgl.util.tinyfd.TinyFileDialogs;
 
 /** 文件职责：提供场景模型选择原生界面。 */
 public class SceneSelectorScreen extends Screen {
@@ -24,7 +27,6 @@ public class SceneSelectorScreen extends Screen {
     private static final int WINDOW_MARGIN = 10;
     private static final int MIN_WINDOW_WIDTH = 150;
     private static final int MAX_WINDOW_WIDTH = 190;
-    private static final int MIN_WINDOW_HEIGHT = 220;
 
     private static final int HEADER_HEIGHT = 30;
     private static final int BUTTON_HEIGHT = 16;
@@ -37,6 +39,7 @@ public class SceneSelectorScreen extends Screen {
 
     private String currentScene;
     private boolean pendingClose;
+    private boolean importing;
 
     private float targetScroll;
     private float animatedScroll;
@@ -47,13 +50,14 @@ public class SceneSelectorScreen extends Screen {
     private enum ButtonTarget {
         NONE,
         DONE,
-        SECONDARY
+        SECONDARY,
+        IMPORT
     }
 
     public SceneSelectorScreen() {
         super(Component.translatable("gui.mmdskin.scene_selector"));
         SceneModelManager manager = SceneModelManager.getInstance();
-        this.currentScene = manager.isActive() || manager.isLoading() ? manager.getSceneModelName() : null;
+        this.currentScene = manager.getSceneModelName();
         loadAvailableScenes();
     }
 
@@ -95,6 +99,15 @@ public class SceneSelectorScreen extends Screen {
             performSecondaryAction();
             return true;
         }
+        if (layout.importButton.contains(mouseX, mouseY)) {
+            if (!importing) {
+                String path = TinyFileDialogs.tinyfd_openFileDialog(
+                        Component.translatable("gui.mmdskin.scene_selector.import").getString(),
+                        "", null, null, false);
+                if (path != null) importFile(Path.of(path));
+            }
+            return true;
+        }
 
         if (layout.listBox.contains(mouseX, mouseY) && hoveredCard >= 0 && hoveredCard < sceneCards.size()) {
             selectScene(sceneCards.get(hoveredCard));
@@ -128,9 +141,39 @@ public class SceneSelectorScreen extends Screen {
         return false;
     }
 
+    @Override
+    public void onFilesDrop(List<Path> files) {
+        if (files.size() == 1 && !importing) importFile(files.get(0));
+    }
+
+    private void importFile(Path file) {
+        importing = true;
+        var client = Minecraft.getInstance();
+        CompletableFuture.supplyAsync(() -> {
+            try {
+                return SCENE_CATALOG.importPmx(file);
+            } catch (java.io.IOException e) {
+                throw new java.io.UncheckedIOException(e);
+            }
+        }, net.minecraft.Util.ioPool()).whenComplete((name, error) -> client.execute(() -> {
+            importing = false;
+            if (error != null) {
+                LOGGER.warn("Could not import PMX scene {}", file, error);
+                var cause = error.getCause();
+                if (cause != null && cause.getCause() != null) cause = cause.getCause();
+                client.gui.setOverlayMessage(Component.translatable(cause instanceof java.nio.file.FileAlreadyExistsException
+                        ? "gui.mmdskin.scene_selector.import_exists" : "gui.mmdskin.scene_selector.import_failed"), false);
+            } else if (client.screen == this) {
+                loadAvailableScenes();
+                SceneModelManager.getInstance().placeScene(name);
+                currentScene = name;
+            }
+        }));
+    }
+
     private void updateLayout() {
         int panelWidth = Mth.clamp(Math.round(this.width * 0.14f), MIN_WINDOW_WIDTH, MAX_WINDOW_WIDTH);
-        int panelHeight = Math.max(MIN_WINDOW_HEIGHT, this.height - WINDOW_MARGIN * 2);
+        int panelHeight = this.height - WINDOW_MARGIN * 2;
         int panelX = this.width - panelWidth - WINDOW_MARGIN;
         int panelY = WINDOW_MARGIN;
 
@@ -143,10 +186,11 @@ public class SceneSelectorScreen extends Screen {
         UiRect secondaryButton = new UiRect(header.x + buttonWidth + BUTTON_GAP, buttonY, buttonWidth, BUTTON_HEIGHT);
 
         int listY = header.y + header.h + 2;
-        int listBottom = buttonY - 4;
+        UiRect importButton = new UiRect(header.x, buttonY - BUTTON_HEIGHT - BUTTON_GAP, header.w, BUTTON_HEIGHT);
+        int listBottom = importButton.y - 4;
         int listHeight = Math.max(48, listBottom - listY);
         UiRect listBox = new UiRect(header.x, listY, header.w, listHeight);
-        layout = new Layout(panel, header, listBox, doneButton, secondaryButton);
+        layout = new Layout(panel, header, listBox, doneButton, secondaryButton, importButton);
 
         float maxScroll = maxScroll();
         targetScroll = Mth.clamp(targetScroll, 0.0f, maxScroll);
@@ -156,6 +200,10 @@ public class SceneSelectorScreen extends Screen {
     private void updateHoverState(int mouseX, int mouseY) {
         hoveredButton = ButtonTarget.NONE;
         hoveredCard = -1;
+        if (layout.importButton.contains(mouseX, mouseY)) {
+            hoveredButton = importing ? ButtonTarget.NONE : ButtonTarget.IMPORT;
+            return;
+        }
 
         if (layout.doneButton.contains(mouseX, mouseY)) {
             hoveredButton = ButtonTarget.DONE;
@@ -203,7 +251,7 @@ public class SceneSelectorScreen extends Screen {
 
     private void renderFallback(GuiGraphics guiGraphics) {
         SceneModelManager manager = SceneModelManager.getInstance();
-        boolean hasScene = manager.isActive() || manager.isLoading();
+        boolean hasScene = manager.isPlaced();
         String secondaryText = hasScene
                 ? Component.translatable("gui.mmdskin.scene_selector.cancel").getString()
                 : Component.translatable("gui.mmdskin.refresh").getString();
@@ -215,6 +263,9 @@ public class SceneSelectorScreen extends Screen {
 
         drawFallbackButton(guiGraphics, layout.doneButton, Component.translatable("gui.done").getString(), hoveredButton == ButtonTarget.DONE);
         drawFallbackButton(guiGraphics, layout.secondaryButton, secondaryText, hoveredButton == ButtonTarget.SECONDARY);
+        drawFallbackButton(guiGraphics, layout.importButton, Component.translatable(importing
+                ? "gui.mmdskin.scene_selector.loading" : "gui.mmdskin.scene_selector.import").getString(),
+                hoveredButton == ButtonTarget.IMPORT);
 
         UiRect list = layout.listBox;
         TranslucentTrayChrome.fillListArea(guiGraphics, list.x, list.y, list.w, list.h);
@@ -263,7 +314,7 @@ public class SceneSelectorScreen extends Screen {
 
     private void performSecondaryAction() {
         SceneModelManager manager = SceneModelManager.getInstance();
-        boolean hasScene = manager.isActive() || manager.isLoading();
+        boolean hasScene = manager.isPlaced();
         if (hasScene) {
             manager.removeScene();
             currentScene = null;
@@ -300,7 +351,10 @@ public class SceneSelectorScreen extends Screen {
             return Component.translatable("gui.mmdskin.scene_selector.loading").getString();
         }
         if (manager.isActive()) {
-            return Component.translatable("gui.mmdskin.scene_selector.active", shorten(currentScene, 8)).getString();
+            return Component.translatable("gui.mmdskin.scene_selector.active", shorten(manager.getSceneModelName(), 8)).getString();
+        }
+        if (manager.isMissingAsset()) {
+            return Component.translatable("gui.mmdskin.scene_selector.missing", shorten(manager.getSceneModelName(), 8)).getString();
         }
         return sceneCards.size() + " " + Component.translatable("gui.mmdskin.scene_selector.models").getString();
     }
@@ -341,10 +395,10 @@ public class SceneSelectorScreen extends Screen {
         }
     }
 
-    private record Layout(UiRect panel, UiRect header, UiRect listBox, UiRect doneButton, UiRect secondaryButton) {
+    private record Layout(UiRect panel, UiRect header, UiRect listBox, UiRect doneButton, UiRect secondaryButton, UiRect importButton) {
         static Layout empty() {
             UiRect empty = UiRect.empty();
-            return new Layout(empty, empty, empty, empty, empty);
+            return new Layout(empty, empty, empty, empty, empty, empty);
         }
     }
 }

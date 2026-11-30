@@ -1,12 +1,9 @@
 /* 文件职责：把本地玩家当前选择的模型绑定到舞台播放会话。 */
 package com.shiroha.mmdskin.stage.client;
 
-import com.shiroha.mmdskin.bridge.runtime.NativeModelPort;
 import com.shiroha.mmdskin.bridge.runtime.NativeScenePort;
-import com.shiroha.mmdskin.config.StageConfig;
 import com.shiroha.mmdskin.model.runtime.ManagedModel;
 import com.shiroha.mmdskin.model.runtime.ModelRequestKey;
-import com.shiroha.mmdskin.player.model.PlayerModelResolver;
 import com.shiroha.mmdskin.player.runtime.MmdSkinRendererPlayerHelper;
 import com.shiroha.mmdskin.render.bootstrap.ClientRenderRuntime;
 import com.shiroha.mmdskin.stage.client.playback.port.PlayerStageAnimationPort;
@@ -18,11 +15,10 @@ import java.util.Objects;
 /** 文件职责：把本地玩家当前选择的模型绑定到舞台播放会话。 */
 public final class DefaultStageLocalModelBindingPort implements StageLocalModelBindingPort, PlayerStageAnimationPort {
     private final NativeScenePort scenePort;
-    private final NativeModelPort modelPort;
+    private ManagedModel boundModel;
 
-    public DefaultStageLocalModelBindingPort(NativeScenePort scenePort, NativeModelPort modelPort) {
+    public DefaultStageLocalModelBindingPort(NativeScenePort scenePort) {
         this.scenePort = Objects.requireNonNull(scenePort, "scenePort");
-        this.modelPort = Objects.requireNonNull(modelPort, "modelPort");
     }
 
     @Override
@@ -45,6 +41,7 @@ public final class DefaultStageLocalModelBindingPort implements StageLocalModelB
 
         long modelHandle = modelData.modelInstance().getModelHandle();
         MmdSkinRendererPlayerHelper.startStageAnimation(modelData, mergedAnim);
+        boundModel = modelData;
         return new StageLocalModelBinding(modelHandle, modelName);
     }
 
@@ -58,29 +55,11 @@ public final class DefaultStageLocalModelBindingPort implements StageLocalModelB
     }
 
     @Override
-    public void clearLocalStageFlags() {
-        var minecraft = StageClientContext.minecraft();
-        if (minecraft.player == null) {
-            return;
-        }
-
-        PlayerModelResolver.Result resolved = PlayerModelResolver.resolve(minecraft.player);
-        if (resolved != null) {
-            resolved.model().entityState().playCustomAnim = false;
-            resolved.model().entityState().playStageAnim = false;
-        }
-    }
-
-    @Override
     public void restoreLocalModelState() {
         var minecraft = StageClientContext.minecraft();
-        if (minecraft.player == null) {
-            return;
-        }
-
-        PlayerModelResolver.Result resolved = PlayerModelResolver.resolve(minecraft.player);
-        if (resolved != null) {
-            ManagedModel modelData = resolved.model();
+        ManagedModel modelData = boundModel;
+        boundModel = null;
+        if (modelData != null) {
             long handle = modelData.modelInstance().getModelHandle();
             if (handle != 0L) {
                 scenePort.setAutoBlinkEnabled(handle, true);

@@ -10,6 +10,7 @@ import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
 import net.minecraft.util.Mth;
 
+import com.shiroha.mmdskin.ui.selector.SelectorSearch;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
@@ -34,6 +35,9 @@ public class MaidModelSelectorScreen extends Screen {
 
     private String currentModel;
     private boolean pendingClose;
+    private final SelectorSearch<String> search = new SelectorSearch<>(value -> value,
+            "gui.mmdskin.search.models");
+    private net.minecraft.client.gui.components.EditBox searchField;
     private float targetScroll;
     private float animatedScroll;
     private int hoveredCard = -1;
@@ -58,6 +62,8 @@ public class MaidModelSelectorScreen extends Screen {
     protected void init() {
         super.init();
         updateLayout();
+        searchField = addRenderableWidget(search.field(font, layout.header.x, layout.listBox.y - 20, layout.header.w,
+                () -> { targetScroll = animatedScroll = 0f; hoveredCard = -1; }));
     }
 
     @Override
@@ -66,6 +72,7 @@ public class MaidModelSelectorScreen extends Screen {
         updateHoverState(mouseX, mouseY);
         updateScrollAnimation();
         renderScreen(guiGraphics);
+        super.render(guiGraphics, mouseX, mouseY, partialTick);
         flushPendingActions(Minecraft.getInstance());
     }
 
@@ -74,6 +81,9 @@ public class MaidModelSelectorScreen extends Screen {
         if (button != 0) {
             return super.mouseClicked(mouseX, mouseY, button);
         }
+        if (searchField.isMouseOver(mouseX, mouseY)) return super.mouseClicked(mouseX, mouseY, button);
+        setFocused(null);
+        updateHoverState((int) mouseX, (int) mouseY);
         if (!layout.panel.contains(mouseX, mouseY)) {
             return super.mouseClicked(mouseX, mouseY, button);
         }
@@ -88,8 +98,8 @@ public class MaidModelSelectorScreen extends Screen {
             animatedScroll = 0.0f;
             return true;
         }
-        if (layout.listBox.contains(mouseX, mouseY) && hoveredCard >= 0 && hoveredCard < modelCards.size()) {
-            selectModel(modelCards.get(hoveredCard));
+        if (layout.listBox.contains(mouseX, mouseY) && hoveredCard >= 0 && hoveredCard < search.results().size()) {
+            selectModel(search.results().get(hoveredCard));
             return true;
         }
         return true;
@@ -144,14 +154,14 @@ public class MaidModelSelectorScreen extends Screen {
     private void drawModelList(GuiGraphics guiGraphics) {
         UiRect list = layout.listBox;
         TranslucentTrayChrome.fillListArea(guiGraphics, list.x, list.y, list.w, list.h);
-        if (modelCards.isEmpty()) {
-            guiGraphics.drawCenteredString(this.font, "No models", list.centerX(), list.centerY() - 4, TranslucentTrayChrome.BODY_TEXT);
+        if (search.results().isEmpty()) {
+            guiGraphics.drawCenteredString(this.font, Component.translatable("gui.mmdskin.search.empty"), list.centerX(), list.centerY() - 4, TranslucentTrayChrome.BODY_TEXT);
             return;
         }
 
         guiGraphics.enableScissor(list.x, list.y, list.x + list.w, list.y + list.h);
         int y = Math.round(list.y + LIST_PADDING - animatedScroll);
-        for (int i = 0; i < modelCards.size(); i++) {
+        for (int i = 0; i < search.results().size(); i++) {
             if (y + CARD_HEIGHT < list.y) {
                 y += CARD_HEIGHT + CARD_GAP;
                 continue;
@@ -159,7 +169,7 @@ public class MaidModelSelectorScreen extends Screen {
             if (y > list.y + list.h) {
                 break;
             }
-            drawModelCard(guiGraphics, list, y, modelCards.get(i), i == hoveredCard);
+            drawModelCard(guiGraphics, list, y, search.results().get(i), i == hoveredCard);
             y += CARD_HEIGHT + CARD_GAP;
         }
         guiGraphics.disableScissor();
@@ -181,7 +191,7 @@ public class MaidModelSelectorScreen extends Screen {
         }
         int barX = list.x + list.w - 3;
         guiGraphics.fill(barX, list.y, barX + 2, list.y + list.h, TranslucentTrayChrome.SCROLL_TRACK);
-        float contentHeight = LIST_PADDING * 2.0f + modelCards.size() * CARD_HEIGHT + Math.max(0, modelCards.size() - 1) * CARD_GAP;
+        float contentHeight = LIST_PADDING * 2.0f + search.results().size() * CARD_HEIGHT + Math.max(0, search.results().size() - 1) * CARD_GAP;
         float visibleRatio = list.h / Math.max((float) list.h, contentHeight);
         int thumbHeight = Math.max(12, Math.round(list.h * visibleRatio));
         int travel = Math.max(1, list.h - thumbHeight);
@@ -211,7 +221,7 @@ public class MaidModelSelectorScreen extends Screen {
         UiRect doneButton = new UiRect(header.x, buttonY, buttonWidth, BUTTON_HEIGHT);
         UiRect refreshButton = new UiRect(header.x + buttonWidth + BUTTON_GAP, buttonY, buttonWidth, BUTTON_HEIGHT);
 
-        int listY = header.y + header.h + 4;
+        int listY = header.y + header.h + 24;
         int listHeight = Math.max(72, buttonY - listY - 6);
         UiRect listBox = new UiRect(header.x, listY, header.w, listHeight);
         layout = new Layout(panel, header, listBox, doneButton, refreshButton);
@@ -233,7 +243,7 @@ public class MaidModelSelectorScreen extends Screen {
             hoveredButton = ButtonTarget.REFRESH;
             return;
         }
-        if (!layout.listBox.contains(mouseX, mouseY) || modelCards.isEmpty()) {
+        if (!layout.listBox.contains(mouseX, mouseY) || search.results().isEmpty()) {
             return;
         }
 
@@ -242,7 +252,7 @@ public class MaidModelSelectorScreen extends Screen {
             return;
         }
         int index = (int) (localY / (CARD_HEIGHT + CARD_GAP));
-        if (index < 0 || index >= modelCards.size()) {
+        if (index < 0 || index >= search.results().size()) {
             return;
         }
         if (localY - index * (CARD_HEIGHT + CARD_GAP) <= CARD_HEIGHT) {
@@ -258,15 +268,16 @@ public class MaidModelSelectorScreen extends Screen {
     }
 
     private float maxScroll() {
-        float contentHeight = modelCards.isEmpty()
+        float contentHeight = search.results().isEmpty()
                 ? 0.0f
-                : LIST_PADDING * 2.0f + modelCards.size() * CARD_HEIGHT + Math.max(0, modelCards.size() - 1) * CARD_GAP;
+                : LIST_PADDING * 2.0f + search.results().size() * CARD_HEIGHT + Math.max(0, search.results().size() - 1) * CARD_GAP;
         return Math.max(0.0f, contentHeight - layout.listBox.h);
     }
 
     private void reloadModelCards() {
         modelCards.clear();
         modelCards.addAll(maidModelSelectionService.loadAvailableModels());
+        search.update(modelCards);
         currentModel = maidModelSelectionService.getCurrentModel(maidUUID);
     }
 

@@ -5,7 +5,5 @@ public interface PlayerStageAnimationPort {
     default void prepareLocalModelForStage(long modelHandle) {
     }
 
-    void clearLocalStageFlags();
-
     void restoreLocalModelState();
 }

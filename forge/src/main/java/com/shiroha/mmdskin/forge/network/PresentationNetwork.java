@@ -22,6 +22,8 @@ import net.minecraftforge.network.simple.SimpleChannel;
 public final class PresentationNetwork {
     private static final SimpleChannel CONTROL = channel("presentation");
     private static final SimpleChannel ASSETS = channel("presentation_assets");
+    private static final SimpleChannel SCENE = channel("scene_layout");
+    private record SceneEdit(String model) {}
     private record AssetToClient(PresentationAssetPacket packet) {}
     private record SignalToClient(PresentationPacket packet) {}
 
@@ -33,6 +35,20 @@ public final class PresentationNetwork {
     }
 
     public static void register() {
+        SCENE.registerMessage(0, SceneEdit.class, (edit, out) -> out.writeUtf(edit.model(), 240),
+                in -> new SceneEdit(in.readUtf(240)), (edit, supplier) -> {
+                    var ctx = supplier.get();
+                    ctx.enqueueWork(() -> com.shiroha.mmdskin.scene.ServerSceneLayout.update(ctx.getSender(), edit.model(),
+                            PresentationNetwork::sendScene));
+                    ctx.setPacketHandled(true);
+                }, Optional.of(NetworkDirection.PLAY_TO_SERVER));
+        SCENE.registerMessage(1, com.shiroha.mmdskin.scene.ScenePlacement.class,
+                com.shiroha.mmdskin.scene.ScenePlacement::write, com.shiroha.mmdskin.scene.ScenePlacement::read,
+                (layout, supplier) -> {
+                    var ctx = supplier.get();
+                    ctx.enqueueWork(() -> com.shiroha.mmdskin.scene.client.SceneModelManager.getInstance().receive(layout));
+                    ctx.setPacketHandled(true);
+                }, Optional.of(NetworkDirection.PLAY_TO_CLIENT));
         CONTROL.registerMessage(0, PresentationPacket.class, PresentationPacket::write, PresentationPacket::read,
                 (message, supplier) -> {
                     var ctx = supplier.get();
@@ -62,7 +78,14 @@ public final class PresentationNetwork {
         bus.addListener((ServerStartedEvent event) -> PresentationAssetServer.start(event.getServer(), PresentationNetwork::sendAsset));
         bus.addListener((ServerStoppedEvent event) -> ServerModelRegistry.clear());
         bus.addListener((PlayerEvent.PlayerLoggedInEvent event) -> {
-            if (event.getEntity() instanceof ServerPlayer player) send(player, PresentationAssetServer.hello());
+            if (event.getEntity() instanceof ServerPlayer player) {
+                send(player, PresentationAssetServer.hello());
+                com.shiroha.mmdskin.scene.ServerSceneLayout.sync(player, PresentationNetwork::sendScene);
+            }
+        });
+        bus.addListener((PlayerEvent.PlayerChangedDimensionEvent event) -> {
+            if (event.getEntity() instanceof ServerPlayer player)
+                com.shiroha.mmdskin.scene.ServerSceneLayout.sync(player, PresentationNetwork::sendScene);
         });
         bus.addListener((PlayerEvent.StartTracking event) -> {
             if (event.getEntity() instanceof ServerPlayer observer && event.getTarget() instanceof ServerPlayer owner) {
@@ -83,6 +106,17 @@ public final class PresentationNetwork {
 
     public static void bindClient() {
         PresentationClient.bind(CONTROL::sendToServer, ASSETS::sendToServer);
+        com.shiroha.mmdskin.scene.client.SceneModelManager.bindNetwork(model -> {
+            var connection = net.minecraft.client.Minecraft.getInstance().getConnection();
+            if (connection == null || !SCENE.isRemotePresent(connection.getConnection())) return false;
+            SCENE.sendToServer(new SceneEdit(model));
+            return true;
+        });
+    }
+
+    private static void sendScene(ServerPlayer player, com.shiroha.mmdskin.scene.ScenePlacement placement) {
+        if (player.connection != null && SCENE.isRemotePresent(player.connection.connection))
+            SCENE.send(PacketDistributor.PLAYER.with(() -> player), placement);
     }
 
     public static boolean supports(ServerPlayer player) {

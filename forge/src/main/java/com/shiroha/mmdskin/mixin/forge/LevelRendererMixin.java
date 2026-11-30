@@ -1,21 +1,36 @@
 package com.shiroha.mmdskin.mixin.forge;
 
 import com.shiroha.mmdskin.compat.vr.VRArmHider;
+import com.shiroha.mmdskin.config.ConfigManager;
 import com.shiroha.mmdskin.forge.YsmCompat;
 import com.shiroha.mmdskin.player.runtime.FirstPersonManager;
 import com.shiroha.mmdskin.compat.iris.IrisCompat;
 import com.shiroha.mmdskin.player.sync.PlayerModelSyncService;
+import com.shiroha.mmdskin.scene.client.SceneModelManager;
+import com.mojang.blaze3d.vertex.PoseStack;
 import net.minecraft.client.Camera;
 import net.minecraft.client.player.AbstractClientPlayer;
 import net.minecraft.client.renderer.LevelRenderer;
+import net.minecraft.client.renderer.GameRenderer;
+import net.minecraft.client.renderer.LightTexture;
 import net.minecraft.world.entity.Entity;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Redirect;
+import org.spongepowered.asm.mixin.injection.Inject;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
+import org.joml.Matrix4f;
 
 /** LevelRenderer Mixin，用于在 MMD 第一人称与 VR 场景下决定本地玩家是否强制渲染。 */
 @Mixin(LevelRenderer.class)
 public abstract class LevelRendererMixin {
+    @Inject(method = "renderLevel", at = @At(value = "INVOKE", target =
+            "Lcom/mojang/blaze3d/platform/Lighting;setupLevel(Lorg/joml/Matrix4f;)V", shift = At.Shift.AFTER))
+    private void mmdskin$renderPlacedScene(PoseStack stack, float tick, long finish, boolean outline,
+                                           Camera camera, GameRenderer renderer, LightTexture light,
+                                           Matrix4f projection, CallbackInfo ci) {
+        SceneModelManager.getInstance().renderScene(stack, camera, tick);
+    }
 
     @Redirect(
         method = "renderLevel",
@@ -28,6 +43,9 @@ public abstract class LevelRendererMixin {
 
         Entity entity = camera.getEntity();
         if (!(entity instanceof AbstractClientPlayer player)) {
+            return camera.isDetached();
+        }
+        if (!ConfigManager.isOwnPlayerMmdRenderingEnabled()) {
             return camera.isDetached();
         }
 

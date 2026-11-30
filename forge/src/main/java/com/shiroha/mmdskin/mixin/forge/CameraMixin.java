@@ -1,7 +1,5 @@
 package com.shiroha.mmdskin.mixin.forge;
 
-import com.shiroha.mmdskin.config.RuntimeConfigPort;
-import com.shiroha.mmdskin.config.RuntimeConfigPortHolder;
 import com.shiroha.mmdskin.forge.YsmCompat;
 import com.shiroha.mmdskin.stage.client.camera.MMDCameraController;
 import com.shiroha.mmdskin.player.runtime.FirstPersonManager;
@@ -19,7 +17,7 @@ import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.ModifyArg;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
-/** 相机 Mixin，用于接管舞台模式与第一人称 MMD 相机位置。 */
+/** 相机 Mixin，用于接管舞台模式、VR 第一人称与模型视角第一人称相机位置（游泳/滑翔或原版视角模式下不移动相机）。 */
 @Mixin(Camera.class)
 public abstract class CameraMixin {
 
@@ -40,7 +38,13 @@ public abstract class CameraMixin {
 
     @Inject(method = "setup", at = @At("TAIL"))
     private void onSetup(BlockGetter level, Entity entity, boolean detached, boolean mirrored, float partialTick, CallbackInfo ci) {
-
+        var editor = com.shiroha.mmdskin.ui.selector.SkinEditorCamera.active((Camera) (Object) this, partialTick);
+        if (editor != null) {
+            Vec3 position = editor.position(partialTick);
+            setPosition(position.x, position.y, position.z);
+            setRotation(editor.yaw(), editor.pitch());
+            return;
+        }
         MMDCameraController controller = MMDCameraController.getInstance();
         if (controller.isActive()) {
             controller.checkEscapeKey();
@@ -51,12 +55,10 @@ public abstract class CameraMixin {
                     this.setRotation(controller.getCameraYaw(), controller.getCameraPitch());
                 }
             }
-        } else {
+        } else if (!detached) {
             boolean vrEyeCameraActive = FirstPersonManager.isVrEyeCameraActive();
-            boolean eyeCameraActive = FirstPersonManager.isEyeCameraActive();
-            boolean eyeAnchorReady = vrEyeCameraActive || FirstPersonManager.isEyeBoneValid();
-            if (eyeCameraActive && eyeAnchorReady && !detached) {
-
+            boolean modelEyeCameraActive = !vrEyeCameraActive && FirstPersonManager.shouldMoveCameraToEyeBone(entity);
+            if (vrEyeCameraActive || modelEyeCameraActive) {
                 if (entity instanceof LivingEntity living) {
                     boolean ysmActive = YsmCompat.isYsmModelActive(living);
                     boolean ysmDisableSelf = YsmCompat.isDisableSelfModel();
@@ -72,32 +74,10 @@ public abstract class CameraMixin {
                     return;
                 }
 
-                Vec3 boneEyePos = FirstPersonManager.getRotatedEyePosition(entity, partialTick);
-                float originalYaw = entity.getViewYRot(partialTick);
-                float originalPitch = entity.getViewXRot(partialTick);
-                float lookPitchRad = originalPitch * ((float) Math.PI / 180F);
-                float lookYawRad = originalYaw * ((float) Math.PI / 180F);
-                float cosLookPitch = Mth.cos(lookPitchRad);
-                float sinLookPitch = Mth.sin(lookPitchRad);
-                float cosLookYaw = Mth.cos(lookYawRad);
-                float sinLookYaw = Mth.sin(lookYawRad);
-                RuntimeConfigPort runtimeConfig = RuntimeConfigPortHolder.get();
-
-                double forwardOffset = runtimeConfig.getFirstPersonCameraForwardOffset();
-                double verticalOffset = runtimeConfig.getFirstPersonCameraVerticalOffset();
-
-                double rotatedY = verticalOffset * cosLookPitch - forwardOffset * sinLookPitch;
-                double horizontalDist = verticalOffset * sinLookPitch + forwardOffset * cosLookPitch;
-
-                double targetX = boneEyePos.x + (double) (sinLookYaw * (float) (-horizontalDist));
-                double targetY = boneEyePos.y + (double) rotatedY;
-                double targetZ = boneEyePos.z + (double) (cosLookYaw * (float) horizontalDist);
-
-                Vec3 finalPos = new Vec3(targetX, targetY, targetZ);
+                Vec3 finalPos = FirstPersonManager.computeModelEyeCameraPosition(entity, partialTick);
                 FirstPersonManager.setLastCameraPos(finalPos);
-
                 this.setPosition(finalPos.x, finalPos.y, finalPos.z);
-                this.setRotation(originalYaw, originalPitch);
+                this.setRotation(entity.getViewYRot(partialTick), entity.getViewXRot(partialTick));
             }
         }
     }
