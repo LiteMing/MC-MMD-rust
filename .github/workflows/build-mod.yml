@@ -646,19 +646,6 @@ jobs:
   # ==================== 统一发布 ====================
   release:
     needs:
-      - build-rust-windows-x64
-      - build-rust-windows-arm64
-      - build-rust-linux-x64
-      - build-rust-linux-arm64
-      - build-rust-linux-s390x
-      - build-rust-linux-ppc64le
-      - build-rust-linux-loongarch64
-      - build-rust-linux-riscv64
-      - build-rust-macos-x64
-      - build-rust-macos-arm64
-      - build-rust-freebsd-x64
-      - build-rust-android-arm64
-      - build-rust-android-amd64
       - build-forge-desktop
       - build-forge-universal
     runs-on: ubuntu-22.04
@@ -677,28 +664,11 @@ jobs:
           echo "tag=$TAG" >> $GITHUB_OUTPUT
           echo "发布标签: $TAG"
 
-      - name: Download all artifacts
+      - name: Download Forge JAR artifacts
         uses: actions/download-artifact@v4
         with:
+          pattern: mmdskin-forge-*
           path: artifacts
-
-      - name: Rename artifacts for clarity
-        env:
-          RELEASE_TAG: ${{ steps.release_meta.outputs.tag }}
-        run: |
-          mv artifacts/native-windows-x64/mmd_engine.dll "artifacts/native-windows-x64/mmd_engine-windows-x64_${RELEASE_TAG}.dll"
-          mv artifacts/native-windows-arm64/mmd_engine.dll "artifacts/native-windows-arm64/mmd_engine-windows-arm64_${RELEASE_TAG}.dll"
-          mv artifacts/native-linux-x64/libmmd_engine.so "artifacts/native-linux-x64/libmmd_engine-linux-x64_${RELEASE_TAG}.so"
-          mv artifacts/native-linux-arm64/libmmd_engine.so "artifacts/native-linux-arm64/libmmd_engine-linux-arm64_${RELEASE_TAG}.so"
-          mv artifacts/native-linux-s390x/libmmd_engine.so "artifacts/native-linux-s390x/libmmd_engine-linux-s390x_${RELEASE_TAG}.so"
-          mv artifacts/native-linux-ppc64le/libmmd_engine.so "artifacts/native-linux-ppc64le/libmmd_engine-linux-ppc64le_${RELEASE_TAG}.so"
-          mv artifacts/native-linux-loongarch64/libmmd_engine.so "artifacts/native-linux-loongarch64/libmmd_engine-linux-loongarch64_${RELEASE_TAG}.so"
-          mv artifacts/native-linux-riscv64/libmmd_engine.so "artifacts/native-linux-riscv64/libmmd_engine-linux-riscv64_${RELEASE_TAG}.so"
-          mv artifacts/native-macos-x64/libmmd_engine.dylib "artifacts/native-macos-x64/libmmd_engine-macos-x64_${RELEASE_TAG}.dylib"
-          mv artifacts/native-macos-arm64/libmmd_engine.dylib "artifacts/native-macos-arm64/libmmd_engine-macos-arm64_${RELEASE_TAG}.dylib"
-          mv artifacts/native-freebsd-x64/libmmd_engine.so "artifacts/native-freebsd-x64/libmmd_engine-freebsd-x64_${RELEASE_TAG}.so"
-          mv artifacts/native-android-arm64/libmmd_engine.so "artifacts/native-android-arm64/libmmd_engine-android-arm64_${RELEASE_TAG}.so"
-          mv artifacts/native-android-amd64/libmmd_engine.so "artifacts/native-android-amd64/libmmd_engine-android-amd64_${RELEASE_TAG}.so"
 
       - name: Create Release
         uses: softprops/action-gh-release@v2
@@ -708,17 +678,4 @@ jobs:
           target_commitish: ${{ github.sha }}
           files: |
             artifacts/mmdskin-forge-*/*.jar
-            artifacts/native-windows-x64/*.dll
-            artifacts/native-windows-arm64/*.dll
-            artifacts/native-linux-x64/*.so
-            artifacts/native-linux-arm64/*.so
-            artifacts/native-linux-s390x/*.so
-            artifacts/native-linux-ppc64le/*.so
-            artifacts/native-linux-loongarch64/*.so
-            artifacts/native-linux-riscv64/*.so
-            artifacts/native-macos-x64/*.dylib
-            artifacts/native-macos-arm64/*.dylib
-            artifacts/native-freebsd-x64/*.so
-            artifacts/native-android-arm64/*.so
-            artifacts/native-android-amd64/*.so
           generate_release_notes: true
