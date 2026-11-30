@@ -15,8 +15,32 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  # ==================== 安全审计 ====================
+  audit-rust:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Install cargo-audit
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-audit
+
+      - name: Generate lockfile if missing
+        run: |
+          if [ ! -f rust_engine/Cargo.lock ]; then
+            cargo generate-lockfile --manifest-path rust_engine/Cargo.toml
+          fi
+
+      - name: Run cargo audit
+        run: cargo audit --file rust_engine/Cargo.lock
+
   # ==================== Rust 原生库构建 ====================
   build-rust-windows-x64:
+    needs: audit-rust
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -36,6 +60,7 @@ jobs:
           path: rust_engine/target/release/mmd_engine.dll
 
   build-rust-windows-arm64:
+    needs: audit-rust
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -57,6 +82,7 @@ jobs:
           path: rust_engine/target/aarch64-pc-windows-msvc/release/mmd_engine.dll
 
   build-rust-linux-x64:
+    needs: audit-rust
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
@@ -79,6 +105,7 @@ jobs:
           path: rust_engine/target/release/libmmd_engine.so
 
   build-rust-linux-arm64:
+    needs: audit-rust
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
@@ -110,6 +137,7 @@ jobs:
           path: rust_engine/target/aarch64-unknown-linux-gnu/release/libmmd_engine.so
 
   build-rust-linux-s390x:
+    needs: audit-rust
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
@@ -141,6 +169,7 @@ jobs:
           path: rust_engine/target/s390x-unknown-linux-gnu/release/libmmd_engine.so
 
   build-rust-linux-ppc64le:
+    needs: audit-rust
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
@@ -172,6 +201,7 @@ jobs:
           path: rust_engine/target/powerpc64le-unknown-linux-gnu/release/libmmd_engine.so
 
   build-rust-linux-loongarch64:
+    needs: audit-rust
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -212,6 +242,7 @@ jobs:
           path: rust_engine/target/loongarch64-unknown-linux-gnu/release/libmmd_engine.so
 
   build-rust-linux-riscv64:
+    needs: audit-rust
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
@@ -243,6 +274,7 @@ jobs:
           path: rust_engine/target/riscv64gc-unknown-linux-gnu/release/libmmd_engine.so
 
   build-rust-macos-x64:
+    needs: audit-rust
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -284,6 +316,7 @@ jobs:
           path: rust_engine/target/x86_64-apple-darwin/release/libmmd_engine.dylib
 
   build-rust-macos-arm64:
+    needs: audit-rust
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -325,6 +358,7 @@ jobs:
           path: rust_engine/target/aarch64-apple-darwin/release/libmmd_engine.dylib
 
   build-rust-freebsd-x64:
+    needs: audit-rust
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -353,6 +387,7 @@ jobs:
           path: freebsd-out/libmmd_engine.so
 
   build-rust-android-arm64:
+    needs: audit-rust
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
@@ -386,6 +421,7 @@ jobs:
           path: rust_engine/target/aarch64-linux-android/release/libmmd_engine.so
 
   build-rust-android-amd64:
+    needs: audit-rust
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
