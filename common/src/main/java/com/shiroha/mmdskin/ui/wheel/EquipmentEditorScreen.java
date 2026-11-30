@@ -3,6 +3,8 @@ package com.shiroha.mmdskin.ui.wheel;
 import com.shiroha.mmdskin.asset.catalog.ModelCatalogEntry;
 import com.shiroha.mmdskin.player.render.EquipmentAttachments;
 import com.shiroha.mmdskin.player.render.EquipmentAttachments.Attachment;
+import com.shiroha.mmdskin.player.animation.AnimationStateManager;
+import com.shiroha.mmdskin.ui.selector.ModelAnimationScreen;
 import java.io.IOException;
 import java.util.Locale;
 import net.minecraft.client.gui.GuiGraphics;
@@ -50,6 +52,7 @@ public final class EquipmentEditorScreen extends Screen {
     private int previewWidth;
     private int panelWidth;
     private Button save;
+    private Button actions;
 
     public EquipmentEditorScreen(String model) {
         super(Component.translatable(LANG + "title"));
@@ -62,7 +65,7 @@ public final class EquipmentEditorScreen extends Screen {
         if (key.isEmpty()) loadSlot();
         int totalWidth = Math.min(354, width - 20);
         int left = (width - totalWidth) / 2;
-        top = Math.max(4, (height - 188) / 2);
+        top = Math.max(4, (height - 208) / 2);
         previewWidth = totalWidth / 3;
         panelX = left + previewWidth + 8;
         panelWidth = totalWidth - previewWidth - 8;
@@ -116,11 +119,27 @@ public final class EquipmentEditorScreen extends Screen {
         addRenderableWidget(Button.builder(Component.translatable("gui.mmdskin.hand_mount.title"),
                 button -> minecraft.setScreen(new HandMountScreen(model, this)))
                 .bounds(left, top + 163, previewWidth, 20).build());
+        actions = addRenderableWidget(Button.builder(Component.translatable(LANG + "actions"), button -> {
+            var item = minecraft.player.getItemBySlot(slot);
+            if (item.isEmpty() || slot.getType() != EquipmentSlot.Type.HAND) return;
+            var arm = minecraft.player.getMainArm();
+            if (slot == EquipmentSlot.OFFHAND) arm = arm.getOpposite();
+            minecraft.setScreen(new ModelAnimationScreen(model, this,
+                    AnimationStateManager.equipmentActions(item, arm), item.getHoverName()));
+        }).bounds(panelX, top + 163, panelWidth, 20).build());
+        tick();
         addRenderableWidget(Button.builder(CommonComponents.GUI_CANCEL, button -> onClose())
-                .bounds(panelX, top + 163, half, 20).build());
+                .bounds(panelX, top + 186, half, 20).build());
         save = addRenderableWidget(Button.builder(Component.translatable(LANG + "save"), button -> save())
-                .bounds(panelX + half + 4, top + 163, panelWidth - half - 4, 20).build());
+                .bounds(panelX + half + 4, top + 186, panelWidth - half - 4, 20).build());
         updatePreview();
+    }
+
+    @Override
+    public void tick() {
+        if (actions != null) actions.active = minecraft.player != null && slot.getType() == EquipmentSlot.Type.HAND
+                && !minecraft.player.getItemBySlot(slot).isEmpty()
+                && key.equals(EquipmentAttachments.key(minecraft.player, slot));
     }
 
     private void field(int y, String label, String text, java.util.function.Consumer<String> change) {
@@ -334,7 +353,7 @@ public final class EquipmentEditorScreen extends Screen {
             graphics.drawString(font, AXES[i], axisFields[i].getX(), top + 125, AXIS_COLORS[i]);
         }
         if (!assetError.isEmpty()) {
-            graphics.drawString(font, Component.translatable(LANG + assetError), left, top + 185, 0xFFF19B9B);
+            graphics.drawString(font, Component.translatable(LANG + assetError), left, top + 208, 0xFFF19B9B);
         }
         super.render(graphics, mouseX, mouseY, partialTick);
     }

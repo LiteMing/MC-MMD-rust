@@ -24,10 +24,14 @@ class AnimationStateManagerTest {
     }
 
     @Test
-    void shouldFallbackToOppositeHandAnimationWhenUsingBow() {
+    void shouldRespectRightHandBowMappingAndKeepTheLegacyLeftClipOffTheRightArm() {
         assertEquals(
-                List.of("itemActive_minecraft.bow_Right_using", "itemActive_minecraft.bow_Left_using"),
+                List.of("itemActive_minecraft.bow_Right_using"),
                 AnimationStateManager.resolveItemAnimationKeys("minecraft.bow", "Right", UseAnim.BOW, "using")
+        );
+        assertEquals(
+                List.of("bowRight", "itemActive_minecraft.bow_Right_using"),
+                AnimationStateManager.resolveItemAnimationKeys("minecraft.bow", "Right", UseAnim.BOW, "using", true)
         );
     }
 
@@ -40,14 +44,40 @@ class AnimationStateManagerTest {
     }
 
     @Test
-    void shouldTryExactItemSwingBeforeItsCategoryMotion() {
+    void shouldUseTheItemClipAndLegacyStrikeUnlessTheCategoryIsMapped() {
+        for (String side : List.of("Right", "Left")) {
+            assertEquals(List.of("strike" + side),
+                    AnimationStateManager.resolveSwingAnimationKeys("minecraft.iron_sword", side, "sword"));
+            assertEquals(List.of("swordSwing" + side, "strike" + side),
+                    AnimationStateManager.resolveSwingAnimationKeys("minecraft.iron_sword", side, "sword", true));
+        }
         assertEquals(
-                List.of("itemActive_minecraft.diamond_sword_Right_swinging", "swordSwingRight"),
+                List.of("itemActive_minecraft.diamond_sword_Right_swinging"),
                 AnimationStateManager.resolveSwingAnimationKeys("minecraft.diamond_sword", "Right", "sword")
         );
         assertEquals(
-                List.of("itemActive_example.modded_pickaxe_Left_swinging", "pickaxeSwingLeft"),
+                List.of("itemActive_example.modded_pickaxe_Left_swinging"),
                 AnimationStateManager.resolveSwingAnimationKeys("example.modded_pickaxe", "Left", "pickaxe")
+        );
+        assertEquals(
+                List.of("swordSwingRight", "itemActive_minecraft.diamond_sword_Right_swinging"),
+                AnimationStateManager.resolveSwingAnimationKeys("minecraft.diamond_sword", "Right", "sword", true)
+        );
+    }
+
+    @Test
+    void shouldResolveInteractionMappingsForCrossbowsAndPolearms() {
+        assertEquals(
+                List.of("itemActive_minecraft.crossbow_Left_using"),
+                AnimationStateManager.resolveItemAnimationKeys("minecraft.crossbow", "Left", UseAnim.CROSSBOW, "using")
+        );
+        assertEquals(
+                List.of("itemActive_minecraft.trident_Right_using"),
+                AnimationStateManager.resolveItemAnimationKeys("minecraft.trident", "Right", UseAnim.SPEAR, "using")
+        );
+        assertEquals(
+                List.of("itemActive_minecraft.trident_Right_swinging"),
+                AnimationStateManager.resolveSwingAnimationKeys("minecraft.trident", "Right", "spear")
         );
     }
 

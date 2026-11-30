@@ -3,32 +3,31 @@ package com.shiroha.mmdskin.ui.selector;
 import com.shiroha.mmdskin.config.ModelAnimConfig;
 import com.shiroha.mmdskin.config.PathConstants;
 import com.shiroha.mmdskin.model.runtime.ManagedModel;
-import com.shiroha.mmdskin.model.runtime.ModelRequestKey;
+
 import com.shiroha.mmdskin.player.runtime.EntityAnimState;
-import com.shiroha.mmdskin.player.model.PlayerModelResolver;
+
 import com.shiroha.mmdskin.render.bootstrap.ClientRenderRuntime;
 import com.shiroha.mmdskin.ui.chrome.TranslucentTrayChrome;
-import com.shiroha.mmdskin.ui.config.ModelSelectorConfig;
-import net.minecraft.client.Minecraft;
+
+import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
-import org.apache.logging.log4j.LogManager;
-import org.apache.logging.log4j.Logger;
 
 import java.io.File;
-import java.io.FileFilter;
+import java.util.Locale;
+import java.util.TreeSet;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 
 /** 模型动画映射配置界面。 */
 public class ModelAnimationScreen extends Screen {
-    private static final Logger logger = LogManager.getLogger();
 
-    private static final int PANEL_WIDTH = 160;
+    private int panelWidth;
     private static final int PANEL_MARGIN = 4;
     private static final int HEADER_HEIGHT = 28;
     private static final int FOOTER_HEIGHT = 36;
@@ -45,6 +44,10 @@ public class ModelAnimationScreen extends Screen {
     private final String modelName;
     private final String modelDir;
     private final Screen parentScreen;
+    private final Component equippedItem;
+    private final List<String> allFiles = new ArrayList<>();
+    private String query = "";
+    private boolean saveFailed;
 
     private final List<SlotEntry> slots = new ArrayList<>();
 
@@ -60,12 +63,22 @@ public class ModelAnimationScreen extends Screen {
     private int expandedSlot = -1;
 
     public ModelAnimationScreen(String modelName, Screen parentScreen) {
-        super(Component.translatable("gui.mmdskin.model_anim.title"));
+        this(modelName, parentScreen, List.of(), null);
+    }
+
+    public ModelAnimationScreen(String modelName, Screen parentScreen, List<String> actions, Component equippedItem) {
+        super(Component.translatable(equippedItem == null ? "gui.mmdskin.model_anim.title" : "gui.mmdskin.equipment.actions"));
         this.modelName = modelName;
         this.modelDir = PathConstants.getModelDir(modelName).getAbsolutePath();
         this.parentScreen = parentScreen;
-
-        initSlots();
+        this.equippedItem = equippedItem;
+        if (equippedItem == null) {
+            initSlots();
+        } else {
+            for (String key : actions) {
+                slots.add(new SlotEntry(key, Component.translatable("gui.mmdskin.model_anim.interaction." + key).getString()));
+            }
+        }
         scanAvailableVmds();
         loadMapping();
     }
@@ -85,30 +98,25 @@ public class ModelAnimationScreen extends Screen {
     }
 
     private void scanAvailableVmds() {
+        var names = new TreeSet<String>();
+        for (File directory : ModelAnimConfig.motionDirectories(modelDir)) {
+            File[] files = directory.listFiles(f -> f.isFile() && f.getName().toLowerCase(Locale.ROOT).endsWith(".vmd"));
+            if (files != null) for (File file : files) names.add(file.getName());
+        }
+        allFiles.clear();
+        allFiles.addAll(names);
+        allFiles.sort(String.CASE_INSENSITIVE_ORDER);
+        filterFiles(query);
+    }
+
+    private void filterFiles(String text) {
+        query = text;
         availableVmds.clear();
-        FileFilter vmdFilter = f -> f.isFile() && f.getName().toLowerCase().endsWith(".vmd");
-
-        File animsDir = PathConstants.getModelAnimsDirByPath(modelDir);
-        if (!animsDir.exists()) {
-            PathConstants.ensureDirectoryExists(animsDir);
+        String match = text.toLowerCase(Locale.ROOT);
+        for (String file : allFiles) {
+            if (file.toLowerCase(Locale.ROOT).contains(match)) availableVmds.add(file);
         }
-        File[] animFiles = animsDir.listFiles(vmdFilter);
-        if (animFiles != null) {
-            for (File f : animFiles) {
-                availableVmds.add(f.getName());
-            }
-        }
-
-        File[] rootFiles = new File(modelDir).listFiles(vmdFilter);
-        if (rootFiles != null) {
-            for (File f : rootFiles) {
-                if (!availableVmds.contains(f.getName())) {
-                    availableVmds.add(f.getName());
-                }
-            }
-        }
-
-        availableVmds.sort(String.CASE_INSENSITIVE_ORDER);
+        updateMaxScroll();
     }
 
     private void loadMapping() {
@@ -120,24 +128,34 @@ public class ModelAnimationScreen extends Screen {
     protected void init() {
         super.init();
 
-        panelX = this.width - PANEL_WIDTH - PANEL_MARGIN;
+        panelWidth = Math.min(equippedItem == null ? 160 : 246, width - 2 * PANEL_MARGIN);
+        panelX = this.width - panelWidth - PANEL_MARGIN;
         panelY = PANEL_MARGIN;
         panelH = this.height - PANEL_MARGIN * 2;
 
         listTop = panelY + HEADER_HEIGHT;
+        if (equippedItem != null) {
+            var hint = Component.translatable("gui.mmdskin.equipment.filter_vmd");
+            var search = new EditBox(font, panelX + 6, listTop + 1, panelWidth - 12, 16, hint);
+            search.setHint(hint);
+            search.setValue(query);
+            search.setResponder(this::filterFiles);
+            addRenderableWidget(search);
+            listTop += 22;
+        }
         listBottom = panelY + panelH - FOOTER_HEIGHT;
 
         updateMaxScroll();
 
         int btnY = listBottom + 4;
-        int btnW = (PANEL_WIDTH - 16) / 3;
+        int btnW = (panelWidth - 16) / 3;
 
         this.addRenderableWidget(Button.builder(
                 Component.translatable("gui.mmdskin.model_anim.save"), btn -> saveAndApply())
             .bounds(panelX + 4, btnY, btnW, 14).build());
 
         this.addRenderableWidget(Button.builder(
-                Component.translatable("gui.mmdskin.model_anim.clear"), btn -> clearAll())
+                Component.translatable(equippedItem == null ? "gui.mmdskin.model_anim.clear" : "gui.mmdskin.equipment.reset_actions"), btn -> clearAll())
             .bounds(panelX + 8 + btnW, btnY, btnW, 14).build());
 
         this.addRenderableWidget(Button.builder(
@@ -165,42 +183,51 @@ public class ModelAnimationScreen extends Screen {
     }
 
     private void saveAndApply() {
-        ModelAnimConfig.saveMapping(modelDir, editMapping);
-
-        Minecraft mc = Minecraft.getInstance();
-        if (mc.player != null) {
-            String selectedModel = ModelSelectorConfig.getInstance().getSelectedModel();
-            if (modelName.equals(selectedModel)) {
-                ManagedModel model = ClientRenderRuntime.get().modelRepository()
-                        .acquire(ModelRequestKey.player(mc.player, selectedModel));
-                if (model != null) {
-                    model.animationLibrary().invalidate();
-                    model.modelInstance().changeAnim(model.animationLibrary().animation("idle"), 0);
+        var before = ModelAnimConfig.getMapping(modelDir);
+        var merged = new LinkedHashMap<>(before);
+        List<String> changed = new ArrayList<>();
+        for (SlotEntry slot : slots) {
+            String file = editMapping.get(slot.name);
+            if (Objects.equals(before.get(slot.name), file)) continue;
+            changed.add(slot.name);
+            if (file == null) merged.remove(slot.name);
+            else merged.put(slot.name, file);
+        }
+        if (!changed.isEmpty()) {
+            if (!ModelAnimConfig.trySaveMapping(modelDir, merged)) {
+                saveFailed = true;
+                return;
+            }
+            for (ManagedModel model : ClientRenderRuntime.get().modelDiagnostics().loadedModels()) {
+                if (!modelDir.equals(model.modelInstance().modelDir())) continue;
+                for (String key : changed) model.animationLibrary().invalidate(key);
+                var keys = model.entityState().layerAnimationKeys;
+                for (int i = 0; i < keys.length; i++) {
+                    if (changed.contains(keys[i])) keys[i] = null;
                 }
             }
         }
-
         this.onClose();
     }
 
     private void clearAll() {
-        editMapping.clear();
+        for (SlotEntry slot : slots) editMapping.remove(slot.name);
         expandedSlot = -1;
     }
 
     private void refresh() {
-        scanAvailableVmds();
         expandedSlot = -1;
+        scanAvailableVmds();
     }
 
     @Override
     public void render(GuiGraphics guiGraphics, int mouseX, int mouseY, float partialTick) {
         TranslucentTrayChrome.drawOverlay(guiGraphics, this.width, this.height);
-        TranslucentTrayChrome.drawPanel(guiGraphics, panelX, panelY, PANEL_WIDTH, panelH);
+        TranslucentTrayChrome.drawPanel(guiGraphics, panelX, panelY, panelWidth, panelH);
 
         renderHeader(guiGraphics);
 
-        guiGraphics.enableScissor(panelX, listTop, panelX + PANEL_WIDTH, listBottom);
+        guiGraphics.enableScissor(panelX, listTop, panelX + panelWidth, listBottom);
         renderSlotList(guiGraphics, mouseX, mouseY);
         guiGraphics.disableScissor();
 
@@ -212,17 +239,17 @@ public class ModelAnimationScreen extends Screen {
     }
 
     private void renderHeader(GuiGraphics guiGraphics) {
-        int cx = panelX + PANEL_WIDTH / 2;
+        int cx = panelX + panelWidth / 2;
         guiGraphics.drawCenteredString(this.font, this.title, cx, panelY + 4, TranslucentTrayChrome.TITLE_TEXT);
-        String info = truncate(modelName, 22);
+        String info = font.plainSubstrByWidth(equippedItem == null ? modelName : modelName + " · " + equippedItem.getString(), panelWidth - 12);
         guiGraphics.drawCenteredString(this.font, info, cx, panelY + 16, COLOR_TEXT_DIM);
-        TranslucentTrayChrome.drawSeparator(guiGraphics, panelX + 8, listTop - 2, PANEL_WIDTH - 16);
+        TranslucentTrayChrome.drawSeparator(guiGraphics, panelX + 8, listTop - 2, panelWidth - 16);
     }
 
     private void renderSlotList(GuiGraphics guiGraphics, int mouseX, int mouseY) {
         int y = listTop - scrollOffset;
         int itemX = panelX + 4;
-        int itemW = PANEL_WIDTH - 12;
+        int itemW = panelWidth - 12;
 
         for (int i = 0; i < slots.size(); i++) {
             SlotEntry slot = slots.get(i);
@@ -268,7 +295,7 @@ public class ModelAnimationScreen extends Screen {
                             guiGraphics.fill(itemX + 8, y + 1, itemX + 10, y + ITEM_HEIGHT - 1, COLOR_MAPPED);
                         }
 
-                        String displayVmd = truncate(vmd.replace(".vmd", "").replace(".VMD", ""), 18);
+                        String displayVmd = font.plainSubstrByWidth(vmd, itemW - 18);
                         int vmdColor = isSelected ? COLOR_MAPPED : COLOR_TEXT;
                         guiGraphics.drawString(this.font, displayVmd, itemX + 14, y + 4, vmdColor);
                     }
@@ -290,10 +317,11 @@ public class ModelAnimationScreen extends Screen {
         String arrow = isExpanded ? "▼ " : "▶ ";
         guiGraphics.drawString(this.font, arrow, x + 4, y + 4, COLOR_TEXT_DIM);
 
-        guiGraphics.drawString(this.font, slot.displayName, x + 16, y + 4, COLOR_TEXT);
+        int labelWidth = isMapped ? (w - 20) * 3 / 5 : w - 20;
+        guiGraphics.drawString(this.font, font.plainSubstrByWidth(slot.displayName, labelWidth), x + 16, y + 4, COLOR_TEXT);
 
         if (isMapped) {
-            String vmdName = truncate(mapped.replace(".vmd", ""), 8);
+            String vmdName = font.plainSubstrByWidth(mapped, w - 22 - labelWidth);
             int tagW = this.font.width(vmdName);
             guiGraphics.drawString(this.font, vmdName, x + w - tagW - 2, y + 4, COLOR_MAPPED);
         }
@@ -301,22 +329,23 @@ public class ModelAnimationScreen extends Screen {
 
     private void renderScrollbar(GuiGraphics guiGraphics) {
         if (maxScroll <= 0) return;
-        int barX = panelX + PANEL_WIDTH - 4;
+        int barX = panelX + panelWidth - 4;
         TranslucentTrayChrome.drawScrollbar(guiGraphics, barX, listTop, listBottom, scrollOffset, maxScroll);
     }
 
     private void renderFooterStats(GuiGraphics guiGraphics) {
-        int cx = panelX + PANEL_WIDTH / 2;
+        int cx = panelX + panelWidth / 2;
         int statsY = panelY + panelH - 10;
-        long mappedCount = editMapping.values().stream().filter(v -> v != null && !v.isEmpty()).count();
+        long mappedCount = slots.stream().filter(slot -> editMapping.containsKey(slot.name)).count();
         String stats = mappedCount + " / " + slots.size() + " · VMD: " + availableVmds.size();
-        guiGraphics.drawCenteredString(this.font, stats, cx, statsY, COLOR_TEXT_DIM);
+        guiGraphics.drawCenteredString(this.font, saveFailed ? Component.translatable("gui.mmdskin.equipment.write").getString() : stats, cx, statsY, saveFailed ? 0xFFF19B9B : COLOR_TEXT_DIM);
     }
 
     @Override
     public boolean mouseClicked(double mouseX, double mouseY, int button) {
-        if (button == 0 && mouseX >= panelX && mouseX <= panelX + PANEL_WIDTH
+        if (button == 0 && mouseX >= panelX && mouseX <= panelX + panelWidth
                 && mouseY >= listTop && mouseY <= listBottom) {
+            setFocused(null);
             return handleListClick(mouseX, mouseY);
         }
         return super.mouseClicked(mouseX, mouseY, button);
@@ -325,7 +354,7 @@ public class ModelAnimationScreen extends Screen {
     private boolean handleListClick(double mouseX, double mouseY) {
         int y = listTop - scrollOffset;
         int itemX = panelX + 4;
-        int itemW = PANEL_WIDTH - 12;
+        int itemW = panelWidth - 12;
 
         for (int i = 0; i < slots.size(); i++) {
 
@@ -369,7 +398,7 @@ public class ModelAnimationScreen extends Screen {
 
     @Override
     public boolean mouseScrolled(double mouseX, double mouseY, double delta) {
-        if (mouseX >= panelX && mouseX <= panelX + PANEL_WIDTH) {
+        if (mouseX >= panelX && mouseX <= panelX + panelWidth) {
             scrollOffset = Math.max(0, Math.min(maxScroll, scrollOffset - (int)(delta * 24)));
             return true;
         }
@@ -387,16 +416,12 @@ public class ModelAnimationScreen extends Screen {
 
     @Override
     public void onClose() {
-        Minecraft.getInstance().setScreen(parentScreen);
+        minecraft.setScreen(parentScreen);
     }
 
     @Override
     public boolean isPauseScreen() {
         return false;
-    }
-
-    private static String truncate(String s, int max) {
-        return s.length() > max ? s.substring(0, max - 2) + ".." : s;
     }
 
     private static class SlotEntry {

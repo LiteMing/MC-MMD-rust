@@ -10,6 +10,7 @@ import java.io.*;
 import java.lang.reflect.Type;
 import java.nio.charset.StandardCharsets;
 import java.util.Collections;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -25,6 +26,21 @@ public final class ModelAnimConfig {
     private static final ConcurrentHashMap<String, Map<String, String>> cache = new ConcurrentHashMap<>();
 
     private ModelAnimConfig() {}
+
+    public static List<File> motionDirectories(String modelDir) {
+        return List.of(PathConstants.getModelAnimsDirByPath(modelDir), new File(modelDir),
+                PathConstants.getCustomAnimDir(), PathConstants.getDefaultAnimDir());
+    }
+
+    public static File findMappedFile(String modelDir, String fileName) {
+        if (fileName == null || fileName.isBlank() || fileName.contains("..") || fileName.contains("/")
+                || fileName.contains("\\") || fileName.contains(":")) return null;
+        for (File directory : motionDirectories(modelDir)) {
+            File file = new File(directory, fileName);
+            if (file.isFile()) return file;
+        }
+        return null;
+    }
 
     public static Map<String, String> getMapping(String modelDir) {
         if (modelDir == null || modelDir.isEmpty()) {
@@ -53,11 +69,16 @@ public final class ModelAnimConfig {
     }
 
     public static void saveMapping(String modelDir, Map<String, String> mapping) {
+        trySaveMapping(modelDir, mapping);
+    }
+
+    public static boolean trySaveMapping(String modelDir, Map<String, String> mapping) {
         ConcurrentHashMap<String, String> safeCopy = new ConcurrentHashMap<>(mapping);
 
         safeCopy.entrySet().removeIf(e -> e.getValue() == null || e.getValue().isEmpty());
+        if (!saveToDisk(modelDir, safeCopy)) return false;
         cache.put(modelDir, safeCopy);
-        saveToDisk(modelDir, safeCopy);
+        return true;
     }
 
     public static void invalidate(String modelDir) {
@@ -93,15 +114,30 @@ public final class ModelAnimConfig {
         }
     }
 
-    private static void saveToDisk(String modelDir, Map<String, String> mapping) {
+    private static boolean saveToDisk(String modelDir, Map<String, String> mapping) {
         File configFile = PathConstants.getModelAnimConfigFile(modelDir);
         PathConstants.ensureDirectoryExists(configFile.getParentFile());
 
-        try (Writer writer = new OutputStreamWriter(new FileOutputStream(configFile), StandardCharsets.UTF_8)) {
-            GSON.toJson(mapping, writer);
-            logger.debug("保存模型动画映射: {} ({} 条)", configFile.getName(), mapping.size());
+        try {
+            var file = configFile.toPath();
+            var tmp = java.nio.file.Files.createTempFile(file.getParent(), "animations-", ".tmp");
+            try {
+                try (Writer writer = java.nio.file.Files.newBufferedWriter(tmp, StandardCharsets.UTF_8)) {
+                    GSON.toJson(mapping, writer);
+                }
+                try {
+                    java.nio.file.Files.move(tmp, file, java.nio.file.StandardCopyOption.ATOMIC_MOVE,
+                            java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+                } catch (java.nio.file.AtomicMoveNotSupportedException unsupported) {
+                    java.nio.file.Files.move(tmp, file, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+                }
+            } finally {
+                java.nio.file.Files.deleteIfExists(tmp);
+            }
+            return true;
         } catch (IOException e) {
             logger.error("保存模型动画映射失败: {}", e.getMessage());
+            return false;
         }
     }
 }

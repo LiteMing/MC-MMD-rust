@@ -1,6 +1,7 @@
 package com.shiroha.mmdskin.player.animation;
 
 import com.shiroha.mmdskin.api.BattlePoseApi;
+import com.shiroha.mmdskin.config.ModelAnimConfig;
 import com.shiroha.mmdskin.player.runtime.EntityAnimState;
 import com.shiroha.mmdskin.player.render.EquipmentAttachments;
 import com.shiroha.mmdskin.player.runtime.MmdSkinRendererPlayerHelper;
@@ -168,7 +169,7 @@ public class AnimationStateManager {
         }
 
         if ((target == EntityAnimState.State.Walk || target == EntityAnimState.State.Sprint)
-                && !model.animationLibrary().hasLocomotionOverride(target.propertyName)
+                && model.animationLibrary().animationIfPresent(target.propertyName) == 0L
                 && updateMatchedGait(player, model, target)) {
             return target;
         }
@@ -307,7 +308,9 @@ public class AnimationStateManager {
             };
             if (!state.actionMasks[useLayer]) useLayer = hand;
             if (state.actionMasks[useLayer]) {
-                var keys = resolveItemAnimationKeys(getItemId(item), side(hand), use, "using");
+                String interaction = interactionAnimationKey(use, side(hand));
+                var keys = resolveItemAnimationKeys(getItemId(item), side(hand), use, "using",
+                        hasModelAnimationMapping(model, interaction));
                 String fallback = switch (use) {
                     case BOW -> "bow" + side(hand);
                     case CROSSBOW -> "crossbow" + side(hand);
@@ -318,8 +321,6 @@ public class AnimationStateManager {
                     case SPYGLASS, TOOT_HORN, BRUSH -> "hold" + side(hand);
                     default -> null;
                 };
-                // The built-in legacy bow entry was authored for the left hand.
-                if (use == UseAnim.BOW && hand == RIGHT && keys.size() > 1) keys = keys.subList(0, 1);
                 boolean started = startFirstAvailable(model, useLayer, hand == RIGHT ? EntityAnimState.State.ItemRight : EntityAnimState.State.ItemLeft,
                         keys, fallback, false);
                 state.queuedSwings[useLayer] = null;
@@ -329,20 +330,62 @@ public class AnimationStateManager {
             }
         }
 
-        if (useLayer != UPPER_BODY) clearAction(model, UPPER_BODY);
         int swingLayer = player.swingingArm == null ? 0 : physicalHand(player, player.swingingArm);
         if (useLayer == UPPER_BODY) return;
+        if (useLayer == 0 && !newSwing
+                && (state.stateLayers[UPPER_BODY] == EntityAnimState.State.SwingRight
+                || state.stateLayers[UPPER_BODY] == EntityAnimState.State.SwingLeft)
+                && !model.modelInstance().isLayerAnimationFinished(UPPER_BODY)) return;
+        if (useLayer == 0 && newSwing && player.swingingArm != null && state.actionMasks[UPPER_BODY]) {
+            String category = swingCategory(player.getItemInHand(player.swingingArm));
+            String key = category + "Swing" + side(swingLayer);
+            if (category != null && !category.equals("shield") && hasModelAnimationMapping(model, key)
+                    && ModelAnimConfig.findMappedFile(model.modelInstance().modelDir(),
+                            ModelAnimConfig.getMappedFile(model.modelInstance().modelDir(), key)) != null) {
+                long handle = model.animationLibrary().animationIfPresent(key);
+                if (handle != 0L) {
+                    var target = swingLayer == RIGHT ? EntityAnimState.State.SwingRight : EntityAnimState.State.SwingLeft;
+                    state.layerAnimationKeys[UPPER_BODY] = null;
+                    applyAction(model, UPPER_BODY, target, key, handle, false);
+                    return;
+                }
+            }
+        }
+        clearAction(model, UPPER_BODY);
         boolean inBattle = BattlePoseApi.isInBattle(player);
         for (int layer = RIGHT; layer <= LEFT; layer++) {
             if (useLayer != layer) {
                 List<String> swingKeys = List.of();
                 if (newSwing && player.swingingArm != null && swingLayer == layer) {
                     ItemStack swungItem = player.getItemInHand(player.swingingArm);
-                    swingKeys = resolveSwingAnimationKeys(getItemId(swungItem), side(layer), swingCategory(swungItem));
+                    String category = swingCategory(swungItem);
+                    String categoryAnimation = category == null ? null : category + "Swing" + side(layer);
+                    swingKeys = resolveSwingAnimationKeys(getItemId(swungItem), side(layer), category,
+                            hasModelAnimationMapping(model, categoryAnimation));
                 }
                 if (!updateSwing(model, layer, swingKeys)) updateHold(player, model, layer, inBattle);
             }
         }
+    }
+
+    /** Category bindings used by both the equipment editor and action playback. */
+    public static List<String> equipmentActions(ItemStack item, HumanoidArm arm) {
+        if (item.isEmpty()) return List.of();
+        int layer = arm == HumanoidArm.RIGHT ? RIGHT : LEFT;
+        String hand = side(layer);
+        List<String> actions = new ArrayList<>();
+        actions.add(swingCategory(item) + "Swing" + hand);
+        String use = interactionAnimationKey(item.getUseAnimation(), hand);
+        if (use != null) actions.add(use);
+        HoldPose pose = HoldPose.resolve(item, false);
+        if (pose == HoldPose.RANGED || pose == HoldPose.POLEARM) actions.add(pose.key(layer));
+        return actions;
+    }
+
+    private static boolean hasModelAnimationMapping(ManagedModel model, String animationKey) {
+        if (animationKey == null) return false;
+        String modelDir = model.modelInstance().modelDir();
+        return modelDir != null && ModelAnimConfig.getMappedFile(modelDir, animationKey) != null;
     }
 
     private static int physicalHand(AbstractClientPlayer player, InteractionHand hand) {
@@ -383,17 +426,19 @@ public class AnimationStateManager {
             state.heldItems[layer] = item.getItem();
             state.holdAnimationKeys[layer] = buildItemAnimationKey(getItemId(item), side(layer), "holding");
         }
+        if (state.holdPoseTick[layer] != player.tickCount || state.holdStacks[layer] != item
+                || state.holdBattle[layer] != inBattle) {
+            state.holdPoseTick[layer] = player.tickCount;
+            state.holdStacks[layer] = item;
+            state.holdBattle[layer] = inBattle;
+            state.fallbackHoldKeys[layer] = HoldPose.resolve(item, inBattle).key(layer);
+        }
+        String pose = state.fallbackHoldKeys[layer];
         String key = state.holdAnimationKeys[layer];
+        if (hasModelAnimationMapping(model, pose)) key = pose;
         long handle = model.animationLibrary().animationIfPresent(key);
         if (handle == 0) {
-            if (state.holdPoseTick[layer] != player.tickCount || state.holdStacks[layer] != item
-                    || state.holdBattle[layer] != inBattle) {
-                state.holdPoseTick[layer] = player.tickCount;
-                state.holdStacks[layer] = item;
-                state.holdBattle[layer] = inBattle;
-                state.fallbackHoldKeys[layer] = HoldPose.resolve(item, inBattle).key(layer);
-            }
-            key = state.fallbackHoldKeys[layer];
+            key = pose;
             handle = model.animationLibrary().animationIfPresent(key);
             if (handle == 0 && !key.equals(HoldPose.CARRY.key(layer))) {
                 key = HoldPose.CARRY.key(layer);
@@ -495,29 +540,53 @@ public class AnimationStateManager {
 
     static List<String> resolveItemAnimationKeys(String itemName, String activeHand, UseAnim useAnim,
                                                  String handState) {
+        return resolveItemAnimationKeys(itemName, activeHand, useAnim, handState, false);
+    }
+
+    static List<String> resolveItemAnimationKeys(String itemName, String activeHand, UseAnim useAnim,
+                                                 String handState, boolean preferInteraction) {
         List<String> animationKeys = new ArrayList<>();
+        String interaction = interactionAnimationKey(useAnim, activeHand);
+        if (preferInteraction && interaction != null) animationKeys.add(interaction);
         animationKeys.add(buildItemAnimationKey(itemName, activeHand, handState));
-
-        if (useAnim == UseAnim.BOW) {
-            String alternateHand = "Right".equals(activeHand) ? "Left" : "Right";
-            animationKeys.add(buildItemAnimationKey(itemName, alternateHand, handState));
+        if (useAnim == UseAnim.BOW && !"Right".equals(activeHand)) {
+            animationKeys.add(buildItemAnimationKey(itemName, "Right", handState));
         }
-
         return animationKeys;
     }
 
+    private static String interactionAnimationKey(UseAnim useAnim, String activeHand) {
+        if (useAnim == null) return null;
+        return switch (useAnim) {
+            case BOW -> "bow" + activeHand;
+            case CROSSBOW -> "crossbow" + activeHand;
+            case SPEAR -> "spear" + activeHand;
+            case BLOCK -> "block" + activeHand;
+            case EAT -> "eat" + activeHand;
+            case DRINK -> "drink" + activeHand;
+            case SPYGLASS, TOOT_HORN, BRUSH -> "hold" + activeHand;
+            default -> null;
+        };
+    }
+
     static List<String> resolveSwingAnimationKeys(String itemName, String activeHand, String category) {
-        List<String> animationKeys = new ArrayList<>();
-        animationKeys.add(buildItemAnimationKey(itemName, activeHand, "swinging"));
-        if (category != null && !category.isBlank()) {
-            animationKeys.add(category + "Swing" + activeHand);
+        return resolveSwingAnimationKeys(itemName, activeHand, category, false);
+    }
+
+    static List<String> resolveSwingAnimationKeys(String itemName, String activeHand, String category,
+                                                  boolean preferCategory) {
+        String itemAnimation = "minecraft.iron_sword".equals(itemName)
+                ? "strike" + activeHand : buildItemAnimationKey(itemName, activeHand, "swinging");
+        if (preferCategory && category != null && !category.isBlank()) {
+            return List.of(category + "Swing" + activeHand, itemAnimation);
         }
-        return animationKeys;
+        return List.of(itemAnimation);
     }
 
     private static String swingCategory(ItemStack item) {
         if (item.isEmpty()) return null;
         if (item.getItem() instanceof ShieldItem) return "shield";
+        if (item.getUseAnimation() == UseAnim.SPEAR) return "spear";
         if (item.is(ItemTags.SWORDS)) return "sword";
         if (item.is(ItemTags.AXES)) return "axe";
         if (item.is(ItemTags.PICKAXES)) return "pickaxe";

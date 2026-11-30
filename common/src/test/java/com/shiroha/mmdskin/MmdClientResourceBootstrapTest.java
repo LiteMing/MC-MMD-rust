@@ -32,12 +32,16 @@ class MmdClientResourceBootstrapTest {
     }
 
     @Test
-    void upgradesThePreviousPackagedSwingAndSneakMotions() {
+    void upgradesSneakAndBundlesTheLegacyStrikeForIronSwords() throws Exception {
         var hashes = MmdClientResourceBootstrap.loadReplacedMotionHashes();
         assertTrue(hashes.get("sneak.vmd").contains("47adb3d1e56fba17b292e5b8dfacb3b0dfb00e8ca90637b969174f2731cc4d2e"));
-        assertTrue(hashes.get("swingRight.vmd").contains("73c3ed23302f75ab54e95278258a837d1234cf3d4aa82aec1df29ccc1c09cd90"));
-        assertTrue(hashes.get("itemActive_minecraft.iron_sword_Right_swinging.vmd")
-                .contains("7c7d66093c502513b88a41e4e4f63b428316b7a8ec183b6d13f0474f22e64331"));
+        String sword = "itemActive_minecraft.iron_sword_Right_swinging.vmd";
+        String original = "a47e14821975e44b35e12b3939f7bad9670c0b0081c226062fc5b7f065b81b81";
+        try (var stream = getClass().getResourceAsStream("/assets/mmdskin/default_anim/" + sword)) {
+            assertNotNull(stream);
+            assertEquals(original, HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(stream.readAllBytes())));
+        }
+        assertFalse(hashes.getOrDefault(sword, Set.of()).contains(original));
     }
 
     @Test

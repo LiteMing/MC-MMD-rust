@@ -8,16 +8,19 @@ architectury {
 	minecraft = '1.20.1'
 }
 
-ext.distributionVersionSuffix = providers.gradleProperty("prebuiltNativesDir").isPresent()
-		? 'HCDRS_0.5.3'
-		: 'HCDRS_0.5.3-local'
+ext.distributionVersionSuffix = 'HCDRS_0.5.2'
+if (!providers.gradleProperty("prebuiltNativesDir").isPresent()) {
+    def os = System.getProperty('os.name').toLowerCase(Locale.ROOT)
+    def arch = System.getProperty('os.arch')
+    distributionVersionSuffix += (os.contains('windows') && arch in ['amd64', 'x86_64']) ? '-windows-x64' : '-local'
+}
 
 allprojects {
 	apply plugin: 'java'
 	apply plugin: 'architectury-plugin'
 	
 	group = maven_group
-	version = '1.0.6-1.20.1'
+	version = '1.0.5-1.20.1'
 	
 			repositories {
 			maven { url = 'https://maven.architectury.dev/' }

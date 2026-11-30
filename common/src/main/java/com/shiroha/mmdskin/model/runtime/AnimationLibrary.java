@@ -56,6 +56,12 @@ public final class AnimationLibrary {
         poseOrientations.clear();
     }
 
+    public void invalidate(String name) {
+        deleteHandle(handlesByName.remove(name));
+        overrideNames.remove(name);
+        poseOrientations.remove(name);
+    }
+
     public boolean isSwimAnimationUpright() {
         return poseOrientation("swim").isSwimAnimationUpright();
     }
@@ -80,13 +86,8 @@ public final class AnimationLibrary {
         String modelDir = modelInstance.modelDir();
         if (modelDir != null) {
             String mappedFile = ModelAnimConfig.getMappedFile(modelDir, animationName);
-            if (mappedFile != null && mappedFile.toLowerCase(java.util.Locale.ROOT).endsWith(".vmd")
-                    && !mappedFile.contains("..") && !mappedFile.contains("/") && !mappedFile.contains("\\")) {
-                File animsTarget = new File(PathConstants.getModelAnimsDirByPath(modelDir), mappedFile);
-                if (animsTarget.isFile()) return animsTarget.toPath();
-                File rootTarget = new File(modelDir, mappedFile);
-                if (rootTarget.isFile()) return rootTarget.toPath();
-            }
+            File mapped = ModelAnimConfig.findMappedFile(modelDir, mappedFile);
+            if (mapped != null && mapped.getName().toLowerCase(java.util.Locale.ROOT).endsWith(".vmd")) return mapped.toPath();
             File animsVmd = new File(PathConstants.getModelAnimsDirByPath(modelDir), animationName + ".vmd");
             if (animsVmd.isFile()) return animsVmd.toPath();
             File rootVmd = new File(modelDir, animationName + ".vmd");
@@ -146,12 +147,8 @@ public final class AnimationLibrary {
     public static java.nio.file.Path customVmd(String directory, String name) {
         var root = java.nio.file.Path.of(directory);
         String mapped = ModelAnimConfig.getMappedFile(directory, name);
-        if (mapped != null && mapped.toLowerCase(java.util.Locale.ROOT).endsWith(".vmd")
-                && !mapped.contains("..") && !mapped.contains("/") && !mapped.contains("\\")) {
-            for (var candidate : java.util.List.of(root.resolve("anims").resolve(mapped), root.resolve(mapped))) {
-                if (Files.isRegularFile(candidate)) return candidate;
-            }
-        }
+        File file = ModelAnimConfig.findMappedFile(directory, mapped);
+        if (file != null && file.getName().toLowerCase(java.util.Locale.ROOT).endsWith(".vmd")) return file.toPath();
         for (var parent : java.util.List.of(root.resolve("anims"), root, PathConstants.getCustomAnimDir().toPath(),
                 PathConstants.getDefaultAnimDir().toPath())) {
             var candidate = parent.resolve(name + ".vmd");
@@ -191,17 +188,8 @@ public final class AnimationLibrary {
     }
 
     private long tryLoadMapped(String modelDir, String mappedFile, String animationName) {
-        if (mappedFile.contains("..") || mappedFile.contains("/") || mappedFile.contains("\\")) {
-            logger.warn("Invalid mapped animation file name: {} (slot: {})", mappedFile, animationName);
-            return 0L;
-        }
-        File animsDir = PathConstants.getModelAnimsDirByPath(modelDir);
-        File target = new File(animsDir, mappedFile);
-        if (target.exists()) {
-            return nativeAnimationPort.loadAnimation(modelInstance.modelHandle(), target.getAbsolutePath());
-        }
-        target = new File(modelDir, mappedFile);
-        if (target.exists()) {
+        File target = ModelAnimConfig.findMappedFile(modelDir, mappedFile);
+        if (target != null) {
             return nativeAnimationPort.loadAnimation(modelInstance.modelHandle(), target.getAbsolutePath());
         }
         logger.warn("Mapped animation file not found: {} -> {} (slot: {})", modelDir, mappedFile, animationName);
