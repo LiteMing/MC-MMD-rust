@@ -96,6 +96,10 @@ public interface NativeModelQueryPort {
 
     String getBoneNames(long modelHandle);
 
+    default boolean getBoneTransform(long modelHandle, String boneName, float[] matrix) {
+        return false;
+    }
+
     int copyBonePositionsToBuffer(long modelHandle, ByteBuffer targetBuffer);
 
     int copyRealtimeUvsToBuffer(long modelHandle, ByteBuffer targetBuffer);

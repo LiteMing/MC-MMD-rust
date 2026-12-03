@@ -288,6 +288,11 @@ public final class NativeRuntimeBridge implements
     }
 
     @Override
+    public boolean getBoneTransform(long modelHandle, String boneName, float[] matrix) {
+        return nativeFunc().GetBoneTransform(modelHandle, boneName, matrix);
+    }
+
+    @Override
     public String getBoneNames(long modelHandle) {
         return nativeFunc().GetBoneNames(modelHandle);
     }

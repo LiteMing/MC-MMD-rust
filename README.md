@@ -27,6 +27,10 @@
    - Compute Shader 蒙皮
    - Iris 光影兼容
 
+## 客户端 API
+
+[玩家 PMX 骨骼挂点 / Player PMX bone attachments](docs/player-bone-attachment-api.md)
+
 ## 使用教程
 
 ### 安装

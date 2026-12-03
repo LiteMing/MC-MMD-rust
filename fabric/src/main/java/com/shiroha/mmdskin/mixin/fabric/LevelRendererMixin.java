@@ -4,17 +4,22 @@ import com.shiroha.mmdskin.compat.vr.VRArmHider;
 import com.shiroha.mmdskin.config.ConfigManager;
 import com.shiroha.mmdskin.fabric.YsmCompat;
 import com.shiroha.mmdskin.player.runtime.FirstPersonManager;
+import com.shiroha.mmdskin.player.render.PlayerBoneRenderFrame;
 import com.shiroha.mmdskin.compat.iris.IrisCompat;
 import com.shiroha.mmdskin.player.sync.PlayerModelSyncService;
 import com.shiroha.mmdskin.scene.client.SceneModelManager;
 import com.mojang.blaze3d.vertex.PoseStack;
 import net.minecraft.client.Camera;
+import net.minecraft.client.multiplayer.ClientLevel;
+import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.player.AbstractClientPlayer;
 import net.minecraft.client.renderer.LevelRenderer;
 import net.minecraft.client.renderer.GameRenderer;
 import net.minecraft.client.renderer.LightTexture;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.player.Player;
 import org.spongepowered.asm.mixin.Mixin;
+import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Redirect;
 import org.spongepowered.asm.mixin.injection.Inject;
@@ -24,6 +29,32 @@ import org.joml.Matrix4f;
 /** LevelRenderer Mixin，用于在 MMD 第一人称与 VR 场景下决定本地玩家是否强制渲染。 */
 @Mixin(LevelRenderer.class)
 public abstract class LevelRendererMixin {
+    @Shadow private ClientLevel level;
+
+    @Inject(method = "renderLevel", at = @At("HEAD"))
+    private void mmdskin$beginBoneRenderPass(CallbackInfo ci) {
+        PlayerBoneRenderFrame.beginWorldPass(level);
+    }
+
+    @Inject(method = "renderLevel", at = @At("RETURN"))
+    private void mmdskin$endBoneRenderPass(CallbackInfo ci) {
+        PlayerBoneRenderFrame.endWorldPass();
+    }
+
+    @Inject(method = "renderEntity", at = @At("HEAD"))
+    private void mmdskin$beginPlayerBoneDraw(Entity entity, double cameraX, double cameraY, double cameraZ,
+                                            float partialTick, PoseStack stack, MultiBufferSource buffers, CallbackInfo ci) {
+        if (entity instanceof Player player) {
+            PlayerBoneRenderFrame.beginPlayer(player, stack.last().pose(), cameraX, cameraY, cameraZ);
+        }
+    }
+
+    @Inject(method = "renderEntity", at = @At("RETURN"))
+    private void mmdskin$endPlayerBoneDraw(Entity entity, double cameraX, double cameraY, double cameraZ,
+                                          float partialTick, PoseStack stack, MultiBufferSource buffers, CallbackInfo ci) {
+        if (entity instanceof Player) PlayerBoneRenderFrame.endPlayer();
+    }
+
     @Inject(method = "renderLevel", at = @At(value = "INVOKE", target =
             "Lcom/mojang/blaze3d/platform/Lighting;setupLevel(Lorg/joml/Matrix4f;)V", shift = At.Shift.AFTER))
     private void mmdskin$renderPlacedScene(PoseStack stack, float tick, long finish, boolean outline,

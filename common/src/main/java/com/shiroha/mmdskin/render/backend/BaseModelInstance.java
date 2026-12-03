@@ -10,6 +10,7 @@ import com.shiroha.mmdskin.render.policy.WorldRenderPolicy;
 import com.shiroha.mmdskin.render.policy.RenderPriorityService;
 import com.shiroha.mmdskin.compat.iris.IrisCompat;
 import com.shiroha.mmdskin.player.render.InventoryRenderHelper;
+import com.shiroha.mmdskin.player.render.PlayerBoneRenderFrame;
 import com.shiroha.mmdskin.stage.client.camera.MMDCameraController;
 import com.shiroha.mmdskin.texture.runtime.TextureRepository;
 import com.mojang.blaze3d.platform.Window;
@@ -19,6 +20,7 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.ShaderInstance;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.player.Player;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.joml.Quaternionf;
@@ -71,6 +73,8 @@ public abstract class BaseModelInstance implements ModelInstance {
     protected long model;
     protected String modelDir;
     private String cachedModelName;
+    private String playerPmxModelId;
+    private boolean playerBonePoseNeedsUpdate;
 
     protected long lastUpdateTime = -1;
     private long lastUpdateFrame = Long.MIN_VALUE;
@@ -165,7 +169,11 @@ public abstract class BaseModelInstance implements ModelInstance {
 
     @Override
     public void changeAnim(long anim, long layer) {
-        if (model != 0) backendPort().changeModelAnimation(model, anim, layer);
+        if (model != 0) {
+            backendPort().changeModelAnimation(model, anim, layer);
+            // A new base layer evaluates its first keyframe before the next simulation update.
+            if (playerPmxModelId != null && layer == 0 && anim != 0) playerBonePoseNeedsUpdate = true;
+        }
     }
 
     @Override
@@ -356,6 +364,9 @@ public abstract class BaseModelInstance implements ModelInstance {
             }
         }
         doRenderModel(entityIn, entityYaw, entityPitch, entityTrans, mat, packedLight, context, glideRotation);
+        if (playerPmxModelId != null && context != null && context.isWorldScene() && entityIn instanceof Player player) {
+            PlayerBoneRenderFrame.recordDraw(player, playerPmxModelId, this, mat.last().pose());
+        }
     }
 
     private static boolean shouldDedupFrame(RenderScene context) {
@@ -387,10 +398,19 @@ public abstract class BaseModelInstance implements ModelInstance {
 
         long updateTimer = RenderPerformanceProfiler.get().startTimer();
         onUpdate(deltaTime);
+        playerBonePoseNeedsUpdate = false;
         RenderPerformanceProfiler.get().endTimer(RenderPerformanceProfiler.SECTION_NATIVE_MODEL_UPDATE, updateTimer);
         nativeUpdateRevision.incrementAndGet();
         if (dedupByWorldFrame) lastUpdateFrame = frame;
         return true;
+    }
+
+    public final void setPlayerPmxModelId(String modelId) {
+        playerPmxModelId = modelId;
+    }
+
+    public final boolean hasEvaluatedPlayerBonePose() {
+        return !playerBonePoseNeedsUpdate && getNativeUpdateRevision() > 0;
     }
 
     public final long getNativeUpdateRevision() {
@@ -466,6 +486,7 @@ public abstract class BaseModelInstance implements ModelInstance {
     }
 
     public final void markBatchUpdated(long frame) {
+        playerBonePoseNeedsUpdate = false;
         nativeUpdateRevision.incrementAndGet();
         lastUpdateFrame = frame;
     }

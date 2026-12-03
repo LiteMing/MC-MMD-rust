@@ -8,6 +8,7 @@ import com.shiroha.mmdskin.model.port.ModelRepositoryPort;
 import com.shiroha.mmdskin.model.port.ModelRuntimeAccessPort;
 import com.shiroha.mmdskin.model.runtime.cache.ModelCache;
 import com.shiroha.mmdskin.model.runtime.loading.ModelLoadCoordinator;
+import com.shiroha.mmdskin.render.backend.BaseModelInstance;
 
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -210,6 +211,11 @@ public final class ModelRepository implements ModelRepositoryPort, ModelDiagnost
                 return null;
             }
 
+            if (requestKey.subjectKind() == ModelSubjectKind.PLAYER && !result.modelInfo.isPMD()
+                    && !result.modelInfo.isVRM()
+                    && modelInstance instanceof BaseModelInstance baseModel) {
+                baseModel.setPlayerPmxModelId(requestKey.modelName());
+            }
             ManagedModel managedModel = createManagedModel(requestKey, modelInstance, result);
             return managedModel;
         } catch (Exception e) {
