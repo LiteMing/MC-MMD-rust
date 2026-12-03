@@ -1,5 +1,6 @@
 package com.shiroha.mmdskin.ui.selector.application;
 
+import com.shiroha.mmdskin.entity.ModelEntityTarget;
 import com.shiroha.mmdskin.ui.selector.port.MaterialVisibilityGateway;
 
 import java.util.ArrayList;
@@ -23,6 +24,10 @@ public class MaterialVisibilityApplicationService {
 
     public Optional<MaterialScreenContext> createMaidContext(UUID maidUuid, String maidName) {
         return gateway.createMaidContext(maidUuid, maidName);
+    }
+
+    public Optional<MaterialScreenContext> createEntityContext(ModelEntityTarget target) {
+        return gateway.createEntityContext(target);
     }
 
     public List<MaterialEntryState> loadMaterials(MaterialScreenContext context) {
@@ -92,9 +97,14 @@ public class MaterialVisibilityApplicationService {
     }
 
     public record MaterialScreenContext(long modelHandle, String modelName, String configModelName,
-                                        com.shiroha.mmdskin.model.runtime.ModelInstance model) {
+                                        com.shiroha.mmdskin.model.runtime.ModelInstance model, UUID subjectUuid) {
         public MaterialScreenContext(long modelHandle, String modelName, String configModelName) {
-            this(modelHandle, modelName, configModelName, null);
+            this(modelHandle, modelName, configModelName, null, null);
+        }
+
+        public MaterialScreenContext(long modelHandle, String modelName, String configModelName,
+                                     com.shiroha.mmdskin.model.runtime.ModelInstance model) {
+            this(modelHandle, modelName, configModelName, model, null);
         }
     }
 

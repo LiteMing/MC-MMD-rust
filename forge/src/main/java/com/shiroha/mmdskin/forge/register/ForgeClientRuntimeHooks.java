@@ -61,6 +61,7 @@ final class ForgeClientRuntimeHooks {
         com.shiroha.mmdskin.player.sync.PresentationClient.tick();
         ClientRenderRuntime.get().modelRepository().tick();
         StageClientRuntime.get().animSyncHelper().tickPending();
+        StageClientRuntime.get().playbackRuntime().tickLocalModelRebind();
 
         if (minecraft.screen == null || minecraft.screen instanceof ConfigWheelScreen) {
             boolean keyDown = keyConfigWheel.isDown();

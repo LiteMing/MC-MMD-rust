@@ -6,8 +6,14 @@ import org.apache.logging.log4j.Logger;
 
 import java.io.File;
 import java.io.FileFilter;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Comparator;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
@@ -16,6 +22,11 @@ import java.util.concurrent.atomic.AtomicBoolean;
 /** 文件职责：扫描并缓存本地模型目录的元数据条目。 */
 public class ModelCatalogEntry {
     private static final Logger logger = LogManager.getLogger();
+    private static final String SIBLING_EQUIPMENT_PREFIX = "@sibling:";
+    private static final List<String> PROP_FILE_MARKERS = List.of(
+            "prop", "option", "weapon", "accessory", "sword", "spear", "staff", "wand", "bow", "gun",
+            "knife", "broom", "fan", "umbrella", "御幣", "お祓い棒", "扇", "グングニル", "箒",
+            "武器", "道具", "装備", "オプション", "ナイフ", "リコーダー", "傘");
 
     private record CacheSnapshot(List<ModelCatalogEntry> models, Map<String, ModelCatalogEntry> byFolderName, long timestamp) {}
     private static volatile CacheSnapshot cache = null;
@@ -147,21 +158,21 @@ public class ModelCatalogEntry {
 
         File[] pmxFiles = modelDir.listFiles(pmxFilter);
         if (pmxFiles != null && pmxFiles.length > 0) {
-            File selected = findPreferredModel(pmxFiles);
+            File selected = findPreferredModel(pmxFiles, modelDir.getName());
             return new ModelCatalogEntry(modelDir.getName(), modelDir.getAbsolutePath(),
                     selected.getAbsolutePath(), selected.getName(), false, false, selected.length());
         }
 
         File[] pmdFiles = modelDir.listFiles(pmdFilter);
         if (pmdFiles != null && pmdFiles.length > 0) {
-            File selected = findPreferredModel(pmdFiles);
+            File selected = findPreferredModel(pmdFiles, modelDir.getName());
             return new ModelCatalogEntry(modelDir.getName(), modelDir.getAbsolutePath(),
                     selected.getAbsolutePath(), selected.getName(), true, false, selected.length());
         }
 
         File[] vrmFiles = modelDir.listFiles(vrmFilter);
         if (vrmFiles != null && vrmFiles.length > 0) {
-            File selected = findPreferredModel(vrmFiles);
+            File selected = findPreferredModel(vrmFiles, modelDir.getName());
             return new ModelCatalogEntry(modelDir.getName(), modelDir.getAbsolutePath(),
                     selected.getAbsolutePath(), selected.getName(), false, true, selected.length());
         }
@@ -169,18 +180,61 @@ public class ModelCatalogEntry {
         return null;
     }
 
-    private static File findPreferredModel(File[] files) {
+    static File findPreferredModel(File[] files, String folderName) {
         if (files.length == 1) {
             return files[0];
         }
+        File[] orderedFiles = files.clone();
+        Arrays.sort(orderedFiles, Comparator.comparing(File::getName, String.CASE_INSENSITIVE_ORDER));
         for (File file : files) {
             String name = file.getName().toLowerCase();
-            if (name.equals("model.pmx") || name.equals("model.pmd")) {
+            if (name.equals("model." + extension(file))) {
                 return file;
             }
         }
-        java.util.Arrays.sort(files, (a, b) -> a.getName().compareToIgnoreCase(b.getName()));
-        return files[0];
+        String normalizedFolder = normalizeModelName(folderName);
+        for (File file : orderedFiles) {
+            if (normalizeModelName(baseName(file)).startsWith(normalizedFolder)) {
+                return file;
+            }
+        }
+        for (File file : orderedFiles) {
+            if (baseName(file).equalsIgnoreCase(folderName)) {
+                return file;
+            }
+        }
+        File[] mainCandidates = Arrays.stream(orderedFiles)
+                .filter(file -> !isLikelyPropFile(file, folderName))
+                .toArray(File[]::new);
+        if (mainCandidates.length == 0) return orderedFiles[0];
+        if (mainCandidates.length == 1) return mainCandidates[0];
+        File largest = Arrays.stream(mainCandidates)
+                .max(Comparator.comparingLong(File::length))
+                .orElse(mainCandidates[0]);
+        File secondLargest = Arrays.stream(mainCandidates)
+                .filter(file -> !file.equals(largest))
+                .max(Comparator.comparingLong(File::length))
+                .orElse(mainCandidates[0]);
+        return largest.length() > secondLargest.length() * 1.5
+                ? largest
+                : mainCandidates[0];
+    }
+
+    private static String extension(File file) {
+        String name = file.getName();
+        int dot = name.lastIndexOf('.');
+        return dot < 0 ? "" : name.substring(dot + 1).toLowerCase(java.util.Locale.ROOT);
+    }
+
+    private static String baseName(File file) {
+        String name = file.getName();
+        int dot = name.lastIndexOf('.');
+        return dot < 0 ? name : name.substring(0, dot);
+    }
+
+    private static String normalizeModelName(String value) {
+        return value.toLowerCase(java.util.Locale.ROOT)
+                .replaceAll("[^\\p{IsAlphabetic}\\p{IsDigit}\\p{IsIdeographic}]+", "");
     }
 
     public static ModelCatalogEntry findByFolderName(String folderName) {
@@ -193,9 +247,120 @@ public class ModelCatalogEntry {
     }
 
     public static ModelCatalogEntry findEquipment(String folderName) {
+        if (folderName == null || folderName.isBlank()) return null;
+        if (folderName.startsWith(SIBLING_EQUIPMENT_PREFIX)) {
+            return findSiblingEquipment(folderName);
+        }
         if (folderName.isBlank() || folderName.equals(".") || folderName.equals("..")
                 || folderName.chars().anyMatch(ch -> Character.isISOControl(ch) || "/\\:*?\"<>|".indexOf(ch) >= 0)) return null;
         ModelCatalogEntry entry = scanModelFolder(new File(PathConstants.getEquipmentDir(), folderName));
         return entry != null && !entry.isPMD() && !entry.isVRM() ? entry : null;
+    }
+
+    public static List<EquipmentAsset> equipmentAssetsForModel(String modelName) {
+        Map<String, EquipmentAsset> assets = new LinkedHashMap<>();
+        File equipmentRoot = PathConstants.getEquipmentDir();
+        File[] equipmentFolders = equipmentRoot.listFiles(File::isDirectory);
+        if (equipmentFolders != null) {
+            Arrays.sort(equipmentFolders, Comparator.comparing(File::getName, String.CASE_INSENSITIVE_ORDER));
+            for (File folder : equipmentFolders) {
+                ModelCatalogEntry entry = scanModelFolder(folder);
+                if (entry != null && !entry.isPMD() && !entry.isVRM()) {
+                    String label = folder.getName() + " / " + entry.getModelFileName();
+                    assets.putIfAbsent(entry.getFolderName(), new EquipmentAsset(entry.getFolderName(), label));
+                }
+            }
+        }
+
+        ModelCatalogEntry main = findByFolderName(modelName);
+        if (main != null && !main.isPMD() && !main.isVRM()) {
+            File directory = new File(main.getFolderPath());
+            File[] models = directory.listFiles(file -> file.isFile()
+                    && file.getName().toLowerCase(java.util.Locale.ROOT).endsWith(".pmx"));
+            if (models != null) {
+                Arrays.sort(models, Comparator.comparing(File::getName, String.CASE_INSENSITIVE_ORDER));
+                for (File model : models) {
+                    File mainFile = new File(main.getModelFilePath());
+                    if (sameFile(model, mainFile) || !isLikelyPropFile(model, mainFile)) continue;
+                    String key = siblingEquipmentKey(main.getFolderName(), model.getName());
+                    assets.putIfAbsent(key, new EquipmentAsset(key,
+                            model.getName() + " (" + formatSize(model.length()) + ")"));
+                }
+            }
+        }
+        return List.copyOf(assets.values());
+    }
+
+    static String siblingEquipmentKey(String modelFolder, String fileName) {
+        return SIBLING_EQUIPMENT_PREFIX + modelFolder + "/" + fileName;
+    }
+
+    static boolean isLikelyPropFile(File candidate, File mainModel) {
+        return isLikelyPropFile(candidate, mainModel == null ? null : baseName(mainModel));
+    }
+
+    private static boolean isLikelyPropFile(File candidate, String mainName) {
+        if (candidate == null || mainName == null) return false;
+        String normalizedMain = normalizeModelName(mainName);
+        String normalizedCandidate = normalizeModelName(baseName(candidate));
+        if (!normalizedMain.isEmpty() && normalizedCandidate.startsWith(normalizedMain)) return false;
+        String name = baseName(candidate).toLowerCase(java.util.Locale.ROOT);
+        return PROP_FILE_MARKERS.stream().anyMatch(marker -> {
+            if (containsIdeograph(marker)) return name.contains(marker.toLowerCase(java.util.Locale.ROOT));
+            return java.util.regex.Pattern.compile("(?:^|[^\\p{IsAlphabetic}\\p{IsDigit}])"
+                    + java.util.regex.Pattern.quote(marker)
+                    + "(?:$|[^\\p{IsAlphabetic}\\p{IsDigit}])")
+                    .matcher(name).find();
+        });
+    }
+
+    private static boolean containsIdeograph(String value) {
+        return value.codePoints().anyMatch(Character::isIdeographic);
+    }
+
+    private static ModelCatalogEntry findSiblingEquipment(String key) {
+        String reference = key.substring(SIBLING_EQUIPMENT_PREFIX.length());
+        int separator = reference.indexOf('/');
+        if (separator <= 0 || separator == reference.length() - 1) return null;
+        String modelFolder = reference.substring(0, separator);
+        String fileName = reference.substring(separator + 1);
+        if (!isSafePathSegment(modelFolder) || !isSafePathSegment(fileName)
+                || !fileName.toLowerCase(java.util.Locale.ROOT).endsWith(".pmx")) return null;
+
+        Path directory = PathConstants.getModelDir(modelFolder).toPath();
+        Path candidate = directory.resolve(fileName).normalize();
+        try {
+            Path realDirectory = directory.toRealPath();
+            Path realCandidate = candidate.toRealPath();
+            if (!Files.isRegularFile(realCandidate) || !realCandidate.getParent().equals(realDirectory)) return null;
+            ModelCatalogEntry main = findByFolderName(modelFolder);
+            if (main == null || main.isPMD() || main.isVRM()
+                    || sameFile(realCandidate.toFile(), new File(main.getModelFilePath()))) return null;
+            return new ModelCatalogEntry(key, realDirectory.toString(), realCandidate.toString(),
+                    realCandidate.getFileName().toString(), false, false, Files.size(realCandidate));
+        } catch (IOException e) {
+            return null;
+        }
+    }
+
+    private static boolean isSafePathSegment(String value) {
+        return !value.isBlank() && !value.equals(".") && !value.equals("..")
+                && value.chars().noneMatch(ch -> Character.isISOControl(ch) || "/\\:*?\"<>|".indexOf(ch) >= 0);
+    }
+
+    private static boolean sameFile(File left, File right) {
+        try {
+            return left.getCanonicalFile().equals(right.getCanonicalFile());
+        } catch (IOException e) {
+            return left.getAbsoluteFile().equals(right.getAbsoluteFile());
+        }
+    }
+
+    private static String formatSize(long size) {
+        if (size < 1024 * 1024) return Math.max(1, size / 1024) + " KB";
+        return String.format(java.util.Locale.ROOT, "%.1f MB", size / (1024.0 * 1024.0));
+    }
+
+    public record EquipmentAsset(String key, String displayName) {
     }
 }

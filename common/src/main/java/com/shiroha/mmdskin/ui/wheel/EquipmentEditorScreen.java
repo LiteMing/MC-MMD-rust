@@ -6,11 +6,13 @@ import com.shiroha.mmdskin.player.render.EquipmentAttachments.Attachment;
 import com.shiroha.mmdskin.player.animation.AnimationStateManager;
 import com.shiroha.mmdskin.ui.selector.ModelAnimationScreen;
 import java.io.IOException;
+import java.util.List;
 import java.util.Locale;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.CycleButton;
 import net.minecraft.client.gui.components.EditBox;
+import net.minecraft.client.gui.components.Tooltip;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.gui.screens.inventory.InventoryScreen;
 import net.minecraft.network.chat.CommonComponents;
@@ -53,6 +55,7 @@ public final class EquipmentEditorScreen extends Screen {
     private int panelWidth;
     private Button save;
     private Button actions;
+    private CycleButton<ModelCatalogEntry.EquipmentAsset> assetPicker;
 
     public EquipmentEditorScreen(String model) {
         super(Component.translatable(LANG + "title"));
@@ -77,10 +80,27 @@ public final class EquipmentEditorScreen extends Screen {
                     loadSlot();
                     rebuildWidgets();
                 }));
-        field(top + 49, "asset", asset, value -> {
-            asset = value;
-            updatePreview();
-        });
+        List<ModelCatalogEntry.EquipmentAsset> assets = ModelCatalogEntry.equipmentAssetsForModel(model);
+        if (assets.stream().noneMatch(option -> option.key().equals(asset)) && !asset.isEmpty()) {
+            assets = new java.util.ArrayList<>(assets);
+            assets.add(new ModelCatalogEntry.EquipmentAsset(asset,
+                    Component.translatable(LANG + "asset.custom", asset).getString()));
+        }
+        List<ModelCatalogEntry.EquipmentAsset> assetOptions = new java.util.ArrayList<>();
+        assetOptions.add(new ModelCatalogEntry.EquipmentAsset("",
+                Component.translatable(LANG + "asset.none").getString()));
+        assetOptions.addAll(assets);
+        ModelCatalogEntry.EquipmentAsset selectedAsset = assetOptions.stream()
+                .filter(option -> option.key().equals(asset)).findFirst().orElse(assetOptions.get(0));
+        assetPicker = addRenderableWidget(CycleButton.builder((ModelCatalogEntry.EquipmentAsset option) ->
+                        Component.literal(fitAssetLabel(option.displayName(), panelWidth - 14)))
+                .withValues(assetOptions).withInitialValue(selectedAsset).displayOnlyValue()
+                .create(panelX, top + 49, panelWidth, 18, Component.translatable(LANG + "asset"), (button, value) -> {
+                    asset = value.key();
+                    button.setTooltip(Tooltip.create(Component.literal(value.displayName())));
+                    updatePreview();
+                }));
+        assetPicker.setTooltip(Tooltip.create(Component.literal(selectedAsset.displayName())));
         field(top + 78, "bone", bone, value -> {
             bone = value;
             updatePreview();
@@ -148,6 +168,15 @@ public final class EquipmentEditorScreen extends Screen {
         field.setValue(text);
         field.setResponder(change);
         addRenderableWidget(field);
+    }
+
+    private String fitAssetLabel(String value, int maxWidth) {
+        if (font.width(value) <= maxWidth) return value;
+        String shortened = value;
+        while (!shortened.isEmpty() && font.width(shortened + "…") > maxWidth) {
+            shortened = shortened.substring(0, shortened.length() - 1);
+        }
+        return shortened.isEmpty() ? value : shortened + "…";
     }
 
     private void loadSlot() {

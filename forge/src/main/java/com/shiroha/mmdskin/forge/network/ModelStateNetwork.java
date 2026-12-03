@@ -10,6 +10,7 @@ import com.shiroha.mmdskin.command.MmdSkinCommandSuggestions;
 import com.shiroha.mmdskin.entity.EntityTypeModelRuleService;
 import com.shiroha.mmdskin.compat.cchat.NpcSpeechPresentationController;
 import com.shiroha.mmdskin.model.runtime.ScriptedModelStateClient;
+import com.shiroha.mmdskin.player.sync.EntityModelBindingRequestService;
 import com.shiroha.mmdskin.render.pipeline.EyeTrackingHelper;
 import java.util.Optional;
 import java.util.UUID;
@@ -43,6 +44,10 @@ public final class ModelStateNetwork {
                 Optional.of(NetworkDirection.PLAY_TO_CLIENT));
         channel.registerMessage(1, DigitalHumanPacket.class, DigitalHumanPacket::encode, DigitalHumanPacket::decode,
                 DigitalHumanPacket::handle, Optional.of(NetworkDirection.PLAY_TO_CLIENT));
+        channel.registerMessage(2, EntityModelBindingRequest.class,
+                EntityModelBindingRequest::encode, EntityModelBindingRequest::decode,
+                EntityModelBindingRequest::handle, Optional.of(NetworkDirection.PLAY_TO_SERVER));
+        EntityModelBindingRequestService.setSender(ModelStateNetwork::sendEntityModelBindingRequest);
         ModelStateApi.bindTransport(ModelStateNetwork::broadcast);
         DigitalHumanApi.bindTransport(ModelStateNetwork::broadcastDigitalHuman);
         MinecraftForge.EVENT_BUS.addListener(ModelStateNetwork::entityJoined);
@@ -81,7 +86,7 @@ public final class ModelStateNetwork {
 
     private static void entityLeft(EntityLeaveLevelEvent event) {
         if (event.getLevel().isClientSide() && event.getEntity() instanceof LivingEntity entity) {
-            ScriptedModelStateClient.receive(entity.getUUID(), null);
+            ScriptedModelStateClient.clear(entity.getUUID());
             NpcSpeechPresentationController.removeEntity(entity.getUUID());
             EyeTrackingHelper.removeEntity(entity.getUUID());
         }
@@ -134,6 +139,25 @@ public final class ModelStateNetwork {
         if (player.connection != null && channel.isRemotePresent(player.connection.connection)) {
             channel.send(PacketDistributor.PLAYER.with(() -> player), snapshot);
         }
+    }
+
+    private static boolean sendEntityModelBindingRequest(int entityId, UUID entityUuid, String modelName, boolean resetToDefault) {
+        if (channel == null) return false;
+        try {
+            channel.sendToServer(new EntityModelBindingRequest(entityId, entityUuid, modelName, resetToDefault));
+            return true;
+        } catch (RuntimeException ignored) {
+            return false;
+        }
+    }
+
+    private static void applyEntityModelBindingRequest(ServerPlayer sender, EntityModelBindingRequest request) {
+        if (sender == null || !sender.hasPermissions(2)
+                || (!request.resetToDefault() && !ModelStateApi.isValidId(request.modelName()))) return;
+        var target = sender.serverLevel().getEntity(request.entityId());
+        if (!(target instanceof LivingEntity living) || !request.entityUuid().equals(living.getUUID())) return;
+        if (request.resetToDefault()) ModelStateApi.resetToDefault(living);
+        else ModelStateApi.setState(living, request.modelName(), "", true);
     }
 
     private static void broadcastDigitalHuman(LivingEntity entity, DigitalHumanAction action) {
@@ -192,6 +216,29 @@ public final class ModelStateNetwork {
         void handle(Supplier<NetworkEvent.Context> context) {
             var ctx = context.get();
             ctx.enqueueWork(() -> ScriptedModelStateClient.receive(entity, state));
+            ctx.setPacketHandled(true);
+        }
+    }
+
+    private record EntityModelBindingRequest(int entityId, UUID entityUuid, String modelName, boolean resetToDefault) {
+        void encode(FriendlyByteBuf out) {
+            out.writeInt(entityId);
+            out.writeUUID(entityUuid);
+            out.writeBoolean(resetToDefault);
+            if (!resetToDefault) out.writeUtf(modelName, ModelStateApi.MAX_ID_LENGTH);
+        }
+
+        static EntityModelBindingRequest decode(FriendlyByteBuf in) {
+            int entityId = in.readInt();
+            UUID entityUuid = in.readUUID();
+            boolean resetToDefault = in.readBoolean();
+            String modelName = resetToDefault ? "" : in.readUtf(ModelStateApi.MAX_ID_LENGTH);
+            return new EntityModelBindingRequest(entityId, entityUuid, modelName, resetToDefault);
+        }
+
+        void handle(Supplier<NetworkEvent.Context> context) {
+            NetworkEvent.Context ctx = context.get();
+            ctx.enqueueWork(() -> applyEntityModelBindingRequest(ctx.getSender(), this));
             ctx.setPacketHandled(true);
         }
     }

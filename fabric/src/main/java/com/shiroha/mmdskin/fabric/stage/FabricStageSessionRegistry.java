@@ -12,6 +12,8 @@ import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.player.Player;
 
 import java.util.List;
 import java.util.UUID;
@@ -40,7 +42,7 @@ public final class FabricStageSessionRegistry {
     }
 
     private StageServerPlayer toStageServerPlayer(ServerPlayer player) {
-        return new StageServerPlayer(player.getUUID(), player.getGameProfile().getName());
+        return new StageServerPlayer(player.getUUID(), player.getGameProfile().getName(), player.hasPermissions(2));
     }
 
     private static final class FabricPlatformPort implements StageServerPlatformPort {
@@ -56,14 +58,23 @@ public final class FabricStageSessionRegistry {
             if (player == null) {
                 return null;
             }
-            return new StageServerPlayer(player.getUUID(), player.getGameProfile().getName());
+            return new StageServerPlayer(player.getUUID(), player.getGameProfile().getName(), player.hasPermissions(2));
         }
 
         @Override
         public List<StageServerPlayer> getOnlinePlayers() {
             return server.getPlayerList().getPlayers().stream()
-                    .map(player -> new StageServerPlayer(player.getUUID(), player.getGameProfile().getName()))
+                    .map(player -> new StageServerPlayer(player.getUUID(), player.getGameProfile().getName(), player.hasPermissions(2)))
                     .toList();
+        }
+
+        @Override
+        public boolean isNearbyStageEntity(UUID playerId, UUID entityId) {
+            ServerPlayer player = server.getPlayerList().getPlayer(playerId);
+            if (player == null) return false;
+            return !player.serverLevel().getEntitiesOfClass(LivingEntity.class,
+                    player.getBoundingBox().inflate(32.0), entity -> entity.getUUID().equals(entityId)
+                            && entity.isAlive() && !(entity instanceof Player)).isEmpty();
         }
 
         @Override

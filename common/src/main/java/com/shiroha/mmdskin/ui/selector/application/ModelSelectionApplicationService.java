@@ -2,6 +2,7 @@
 package com.shiroha.mmdskin.ui.selector.application;
 
 import com.shiroha.mmdskin.config.UIConstants;
+import com.shiroha.mmdskin.entity.ModelEntityTarget;
 import com.shiroha.mmdskin.ui.selector.port.ModelSelectionGateway;
 import com.shiroha.mmdskin.ui.selector.port.ModelSelectionRuntimeGateway;
 
@@ -29,6 +30,23 @@ public class ModelSelectionApplicationService {
 
     public String getCurrentModel() {
         return gateway.getSelectedModel();
+    }
+
+    public List<ModelEntityTarget> loadEntityTargets() {
+        return gateway.loadEntityTargets();
+    }
+
+    public boolean canBindEntityModels() {
+        return gateway.canBindEntityModels();
+    }
+
+    public boolean selectModelForTarget(ModelEntityTarget target, String modelName) {
+        if (target == null || modelName == null) return false;
+        if (target.localPlayer()) {
+            selectModel(modelName);
+            return true;
+        }
+        return gateway.requestEntityModelBinding(target, modelName);
     }
 
     public void refreshModelCatalog() {

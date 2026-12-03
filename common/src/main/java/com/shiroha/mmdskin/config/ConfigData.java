@@ -84,6 +84,7 @@ public class ConfigData {
     public float breastPhysicsStrength = 1.0f;
     public float breastPhysicsStiffness = 1.0f;
     public float breastPhysicsDamping = 1.0f;
+    public BreastPhysicsMode breastPhysicsMode = BreastPhysicsMode.LIGHTWEIGHT;
     public boolean antiClippingEnabled = true;
 
     public boolean firstPersonModelEnabled = false;
@@ -176,6 +177,7 @@ public class ConfigData {
         breastPhysicsStrength = clamp(breastPhysicsStrength, 0.0f, 2.5f);
         breastPhysicsStiffness = clamp(breastPhysicsStiffness, 0.3f, 2.5f);
         breastPhysicsDamping = clamp(breastPhysicsDamping, 0.3f, 2.5f);
+        if (breastPhysicsMode == null) breastPhysicsMode = BreastPhysicsMode.LIGHTWEIGHT;
     }
 
     private static float clamp(float value, float min, float max) {

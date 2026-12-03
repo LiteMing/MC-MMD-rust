@@ -11,7 +11,7 @@ use glam::{EulerRot, Mat4, Quat, Vec3};
 
 use crate::skeleton::BoneSet;
 
-use super::config::PhysicsConfig;
+use super::config::{PhysicsConfig, BREAST_PHYSICS_MODE_MMD_EXTENDED};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Side {
@@ -32,6 +32,7 @@ struct BreastChain {
     prev_world_pos: Option<Vec3>,
     prev_world_vel: Vec3,
     prev_world_rot: Option<Quat>,
+    prev_angular_velocity: Vec3,
 }
 
 impl BreastChain {
@@ -48,6 +49,7 @@ impl BreastChain {
             prev_world_pos: None,
             prev_world_vel: Vec3::ZERO,
             prev_world_rot: None,
+            prev_angular_velocity: Vec3::ZERO,
         }
     }
 
@@ -58,6 +60,7 @@ impl BreastChain {
         self.prev_world_pos = None;
         self.prev_world_vel = Vec3::ZERO;
         self.prev_world_rot = None;
+        self.prev_angular_velocity = Vec3::ZERO;
     }
 }
 
@@ -355,8 +358,10 @@ impl BreastPhysics {
         for chain in &mut self.chains {
             let anchor_world = model_transform * bones.get_global_transform(chain.anchor_bone);
             let (_, world_rot, world_pos) = anchor_world.to_scale_rotation_translation();
+            let root_world_pos =
+                (model_transform * bones.get_global_transform(chain.root_bone)).w_axis.truncate();
 
-            if !world_pos.is_finite() || !world_rot.is_finite() {
+            if !world_pos.is_finite() || !world_rot.is_finite() || !root_world_pos.is_finite() {
                 chain.reset();
                 continue;
             }
@@ -391,13 +396,30 @@ impl BreastPhysics {
                         inertia_local.x -= omega_local.y * 1.85;
                         inertia_local.y += omega_local.x * 1.10;
 
-                        // 按弹簧刚度量级匹配惯性驱动增益：
-                        // 步行起伏 (a_y~6) 产生约 3° 柔晃，跳跃落地 (a_y~45) 产生约 10°~14° 明显回弹
-                        let drive = Vec3::new(
-                            inertia_local.x * 0.28,
-                            inertia_local.y * 0.44,
-                            inertia_local.z * 0.22,
-                        );
+                        let drive = if config.breast_physics_mode == BREAST_PHYSICS_MODE_MMD_EXTENDED {
+                            let angular_accel =
+                                ((omega_local - chain.prev_angular_velocity) / dt)
+                                    .clamp_length_max(32.0);
+                            let root_offset = (inv_rot * (root_world_pos - world_pos))
+                                .clamp_length_max(1.75);
+                            let rotational_accel = -(angular_accel.cross(root_offset)
+                                + omega_local.cross(omega_local.cross(root_offset)))
+                                .clamp_length_max(38.0);
+                            let extended_inertia = inertia_local + rotational_accel * 1.8;
+                            Vec3::new(
+                                extended_inertia.x * 0.42,
+                                extended_inertia.y * 0.50,
+                                extended_inertia.z * 0.42,
+                            )
+                        } else {
+                            // 保留轻量档既有调校，适合日常移动和跳跃。
+                            Vec3::new(
+                                inertia_local.x * 0.28,
+                                inertia_local.y * 0.44,
+                                inertia_local.z * 0.22,
+                            )
+                        };
+                        chain.prev_angular_velocity = omega_local;
 
                         let omega = 15.5 * stiffness_mult * chain.stiffness_bias;
                         let k = omega * omega;
@@ -422,6 +444,7 @@ impl BreastPhysics {
                         chain.prev_world_pos = Some(world_pos);
                         chain.prev_world_rot = Some(world_rot);
                         chain.prev_world_vel = Vec3::ZERO;
+                        chain.prev_angular_velocity = Vec3::ZERO;
                     }
                 }
             }
@@ -531,5 +554,27 @@ mod tests {
             assert!(c.disp.is_finite() && c.vel.is_finite());
             assert_eq!(c.disp, Vec3::ZERO);
         }
+    }
+
+    #[test]
+    fn extended_mode_responds_to_mmd_anchor_yaw_on_multiple_axes() {
+        let mut bones = build_yuyuko_like_skeleton();
+        let mut bp = BreastPhysics::from_skeleton(&bones, &HashSet::new()).unwrap();
+        let mut cfg = PhysicsConfig::default();
+        cfg.breast_physics_mode = BREAST_PHYSICS_MODE_MMD_EXTENDED;
+        let dt = 1.0 / 60.0;
+
+        bp.update(&mut bones, Mat4::IDENTITY, dt, &cfg);
+        for frame in 1..=24 {
+            let angle = 0.35 * (frame as f32 * std::f32::consts::TAU / 24.0).sin();
+            bones.begin_update();
+            bones.set_bone_rotation(0, Quat::from_rotation_y(angle));
+            bones.update_transforms(false);
+            bp.update(&mut bones, Mat4::IDENTITY, dt, &cfg);
+        }
+
+        let displacement = bp.chains[0].disp;
+        assert!(displacement.x.abs() > 0.001, "expected lateral response, got {displacement:?}");
+        assert!(displacement.z.abs() > 0.001, "expected depth response, got {displacement:?}");
     }
 }

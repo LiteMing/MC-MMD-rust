@@ -33,23 +33,22 @@ final class StageCameraEnvironmentController {
     }
 
     void toggleMouseGrab(Minecraft minecraft) {
-        if (mouseReleased) {
-            minecraft.mouseHandler.grabMouse();
-            mouseReleased = !minecraft.mouseHandler.isMouseGrabbed();
-        } else {
+        if (minecraft.mouseHandler.isMouseGrabbed()) {
             minecraft.mouseHandler.releaseMouse();
-            mouseReleased = true;
+            mouseReleased = !minecraft.mouseHandler.isMouseGrabbed();
             if (minecraft.gui != null) {
                 minecraft.gui.setOverlayMessage(Component.translatable("gui.mmdskin.stage.mouse_released"), false);
             }
+        } else {
+            minecraft.mouseHandler.grabMouse();
+            mouseReleased = !minecraft.mouseHandler.isMouseGrabbed();
         }
     }
 
     void restoreMouseGrab(Minecraft minecraft) {
-        if (mouseReleased) {
-            minecraft.mouseHandler.grabMouse();
-            mouseReleased = !minecraft.mouseHandler.isMouseGrabbed();
-        }
+        if (!mouseReleased || minecraft.screen != null) return;
+        minecraft.mouseHandler.grabMouse();
+        mouseReleased = !minecraft.mouseHandler.isMouseGrabbed();
     }
 
     boolean isMouseReleased() {

@@ -71,6 +71,8 @@ class StageCameraTimelineTest {
         assertTrue(machine.canStartStage());
         assertTrue(machine.shouldPinPlayer());
         assertTrue(machine.shouldBlockInput());
+        assertTrue(machine.shouldBlockWorldInput(false));
+        assertFalse(machine.shouldBlockWorldInput(true));
 
         machine.enterStandby();
         assertTrue(machine.canStartStage());
@@ -78,6 +80,8 @@ class StageCameraTimelineTest {
         machine.enterWatching();
         assertFalse(machine.shouldPinPlayer());
         assertTrue(machine.shouldBlockInput());
+        assertTrue(machine.shouldBlockWorldInput(false));
+        assertFalse(machine.shouldBlockWorldInput(true));
         assertTrue(machine.isWatching());
     }
 }

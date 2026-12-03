@@ -1,6 +1,5 @@
 package com.shiroha.mmdskin.api;
 
-import com.shiroha.mmdskin.render.entity.MobReplacementService;
 import java.util.Map;
 import java.util.Objects;
 import java.util.WeakHashMap;
@@ -249,9 +248,6 @@ public final class ModelStateApi {
         if (!(entity instanceof LivingEntity living) || !(entity.level() instanceof ServerLevel)) {
             return;
         }
-        if (!(living instanceof ServerPlayer) && MobReplacementService.isMaidEntity(living)) {
-            return;
-        }
         State loaded = null;
         if (root.contains(NBT_KEY, Tag.TAG_COMPOUND)) {
             loaded = decodeState(root.getCompound(NBT_KEY));
@@ -320,8 +316,7 @@ public final class ModelStateApi {
     }
 
     private static boolean isSupportedTarget(LivingEntity entity) {
-        return entity != null && entity.level() instanceof ServerLevel level && level.getServer().isSameThread()
-                && (entity instanceof ServerPlayer || !MobReplacementService.isMaidEntity(entity));
+        return entity != null && entity.level() instanceof ServerLevel level && level.getServer().isSameThread();
     }
 
     private static boolean validId(String value) {

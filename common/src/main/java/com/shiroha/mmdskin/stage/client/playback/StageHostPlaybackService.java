@@ -9,6 +9,7 @@ import com.shiroha.mmdskin.stage.domain.model.StageDescriptor;
 
 import java.util.Objects;
 import java.util.UUID;
+import java.util.List;
 
 /** 文件职责：协调主机侧舞台开播与成员广播。 */
 public final class StageHostPlaybackService {
@@ -36,20 +37,21 @@ public final class StageHostPlaybackService {
             return false;
         }
 
-        notifyMembers(result.sessionDescriptor(), cameraHeightOffset);
+        notifyMembers(result.sessionDescriptor(), cameraHeightOffset, result.stageEntityPerformers());
         if (result.remoteDescriptor() != null) {
             broadcast.sendRemoteStageStart(result.remoteDescriptor());
         }
         return true;
     }
 
-    private void notifyMembers(StageDescriptor descriptor, float heightOffset) {
+    private void notifyMembers(StageDescriptor descriptor, float heightOffset, List<UUID> stageEntityPerformers) {
         UUID sessionId = sessionPort.getSessionId();
         if (sessionId == null || descriptor == null || !descriptor.isValid()) {
             return;
         }
         for (UUID memberUUID : sessionPort.getAcceptedMembers()) {
-            broadcast.sendStageWatch(new StagePlaybackWatchRequest(memberUUID, sessionId, descriptor, heightOffset, 0.0f));
+            broadcast.sendStageWatch(new StagePlaybackWatchRequest(
+                    memberUUID, sessionId, descriptor, heightOffset, 0.0f, stageEntityPerformers));
         }
     }
 }

@@ -1,10 +1,14 @@
 package com.shiroha.mmdskin.ui.selector.adapter;
 
 import com.shiroha.mmdskin.asset.catalog.ModelCatalogEntry;
+import com.shiroha.mmdskin.entity.ModelEntityTarget;
+import com.shiroha.mmdskin.entity.NearbyMmdEntities;
+import com.shiroha.mmdskin.player.sync.EntityModelBindingRequestService;
 import com.shiroha.mmdskin.ui.config.ModelSelectorConfig;
 import com.shiroha.mmdskin.ui.selector.port.ModelSelectionGateway;
 
 import java.util.List;
+import net.minecraft.client.Minecraft;
 
 public class DefaultModelSelectionGateway implements ModelSelectionGateway {
     @Override
@@ -32,5 +36,22 @@ public class DefaultModelSelectionGateway implements ModelSelectionGateway {
     @Override
     public String getQuickSlotModel(int slot) {
         return ModelSelectorConfig.getInstance().getQuickSlotModel(slot);
+    }
+
+    @Override
+    public List<ModelEntityTarget> loadEntityTargets() {
+        return NearbyMmdEntities.scan(true);
+    }
+
+    @Override
+    public boolean canBindEntityModels() {
+        Minecraft minecraft = Minecraft.getInstance();
+        return minecraft.player != null && minecraft.player.hasPermissions(2);
+    }
+
+    @Override
+    public boolean requestEntityModelBinding(ModelEntityTarget target, String modelName) {
+        return canBindEntityModels()
+                && EntityModelBindingRequestService.request(target.entityId(), target.uuid(), modelName);
     }
 }

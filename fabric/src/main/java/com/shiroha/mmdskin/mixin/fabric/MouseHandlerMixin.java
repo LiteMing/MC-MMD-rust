@@ -20,7 +20,7 @@ public abstract class MouseHandlerMixin {
     @Inject(method = "onPress", at = @At("HEAD"), cancellable = true)
     private void onStageMousePress(long window, int button, int action, int mods, CallbackInfo ci) {
         MMDCameraController controller = MMDCameraController.getInstance();
-        if (!controller.shouldBlockInput()) return;
+        if (!controller.shouldBlockWorldInput()) return;
 
         if (action == 1 && button == 1 && controller.isPlaying()) {
             controller.toggleMouseGrab();

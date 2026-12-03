@@ -56,7 +56,17 @@ final class StageClientPacketMapper {
             return null;
         }
         StageDescriptor descriptor = packet.descriptor != null ? packet.descriptor.copy() : null;
-        return new StagePlaybackStartRequest(descriptor, packet.frame, packet.heightOffset, packet.motionPackName);
+        List<UUID> performers = new ArrayList<>();
+        if (packet.stageEntityPerformers != null) {
+            for (String raw : packet.stageEntityPerformers) {
+                UUID performer = parseUUID(raw);
+                if (performer != null && !performers.contains(performer) && performers.size() < 16) {
+                    performers.add(performer);
+                }
+            }
+        }
+        return new StagePlaybackStartRequest(descriptor, packet.frame, packet.heightOffset,
+                packet.motionPackName, performers);
     }
 
     private static StageMemberState parseState(String raw) {

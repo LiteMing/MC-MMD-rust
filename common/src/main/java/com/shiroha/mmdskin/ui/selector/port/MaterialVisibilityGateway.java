@@ -2,6 +2,7 @@ package com.shiroha.mmdskin.ui.selector.port;
 
 import com.shiroha.mmdskin.ui.selector.application.MaterialVisibilityApplicationService.MaterialEntryState;
 import com.shiroha.mmdskin.ui.selector.application.MaterialVisibilityApplicationService.MaterialScreenContext;
+import com.shiroha.mmdskin.entity.ModelEntityTarget;
 
 import java.util.List;
 import java.util.Optional;
@@ -12,6 +13,8 @@ public interface MaterialVisibilityGateway {
     Optional<MaterialScreenContext> createPlayerContext();
 
     Optional<MaterialScreenContext> createMaidContext(UUID maidUuid, String maidName);
+
+    Optional<MaterialScreenContext> createEntityContext(ModelEntityTarget target);
 
     List<MaterialEntryState> loadMaterials(MaterialScreenContext context);
 

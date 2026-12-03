@@ -41,12 +41,15 @@ class StageClientPacketMapperTest {
         packet.frame = 24.0f;
         packet.heightOffset = 1.5f;
         packet.motionPackName = "../escape";
+        UUID performer = UUID.randomUUID();
+        packet.stageEntityPerformers = List.of(performer.toString(), "invalid", performer.toString());
 
         StagePlaybackStartRequest request = StageClientPacketMapper.toPlaybackStartRequest(packet);
 
         assertEquals(24.0f, request.startFrame());
         assertEquals(1.5f, request.hostHeightOffset());
         assertNull(request.motionPackName());
+        assertEquals(List.of(performer), request.stageEntityPerformers());
         assertEquals("host_pack", request.descriptor().getPackName());
         assertNotSame(packet.descriptor, request.descriptor());
     }

@@ -14,6 +14,8 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.HashSet;
+import java.util.Set;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -143,6 +145,55 @@ class StageServerSessionServiceTest {
         assertTrue(platform.remotePackets().isEmpty());
     }
 
+    @Test
+    void shouldForwardOnlyNearbyStageEntitiesForOperatorHost() {
+        UUID hostId = UUID.randomUUID();
+        UUID memberId = UUID.randomUUID();
+        UUID nearbyEntity = UUID.randomUUID();
+        UUID distantEntity = UUID.randomUUID();
+        UUID sessionId = UUID.randomUUID();
+        FakePlatform platform = new FakePlatform(
+                player(hostId, "Host", true),
+                player(memberId, "Member")
+        );
+        platform.nearbyStageEntities.add(nearbyEntity);
+        establishAcceptedSession(platform, hostId, memberId, sessionId);
+
+        StagePacket start = new StagePacket(StagePacketType.PLAYBACK_START);
+        start.sessionId = sessionId.toString();
+        start.descriptor = new StageDescriptor("pack_a", List.of("dance.vmd"), null, null);
+        start.stageEntityPerformers = List.of(
+                nearbyEntity.toString(), distantEntity.toString(), nearbyEntity.toString(), "invalid");
+        service.handlePacket(platform, platform.findPlayer(hostId), encode(start));
+
+        List<SentPacket> playbackPackets = platform.playbackPackets();
+        assertEquals(1, playbackPackets.size());
+        assertEquals(memberId, playbackPackets.get(0).targetPlayerId());
+        assertEquals(List.of(nearbyEntity.toString()), playbackPackets.get(0).packet().stageEntityPerformers);
+    }
+
+    @Test
+    void shouldRejectStageEntityPerformersForHostWithoutCheatPermission() {
+        UUID hostId = UUID.randomUUID();
+        UUID memberId = UUID.randomUUID();
+        UUID entityId = UUID.randomUUID();
+        UUID sessionId = UUID.randomUUID();
+        FakePlatform platform = new FakePlatform(
+                player(hostId, "Host"),
+                player(memberId, "Member")
+        );
+        platform.nearbyStageEntities.add(entityId);
+        establishAcceptedSession(platform, hostId, memberId, sessionId);
+
+        StagePacket start = new StagePacket(StagePacketType.PLAYBACK_START);
+        start.sessionId = sessionId.toString();
+        start.descriptor = new StageDescriptor("pack_a", List.of("dance.vmd"), null, null);
+        start.stageEntityPerformers = List.of(entityId.toString());
+        service.handlePacket(platform, platform.findPlayer(hostId), encode(start));
+
+        assertTrue(platform.playbackPackets().isEmpty());
+    }
+
     private void establishAcceptedSession(FakePlatform platform, UUID hostId, UUID memberId, UUID sessionId) {
         StagePacket invite = new StagePacket(StagePacketType.INVITE_REQUEST);
         invite.sessionId = sessionId.toString();
@@ -175,9 +226,14 @@ class StageServerSessionServiceTest {
         return new StageServerPlayer(uuid, name);
     }
 
+    private static StageServerPlayer player(UUID uuid, String name, boolean canAssignStageEntities) {
+        return new StageServerPlayer(uuid, name, canAssignStageEntities);
+    }
+
     private static final class FakePlatform implements StageServerPlatformPort {
         private final Map<UUID, StageServerPlayer> players = new LinkedHashMap<>();
         private final List<SentPacket> packets = new ArrayList<>();
+        private final Set<UUID> nearbyStageEntities = new HashSet<>();
 
         private FakePlatform(StageServerPlayer... players) {
             for (StageServerPlayer player : players) {
@@ -196,6 +252,11 @@ class StageServerSessionServiceTest {
         }
 
         @Override
+        public boolean isNearbyStageEntity(UUID playerId, UUID entityId) {
+            return nearbyStageEntities.contains(entityId);
+        }
+
+        @Override
         public void sendPacket(UUID targetPlayerId, UUID sourcePlayerId, StagePacket packet) {
             packets.add(new SentPacket(targetPlayerId, sourcePlayerId, copyPacket(packet)));
         }
@@ -204,6 +265,12 @@ class StageServerSessionServiceTest {
             return packets.stream()
                     .filter(packet -> packet.packet().type == StagePacketType.REMOTE_STAGE_START
                             || packet.packet().type == StagePacketType.REMOTE_STAGE_STOP)
+                    .toList();
+        }
+
+        private List<SentPacket> playbackPackets() {
+            return packets.stream()
+                    .filter(packet -> packet.packet().type == StagePacketType.PLAYBACK_START)
                     .toList();
         }
 
@@ -220,6 +287,8 @@ class StageServerSessionServiceTest {
             copy.descriptor = packet.descriptor != null ? packet.descriptor.copy() : null;
             copy.motionPackName = packet.motionPackName;
             copy.motionFiles = packet.motionFiles != null ? List.copyOf(packet.motionFiles) : List.of();
+            copy.stageEntityPerformers = packet.stageEntityPerformers != null
+                    ? List.copyOf(packet.stageEntityPerformers) : List.of();
             copy.members = packet.members != null ? List.copyOf(packet.members) : List.of();
             return copy;
         }

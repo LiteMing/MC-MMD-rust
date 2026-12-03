@@ -69,7 +69,8 @@ public final class StageNetworkHandler {
     }
 
     public static void sendStageWatch(UUID targetUUID, UUID sessionId, StageDescriptor descriptor,
-                                      float heightOffset, float startFrame) {
+                                      float heightOffset, float startFrame,
+                                      java.util.List<UUID> stageEntityPerformers) {
         if (descriptor == null || !descriptor.isValid()) {
             LOGGER.warn("[多人舞台] 舞台描述无效，无法发送播放开始");
             return;
@@ -78,7 +79,15 @@ public final class StageNetworkHandler {
         packet.descriptor = descriptor.copy();
         packet.heightOffset = heightOffset;
         packet.frame = startFrame;
+        packet.stageEntityPerformers = stageEntityPerformers == null ? java.util.List.of()
+                : stageEntityPerformers.stream().filter(java.util.Objects::nonNull).limit(16)
+                .map(UUID::toString).toList();
         sendStagePacket(packet);
+    }
+
+    public static void sendStageWatch(UUID targetUUID, UUID sessionId, StageDescriptor descriptor,
+                                      float heightOffset, float startFrame) {
+        sendStageWatch(targetUUID, sessionId, descriptor, heightOffset, startFrame, java.util.List.of());
     }
 
     public static void sendRemoteStageStart(UUID sessionId, StageDescriptor descriptor) {

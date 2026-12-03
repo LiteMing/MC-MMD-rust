@@ -39,6 +39,9 @@ public final class StagePacketCodec {
             if (packet.motionFiles == null) {
                 packet.motionFiles = java.util.Collections.emptyList();
             }
+            if (packet.stageEntityPerformers == null) {
+                packet.stageEntityPerformers = java.util.Collections.emptyList();
+            }
             return packet;
         } catch (Exception e) {
             LOGGER.warn("[舞台协议] 数据包解析失败: {}", e.getMessage());

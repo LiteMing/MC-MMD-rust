@@ -3,6 +3,7 @@ package com.shiroha.mmdskin.ui.selector.adapter;
 import com.shiroha.mmdskin.model.runtime.ModelRequestKey;
 import com.shiroha.mmdskin.player.sync.PlayerModelSelectionSyncService;
 import com.shiroha.mmdskin.render.bootstrap.ClientRenderRuntime;
+import com.shiroha.mmdskin.stage.client.StageClientRuntime;
 import com.shiroha.mmdskin.ui.selector.port.ModelSelectionRuntimeGateway;
 import net.minecraft.client.Minecraft;
 
@@ -18,5 +19,6 @@ public class DefaultModelSelectionRuntimeGateway implements ModelSelectionRuntim
         }
 
         ClientRenderRuntime.get().modelRepository().reloadSubject(ModelRequestKey.player(minecraft.player, modelName));
+        StageClientRuntime.get().playbackRuntime().requestLocalModelRebind();
     }
 }

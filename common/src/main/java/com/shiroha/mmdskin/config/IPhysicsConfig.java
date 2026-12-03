@@ -47,5 +47,7 @@ public interface IPhysicsConfig {
 
     default float getBreastPhysicsDamping() { return 1.0f; }
 
+    default BreastPhysicsMode getBreastPhysicsMode() { return BreastPhysicsMode.LIGHTWEIGHT; }
+
     default boolean isAntiClippingEnabled() { return true; }
 }

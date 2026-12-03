@@ -5,9 +5,12 @@ import com.shiroha.mmdskin.bridge.runtime.NativeModelQueryPort;
 import com.shiroha.mmdskin.config.ModelConfigData;
 import com.shiroha.mmdskin.config.ModelConfigManager;
 import com.shiroha.mmdskin.compat.maid.runtime.MaidMMDModelManager;
+import com.shiroha.mmdskin.entity.ModelEntityTarget;
+import com.shiroha.mmdskin.entity.NearbyMmdEntities;
 import com.shiroha.mmdskin.model.runtime.ManagedModel;
 import com.shiroha.mmdskin.model.runtime.ModelRequestKey;
 import com.shiroha.mmdskin.render.bootstrap.ClientRenderRuntime;
+import com.shiroha.mmdskin.render.entity.MobReplacementService;
 import com.shiroha.mmdskin.player.sync.PlayerModelSyncService;
 import com.shiroha.mmdskin.ui.selector.application.MaterialVisibilityApplicationService.MaterialEntryState;
 import com.shiroha.mmdskin.ui.selector.application.MaterialVisibilityApplicationService.MaterialScreenContext;
@@ -23,6 +26,8 @@ import java.util.function.Function;
 import java.util.function.Supplier;
 import net.minecraft.client.Minecraft;
 import net.minecraft.network.chat.Component;
+import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.player.Player;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
@@ -81,7 +86,7 @@ public class DefaultMaterialVisibilityGateway implements MaterialVisibilityGatew
         }
 
         return Optional.of(new MaterialScreenContext(model.modelInstance().getModelHandle(), modelName, modelName,
-                model.modelInstance()));
+                model.modelInstance(), minecraft.player.getUUID()));
     }
 
     @Override
@@ -97,7 +102,37 @@ public class DefaultMaterialVisibilityGateway implements MaterialVisibilityGatew
         return Optional.of(new MaterialScreenContext(
                 model.modelInstance().getModelHandle(),
                 displayName,
-                model.modelInstance().getModelName(), model.modelInstance()));
+                model.modelInstance().getModelName(), model.modelInstance(), maidUuid));
+    }
+
+    @Override
+    public Optional<MaterialScreenContext> createEntityContext(ModelEntityTarget target) {
+        Minecraft minecraft = Minecraft.getInstance();
+        if (minecraft.level == null || target == null) return Optional.empty();
+        var entity = minecraft.level.getEntity(target.entityId());
+        if (!(entity instanceof LivingEntity living) || !target.uuid().equals(living.getUUID())) return Optional.empty();
+
+        boolean localPlayer = minecraft.player != null && living.getUUID().equals(minecraft.player.getUUID());
+        String modelName = NearbyMmdEntities.resolveModelName(living, localPlayer);
+        if (modelName == null) return Optional.empty();
+
+        ManagedModel model;
+        if (MobReplacementService.isMaidEntity(living)) {
+            model = MaidMMDModelManager.getModel(living.getUUID());
+        } else if (living instanceof Player player) {
+            model = ClientRenderRuntime.get().modelRepository().acquire(ModelRequestKey.player(player, modelName));
+        } else {
+            model = ClientRenderRuntime.get().modelRepository().acquire(ModelRequestKey.mob(living, modelName));
+        }
+        if (model == null) {
+            return Optional.of(new MaterialScreenContext(0L, target.displayName(), modelName, null, target.uuid()));
+        }
+        return Optional.of(new MaterialScreenContext(
+                model.modelInstance().getModelHandle(),
+                target.displayName(),
+                model.modelInstance().getModelName(),
+                model.modelInstance(),
+                target.uuid()));
     }
 
     @Override

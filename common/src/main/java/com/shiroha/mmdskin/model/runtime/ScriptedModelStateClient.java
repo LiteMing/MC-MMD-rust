@@ -4,8 +4,10 @@ import com.shiroha.mmdskin.api.ModelStateApi.State;
 import com.shiroha.mmdskin.asset.catalog.ModelCatalogEntry;
 import com.shiroha.mmdskin.stage.client.camera.MMDCameraController;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
 import net.minecraft.client.Minecraft;
 import net.minecraft.world.entity.LivingEntity;
@@ -15,11 +17,14 @@ import org.apache.logging.log4j.Logger;
 /** Client-thread state received before or after the model instance is available. */
 public final class ScriptedModelStateClient {
     private static final Map<UUID, State> STATES = new HashMap<>();
+    private static final Set<UUID> RECEIVED_STATES = new HashSet<>();
     private static final Logger LOGGER = LogManager.getLogger();
 
     private ScriptedModelStateClient() {}
 
     public static void receive(UUID entity, State state) {
+        if (entity == null) return;
+        RECEIVED_STATES.add(entity);
         if (state == null) {
             STATES.remove(entity);
         } else if (!state.equals(STATES.get(entity))) {
@@ -29,6 +34,13 @@ public final class ScriptedModelStateClient {
 
     public static void clear() {
         STATES.clear();
+        RECEIVED_STATES.clear();
+    }
+
+    public static void clear(UUID entity) {
+        if (entity == null) return;
+        STATES.remove(entity);
+        RECEIVED_STATES.remove(entity);
     }
 
     public static State getState(UUID entityId) {
@@ -37,6 +49,10 @@ public final class ScriptedModelStateClient {
 
     public static boolean hasState(UUID entityId) {
         return entityId != null && STATES.containsKey(entityId);
+    }
+
+    public static boolean hasReceivedState(UUID entityId) {
+        return entityId != null && RECEIVED_STATES.contains(entityId);
     }
 
     public static String modelId(UUID entityId) {

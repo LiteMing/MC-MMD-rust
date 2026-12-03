@@ -13,5 +13,7 @@ public interface StageServerPlatformPort {
 
     default long worldTime(UUID playerId) { return 0; }
 
+    default boolean isNearbyStageEntity(UUID playerId, UUID entityId) { return false; }
+
     void sendPacket(UUID targetPlayerId, UUID sourcePlayerId, StagePacket packet);
 }

@@ -3892,6 +3892,7 @@ pub extern "system" fn Java_com_shiroha_mmdskin_NativeFunc_SetBreastAndAntiClipp
     _env: JNIEnv,
     _class: JClass,
     breast_enabled: jboolean,
+    breast_mode: jint,
     breast_strength: jfloat,
     breast_stiffness: jfloat,
     breast_damping: jfloat,
@@ -3899,6 +3900,7 @@ pub extern "system" fn Java_com_shiroha_mmdskin_NativeFunc_SetBreastAndAntiClipp
 ) {
     crate::physics::config::update_breast_and_anti_clipping_config(
         breast_enabled != 0,
+        breast_mode,
         breast_strength,
         breast_stiffness,
         breast_damping,

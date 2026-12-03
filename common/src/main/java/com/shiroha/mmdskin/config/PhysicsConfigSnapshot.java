@@ -15,6 +15,7 @@ public record PhysicsConfigSnapshot(
         boolean jointsEnabled,
         boolean debugLog,
         boolean breastPhysicsEnabled,
+        int breastPhysicsMode,
         float breastPhysicsStrength,
         float breastPhysicsStiffness,
         float breastPhysicsDamping,
@@ -34,6 +35,9 @@ public record PhysicsConfigSnapshot(
                 data.physicsJointsEnabled,
                 data.physicsDebugLog,
                 data.breastPhysicsEnabled,
+                data.breastPhysicsMode == null
+                        ? BreastPhysicsMode.LIGHTWEIGHT.nativeValue()
+                        : data.breastPhysicsMode.nativeValue(),
                 data.breastPhysicsStrength,
                 data.breastPhysicsStiffness,
                 data.breastPhysicsDamping,

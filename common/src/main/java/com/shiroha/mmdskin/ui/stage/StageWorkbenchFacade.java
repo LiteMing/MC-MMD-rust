@@ -110,6 +110,26 @@ public final class StageWorkbenchFacade {
         return lobbyAccess.getHostPanelEntries();
     }
 
+    public List<StageLobbyViewModel.EntityPerformerView> getNearbyMmdEntities() {
+        return StageLobbyViewModel.getInstance().getNearbyMmdEntities();
+    }
+
+    public boolean canAssignMmdEntities() {
+        return StageLobbyViewModel.getInstance().canAssignMmdEntities();
+    }
+
+    public boolean isMmdEntitySelected(UUID entityId) {
+        return StageLobbyViewModel.getInstance().isMmdEntitySelected(entityId);
+    }
+
+    public List<UUID> getSelectedMmdEntityIds() {
+        return StageLobbyViewModel.getInstance().getSelectedMmdEntityIds();
+    }
+
+    public void toggleMmdEntity(UUID entityId) {
+        StageLobbyViewModel.getInstance().toggleMmdEntity(entityId);
+    }
+
     public void toggleLocalCustomMotionEnabled() {
         lobbyAccess.setLocalCustomMotionEnabled(!lobbyAccess.isLocalCustomMotionEnabled());
     }

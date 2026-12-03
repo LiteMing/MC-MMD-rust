@@ -299,6 +299,16 @@ public final class MMDCameraController {
         return playbackSession.currentFrame();
     }
 
+    public synchronized long getMotionAnimationHandle() {
+        return playbackSession.motionAnimHandle();
+    }
+
+    public synchronized void updateLocalStageModelBinding(long modelHandle, String modelName) {
+        if (!stateMachine.isPlaying() && !stateMachine.isWatching()) return;
+        playbackSession.updateModelBinding(modelHandle, modelName);
+        if (modelHandle != 0L) playerStageAnimationPort.prepareLocalModelForStage(modelHandle);
+    }
+
     public float getMaxFrame() {
         return playbackSession.maxFrame();
     }
@@ -452,6 +462,7 @@ public final class MMDCameraController {
         }
 
         audioPlayer.cleanup();
+        playerSyncPort.stopStageEntityAnimations();
         if (cinematicMode) {
             environmentController.leaveCinematicMode(Minecraft.getInstance());
         }
@@ -512,6 +523,10 @@ public final class MMDCameraController {
 
     public boolean shouldBlockInput() {
         return stateMachine.shouldBlockInput();
+    }
+
+    public boolean shouldBlockWorldInput() {
+        return stateMachine.shouldBlockWorldInput(Minecraft.getInstance().screen != null);
     }
 
     void setStateForTesting(StageCameraSessionStateMachine.StageState state) {
@@ -663,6 +678,7 @@ public final class MMDCameraController {
 
     private void cleanupPlayingResources() {
         audioPlayer.cleanup();
+        playerSyncPort.stopStageEntityAnimations();
         if (cinematicMode) {
             environmentController.leaveCinematicMode(Minecraft.getInstance());
         }

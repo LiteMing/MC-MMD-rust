@@ -8,6 +8,7 @@ import java.util.Collection;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.UUID;
 
 public final class StageLocalPlaybackPreferences {
     private static final StageLocalPlaybackPreferences INSTANCE = new StageLocalPlaybackPreferences();
@@ -15,6 +16,7 @@ public final class StageLocalPlaybackPreferences {
     private boolean customMotionEnabled;
     private String selectedPackName;
     private final LinkedHashSet<String> selectedMotionFiles = new LinkedHashSet<>();
+    private final LinkedHashSet<UUID> selectedStageEntities = new LinkedHashSet<>();
 
     private StageLocalPlaybackPreferences() {
     }
@@ -37,6 +39,27 @@ public final class StageLocalPlaybackPreferences {
 
     public synchronized String getSelectedPackName() {
         return selectedPackName;
+    }
+
+    public synchronized List<UUID> getSelectedStageEntities() {
+        return List.copyOf(selectedStageEntities);
+    }
+
+    public synchronized boolean isStageEntitySelected(UUID entityId) {
+        return entityId != null && selectedStageEntities.contains(entityId);
+    }
+
+    public synchronized void toggleStageEntity(UUID entityId) {
+        if (entityId == null) return;
+        if (!selectedStageEntities.add(entityId)) selectedStageEntities.remove(entityId);
+    }
+
+    public synchronized void retainStageEntities(Collection<UUID> entityIds) {
+        if (entityIds == null) {
+            selectedStageEntities.clear();
+        } else {
+            selectedStageEntities.retainAll(entityIds);
+        }
     }
 
     public synchronized void setSelectedPackName(String packName) {
@@ -102,6 +125,7 @@ public final class StageLocalPlaybackPreferences {
         customMotionEnabled = false;
         selectedPackName = null;
         selectedMotionFiles.clear();
+        selectedStageEntities.clear();
     }
 
     private static boolean isSafeName(String fileName) {

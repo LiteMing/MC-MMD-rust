@@ -362,6 +362,7 @@ public class NativeFunc {
 
     public native void SetBreastAndAntiClippingConfig(
         boolean breastPhysicsEnabled,
+        int breastPhysicsMode,
         float breastPhysicsStrength,
         float breastPhysicsStiffness,
         float breastPhysicsDamping,

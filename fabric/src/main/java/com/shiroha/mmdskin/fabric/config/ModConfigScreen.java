@@ -3,6 +3,7 @@ package com.shiroha.mmdskin.fabric.config;
 
 import com.shiroha.mmdskin.asset.catalog.ModelCatalogEntry;
 import com.shiroha.mmdskin.config.ConfigData;
+import com.shiroha.mmdskin.config.BreastPhysicsMode;
 import com.shiroha.mmdskin.config.IToonConfig;
 import com.shiroha.mmdskin.config.FirstPersonCameraMode;
 import com.shiroha.mmdskin.config.ToonStyle;
@@ -471,6 +472,17 @@ public class ModConfigScreen {
             .setDefaultValue(10)
             .setTooltip(Component.translatable("gui.mmdskin.mod_settings.max_physics_models.tooltip"))
             .setSaveConsumer(value -> data.maxPhysicsModelsPerFrame = value)
+            .build());
+
+        physicsCategory.addEntry(entryBuilder
+            .startEnumSelector(
+                Component.translatable("gui.mmdskin.mod_settings.breast_physics_mode"),
+                BreastPhysicsMode.class,
+                data.breastPhysicsMode)
+            .setDefaultValue(BreastPhysicsMode.LIGHTWEIGHT)
+            .setEnumNameProvider(value -> Component.translatable(((BreastPhysicsMode) value).translationKey()))
+            .setTooltip(Component.translatable("gui.mmdskin.mod_settings.breast_physics_mode.tooltip"))
+            .setSaveConsumer(value -> data.breastPhysicsMode = value)
             .build());
 
         physicsCategory.addEntry(entryBuilder

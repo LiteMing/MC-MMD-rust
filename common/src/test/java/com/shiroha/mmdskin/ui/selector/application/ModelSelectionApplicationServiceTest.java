@@ -1,11 +1,13 @@
 package com.shiroha.mmdskin.ui.selector.application;
 
 import com.shiroha.mmdskin.config.UIConstants;
+import com.shiroha.mmdskin.entity.ModelEntityTarget;
 import com.shiroha.mmdskin.ui.selector.port.ModelSelectionGateway;
 import com.shiroha.mmdskin.ui.selector.port.ModelSelectionRuntimeGateway;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
+import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -55,10 +57,26 @@ class ModelSelectionApplicationServiceTest {
         assertEquals(ModelSelectionApplicationService.QuickSwitchStatus.UNBOUND, result.status());
     }
 
+    @Test
+    void shouldUseEntityBindingGatewayForNonPlayerTargets() {
+        FakeSelectionGateway gateway = new FakeSelectionGateway();
+        ModelEntityTarget target = new ModelEntityTarget(7, UUID.randomUUID(), "Creeper", null,
+                false, false, 12.0);
+        ModelSelectionApplicationService service = new ModelSelectionApplicationService(gateway, modelName -> {
+        });
+
+        assertTrue(service.selectModelForTarget(target, "alice"));
+
+        assertEquals(target, gateway.lastBoundTarget);
+        assertEquals("alice", gateway.lastBoundModel);
+    }
+
     private static final class FakeSelectionGateway implements ModelSelectionGateway {
         private List<String> availableModels = List.of();
         private final String[] quickSlots = new String[4];
         private String selectedModel = UIConstants.DEFAULT_MODEL_NAME;
+        private ModelEntityTarget lastBoundTarget;
+        private String lastBoundModel;
 
         @Override
         public List<String> loadAvailableModelNames() {
@@ -82,6 +100,23 @@ class ModelSelectionApplicationServiceTest {
         @Override
         public String getQuickSlotModel(int slot) {
             return quickSlots[slot];
+        }
+
+        @Override
+        public List<ModelEntityTarget> loadEntityTargets() {
+            return List.of();
+        }
+
+        @Override
+        public boolean canBindEntityModels() {
+            return true;
+        }
+
+        @Override
+        public boolean requestEntityModelBinding(ModelEntityTarget target, String modelName) {
+            lastBoundTarget = target;
+            lastBoundModel = modelName;
+            return true;
         }
     }
 

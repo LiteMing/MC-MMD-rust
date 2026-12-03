@@ -5,6 +5,7 @@ import com.shiroha.mmdskin.config.UIConstants;
 import com.shiroha.mmdskin.model.runtime.ManagedModel;
 import com.shiroha.mmdskin.model.runtime.ModelInstance;
 import com.shiroha.mmdskin.model.runtime.ModelRequestKey;
+import com.shiroha.mmdskin.model.runtime.ScriptedModelStateClient;
 import com.shiroha.mmdskin.render.bootstrap.ClientRenderRuntime;
 import java.util.Collection;
 import java.util.Map;
@@ -43,22 +44,27 @@ public class MaidMMDModelManager {
     }
 
     public static String getBindingModelName(UUID maidUUID) {
+        if (ScriptedModelStateClient.hasReceivedState(maidUUID)) {
+            var state = ScriptedModelStateClient.getState(maidUUID);
+            return state == null || UIConstants.DEFAULT_MODEL_NAME.equals(state.modelId()) ? null : state.modelId();
+        }
         return maidModelBindings.get(maidUUID);
     }
 
     public static boolean hasMMDModel(UUID maidUUID) {
-        return maidModelBindings.containsKey(maidUUID);
+        return getBindingModelName(maidUUID) != null;
     }
 
     public static ManagedModel getModel(UUID maidUUID) {
-        String modelName = maidModelBindings.get(maidUUID);
+        String modelName = getBindingModelName(maidUUID);
         if (modelName == null) {
             return null;
         }
 
         ManagedModel model = loadedModels.get(maidUUID);
         if (model != null) {
-            if (model.modelInstance() != null && model.modelInstance().getModelHandle() != 0) {
+            if (model.modelName().equals(modelName)
+                    && model.modelInstance() != null && model.modelInstance().getModelHandle() != 0) {
                 return model;
             }
             loadedModels.remove(maidUUID);

@@ -55,16 +55,22 @@ final class StageAssignPanel {
     private int guestMotionBottom;
     private int inviteButtonX;
     private int inviteButtonY;
+    private int performerTabsY;
 
     private float memberScroll;
     private float motionScroll;
     private int hoveredMemberIndex = -1;
+    private int hoveredEntityIndex = -1;
     private int hoveredMotionIndex = -1;
     private boolean hoveredInviteButton;
+    private boolean hoveredPlayersTab;
+    private boolean hoveredEntitiesTab;
     private boolean hoveredCustomMotionToggle;
+    private boolean showEntityPerformers;
 
     private List<StageLobbyViewModel.MemberView> memberViews = List.of();
     private List<StageLobbyViewModel.HostEntry> hostEntries = List.of();
+    private List<StageLobbyViewModel.EntityPerformerView> entityPerformers = List.of();
     private List<StagePack.VmdFileInfo> motionFiles = List.of();
 
     StageAssignPanel(Font font, StageWorkbenchFacade facade) {
@@ -76,16 +82,18 @@ final class StageAssignPanel {
         this.panelX = screenWidth - PANEL_WIDTH - PANEL_MARGIN;
         this.panelY = PANEL_MARGIN;
         this.panelHeight = Math.max(220, screenHeight - PANEL_MARGIN * 2);
-        this.listTop = panelY + HEADER_HEIGHT + 8;
         this.inviteButtonX = panelX + PANEL_WIDTH - PANEL_PADDING - INVITE_BUTTON_WIDTH;
         this.inviteButtonY = panelY + 5;
 
         if (sessionMember) {
+            this.listTop = panelY + HEADER_HEIGHT + 8;
             this.listBottom = panelY + Math.max(94, panelHeight / 2);
             this.guestToggleY = listBottom + 8;
             this.guestMotionTop = guestToggleY + TOGGLE_HEIGHT + 7;
             this.guestMotionBottom = panelY + panelHeight - PANEL_PADDING;
         } else {
+            this.performerTabsY = panelY + 26;
+            this.listTop = panelY + 56;
             this.listBottom = panelY + panelHeight - PANEL_PADDING;
             this.guestToggleY = 0;
             this.guestMotionTop = 0;
@@ -97,14 +105,18 @@ final class StageAssignPanel {
     void sync(List<StagePack.VmdFileInfo> selectedPackMotionFiles) {
         this.memberViews = List.copyOf(facade.getSessionMembersView());
         this.hostEntries = List.copyOf(facade.getHostPanelEntries());
+        this.entityPerformers = List.copyOf(facade.getNearbyMmdEntities());
         this.motionFiles = List.copyOf(selectedPackMotionFiles);
         clampScrolls();
     }
 
     void render(GuiGraphics graphics, int mouseX, int mouseY) {
         hoveredMemberIndex = -1;
+        hoveredEntityIndex = -1;
         hoveredMotionIndex = -1;
         hoveredInviteButton = false;
+        hoveredPlayersTab = false;
+        hoveredEntitiesTab = false;
         hoveredCustomMotionToggle = false;
 
         TranslucentTrayChrome.drawPanel(graphics, panelX, panelY, PANEL_WIDTH, panelHeight);
@@ -119,8 +131,28 @@ final class StageAssignPanel {
         if (!contains(mouseX, mouseY)) {
             return false;
         }
+        if (!facade.isSessionMember() && hoveredPlayersTab) {
+            showEntityPerformers = false;
+            clampScrolls();
+            return true;
+        }
+        if (!facade.isSessionMember() && hoveredEntitiesTab) {
+            showEntityPerformers = true;
+            clampScrolls();
+            return true;
+        }
         if (!facade.isSessionMember() && hoveredInviteButton) {
             facade.inviteAllNearby();
+            return true;
+        }
+        if (!facade.isSessionMember() && hoveredEntityIndex >= 0 && hoveredEntityIndex < entityPerformers.size()) {
+            if (!facade.canAssignMmdEntities()) {
+                net.minecraft.client.Minecraft.getInstance().gui.setOverlayMessage(
+                        Component.translatable("gui.mmdskin.stage.entity_performer.permission_required"), false);
+            } else {
+                facade.toggleMmdEntity(entityPerformers.get(hoveredEntityIndex).uuid());
+                entityPerformers = List.copyOf(facade.getNearbyMmdEntities());
+            }
             return true;
         }
         if (facade.isSessionMember() && hoveredCustomMotionToggle) {
@@ -181,6 +213,17 @@ final class StageAssignPanel {
                     hoveredInviteButton ? COLOR_ACTION_HOVER : COLOR_ACTION
             );
             graphics.drawCenteredString(font, wb("host.invite_all.short"), inviteButtonX + INVITE_BUTTON_WIDTH / 2, inviteButtonY + 4, TranslucentTrayChrome.TITLE_TEXT);
+            int tabWidth = (PANEL_WIDTH - PANEL_PADDING * 2 - ROW_GAP) / 2;
+            int playersX = panelX + PANEL_PADDING;
+            int entitiesX = playersX + tabWidth + ROW_GAP;
+            hoveredPlayersTab = isRectHovered(mouseX, mouseY, playersX, performerTabsY, tabWidth, BUTTON_HEIGHT);
+            hoveredEntitiesTab = isRectHovered(mouseX, mouseY, entitiesX, performerTabsY, tabWidth, BUTTON_HEIGHT);
+            drawTab(graphics, playersX, performerTabsY, tabWidth, wb("host.players"), !showEntityPerformers, hoveredPlayersTab);
+            drawTab(graphics, entitiesX, performerTabsY, tabWidth, wb("host.mmd_entities"), showEntityPerformers, hoveredEntitiesTab);
+            if (showEntityPerformers && !facade.canAssignMmdEntities()) {
+                graphics.drawString(font, Component.translatable("gui.mmdskin.stage.entity_performer.permission_required"),
+                        panelX + PANEL_PADDING, performerTabsY + BUTTON_HEIGHT + 3, COLOR_WARN, false);
+            }
         }
         TranslucentTrayChrome.drawSeparator(graphics, panelX + PANEL_PADDING, listTop - 6, PANEL_WIDTH - PANEL_PADDING * 2);
     }
@@ -189,11 +232,46 @@ final class StageAssignPanel {
         graphics.enableScissor(panelX, listTop, panelX + PANEL_WIDTH, listBottom);
         if (facade.isSessionMember()) {
             renderGuestMembers(graphics, mouseX, mouseY);
+        } else if (showEntityPerformers) {
+            renderHostEntityPerformers(graphics, mouseX, mouseY);
         } else {
             renderHostMembers(graphics, mouseX, mouseY);
         }
         graphics.disableScissor();
         drawScrollbar(graphics, listTop, listBottom, memberScroll, maxMemberScroll());
+    }
+
+    private void renderHostEntityPerformers(GuiGraphics graphics, int mouseX, int mouseY) {
+        if (entityPerformers.isEmpty()) {
+            graphics.drawCenteredString(font, wb("host.entities_empty"), panelX + PANEL_WIDTH / 2,
+                    listTop + 4, COLOR_TEXT_DIM);
+            return;
+        }
+        boolean canAssign = facade.canAssignMmdEntities();
+        for (int i = 0; i < entityPerformers.size(); i++) {
+            StageLobbyViewModel.EntityPerformerView entity = entityPerformers.get(i);
+            int y = rowY(listTop, i, memberScroll);
+            if (y + LIST_ROW_HEIGHT < listTop || y > listBottom) continue;
+            boolean hovered = isRowHovered(mouseX, mouseY, y, listBottom);
+            if (hovered) {
+                hoveredEntityIndex = i;
+                fillRow(graphics, y, COLOR_ROW_HOVER);
+            } else {
+                fillRow(graphics, y, COLOR_ROW);
+            }
+            drawCheckbox(graphics, panelX + PANEL_PADDING, y + 4, entity.selected());
+            String label = shorten(entity.name() + " / " + entity.modelName(), 20);
+            graphics.drawString(font, label, panelX + PANEL_PADDING + 12, y + 4,
+                    canAssign ? COLOR_TEXT : COLOR_TEXT_MUTED, false);
+        }
+    }
+
+    private void drawTab(GuiGraphics graphics, int x, int y, int width, String label,
+                         boolean selected, boolean hovered) {
+        int background = selected ? COLOR_ACTION_HOVER : hovered ? COLOR_ROW_HOVER : COLOR_ROW;
+        graphics.fill(x, y, x + width, y + BUTTON_HEIGHT, background);
+        graphics.drawCenteredString(font, shorten(label, 12), x + width / 2, y + 4,
+                selected ? COLOR_ACCENT : COLOR_TEXT);
     }
 
     private void renderGuestMembers(GuiGraphics graphics, int mouseX, int mouseY) {
@@ -329,7 +407,8 @@ final class StageAssignPanel {
     }
 
     private float maxMemberScroll() {
-        int count = facade.isSessionMember() ? memberViews.size() : hostEntries.size();
+        int count = facade.isSessionMember() ? memberViews.size()
+                : showEntityPerformers ? entityPerformers.size() : hostEntries.size();
         return Math.max(0.0f, count * (LIST_ROW_HEIGHT + ROW_GAP) - (listBottom - listTop));
     }
 

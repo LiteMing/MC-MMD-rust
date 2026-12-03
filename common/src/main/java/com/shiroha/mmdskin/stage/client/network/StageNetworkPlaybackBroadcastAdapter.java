@@ -28,7 +28,8 @@ public final class StageNetworkPlaybackBroadcastAdapter implements StagePlayback
                 request.sessionId(),
                 request.descriptor(),
                 request.heightOffset(),
-                request.startFrame()
+                request.startFrame(),
+                request.stageEntityPerformers()
         );
     }
 

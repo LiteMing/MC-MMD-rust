@@ -5,9 +5,14 @@ import com.shiroha.mmdskin.bridge.runtime.NativeAnimationPort;
 import com.shiroha.mmdskin.config.PathConstants;
 import com.shiroha.mmdskin.config.StageConfig;
 import com.shiroha.mmdskin.config.StagePack;
+import com.shiroha.mmdskin.entity.ModelEntityTarget;
+import com.shiroha.mmdskin.entity.NearbyMmdEntities;
 import com.shiroha.mmdskin.stage.client.camera.MMDCameraController;
+import com.shiroha.mmdskin.stage.client.StageClientContext;
+import com.shiroha.mmdskin.stage.client.sync.StageAnimSyncHelper;
 import com.shiroha.mmdskin.stage.client.playback.port.StageLocalModelBindingPort;
 import com.shiroha.mmdskin.stage.client.playback.port.StagePlaybackRuntimePort;
+import com.shiroha.mmdskin.stage.client.playback.StageLocalPlaybackPreferences;
 import com.shiroha.mmdskin.stage.domain.model.StageDescriptor;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -16,6 +21,7 @@ import java.io.File;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
 
@@ -27,6 +33,7 @@ public final class DefaultStagePlaybackRuntime implements StagePlaybackRuntimePo
     private final StageLocalModelBindingPort localModelBindingPort;
     private final NativeAnimationPort animationPort;
     private final MMDCameraController cameraController;
+    private boolean localModelRebindPending;
 
     public DefaultStagePlaybackRuntime(StageLocalModelBindingPort localModelBindingPort,
                                        NativeAnimationPort animationPort,
@@ -49,6 +56,7 @@ public final class DefaultStagePlaybackRuntime implements StagePlaybackRuntimePo
 
     @Override
     public void exitStageSelection() {
+        localModelRebindPending = false;
         cameraController.setWaitingForHost(false);
         if (cameraController.isInStageMode()) {
             cameraController.exitStageMode();
@@ -57,6 +65,7 @@ public final class DefaultStagePlaybackRuntime implements StagePlaybackRuntimePo
 
     @Override
     public void stopActivePlaybackForRemoteEnd() {
+        localModelRebindPending = false;
         cameraController.setWaitingForHost(false);
         if (cameraController.isWatching()) {
             cameraController.exitWatchMode(false);
@@ -74,6 +83,26 @@ public final class DefaultStagePlaybackRuntime implements StagePlaybackRuntimePo
     public void applyInitialFrameSync(float frame) {
         cameraController.onFrameSync(frame);
         cameraController.syncAudioPosition(frame / VMD_FPS);
+    }
+
+    public void requestLocalModelRebind() {
+        if (cameraController.getMotionAnimationHandle() != 0L) {
+            localModelRebindPending = true;
+        }
+    }
+
+    public void tickLocalModelRebind() {
+        if (!localModelRebindPending) return;
+        if (!cameraController.isPlaying() && !cameraController.isWatching()) {
+            localModelRebindPending = false;
+            return;
+        }
+        var binding = localModelBindingPort.rebindLocalModel(
+                cameraController.getMotionAnimationHandle(), cameraController.getCurrentFrame());
+        if (binding.isEmpty()) return;
+        cameraController.updateLocalStageModelBinding(
+                binding.get().modelHandle(), binding.get().modelName());
+        localModelRebindPending = false;
     }
 
     @Override
@@ -159,7 +188,9 @@ public final class DefaultStagePlaybackRuntime implements StagePlaybackRuntimePo
             return HostStartResult.failed();
         }
         StageDescriptor remoteDescriptor = buildRemoteStageDescriptor(sessionDescriptor, null);
-        return HostStartResult.success(sessionDescriptor, remoteDescriptor);
+        List<UUID> entityPerformers = selectedStageEntityPerformers();
+        StageAnimSyncHelper.getInstance().startEntityPerformers(entityPerformers, mergedAnim, 0f);
+        return HostStartResult.success(sessionDescriptor, remoteDescriptor, entityPerformers);
     }
 
     @Override
@@ -238,6 +269,8 @@ public final class DefaultStagePlaybackRuntime implements StagePlaybackRuntimePo
                 }
                 if (mergedAnim != 0) localModelBinding = localModelBindingPort.bindLocalModel(mergedAnim);
                 cameraController.setWatchMotion(mergedAnim, localModelBinding.modelHandle(), localModelBinding.modelName());
+                StageAnimSyncHelper.getInstance().startEntityPerformers(
+                        request.stageEntityPerformers(), mergedAnim, request.startFrame() == null ? 0f : request.startFrame());
                 if (audioPath != null && !audioPath.isEmpty()) {
                     cameraController.loadWatchAudio(audioPath);
                 }
@@ -263,6 +296,8 @@ public final class DefaultStagePlaybackRuntime implements StagePlaybackRuntimePo
                 LOGGER.warn("[多人舞台] 启动播放失败");
                 return GuestStartResult.failed();
             }
+            StageAnimSyncHelper.getInstance().startEntityPerformers(
+                    request.stageEntityPerformers(), mergedAnim, request.startFrame() == null ? 0f : request.startFrame());
             return GuestStartResult.success(
                     effectiveDescriptor,
                     buildRemoteStageDescriptor(effectiveDescriptor, motionPackName)
@@ -329,6 +364,19 @@ public final class DefaultStagePlaybackRuntime implements StagePlaybackRuntimePo
         remoteDescriptor.setCameraFile(null);
         remoteDescriptor.setAudioFile(null);
         return remoteDescriptor.isValid() ? remoteDescriptor : null;
+    }
+
+    private List<UUID> selectedStageEntityPerformers() {
+        var player = StageClientContext.minecraft().player;
+        if (player == null || !player.hasPermissions(2)) return List.of();
+        Set<UUID> nearbyModels = NearbyMmdEntities.scan(false).stream()
+                .filter(target -> !target.player() && target.modelName() != null)
+                .map(ModelEntityTarget::uuid)
+                .collect(Collectors.toSet());
+        return StageLocalPlaybackPreferences.getInstance().getSelectedStageEntities().stream()
+                .filter(nearbyModels::contains)
+                .limit(16)
+                .toList();
     }
 
     private void cleanupHandles(long mergedAnim, long cameraAnim) {

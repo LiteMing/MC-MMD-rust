@@ -46,6 +46,7 @@ public final class NativeRuntimeBridge implements
                     physicsConfig.debugLog());
             nativeFunc().SetBreastAndAntiClippingConfig(
                     physicsConfig.breastPhysicsEnabled(),
+                    physicsConfig.breastPhysicsMode(),
                     physicsConfig.breastPhysicsStrength(),
                     physicsConfig.breastPhysicsStiffness(),
                     physicsConfig.breastPhysicsDamping(),

@@ -1,15 +1,22 @@
 package com.shiroha.mmdskin.stage.client.sync;
 
 import com.shiroha.mmdskin.bridge.runtime.NativeAnimationPort;
+import com.shiroha.mmdskin.compat.maid.runtime.MaidMMDModelManager;
 import com.shiroha.mmdskin.config.PathConstants;
+import com.shiroha.mmdskin.entity.NearbyMmdEntities;
+import com.shiroha.mmdskin.model.runtime.ModelRequestKey;
 import com.shiroha.mmdskin.model.runtime.ManagedModel;
 import com.shiroha.mmdskin.player.model.PlayerModelResolver;
 import com.shiroha.mmdskin.player.runtime.MmdSkinRendererPlayerHelper;
+import com.shiroha.mmdskin.render.bootstrap.ClientRenderRuntime;
+import com.shiroha.mmdskin.render.entity.MobReplacementService;
 import com.shiroha.mmdskin.stage.client.StageClientRuntime;
 import com.shiroha.mmdskin.stage.client.camera.port.StageFrameQueryPort;
 import com.shiroha.mmdskin.stage.domain.model.StageDescriptor;
 import net.minecraft.client.Minecraft;
 import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.Entity;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
@@ -27,10 +34,14 @@ public final class StageAnimSyncHelper {
     private static final int MAX_RETRY_TICKS = 100;
 
     private final Map<UUID, RemoteStageBinding> remoteStageModels = new ConcurrentHashMap<>();
+    private final Map<UUID, ManagedModel> stageEntityModels = new ConcurrentHashMap<>();
+    private final java.util.Set<UUID> stageEntityPerformers = ConcurrentHashMap.newKeySet();
     private final Map<UUID, PendingStageAnim> pendingAnims = new ConcurrentHashMap<>();
     private final StageFrameQueryPort frameQueryPort;
     private final NativeAnimationPort animationPort;
     private UUID remoteSessionId;
+    private long stageEntityMotionHandle;
+    private float stageEntityFrame;
 
     private record RemoteStageBinding(ManagedModel model, long motionHandle) {}
 
@@ -119,6 +130,7 @@ public final class StageAnimSyncHelper {
 
     public void tickPending() {
         synchronizeSession(StageClientRuntime.get().sessionService().getSessionId());
+        updateStageEntityPerformers(stageEntityFrame);
         if (pendingAnims.isEmpty()) {
             return;
         }
@@ -159,6 +171,7 @@ public final class StageAnimSyncHelper {
         if (Objects.equals(remoteSessionId, sessionId)) return;
         remoteSessionId = sessionId;
         pendingAnims.clear();
+        stopStageEntityPerformers();
         var level = Minecraft.getInstance().level;
         for (UUID playerId : remoteStageModels.keySet()) {
             cleanupRemoteStageAnim(playerId, level == null ? null : level.getPlayerByUUID(playerId));
@@ -179,25 +192,95 @@ public final class StageAnimSyncHelper {
 
     public void syncLocalFrame(float frame) {
         Minecraft minecraft = Minecraft.getInstance();
-        if (minecraft.player == null) {
-            return;
+        if (minecraft.player != null) {
+            PlayerModelResolver.Result resolved = PlayerModelResolver.resolve(minecraft.player);
+            if (resolved != null && resolved.model().entityState().playStageAnim) {
+                long modelHandle = resolved.model().modelInstance().getModelHandle();
+                if (modelHandle != 0L) animationPort.seekLayer(modelHandle, 0, frame);
+            }
         }
-        PlayerModelResolver.Result resolved = PlayerModelResolver.resolve(minecraft.player);
-        if (resolved == null || !resolved.model().entityState().playStageAnim) {
-            return;
+        stageEntityFrame = Math.max(0f, frame);
+        updateStageEntityPerformers(stageEntityFrame);
+    }
+
+    public synchronized List<UUID> startEntityPerformers(List<UUID> entityIds, long motionHandle, float startFrame) {
+        stopStageEntityPerformers();
+        if (motionHandle == 0L || entityIds == null || entityIds.isEmpty()) return List.of();
+        for (UUID entityId : entityIds) {
+            if (entityId != null && stageEntityPerformers.size() < 16) stageEntityPerformers.add(entityId);
         }
-        long modelHandle = resolved.model().modelInstance().getModelHandle();
-        if (modelHandle != 0L) {
-            animationPort.seekLayer(modelHandle, 0, frame);
+        if (stageEntityPerformers.isEmpty()) return List.of();
+        stageEntityMotionHandle = motionHandle;
+        stageEntityFrame = Math.max(0f, startFrame);
+        updateStageEntityPerformers(stageEntityFrame);
+        return List.copyOf(stageEntityPerformers);
+    }
+
+    public synchronized void stopStageEntityPerformers() {
+        for (ManagedModel model : stageEntityModels.values()) {
+            MmdSkinRendererPlayerHelper.resetModelAnimationState(model);
         }
+        stageEntityModels.clear();
+        stageEntityPerformers.clear();
+        stageEntityMotionHandle = 0L;
+        stageEntityFrame = 0f;
     }
 
     public void disconnect() {
         remoteSessionId = null;
         pendingAnims.clear();
+        stopStageEntityPerformers();
         for (UUID playerId : remoteStageModels.keySet()) {
             cleanupRemoteStageAnim(playerId, null);
         }
+    }
+
+    private void updateStageEntityPerformers(float frame) {
+        if (stageEntityMotionHandle == 0L || stageEntityPerformers.isEmpty()) return;
+        Minecraft minecraft = Minecraft.getInstance();
+        if (minecraft.level == null) return;
+
+        Map<UUID, LivingEntity> loadedEntities = new java.util.HashMap<>();
+        for (Entity entity : minecraft.level.entitiesForRendering()) {
+            if (entity instanceof LivingEntity living && !(living instanceof Player) && living.isAlive()) {
+                loadedEntities.put(living.getUUID(), living);
+            }
+        }
+
+        for (UUID entityId : List.copyOf(stageEntityPerformers)) {
+            LivingEntity entity = loadedEntities.get(entityId);
+            if (entity == null) continue;
+            String modelName = NearbyMmdEntities.resolveModelName(entity, false);
+            if (modelName == null) {
+                resetStageEntityModel(entityId);
+                continue;
+            }
+            ManagedModel model = resolveEntityModel(entity, modelName);
+            if (model == null) continue;
+
+            ManagedModel previous = stageEntityModels.get(entityId);
+            if (previous != model) {
+                resetStageEntityModel(entityId);
+                MmdSkinRendererPlayerHelper.startStageAnimation(model, stageEntityMotionHandle);
+                stageEntityModels.put(entityId, model);
+            } else if (!model.entityState().playStageAnim) {
+                MmdSkinRendererPlayerHelper.startStageAnimation(model, stageEntityMotionHandle);
+            }
+            long modelHandle = model.modelInstance().getModelHandle();
+            if (modelHandle != 0L) animationPort.seekLayer(modelHandle, 0, frame);
+        }
+    }
+
+    private ManagedModel resolveEntityModel(LivingEntity entity, String modelName) {
+        if (MobReplacementService.isMaidEntity(entity)) {
+            return MaidMMDModelManager.getModel(entity.getUUID());
+        }
+        return ClientRenderRuntime.get().modelRepository().acquire(ModelRequestKey.mob(entity, modelName));
+    }
+
+    private void resetStageEntityModel(UUID entityId) {
+        ManagedModel previous = stageEntityModels.remove(entityId);
+        if (previous != null) MmdSkinRendererPlayerHelper.resetModelAnimationState(previous);
     }
 
     private void applyStageAnim(UUID playerUUID, PlayerModelResolver.Result resolved, StageDescriptor descriptor, Long startTime) {

@@ -2,6 +2,7 @@ package com.shiroha.mmdskin.ui.selector.application;
 
 import com.shiroha.mmdskin.ui.selector.application.MaterialVisibilityApplicationService.MaterialEntryState;
 import com.shiroha.mmdskin.ui.selector.application.MaterialVisibilityApplicationService.MaterialScreenContext;
+import com.shiroha.mmdskin.entity.ModelEntityTarget;
 import com.shiroha.mmdskin.ui.selector.port.MaterialVisibilityGateway;
 import org.junit.jupiter.api.Test;
 
@@ -83,6 +84,11 @@ class MaterialVisibilityApplicationServiceTest {
 
         @Override
         public Optional<MaterialScreenContext> createMaidContext(UUID maidUuid, String maidName) {
+            return Optional.empty();
+        }
+
+        @Override
+        public Optional<MaterialScreenContext> createEntityContext(ModelEntityTarget target) {
             return Optional.empty();
         }
 

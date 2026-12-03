@@ -170,6 +170,19 @@ public final class StageServerSessionService {
         StageServerSession session = guard.requireHostSession(sender.getUuid(), guard.parseUUID(packet.sessionId));
         if (session == null || packet.descriptor == null || !packet.descriptor.isValid()) return;
 
+        List<String> entityPerformers = new ArrayList<>();
+        if (packet.stageEntityPerformers != null && !packet.stageEntityPerformers.isEmpty()) {
+            if (!sender.canAssignStageEntities()) return;
+            for (String rawEntityId : packet.stageEntityPerformers) {
+                UUID entityId = guard.parseUUID(rawEntityId);
+                if (entityId != null && !entityPerformers.contains(entityId.toString())
+                        && entityPerformers.size() < 16 && platform.isNearbyStageEntity(sender.getUuid(), entityId)) {
+                    entityPerformers.add(entityId.toString());
+                }
+            }
+        }
+        packet.stageEntityPerformers = List.copyOf(entityPerformers);
+
         packet.playbackServerGameTime = platform.worldTime(sender.getUuid());
         UUID targetUUID = guard.parseUUID(packet.targetPlayerId);
         if (targetUUID != null) {
@@ -358,6 +371,8 @@ public final class StageServerSessionService {
         copy.descriptor = source.descriptor != null ? source.descriptor.copy() : null;
         copy.motionPackName = source.motionPackName;
         copy.motionFiles = source.motionFiles != null ? List.copyOf(source.motionFiles) : List.of();
+        copy.stageEntityPerformers = source.stageEntityPerformers != null
+                ? List.copyOf(source.stageEntityPerformers) : List.of();
         copy.members = source.members != null ? List.copyOf(source.members) : List.of();
         return copy;
     }

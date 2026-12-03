@@ -4,6 +4,8 @@ import com.shiroha.mmdskin.stage.application.StageSessionService;
 import com.shiroha.mmdskin.stage.client.StageClientContext;
 import com.shiroha.mmdskin.stage.client.StageClientRuntime;
 import com.shiroha.mmdskin.stage.client.playback.StageLocalPlaybackPreferences;
+import com.shiroha.mmdskin.entity.ModelEntityTarget;
+import com.shiroha.mmdskin.entity.NearbyMmdEntities;
 import com.shiroha.mmdskin.stage.domain.model.StageMember;
 import com.shiroha.mmdskin.stage.domain.model.StageMemberState;
 
@@ -25,6 +27,9 @@ public final class StageLobbyViewModel {
 
     public record HostEntry(UUID uuid, String name, StageMemberState state,
                             boolean nearby, boolean useHostCamera) {
+    }
+
+    public record EntityPerformerView(UUID uuid, String name, String modelName, boolean selected) {
     }
 
     private final StageSessionService sessionService;
@@ -129,6 +134,37 @@ public final class StageLobbyViewModel {
         }
 
         return new ArrayList<>(result.values());
+    }
+
+    public List<EntityPerformerView> getNearbyMmdEntities() {
+        Set<UUID> selected = Set.copyOf(localPlaybackPreferences.getSelectedStageEntities());
+        List<ModelEntityTarget> candidates = NearbyMmdEntities.scan(false).stream()
+                .filter(target -> !target.player() && target.modelName() != null)
+                .toList();
+        localPlaybackPreferences.retainStageEntities(candidates.stream().map(ModelEntityTarget::uuid).toList());
+        return candidates.stream()
+                .map(target -> new EntityPerformerView(target.uuid(), target.displayName(), target.modelName(),
+                        selected.contains(target.uuid())))
+                .toList();
+    }
+
+    public boolean canAssignMmdEntities() {
+        var player = StageClientContext.minecraft().player;
+        return player != null && player.hasPermissions(2);
+    }
+
+    public boolean isMmdEntitySelected(UUID entityId) {
+        return localPlaybackPreferences.isStageEntitySelected(entityId);
+    }
+
+    public void toggleMmdEntity(UUID entityId) {
+        if (!canAssignMmdEntities()) return;
+        boolean nearbyBoundEntity = getNearbyMmdEntities().stream().anyMatch(target -> target.uuid().equals(entityId));
+        if (nearbyBoundEntity) localPlaybackPreferences.toggleStageEntity(entityId);
+    }
+
+    public List<UUID> getSelectedMmdEntityIds() {
+        return localPlaybackPreferences.getSelectedStageEntities();
     }
 
     public Set<UUID> getAcceptedMembers() {

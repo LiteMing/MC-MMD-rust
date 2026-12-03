@@ -51,7 +51,7 @@ public final class StageClientRuntime {
         DefaultStageCameraSessionPort sessionPort = new DefaultStageCameraSessionPort(sessionService);
         StageNetworkPlaybackBroadcastAdapter broadcastAdapter = new StageNetworkPlaybackBroadcastAdapter(sessionService);
         DefaultStageLocalModelBindingPort localModelBindingPort =
-                new DefaultStageLocalModelBindingPort((NativeScenePort) runtimeBridge);
+                new DefaultStageLocalModelBindingPort((NativeScenePort) runtimeBridge, animationBridge);
 
         Supplier<MMDCameraController> cameraSupplier = () -> {
             MMDCameraController controller = instance != null ? instance.cameraController : null;

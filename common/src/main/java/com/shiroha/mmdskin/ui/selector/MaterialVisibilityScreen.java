@@ -2,6 +2,8 @@
 package com.shiroha.mmdskin.ui.selector;
 
 import com.shiroha.mmdskin.render.shader.ModelPartPicker;
+import com.shiroha.mmdskin.entity.ModelEntityTarget;
+import com.shiroha.mmdskin.entity.NearbyMmdEntities;
 
 import com.shiroha.mmdskin.ui.chrome.TranslucentTrayChrome;
 import com.shiroha.mmdskin.ui.selector.application.MaterialVisibilityApplicationService;
@@ -11,6 +13,7 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.client.gui.components.CycleButton;
 import net.minecraft.network.chat.Component;
 import net.minecraft.util.Mth;
 import org.apache.logging.log4j.LogManager;
@@ -41,6 +44,7 @@ public class MaterialVisibilityScreen extends Screen {
 
     private MaterialScreenContext context;
     private final java.util.function.Supplier<java.util.Optional<MaterialScreenContext>> liveContext;
+    private List<ModelEntityTarget> focusTargets = List.of();
     private int selectedMorph = -1;
     private final List<MaterialEntryState> materials = new ArrayList<>();
     private final Set<Integer> initialHiddenMaterials = new HashSet<>();
@@ -50,6 +54,7 @@ public class MaterialVisibilityScreen extends Screen {
     private final SelectorSearch<MaterialEntryState> search = new SelectorSearch<>(MaterialEntryState::name,
             "gui.mmdskin.search.materials");
     private net.minecraft.client.gui.components.EditBox searchField;
+    private CycleButton<ModelEntityTarget> focusTargetPicker;
     private float targetScroll;
     private float animatedScroll;
     private int hoveredCard = -1;
@@ -75,20 +80,21 @@ public class MaterialVisibilityScreen extends Screen {
     }
 
     public MaterialVisibilityScreen(MaterialScreenContext context) {
-        this(context, () -> java.util.Optional.of(context), null);
+        this(context, () -> java.util.Optional.of(context));
     }
 
     private MaterialVisibilityScreen(MaterialScreenContext context,
-            java.util.function.Supplier<java.util.Optional<MaterialScreenContext>> liveContext, UUID subject) {
+            java.util.function.Supplier<java.util.Optional<MaterialScreenContext>> liveContext) {
         super(Component.translatable("gui.mmdskin.material_visibility.title"));
-        camera = new SkinEditorCamera(subject);
+        camera = new SkinEditorCamera(context.subjectUuid());
         this.liveContext = liveContext;
         this.context = context;
+        modelLoading = context.modelHandle() == 0L;
         loadMaterials();
     }
 
     public static MaterialVisibilityScreen createForPlayer() {
-        return SERVICE.createPlayerContext().map(ctx -> new MaterialVisibilityScreen(ctx, SERVICE::createPlayerContext, null)).orElse(null);
+        return SERVICE.createPlayerContext().map(ctx -> new MaterialVisibilityScreen(ctx, SERVICE::createPlayerContext)).orElse(null);
     }
 
     public static void openFromHotkey(Minecraft client, KeyMapping key) {
@@ -99,7 +105,15 @@ public class MaterialVisibilityScreen extends Screen {
     }
 
     public static MaterialVisibilityScreen createForMaid(UUID maidUUID, String maidName) {
-        return SERVICE.createMaidContext(maidUUID, maidName).map(ctx -> new MaterialVisibilityScreen(ctx, () -> SERVICE.createMaidContext(maidUUID, maidName), maidUUID)).orElse(null);
+        return SERVICE.createMaidContext(maidUUID, maidName)
+                .map(ctx -> new MaterialVisibilityScreen(ctx, () -> SERVICE.createMaidContext(maidUUID, maidName)))
+                .orElse(null);
+    }
+
+    public static MaterialVisibilityScreen createForEntity(ModelEntityTarget target) {
+        return SERVICE.createEntityContext(target)
+                .map(ctx -> new MaterialVisibilityScreen(ctx, () -> SERVICE.createEntityContext(target)))
+                .orElse(null);
     }
 
     com.shiroha.mmdskin.render.backend.BaseModelInstance editorModel() {
@@ -150,6 +164,7 @@ public class MaterialVisibilityScreen extends Screen {
         updateSelection();
         updateLayout();
         if (morphOpen) morphPanel.layout(layout.panel.w, height);
+        addFocusTargetPicker();
         addSearchField();
     }
 
@@ -371,12 +386,39 @@ public class MaterialVisibilityScreen extends Screen {
         setFocused(null);
         clearWidgets();
         updateLayout();
+        focusTargetPicker = null;
+        addFocusTargetPicker();
         addSearchField();
     }
 
     private void addSearchField() {
         searchField = addRenderableWidget(search.field(font, layout.header.x, layout.listBox.y - 20, layout.header.w,
                 () -> { targetScroll = animatedScroll = 0f; hoveredCard = -1; }));
+    }
+
+    private void addFocusTargetPicker() {
+        focusTargets = NearbyMmdEntities.scan(false);
+        if (focusTargets.isEmpty()) return;
+        ModelEntityTarget initial = focusTargets.stream()
+                .filter(target -> target.uuid().equals(context.subjectUuid()))
+                .findFirst()
+                .orElse(focusTargets.get(0));
+        focusTargetPicker = addRenderableWidget(CycleButton.builder((ModelEntityTarget target) ->
+                        Component.literal(font.plainSubstrByWidth(target.displayName(), layout.targetPicker.w - 26)))
+                .withValues(focusTargets)
+                .withInitialValue(initial)
+                .create(layout.targetPicker.x, layout.targetPicker.y, layout.targetPicker.w, layout.targetPicker.h,
+                        Component.translatable("gui.mmdskin.material_visibility.target"),
+                        (button, target) -> switchFocusTarget(target)));
+    }
+
+    private void switchFocusTarget(ModelEntityTarget target) {
+        MaterialVisibilityScreen next = createForEntity(target);
+        if (next == null) {
+            minecraft.gui.setOverlayMessage(Component.translatable("gui.mmdskin.material_visibility.loading"), false);
+            return;
+        }
+        minecraft.setScreen(next);
     }
 
     private void updateLayout() {
@@ -388,6 +430,7 @@ public class MaterialVisibilityScreen extends Screen {
 
         UiRect panel = new UiRect(panelX, panelY, panelWidth, panelHeight);
         UiRect header = new UiRect(panelX + 8, panelY + 5, panelWidth - 16, HEADER_HEIGHT);
+        UiRect targetPicker = new UiRect(header.x, header.y + 25, header.w, 14);
 
         int doneY = panel.y + panel.h - BUTTON_HEIGHT - 6;
         UiRect doneButton = new UiRect(header.x, doneY, header.w, BUTTON_HEIGHT);
@@ -403,7 +446,13 @@ public class MaterialVisibilityScreen extends Screen {
         int listBottom = morphButton.y - 4;
         int listHeight = Math.max(48, listBottom - listY);
         UiRect listBox = new UiRect(header.x, listY, header.w, listHeight);
-        layout = new Layout(panel, header, listBox, showAllButton, hideAllButton, invertButton, doneButton, morphButton);
+        layout = new Layout(panel, header, targetPicker, listBox,
+                showAllButton, hideAllButton, invertButton, doneButton, morphButton);
+        if (focusTargetPicker != null) {
+            focusTargetPicker.setX(targetPicker.x);
+            focusTargetPicker.setY(targetPicker.y);
+            focusTargetPicker.setWidth(targetPicker.w);
+        }
         if (searchField != null) {
             searchField.setX(header.x);
             searchField.setWidth(header.w);
@@ -610,6 +659,7 @@ Component.translatable(morphOpen ? "gui.mmdskin.model_morph.close" : "gui.mmdski
     private record Layout(
             UiRect panel,
             UiRect header,
+            UiRect targetPicker,
             UiRect listBox,
             UiRect showAllButton,
             UiRect hideAllButton,
@@ -619,7 +669,7 @@ Component.translatable(morphOpen ? "gui.mmdskin.model_morph.close" : "gui.mmdski
     ) {
         static Layout empty() {
             UiRect empty = UiRect.empty();
-            return new Layout(empty, empty, empty, empty, empty, empty, empty, empty);
+            return new Layout(empty, empty, empty, empty, empty, empty, empty, empty, empty);
         }
     }
 }

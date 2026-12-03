@@ -27,4 +27,9 @@ public final class DefaultStagePlayerSyncPort implements StagePlayerSyncPort {
             animSyncHelper.end(minecraft.player);
         }
     }
+
+    @Override
+    public void stopStageEntityAnimations() {
+        animSyncHelper.stopStageEntityPerformers();
+    }
 }

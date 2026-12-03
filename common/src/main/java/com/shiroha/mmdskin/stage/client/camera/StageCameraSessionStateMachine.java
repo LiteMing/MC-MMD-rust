@@ -55,6 +55,10 @@ final class StageCameraSessionStateMachine {
                 || state == StageState.INTRO || state == StageState.OUTRO;
     }
 
+    boolean shouldBlockWorldInput(boolean screenOpen) {
+        return shouldBlockInput() && !screenOpen;
+    }
+
     void enterIntro() {
         state = StageState.INTRO;
     }

@@ -18,7 +18,8 @@ public abstract class MinecraftMixin {
 
     @Inject(method = "pauseGame", at = @At("HEAD"), cancellable = true)
     private void onPauseGame(boolean showPauseMenu, CallbackInfo ci) {
-        if (MMDCameraController.getInstance().isActive()) {
+        Minecraft minecraft = (Minecraft) (Object) this;
+        if (MMDCameraController.getInstance().isActive() && minecraft.screen == null) {
             ci.cancel();
         }
     }

@@ -21,6 +21,7 @@ public final class StagePacket {
     public StageDescriptor descriptor;
     public String motionPackName;
     public List<String> motionFiles = Collections.emptyList();
+    public List<String> stageEntityPerformers = Collections.emptyList();
     public List<StageMemberSnapshot> members = Collections.emptyList();
 
     public StagePacket() {

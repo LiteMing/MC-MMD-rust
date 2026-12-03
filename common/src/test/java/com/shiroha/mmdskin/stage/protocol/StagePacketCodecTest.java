@@ -27,6 +27,7 @@ class StagePacketCodecTest {
         packet.descriptor = new StageDescriptor("demo_pack", List.of("dance_a.vmd", "dance_b.vmd"), "camera.vmd", "music.ogg");
         packet.motionPackName = "guest_pack";
         packet.motionFiles = List.of("dance_b.vmd");
+        packet.stageEntityPerformers = List.of("performer-a", "performer-b");
         packet.members = List.of(new StageMemberSnapshot("member-1", "Alice", "READY", "HOST_CAMERA"));
 
         String encoded = StagePacketCodec.encode(packet);
@@ -46,6 +47,7 @@ class StagePacketCodecTest {
         assertEquals(List.of("dance_a.vmd", "dance_b.vmd"), decoded.descriptor.getMotionFiles());
         assertEquals("guest_pack", decoded.motionPackName);
         assertEquals(List.of("dance_b.vmd"), decoded.motionFiles);
+        assertEquals(List.of("performer-a", "performer-b"), decoded.stageEntityPerformers);
         assertEquals("camera.vmd", decoded.descriptor.getCameraFile());
         assertEquals("music.ogg", decoded.descriptor.getAudioFile());
         assertEquals(1, decoded.members.size());

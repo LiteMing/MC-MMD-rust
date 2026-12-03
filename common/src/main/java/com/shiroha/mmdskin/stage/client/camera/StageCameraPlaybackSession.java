@@ -57,6 +57,11 @@ final class StageCameraPlaybackSession {
         }
     }
 
+    void updateModelBinding(long modelHandle, String modelName) {
+        this.modelHandle = modelHandle;
+        this.modelName = modelName;
+    }
+
     StagePlaybackAdvance advance(float deltaTime,
                                  float fps,
                                  float catchupSpeedMax,

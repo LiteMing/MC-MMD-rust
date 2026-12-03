@@ -3,6 +3,9 @@
 use once_cell::sync::Lazy;
 use std::sync::RwLock;
 
+pub const BREAST_PHYSICS_MODE_LIGHTWEIGHT: i32 = 0;
+pub const BREAST_PHYSICS_MODE_MMD_EXTENDED: i32 = 1;
+
 /// 物理配置
 #[derive(Debug, Clone)]
 pub struct PhysicsConfig {
@@ -27,6 +30,8 @@ pub struct PhysicsConfig {
     pub debug_log: bool,
     /// 是否启用轻量级乳摇物理（无刚体模型程序化弹簧 + m=2 刚体扭矩激励）
     pub breast_physics_enabled: bool,
+    /// 乳摇物理模式：0 为轻量，1 为 MMD 多轴旋转惯性
+    pub breast_physics_mode: i32,
     /// 乳摇幅度倍率（默认 1.0）
     pub breast_physics_strength: f32,
     /// 乳摇弹性/回弹频率倍率（默认 1.0）
@@ -51,6 +56,7 @@ impl Default for PhysicsConfig {
             joints_enabled: true,
             debug_log: false,
             breast_physics_enabled: true,
+            breast_physics_mode: BREAST_PHYSICS_MODE_LIGHTWEIGHT,
             breast_physics_strength: 1.0,
             breast_physics_stiffness: 1.0,
             breast_physics_damping: 1.0,
@@ -102,6 +108,7 @@ pub fn update_core_config(
 /// 更新乳摇物理与防穿模配置
 pub fn update_breast_and_anti_clipping_config(
     breast_physics_enabled: bool,
+    breast_physics_mode: i32,
     breast_physics_strength: f32,
     breast_physics_stiffness: f32,
     breast_physics_damping: f32,
@@ -109,6 +116,8 @@ pub fn update_breast_and_anti_clipping_config(
 ) {
     let mut cfg = PHYSICS_CONFIG.write().unwrap_or_else(|e| e.into_inner());
     cfg.breast_physics_enabled = breast_physics_enabled;
+    cfg.breast_physics_mode =
+        breast_physics_mode.clamp(BREAST_PHYSICS_MODE_LIGHTWEIGHT, BREAST_PHYSICS_MODE_MMD_EXTENDED);
     cfg.breast_physics_strength = if breast_physics_strength.is_finite() {
         breast_physics_strength.clamp(0.0, 2.5)
     } else {
