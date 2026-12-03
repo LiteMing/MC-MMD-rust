@@ -73,6 +73,25 @@ class StageCameraPlaybackSessionTest {
         assertTrue(session.shouldBroadcastFrameSync(2));
     }
 
+    @Test
+    void seekClearsDriftAndUsesTheLongestTrackAtTheSelectedSpeed() {
+        StageCameraPlaybackSession session = new StageCameraPlaybackSession();
+        session.configureStagePlayback(10L, 20L, 30L, "miku", 0f,
+                new FakeAnimationPort(true, true, 180f, 120f));
+        session.extendMaxFrame(210f);
+        session.setPlaybackSpeed(1.5f);
+        session.setTargetSyncFrame(0f);
+
+        session.seek(160f);
+
+        StagePlaybackAdvance advance = session.advance(0.5f, 30f, 1.15f, 0.85f, 2f);
+        assertEquals(182.5f, advance.frame());
+        assertFalse(advance.completed());
+        assertEquals(1.5f, advance.effectiveSpeed());
+        session.seek(300f);
+        assertEquals(210f, session.currentFrame());
+    }
+
     private static final class FakeAnimationPort implements NativeAnimationPort {
         private final boolean motionHasCamera;
         private final boolean cameraHasCamera;

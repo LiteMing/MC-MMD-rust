@@ -68,10 +68,14 @@ public final class StagePlaybackCoordinator {
     }
 
     public void handleFrameSync(UUID hostUUID, UUID sessionId, Float frame) {
+        handleFrameSync(hostUUID, sessionId, frame, null, false);
+    }
+
+    public void handleFrameSync(UUID hostUUID, UUID sessionId, Float frame, Float speed, boolean seek) {
         if (frame == null || !sessionPort.matchesCurrentSession(hostUUID, sessionId)) {
             return;
         }
-        runtime.applyFrameSync(frame);
+        runtime.applyFrameSync(frame, speed, seek);
     }
 
     public void handlePlaybackStart(UUID hostUUID, UUID sessionId, StagePlaybackStartRequest request) {

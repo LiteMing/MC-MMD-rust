@@ -120,12 +120,30 @@ public final class StageNetworkHandler {
         sendStagePacket(packet);
     }
 
-    public static void sendFrameSync(UUID sessionId, float currentFrame) {
+    public static void sendFrameSync(UUID sessionId, float currentFrame, float speed, boolean seek) {
         StagePacket packet = new StagePacket(StagePacketType.FRAME_SYNC);
         if (sessionId != null) {
             packet.sessionId = sessionId.toString();
         }
         packet.frame = currentFrame;
+        packet.playbackSpeed = speed;
+        packet.seek = seek;
+        sendStagePacket(packet);
+    }
+
+    public static void startStageEntities(UUID sessionId, java.util.List<UUID> entityIds) {
+        if (sessionId == null || entityIds == null || entityIds.isEmpty()) return;
+        StagePacket packet = new StagePacket(StagePacketType.STAGE_ENTITIES_START);
+        packet.sessionId = sessionId.toString();
+        packet.stageEntityPerformers = entityIds.stream().filter(java.util.Objects::nonNull).limit(16)
+                .map(UUID::toString).toList();
+        sendStagePacket(packet);
+    }
+
+    public static void stopStageEntities(UUID sessionId) {
+        if (sessionId == null) return;
+        StagePacket packet = new StagePacket(StagePacketType.STAGE_ENTITIES_STOP);
+        packet.sessionId = sessionId.toString();
         sendStagePacket(packet);
     }
 

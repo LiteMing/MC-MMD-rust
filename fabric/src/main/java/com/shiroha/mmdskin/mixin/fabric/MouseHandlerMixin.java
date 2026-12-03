@@ -22,15 +22,17 @@ public abstract class MouseHandlerMixin {
         MMDCameraController controller = MMDCameraController.getInstance();
         if (!controller.shouldBlockWorldInput()) return;
 
-        if (action == 1 && button == 1 && controller.isPlaying()) {
-            controller.toggleMouseGrab();
+        if (action == 1 && button == 1 && controller.hasPlaybackControls()) {
+            controller.openPlaybackControls();
         }
         ci.cancel();
     }
 
     @Inject(method = "turnPlayer", at = @At("HEAD"), cancellable = true)
     private void onStageTurnPlayer(CallbackInfo ci) {
-        if (MMDCameraController.getInstance().shouldBlockInput()) {
+        MMDCameraController controller = MMDCameraController.getInstance();
+        if (controller.shouldBlockInput()) {
+            controller.turnFreeCamera(this.accumulatedDX, this.accumulatedDY);
             this.accumulatedDX = 0.0;
             this.accumulatedDY = 0.0;
             ci.cancel();

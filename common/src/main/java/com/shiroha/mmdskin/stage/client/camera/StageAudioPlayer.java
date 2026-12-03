@@ -147,10 +147,21 @@ public class StageAudioPlayer {
         return AL10.alGetSourcef(alSource, AL11.AL_SEC_OFFSET);
     }
     
+    public void setPlaybackSpeed(float speed) {
+        if (initialized && Math.abs(AL10.alGetSourcef(alSource, AL10.AL_PITCH) - speed) > 0.001f) {
+            AL10.alSourcef(alSource, AL10.AL_PITCH, speed);
+        }
+    }
+
     public void setPlaybackPosition(float seconds) {
         if (!initialized) return;
-        seconds = Math.max(0, Math.min(seconds, durationSeconds));
-        AL10.alSourcef(alSource, AL11.AL_SEC_OFFSET, seconds);
+        if (seconds >= durationSeconds) {
+            stop();
+            return;
+        }
+        int state = AL10.alGetSourcei(alSource, AL10.AL_SOURCE_STATE);
+        AL10.alSourcef(alSource, AL11.AL_SEC_OFFSET, Math.max(0, seconds));
+        if (state == AL10.AL_STOPPED || state == AL10.AL_INITIAL) AL10.alSourcePlay(alSource);
     }
     
     public void setVolume(float vol) {

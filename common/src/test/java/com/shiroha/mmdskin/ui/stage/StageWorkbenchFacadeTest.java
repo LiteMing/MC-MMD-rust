@@ -25,17 +25,18 @@ class StageWorkbenchFacadeTest {
         StageWorkbenchFacade facade = new StageWorkbenchFacade(
                 lobbyAccess,
                 () -> packs,
-                (pack, cinematicMode, cameraHeightOffset, selectedMotionFileName) -> true,
+                (pack, cinematicMode, cameraHeightOffset, selectedMotionFileName, localPlayerPerforms) -> true,
                 new FakeSelectionLifecycle(),
                 configAccess
         );
 
-        facade.savePreferences("beta", false, 1.25f, 0.65f);
+        facade.savePreferences("beta", false, 1.25f, 0.65f, false);
 
         assertEquals("beta", facade.loadPreferences().lastStagePack());
         assertFalse(facade.loadPreferences().cinematicMode());
         assertEquals(1.25f, facade.loadPreferences().cameraHeightOffset());
         assertEquals(0.65f, facade.loadPreferences().audioVolume());
+        assertFalse(facade.loadPreferences().localPlayerPerforms());
         assertEquals(packs, facade.loadStagePacks());
     }
 
@@ -197,7 +198,8 @@ class StageWorkbenchFacadeTest {
         private String lastMotionFileName;
 
         @Override
-        public boolean start(StagePack pack, boolean cinematicMode, float cameraHeightOffset, String selectedMotionFileName) {
+        public boolean start(StagePack pack, boolean cinematicMode, float cameraHeightOffset,
+                             String selectedMotionFileName, boolean localPlayerPerforms) {
             this.lastPackName = pack.getName();
             this.lastCinematicMode = cinematicMode;
             this.lastCameraHeightOffset = cameraHeightOffset;

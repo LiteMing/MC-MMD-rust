@@ -194,6 +194,33 @@ class StageServerSessionServiceTest {
         assertTrue(platform.playbackPackets().isEmpty());
     }
 
+    @Test
+    void shouldTemporarilyDisableAndRestoreSelectedStageMobAi() {
+        UUID hostId = UUID.randomUUID();
+        UUID memberId = UUID.randomUUID();
+        UUID entityId = UUID.randomUUID();
+        UUID sessionId = UUID.randomUUID();
+        FakePlatform platform = new FakePlatform(
+                player(hostId, "Host", true),
+                player(memberId, "Member"));
+        platform.nearbyStageEntities.add(entityId);
+        platform.stageEntityNoAi.put(entityId, false);
+        establishAcceptedSession(platform, hostId, memberId, sessionId);
+
+        StagePacket start = new StagePacket(StagePacketType.STAGE_ENTITIES_START);
+        start.sessionId = sessionId.toString();
+        start.stageEntityPerformers = List.of(entityId.toString());
+        service.handlePacket(platform, platform.findPlayer(hostId), encode(start));
+
+        assertTrue(platform.stageEntityNoAi.get(entityId));
+
+        StagePacket stop = new StagePacket(StagePacketType.STAGE_ENTITIES_STOP);
+        stop.sessionId = sessionId.toString();
+        service.handlePacket(platform, platform.findPlayer(hostId), encode(stop));
+
+        assertEquals(false, platform.stageEntityNoAi.get(entityId));
+    }
+
     private void establishAcceptedSession(FakePlatform platform, UUID hostId, UUID memberId, UUID sessionId) {
         StagePacket invite = new StagePacket(StagePacketType.INVITE_REQUEST);
         invite.sessionId = sessionId.toString();
@@ -234,6 +261,7 @@ class StageServerSessionServiceTest {
         private final Map<UUID, StageServerPlayer> players = new LinkedHashMap<>();
         private final List<SentPacket> packets = new ArrayList<>();
         private final Set<UUID> nearbyStageEntities = new HashSet<>();
+        private final Map<UUID, Boolean> stageEntityNoAi = new LinkedHashMap<>();
 
         private FakePlatform(StageServerPlayer... players) {
             for (StageServerPlayer player : players) {
@@ -254,6 +282,14 @@ class StageServerSessionServiceTest {
         @Override
         public boolean isNearbyStageEntity(UUID playerId, UUID entityId) {
             return nearbyStageEntities.contains(entityId);
+        }
+
+        @Override
+        public Runnable pauseStageEntity(UUID playerId, UUID entityId) {
+            if (!nearbyStageEntities.contains(entityId)) return null;
+            boolean original = stageEntityNoAi.getOrDefault(entityId, false);
+            stageEntityNoAi.put(entityId, true);
+            return () -> stageEntityNoAi.put(entityId, original);
         }
 
         @Override

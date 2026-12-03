@@ -100,23 +100,20 @@ public class StagePack {
     private static List<AudioFileInfo> scanAudioFiles(File dir) {
         List<AudioFileInfo> results = new ArrayList<>();
 
-        File[] files = dir.listFiles((d, name) -> {
-            String lower = name.toLowerCase();
-            for (String ext : PathConstants.AUDIO_EXTENSIONS) {
-                if (lower.endsWith(ext)) return true;
-            }
-            return false;
-        });
-        if (files == null) return results;
-
-        for (File file : files) {
-            String ext = "";
-            int dot = file.getName().lastIndexOf('.');
-            if (dot >= 0) ext = file.getName().substring(dot + 1).toUpperCase();
-            results.add(new AudioFileInfo(file.getName(), file.getAbsolutePath(), ext));
+        var root = dir.toPath();
+        try (var paths = java.nio.file.Files.walk(root)) {
+            paths.filter(path -> java.nio.file.Files.isRegularFile(path, java.nio.file.LinkOption.NOFOLLOW_LINKS))
+                    .forEach(path -> {
+                        String name = root.relativize(path).toString().replace('\\', '/');
+                        if (!com.shiroha.mmdskin.stage.domain.model.StageDescriptor.isAudioFileName(name)) return;
+                        String format = name.substring(name.lastIndexOf('.') + 1).toUpperCase(java.util.Locale.ROOT);
+                        results.add(new AudioFileInfo(name, path.toAbsolutePath().toString(), format));
+                    });
+        } catch (java.io.IOException | java.io.UncheckedIOException error) {
+            logger.warn("Could not scan stage audio in {}", dir, error);
         }
-
-        results.sort((a, b) -> a.name.compareToIgnoreCase(b.name));
+        results.sort(java.util.Comparator.comparing((AudioFileInfo file) -> file.name.contains("/"))
+                .thenComparing(file -> file.name, String.CASE_INSENSITIVE_ORDER).thenComparing(file -> file.name));
         return results;
     }
 

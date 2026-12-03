@@ -13,6 +13,7 @@ import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.LivingEntity;
+import com.shiroha.mmdskin.stage.server.application.StageMobAi;
 import net.minecraft.world.entity.player.Player;
 
 import java.util.List;
@@ -75,6 +76,11 @@ public final class FabricStageSessionRegistry {
             return !player.serverLevel().getEntitiesOfClass(LivingEntity.class,
                     player.getBoundingBox().inflate(32.0), entity -> entity.getUUID().equals(entityId)
                             && entity.isAlive() && !(entity instanceof Player)).isEmpty();
+        }
+
+        @Override
+        public Runnable pauseStageEntity(UUID playerId, UUID entityId) {
+            return StageMobAi.pause(server.getPlayerList().getPlayer(playerId), entityId);
         }
 
         @Override

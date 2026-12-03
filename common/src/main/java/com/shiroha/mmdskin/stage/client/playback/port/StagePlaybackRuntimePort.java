@@ -52,10 +52,20 @@ public interface StagePlaybackRuntimePort {
 
     void applyFrameSync(float frame);
 
+    default void applyFrameSync(float frame, Float speed, boolean seek) {
+        applyFrameSync(frame);
+    }
+
     void applyInitialFrameSync(float frame);
 
     HostStartResult startHostPlayback(StagePack pack, boolean cinematicMode,
                                       float cameraHeightOffset, String selectedMotionFileName);
+
+    default HostStartResult startHostPlayback(StagePack pack, boolean cinematicMode,
+                                              float cameraHeightOffset, String selectedMotionFileName,
+                                              boolean localPlayerPerforms) {
+        return startHostPlayback(pack, cinematicMode, cameraHeightOffset, selectedMotionFileName);
+    }
 
     GuestStartResult startGuestPlayback(UUID hostUUID, StagePlaybackStartRequest request, boolean useHostCamera);
 }

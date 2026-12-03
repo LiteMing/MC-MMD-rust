@@ -27,6 +27,7 @@ class StageHostPlaybackServiceTest {
     void shouldNotifyAcceptedMembersThroughPorts() {
         UUID hostId = UUID.randomUUID();
         UUID memberId = UUID.randomUUID();
+        UUID performerId = UUID.randomUUID();
 
         StageSessionService sessionService = new StageSessionService(
                 new FakeLocalPlayerContext(hostId).withName(hostId, "Host").withName(memberId, "Member"),
@@ -40,7 +41,8 @@ class StageHostPlaybackServiceTest {
 
         FakeRuntime runtime = new FakeRuntime(StagePlaybackRuntimePort.HostStartResult.success(
                 new StageDescriptor("host_pack", List.of("dance.vmd"), "camera.vmd", "song.ogg"),
-                new StageDescriptor("host_pack", List.of("dance.vmd"), null, null)
+                new StageDescriptor("host_pack", List.of("dance.vmd"), null, null),
+                List.of(performerId)
         ));
         FakeBroadcast broadcast = new FakeBroadcast();
         StageHostPlaybackService hostPlaybackService = new StageHostPlaybackService(
@@ -49,13 +51,15 @@ class StageHostPlaybackServiceTest {
                 new DefaultStageCameraSessionPort(sessionService)
         );
 
-        assertTrue(hostPlaybackService.startPack(null, true, 1.25f, "dance.vmd"));
+        assertTrue(hostPlaybackService.startPack(null, true, 1.25f, "dance.vmd", false));
         assertEquals(1, runtime.hostStartCalls);
         assertEquals(1, broadcast.stageWatchCalls.size());
         assertEquals(memberId, broadcast.stageWatchCalls.get(0).targetUUID());
         assertEquals(sessionId, broadcast.stageWatchCalls.get(0).sessionId());
         assertEquals("host_pack", broadcast.stageWatchCalls.get(0).descriptor().getPackName());
         assertEquals(List.of("dance.vmd"), broadcast.stageWatchCalls.get(0).descriptor().getMotionFiles());
+        assertEquals(List.of(performerId), broadcast.stageWatchCalls.get(0).stageEntityPerformers());
+        assertEquals(List.of(performerId), broadcast.stageEntitiesStarted);
         assertEquals(1, broadcast.remoteStarts.size());
         assertEquals("host_pack", broadcast.remoteStarts.get(0).getPackName());
     }
@@ -185,6 +189,7 @@ class StageHostPlaybackServiceTest {
     private static final class FakeBroadcast implements StagePlaybackBroadcastPort {
         private final List<StageWatchCall> stageWatchCalls = new ArrayList<>();
         private final List<StageDescriptor> remoteStarts = new ArrayList<>();
+        private List<UUID> stageEntitiesStarted = List.of();
 
         @Override
         public void sendStageWatch(StagePlaybackWatchRequest request) {
@@ -193,8 +198,14 @@ class StageHostPlaybackServiceTest {
                     request.sessionId(),
                     request.descriptor(),
                     request.heightOffset(),
-                    request.startFrame()
+                    request.startFrame(),
+                    request.stageEntityPerformers()
             ));
+        }
+
+        @Override
+        public void startStageEntities(UUID sessionId, List<UUID> entityIds) {
+            stageEntitiesStarted = List.copyOf(entityIds);
         }
 
         @Override
@@ -204,6 +215,6 @@ class StageHostPlaybackServiceTest {
     }
 
     private record StageWatchCall(UUID targetUUID, UUID sessionId, StageDescriptor descriptor,
-                                  float heightOffset, float startFrame) {
+                                  float heightOffset, float startFrame, List<UUID> stageEntityPerformers) {
     }
 }

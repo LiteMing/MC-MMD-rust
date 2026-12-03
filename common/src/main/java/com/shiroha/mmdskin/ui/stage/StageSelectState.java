@@ -15,12 +15,14 @@ final class StageSelectState {
     private boolean cinematicMode;
     private float cameraHeightOffset;
     private float audioVolume;
+    private boolean localPlayerPerforms;
 
     StageSelectState(StageWorkbenchFacade.WorkbenchPreferences preferences, List<StagePack> initialStagePacks) {
         Objects.requireNonNull(preferences, "preferences");
         this.cinematicMode = preferences.cinematicMode();
         this.cameraHeightOffset = Mth.clamp(preferences.cameraHeightOffset(), -2.0f, 2.0f);
         this.audioVolume = Mth.clamp(preferences.audioVolume(), 0.0f, 1.0f);
+        this.localPlayerPerforms = preferences.localPlayerPerforms();
         replaceStagePacks(initialStagePacks, preferences.lastStagePack());
     }
 
@@ -56,6 +58,10 @@ final class StageSelectState {
 
     void toggleCinematicMode() {
         cinematicMode = !cinematicMode;
+    }
+
+    void toggleLocalPlayerPerforms() {
+        localPlayerPerforms = !localPlayerPerforms;
     }
 
     void setCameraHeightOffset(float cameraHeightOffset) {
@@ -95,6 +101,10 @@ final class StageSelectState {
 
     float audioVolume() {
         return audioVolume;
+    }
+
+    boolean localPlayerPerforms() {
+        return localPlayerPerforms;
     }
 
     private int resolvePackIndex(String preferredPackName) {

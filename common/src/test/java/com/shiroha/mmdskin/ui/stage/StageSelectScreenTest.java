@@ -25,7 +25,7 @@ class StageSelectScreenTest {
         StageWorkbenchFacade facade = new StageWorkbenchFacade(
                 lobbyAccess,
                 () -> List.of(createPack("alpha", List.of("dance.vmd")), createPack("beta", List.of("solo.vmd"))),
-                (pack, cinematicMode, cameraHeightOffset, selectedMotionFileName) -> true,
+                (pack, cinematicMode, cameraHeightOffset, selectedMotionFileName, localPlayerPerforms) -> true,
                 new FakeSelectionLifecycle(),
                 configAccess
         );
@@ -48,7 +48,7 @@ class StageSelectScreenTest {
         StageWorkbenchFacade facade = new StageWorkbenchFacade(
                 lobbyAccess,
                 () -> List.of(createPack("alpha", List.of("a.vmd", "b.vmd")), createPack("beta", List.of("solo.vmd"))),
-                (pack, cinematicMode, cameraHeightOffset, selectedMotionFileName) -> true,
+                (pack, cinematicMode, cameraHeightOffset, selectedMotionFileName, localPlayerPerforms) -> true,
                 new FakeSelectionLifecycle(),
                 new FakeConfigAccess()
         );
@@ -68,7 +68,7 @@ class StageSelectScreenTest {
         StageWorkbenchFacade facade = new StageWorkbenchFacade(
                 lobbyAccess,
                 List::of,
-                (pack, cinematicMode, cameraHeightOffset, selectedMotionFileName) -> true,
+                (pack, cinematicMode, cameraHeightOffset, selectedMotionFileName, localPlayerPerforms) -> true,
                 lifecycle,
                 new FakeConfigAccess()
         );

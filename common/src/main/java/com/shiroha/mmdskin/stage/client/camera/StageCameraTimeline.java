@@ -46,7 +46,7 @@ final class StageCameraTimeline {
         if (targetSyncFrame >= 0) {
             float drift = targetSyncFrame - currentFrame;
             if (Math.abs(drift) > syncTolerance) {
-                effectiveSpeed = drift > 0 ? catchupSpeedMax : catchupSpeedMin;
+                effectiveSpeed *= drift > 0 ? catchupSpeedMax : catchupSpeedMin;
             } else {
                 nextTargetSyncFrame = -1.0f;
             }

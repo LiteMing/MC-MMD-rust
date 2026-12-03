@@ -27,16 +27,23 @@ public final class StageHostPlaybackService {
 
     public boolean startPack(StagePack pack, boolean cinematicMode, float cameraHeightOffset,
                              String selectedMotionFileName) {
+        return startPack(pack, cinematicMode, cameraHeightOffset, selectedMotionFileName, true);
+    }
+
+    public boolean startPack(StagePack pack, boolean cinematicMode, float cameraHeightOffset,
+                             String selectedMotionFileName, boolean localPlayerPerforms) {
         StagePlaybackRuntimePort.HostStartResult result = runtime.startHostPlayback(
                 pack,
                 cinematicMode,
                 cameraHeightOffset,
-                selectedMotionFileName
+                selectedMotionFileName,
+                localPlayerPerforms
         );
         if (!result.started()) {
             return false;
         }
 
+        broadcast.startStageEntities(sessionPort.getSessionId(), result.stageEntityPerformers());
         notifyMembers(result.sessionDescriptor(), cameraHeightOffset, result.stageEntityPerformers());
         if (result.remoteDescriptor() != null) {
             broadcast.sendRemoteStageStart(result.remoteDescriptor());

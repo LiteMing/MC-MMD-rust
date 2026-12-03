@@ -5,6 +5,8 @@ import com.shiroha.mmdskin.stage.domain.model.StageDescriptor;
 import java.io.File;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.HashMap;
+import java.util.Map;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
@@ -14,9 +16,22 @@ public final class StageLocalPlaybackPreferences {
     private static final StageLocalPlaybackPreferences INSTANCE = new StageLocalPlaybackPreferences();
 
     private boolean customMotionEnabled;
+    private final Map<String, String> stageAudio = new HashMap<>();
+
+    public synchronized String stageAudio(String packName) {
+        return stageAudio.get(packName);
+    }
+
+    public synchronized void setStageAudio(String packName, String fileName) {
+        if (fileName == null) stageAudio.remove(packName);
+        else stageAudio.put(packName, fileName);
+    }
     private String selectedPackName;
     private final LinkedHashSet<String> selectedMotionFiles = new LinkedHashSet<>();
     private final LinkedHashSet<UUID> selectedStageEntities = new LinkedHashSet<>();
+    private final Map<UUID, EntityMotion> entityMotionFiles = new HashMap<>();
+
+    private record EntityMotion(String packName, String fileName) {}
 
     private StageLocalPlaybackPreferences() {
     }
@@ -51,7 +66,24 @@ public final class StageLocalPlaybackPreferences {
 
     public synchronized void toggleStageEntity(UUID entityId) {
         if (entityId == null) return;
-        if (!selectedStageEntities.add(entityId)) selectedStageEntities.remove(entityId);
+        if (!selectedStageEntities.add(entityId)) {
+            selectedStageEntities.remove(entityId);
+            entityMotionFiles.remove(entityId);
+        }
+    }
+
+    public synchronized String entityMotion(String packName, UUID entityId) {
+        EntityMotion motion = entityMotionFiles.get(entityId);
+        return motion != null && motion.packName().equals(packName) ? motion.fileName() : null;
+    }
+
+    public synchronized void setEntityMotion(String packName, UUID entityId, String motion) {
+        if (!selectedStageEntities.contains(entityId)) return;
+        if (isSafeName(packName) && StageDescriptor.isMotionFileName(motion)) {
+            entityMotionFiles.put(entityId, new EntityMotion(packName, motion));
+        } else {
+            entityMotionFiles.remove(entityId);
+        }
     }
 
     public synchronized void retainStageEntities(Collection<UUID> entityIds) {
@@ -60,6 +92,7 @@ public final class StageLocalPlaybackPreferences {
         } else {
             selectedStageEntities.retainAll(entityIds);
         }
+        entityMotionFiles.keySet().retainAll(selectedStageEntities);
     }
 
     public synchronized void setSelectedPackName(String packName) {
@@ -126,6 +159,7 @@ public final class StageLocalPlaybackPreferences {
         selectedPackName = null;
         selectedMotionFiles.clear();
         selectedStageEntities.clear();
+        entityMotionFiles.clear();
     }
 
     private static boolean isSafeName(String fileName) {

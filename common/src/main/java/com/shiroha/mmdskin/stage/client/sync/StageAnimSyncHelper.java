@@ -22,6 +22,8 @@ import org.apache.logging.log4j.Logger;
 
 import java.io.File;
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -35,12 +37,12 @@ public final class StageAnimSyncHelper {
 
     private final Map<UUID, RemoteStageBinding> remoteStageModels = new ConcurrentHashMap<>();
     private final Map<UUID, ManagedModel> stageEntityModels = new ConcurrentHashMap<>();
-    private final java.util.Set<UUID> stageEntityPerformers = ConcurrentHashMap.newKeySet();
+    private final Map<UUID, Long> stageEntityMotions = new LinkedHashMap<>();
+    private final Map<String, Long> stageEntityMotionHandles = new HashMap<>();
     private final Map<UUID, PendingStageAnim> pendingAnims = new ConcurrentHashMap<>();
     private final StageFrameQueryPort frameQueryPort;
     private final NativeAnimationPort animationPort;
     private UUID remoteSessionId;
-    private long stageEntityMotionHandle;
     private float stageEntityFrame;
 
     private record RemoteStageBinding(ManagedModel model, long motionHandle) {}
@@ -200,20 +202,36 @@ public final class StageAnimSyncHelper {
             }
         }
         stageEntityFrame = Math.max(0f, frame);
-        updateStageEntityPerformers(stageEntityFrame);
+        for (ManagedModel model : stageEntityModels.values()) {
+            long modelHandle = model.modelInstance().getModelHandle();
+            if (modelHandle != 0L) animationPort.seekLayer(modelHandle, 0, stageEntityFrame);
+        }
     }
 
-    public synchronized List<UUID> startEntityPerformers(List<UUID> entityIds, long motionHandle, float startFrame) {
+    public synchronized List<UUID> startEntityPerformers(StageDescriptor descriptor, List<UUID> entityIds, float startFrame) {
         stopStageEntityPerformers();
-        if (motionHandle == 0L || entityIds == null || entityIds.isEmpty()) return List.of();
+        if (entityIds.isEmpty()) return List.of();
+        File stageDir = new File(PathConstants.getStageAnimDir(), descriptor.getPackName());
         for (UUID entityId : entityIds) {
-            if (entityId != null && stageEntityPerformers.size() < 16) stageEntityPerformers.add(entityId);
+            String motionFile = descriptor.getEntityMotions().get(entityId.toString());
+            if (!StageDescriptor.isMotionFileName(motionFile)) continue;
+            long handle = stageEntityMotionHandles.computeIfAbsent(motionFile, name -> {
+                File file = new File(stageDir, name);
+                return file.isFile() ? loadAndMergeAnimations(stageDir, List.of(name)) : 0L;
+            });
+            if (handle != 0L) stageEntityMotions.put(entityId, handle);
         }
-        if (stageEntityPerformers.isEmpty()) return List.of();
-        stageEntityMotionHandle = motionHandle;
         stageEntityFrame = Math.max(0f, startFrame);
         updateStageEntityPerformers(stageEntityFrame);
-        return List.copyOf(stageEntityPerformers);
+        return List.copyOf(stageEntityMotions.keySet());
+    }
+
+    public synchronized float getEntityMaxFrame() {
+        float maxFrame = 0f;
+        for (long handle : stageEntityMotionHandles.values()) {
+            if (handle != 0L) maxFrame = Math.max(maxFrame, animationPort.getAnimationMaxFrame(handle));
+        }
+        return maxFrame;
     }
 
     public synchronized void stopStageEntityPerformers() {
@@ -221,8 +239,11 @@ public final class StageAnimSyncHelper {
             MmdSkinRendererPlayerHelper.resetModelAnimationState(model);
         }
         stageEntityModels.clear();
-        stageEntityPerformers.clear();
-        stageEntityMotionHandle = 0L;
+        stageEntityMotions.clear();
+        for (long handle : stageEntityMotionHandles.values()) {
+            if (handle != 0L) animationPort.deleteAnimation(handle);
+        }
+        stageEntityMotionHandles.clear();
         stageEntityFrame = 0f;
     }
 
@@ -236,20 +257,25 @@ public final class StageAnimSyncHelper {
     }
 
     private void updateStageEntityPerformers(float frame) {
-        if (stageEntityMotionHandle == 0L || stageEntityPerformers.isEmpty()) return;
+        if (stageEntityMotions.isEmpty()) return;
         Minecraft minecraft = Minecraft.getInstance();
         if (minecraft.level == null) return;
 
-        Map<UUID, LivingEntity> loadedEntities = new java.util.HashMap<>();
+        Map<UUID, LivingEntity> loadedEntities = new HashMap<>();
         for (Entity entity : minecraft.level.entitiesForRendering()) {
             if (entity instanceof LivingEntity living && !(living instanceof Player) && living.isAlive()) {
                 loadedEntities.put(living.getUUID(), living);
             }
         }
 
-        for (UUID entityId : List.copyOf(stageEntityPerformers)) {
+        for (var assignment : stageEntityMotions.entrySet()) {
+            UUID entityId = assignment.getKey();
             LivingEntity entity = loadedEntities.get(entityId);
-            if (entity == null) continue;
+            if (entity == null) {
+                resetStageEntityModel(entityId);
+                continue;
+            }
+            long motionHandle = assignment.getValue();
             String modelName = NearbyMmdEntities.resolveModelName(entity, false);
             if (modelName == null) {
                 resetStageEntityModel(entityId);
@@ -261,10 +287,10 @@ public final class StageAnimSyncHelper {
             ManagedModel previous = stageEntityModels.get(entityId);
             if (previous != model) {
                 resetStageEntityModel(entityId);
-                MmdSkinRendererPlayerHelper.startStageAnimation(model, stageEntityMotionHandle);
+                MmdSkinRendererPlayerHelper.startStageAnimation(model, motionHandle);
                 stageEntityModels.put(entityId, model);
             } else if (!model.entityState().playStageAnim) {
-                MmdSkinRendererPlayerHelper.startStageAnimation(model, stageEntityMotionHandle);
+                MmdSkinRendererPlayerHelper.startStageAnimation(model, motionHandle);
             }
             long modelHandle = model.modelInstance().getModelHandle();
             if (modelHandle != 0L) animationPort.seekLayer(modelHandle, 0, frame);

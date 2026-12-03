@@ -11,6 +11,9 @@ import com.shiroha.mmdskin.stage.client.camera.port.StagePlayerSyncPort;
 import com.shiroha.mmdskin.stage.client.playback.port.PlayerStageAnimationPort;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.PauseScreen;
+import net.minecraft.util.Mth;
+import net.minecraft.world.phys.Vec3;
+import com.shiroha.mmdskin.ui.stage.StagePlaybackControlsScreen;
 import net.minecraft.network.chat.Component;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -45,6 +48,7 @@ public final class MMDCameraController {
     private final NativeAnimationPort animationPort;
 
     private boolean cinematicMode;
+    private boolean freeCamera;
 
     private double anchorX;
     private double anchorY;
@@ -156,6 +160,7 @@ public final class MMDCameraController {
         audioPlayer.setVolume(StageConfig.getInstance().audioVolume);
         if (audioPath != null && !audioPath.isEmpty()) {
             if (audioPlayer.load(audioPath)) {
+                playbackSession.extendMaxFrame(audioPlayer.getDuration() * VMD_FPS);
                 audioPlayer.play();
             } else {
                 LOGGER.warn("[舞台模式] 音频加载失败: {}", audioPath);
@@ -263,8 +268,67 @@ public final class MMDCameraController {
         escWasPressed = escNow;
     }
 
-    public void toggleMouseGrab() {
-        environmentController.toggleMouseGrab(Minecraft.getInstance());
+    public void openPlaybackControls() {
+        Minecraft minecraft = Minecraft.getInstance();
+        if (hasPlaybackControls() && minecraft.screen == null) {
+            environmentController.releaseForControls(minecraft);
+            minecraft.setScreen(new StagePlaybackControlsScreen(this));
+        }
+    }
+
+    public void closePlaybackControls() {
+        Minecraft minecraft = Minecraft.getInstance();
+        if (minecraft == null) return;
+        if (minecraft.screen instanceof StagePlaybackControlsScreen) minecraft.setScreen(null);
+        environmentController.restoreMouseGrab(minecraft);
+    }
+
+    public boolean hasPlaybackControls() {
+        return stateMachine.isPlaying() || stateMachine.isWatching();
+    }
+
+    public boolean canControlTimeline() {
+        return stateMachine.isPlaying() && !sessionPort.isWatchingStage();
+    }
+
+    public boolean isFreeCamera() {
+        return freeCamera;
+    }
+
+    public void toggleFreeCamera() {
+        if (!hasPlaybackControls()) return;
+        freeCamera = !freeCamera;
+        cameraRoll = 0f;
+        if (!freeCamera && playbackSession.cameraAnimHandle() == 0L
+                && playbackSession.watchCameraAnimHandle() == 0L) {
+            applyPose(StageCameraTimeline.standbyPose(anchorX, anchorY, anchorZ, anchorYaw));
+        }
+    }
+
+    public void turnFreeCamera(double dx, double dy) {
+        Minecraft minecraft = Minecraft.getInstance();
+        if (!freeCamera || minecraft.screen != null || !minecraft.mouseHandler.isMouseGrabbed()) return;
+        if (minecraft.options.invertYMouse().get()) dy = -dy;
+        double sensitivity = minecraft.options.sensitivity().get() * 0.6 + 0.2;
+        double scale = sensitivity * sensitivity * sensitivity * 1.2;
+        cameraYaw = Mth.wrapDegrees(cameraYaw + (float) (dx * scale));
+        cameraPitch = Mth.clamp(cameraPitch + (float) (dy * scale), -89f, 89f);
+    }
+
+    private void moveFreeCamera(float seconds) {
+        Minecraft minecraft = Minecraft.getInstance();
+        if (minecraft.screen != null || !minecraft.mouseHandler.isMouseGrabbed()) return;
+        var options = minecraft.options;
+        Vec3 forward = Vec3.directionFromRotation(cameraPitch, cameraYaw);
+        Vec3 left = Vec3.directionFromRotation(0, cameraYaw - 90f);
+        Vec3 movement = forward.scale((options.keyUp.isDown() ? 1 : 0) - (options.keyDown.isDown() ? 1 : 0))
+                .add(left.scale((options.keyLeft.isDown() ? 1 : 0) - (options.keyRight.isDown() ? 1 : 0)))
+                .add(0, (options.keyJump.isDown() ? 1 : 0) - (options.keyShift.isDown() ? 1 : 0), 0);
+        double speed = options.keySprint.isDown() ? 12 : 5;
+        Vec3 step = movement.normalize().scale(speed * seconds);
+        cameraX += step.x;
+        cameraY += step.y;
+        cameraZ += step.z;
     }
 
     public boolean isMouseReleased() {
@@ -309,6 +373,10 @@ public final class MMDCameraController {
         if (modelHandle != 0L) playerStageAnimationPort.prepareLocalModelForStage(modelHandle);
     }
 
+    public synchronized void extendPlaybackForEntityMotions(float animationEndFrame) {
+        playbackSession.extendMaxFrame(animationEndFrame);
+    }
+
     public float getMaxFrame() {
         return playbackSession.maxFrame();
     }
@@ -346,7 +414,30 @@ public final class MMDCameraController {
     }
 
     public synchronized void setPlaybackSpeed(float speed) {
+        if (!canControlTimeline()) return;
         playbackSession.setPlaybackSpeed(speed);
+        audioPlayer.setPlaybackSpeed(playbackSession.playbackSpeed());
+        broadcastTimeline(false);
+    }
+
+    public synchronized void seekPlayback(float frame) {
+        if (!canControlTimeline() || !Float.isFinite(frame)) return;
+        seekTimeline(frame);
+        broadcastTimeline(true);
+    }
+
+    private void seekTimeline(float frame) {
+        playbackSession.seek(frame);
+        playerSyncPort.syncStageFrame(playbackSession.currentFrame());
+        audioPlayer.setPlaybackPosition(playbackSession.currentFrame() / VMD_FPS);
+        lastTickTimeNs = System.nanoTime();
+    }
+
+    private void broadcastTimeline(boolean seek) {
+        UUID sessionId = sessionPort.getSessionId();
+        if (sessionPort.isSessionHost() && sessionId != null) {
+            broadcastPort.sendFrameSync(sessionId, playbackSession.currentFrame(), playbackSession.playbackSpeed(), seek);
+        }
     }
 
     public synchronized float getPlaybackSpeed() {
@@ -436,6 +527,7 @@ public final class MMDCameraController {
         }
         audioPlayer.setVolume(StageConfig.getInstance().audioVolume);
         if (audioPlayer.load(audioPath)) {
+            playbackSession.extendMaxFrame(audioPlayer.getDuration() * VMD_FPS);
             audioPlayer.play();
         } else {
             LOGGER.warn("[WATCHING] 音频加载失败: {}", audioPath);
@@ -446,8 +538,9 @@ public final class MMDCameraController {
         if (!audioPlayer.isLoaded()) {
             return;
         }
+        if (seconds >= audioPlayer.getDuration()) return;
         float current = audioPlayer.getPlaybackPosition();
-        if (Math.abs(current - seconds) > 0.15f) {
+        if (!audioPlayer.isPlaying() || Math.abs(current - seconds) > 0.15f) {
             audioPlayer.setPlaybackPosition(seconds);
         }
     }
@@ -514,7 +607,17 @@ public final class MMDCameraController {
         if (!stateMachine.isWatching() && !stateMachine.isPlaying()) {
             return;
         }
-        playbackSession.setTargetSyncFrame(hostFrame);
+        if (Float.isFinite(hostFrame)) playbackSession.setTargetSyncFrame(hostFrame);
+    }
+
+    public synchronized void onFrameSync(float hostFrame, Float speed, boolean seek) {
+        if (!hasPlaybackControls() || !Float.isFinite(hostFrame)) return;
+        if (speed != null) {
+            playbackSession.setPlaybackSpeed(speed);
+            audioPlayer.setPlaybackSpeed(playbackSession.playbackSpeed());
+        }
+        if (seek) seekTimeline(hostFrame);
+        else onFrameSync(hostFrame);
     }
 
     public boolean isWatching() {
@@ -580,6 +683,7 @@ public final class MMDCameraController {
         float deltaTime = StageCameraTimeline.cappedDeltaSeconds(now, lastTickTimeNs);
         lastTickTimeNs = now;
 
+        if (freeCamera) moveFreeCamera(deltaTime);
         if (cinematicMode && lastEscTimeNs != 0L && now - lastEscTimeNs >= DOUBLE_ESC_WINDOW_NS) {
             Minecraft.getInstance().options.hideGui = true;
             lastEscTimeNs = 0L;
@@ -597,13 +701,11 @@ public final class MMDCameraController {
             return;
         }
 
+        audioPlayer.setPlaybackSpeed(advance.effectiveSpeed());
         syncStagePresentation(playbackSession.currentFrame());
-        if (sessionPort.isSessionHost() && sessionPort.getSessionId() != null
-                && playbackSession.shouldBroadcastFrameSync(SYNC_INTERVAL_FRAMES)) {
-            broadcastPort.sendFrameSync(sessionPort.getSessionId(), playbackSession.currentFrame());
-        }
+        if (playbackSession.shouldBroadcastFrameSync(SYNC_INTERVAL_FRAMES)) broadcastTimeline(false);
 
-        if (playbackSession.cameraAnimHandle() != 0L) {
+        if (!freeCamera && playbackSession.cameraAnimHandle() != 0L) {
             cameraData.update(playbackSession.currentFrame());
             applyPose(StageCameraTimeline.playbackPose(
                     cameraData,
@@ -658,7 +760,12 @@ public final class MMDCameraController {
             return;
         }
 
+        audioPlayer.setPlaybackSpeed(advance.effectiveSpeed());
         syncStagePresentation(playbackSession.currentFrame());
+        if (freeCamera) {
+            moveFreeCamera(deltaTime);
+            return;
+        }
         if (playbackSession.watchCameraAnimHandle() == 0L) {
             applyPose(StageCameraTimeline.standbyPose(anchorX, anchorY, anchorZ, anchorYaw));
             return;
@@ -679,6 +786,7 @@ public final class MMDCameraController {
     private void cleanupPlayingResources() {
         audioPlayer.cleanup();
         playerSyncPort.stopStageEntityAnimations();
+        broadcastPort.stopStageEntities();
         if (cinematicMode) {
             environmentController.leaveCinematicMode(Minecraft.getInstance());
         }
@@ -727,7 +835,8 @@ public final class MMDCameraController {
     }
 
     private void restoreMouseGrab() {
-        environmentController.restoreMouseGrab(Minecraft.getInstance());
+        closePlaybackControls();
+        freeCamera = false;
         escWasPressed = false;
         lastEscTimeNs = 0L;
     }

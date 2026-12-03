@@ -6,6 +6,7 @@ import com.shiroha.mmdskin.stage.client.StageClientRuntime;
 import com.shiroha.mmdskin.stage.client.playback.StageLocalPlaybackPreferences;
 import com.shiroha.mmdskin.entity.ModelEntityTarget;
 import com.shiroha.mmdskin.entity.NearbyMmdEntities;
+import com.shiroha.mmdskin.asset.catalog.ModelCatalogEntry;
 import com.shiroha.mmdskin.stage.domain.model.StageMember;
 import com.shiroha.mmdskin.stage.domain.model.StageMemberState;
 
@@ -29,7 +30,7 @@ public final class StageLobbyViewModel {
                             boolean nearby, boolean useHostCamera) {
     }
 
-    public record EntityPerformerView(UUID uuid, String name, String modelName, boolean selected) {
+    public record EntityPerformerView(UUID uuid, String name, String modelName, boolean selected, String motion) {
     }
 
     private final StageSessionService sessionService;
@@ -136,15 +137,16 @@ public final class StageLobbyViewModel {
         return new ArrayList<>(result.values());
     }
 
-    public List<EntityPerformerView> getNearbyMmdEntities() {
+    public List<EntityPerformerView> getNearbyMmdEntities(String packName) {
         Set<UUID> selected = Set.copyOf(localPlaybackPreferences.getSelectedStageEntities());
         List<ModelEntityTarget> candidates = NearbyMmdEntities.scan(false).stream()
                 .filter(target -> !target.player() && target.modelName() != null)
                 .toList();
         localPlaybackPreferences.retainStageEntities(candidates.stream().map(ModelEntityTarget::uuid).toList());
         return candidates.stream()
-                .map(target -> new EntityPerformerView(target.uuid(), target.displayName(), target.modelName(),
-                        selected.contains(target.uuid())))
+                .map(target -> new EntityPerformerView(target.uuid(), target.displayName(),
+                        ModelCatalogEntry.displayNameForId(target.modelName()), selected.contains(target.uuid()),
+                        localPlaybackPreferences.entityMotion(packName, target.uuid())))
                 .toList();
     }
 
@@ -159,8 +161,12 @@ public final class StageLobbyViewModel {
 
     public void toggleMmdEntity(UUID entityId) {
         if (!canAssignMmdEntities()) return;
-        boolean nearbyBoundEntity = getNearbyMmdEntities().stream().anyMatch(target -> target.uuid().equals(entityId));
+        boolean nearbyBoundEntity = getNearbyMmdEntities(null).stream().anyMatch(target -> target.uuid().equals(entityId));
         if (nearbyBoundEntity) localPlaybackPreferences.toggleStageEntity(entityId);
+    }
+
+    public void setEntityMotion(String packName, UUID id, String motion) {
+        if (canAssignMmdEntities()) localPlaybackPreferences.setEntityMotion(packName, id, motion);
     }
 
     public List<UUID> getSelectedMmdEntityIds() {

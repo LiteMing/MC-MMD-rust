@@ -16,6 +16,7 @@ import org.apache.logging.log4j.Logger;
 
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -29,6 +30,7 @@ public final class StageServerSessionService {
     private final Map<UUID, StageServerSession> sessions = new ConcurrentHashMap<>();
     private final Map<UUID, StagePacket> remotePlayback = new ConcurrentHashMap<>();
     private final Map<UUID, UUID> playerSessions = new ConcurrentHashMap<>();
+    private final Map<UUID, StageEntityNoAiState> stageEntityNoAi = new ConcurrentHashMap<>();
     private final StageSessionPermissionGuard guard = new StageSessionPermissionGuard(sessions, playerSessions);
 
     private StageServerSessionService() {
@@ -55,6 +57,8 @@ public final class StageServerSessionService {
             case PLAYBACK_START -> handlePlaybackStart(platform, sender, packet);
             case PLAYBACK_STOP -> handlePlaybackStop(platform, sender, packet);
             case FRAME_SYNC -> handleFrameSync(platform, sender, packet);
+            case STAGE_ENTITIES_START -> handleStageEntitiesStart(platform, sender, packet);
+            case STAGE_ENTITIES_STOP -> handleStageEntitiesStop(platform, sender, packet);
             case REMOTE_STAGE_START -> handleRemoteStageStart(platform, sender, packet);
             case REMOTE_STAGE_STOP -> handleRemoteStageStop(platform, sender, packet);
             case SESSION_STATE -> LOGGER.warn("[多人舞台] 客户端不应主动发送 SESSION_STATE");
@@ -65,6 +69,7 @@ public final class StageServerSessionService {
     public synchronized void onPlayerDisconnect(StageServerPlatformPort platform, UUID playerUUID) {
         remotePlayback.remove(playerUUID);
         UUID sessionId = playerSessions.remove(playerUUID);
+        restoreStageEntities(playerUUID);
         if (sessionId == null) return;
 
         StageServerSession session = sessions.get(sessionId);
@@ -205,6 +210,7 @@ public final class StageServerSessionService {
     private void handlePlaybackStop(StageServerPlatformPort platform, StageServerPlayer sender, StagePacket packet) {
         StageServerSession session = guard.requireHostSession(sender.getUuid(), guard.parseUUID(packet.sessionId));
         if (session == null) return;
+        if (packet.targetPlayerId == null) restoreStageEntities(sender.getUuid());
 
         UUID targetUUID = guard.parseUUID(packet.targetPlayerId);
         if (targetUUID != null) {
@@ -220,6 +226,34 @@ public final class StageServerSessionService {
                 platform.sendPacket(member.getUuid(), sender.getUuid(), packet);
             }
         }
+    }
+
+    private void handleStageEntitiesStart(StageServerPlatformPort platform, StageServerPlayer sender, StagePacket packet) {
+        UUID host = sender.getUuid();
+        UUID session = guard.parseUUID(packet.sessionId);
+        UUID current = playerSessions.get(host);
+        if (!sender.canAssignStageEntities() || session == null
+                || current != null && guard.requireHostSession(host, session) == null) return;
+        restoreStageEntities(host);
+        Map<UUID, Runnable> restore = new LinkedHashMap<>();
+        for (String raw : packet.stageEntityPerformers) {
+            if (restore.size() == 16) break;
+            UUID entityId = guard.parseUUID(raw);
+            if (entityId == null || restore.containsKey(entityId) || !platform.isNearbyStageEntity(host, entityId)) continue;
+            Runnable action = platform.pauseStageEntity(host, entityId);
+            if (action != null) restore.put(entityId, action);
+        }
+        if (!restore.isEmpty()) stageEntityNoAi.put(host, new StageEntityNoAiState(session, restore));
+    }
+
+    private void handleStageEntitiesStop(StageServerPlatformPort platform, StageServerPlayer sender, StagePacket packet) {
+        StageEntityNoAiState state = stageEntityNoAi.get(sender.getUuid());
+        if (state != null && state.session().equals(guard.parseUUID(packet.sessionId))) restoreStageEntities(sender.getUuid());
+    }
+
+    private void restoreStageEntities(UUID host) {
+        StageEntityNoAiState state = stageEntityNoAi.remove(host);
+        if (state != null) state.restore().values().forEach(Runnable::run);
     }
 
     private void handleRemoteStageStart(StageServerPlatformPort platform, StageServerPlayer sender, StagePacket packet) {
@@ -239,7 +273,7 @@ public final class StageServerSessionService {
 
     private void handleFrameSync(StageServerPlatformPort platform, StageServerPlayer sender, StagePacket packet) {
         StageServerSession session = guard.requireHostSession(sender.getUuid(), guard.parseUUID(packet.sessionId));
-        if (session == null || packet.frame == null) return;
+        if (session == null || packet.frame == null || !Float.isFinite(packet.frame) || packet.frame < 0) return;
 
         for (StageServerSessionMember member : session.getMembers().values()) {
             if (member.getUuid().equals(session.getHostId()) || !member.getState().isAcceptedState()) continue;
@@ -302,6 +336,7 @@ public final class StageServerSessionService {
     }
 
     private void dissolveSession(StageServerPlatformPort platform, StageServerSession session, boolean notifyMembers) {
+        restoreStageEntities(session.getHostId());
         if (notifyMembers) {
             StagePacket packet = new StagePacket(StagePacketType.SESSION_DISSOLVE);
             packet.sessionId = session.getSessionId().toString();
@@ -376,4 +411,6 @@ public final class StageServerSessionService {
         copy.members = source.members != null ? List.copyOf(source.members) : List.of();
         return copy;
     }
+
+    private record StageEntityNoAiState(UUID session, Map<UUID, Runnable> restore) {}
 }

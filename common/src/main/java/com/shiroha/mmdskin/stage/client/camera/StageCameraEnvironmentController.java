@@ -3,7 +3,6 @@ package com.shiroha.mmdskin.stage.client.camera;
 import net.minecraft.client.CameraType;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
-import net.minecraft.network.chat.Component;
 
 /** 文件职责：集中管理舞台相机对 Minecraft 环境的副作用。 */
 final class StageCameraEnvironmentController {
@@ -32,17 +31,9 @@ final class StageCameraEnvironmentController {
         }
     }
 
-    void toggleMouseGrab(Minecraft minecraft) {
-        if (minecraft.mouseHandler.isMouseGrabbed()) {
-            minecraft.mouseHandler.releaseMouse();
-            mouseReleased = !minecraft.mouseHandler.isMouseGrabbed();
-            if (minecraft.gui != null) {
-                minecraft.gui.setOverlayMessage(Component.translatable("gui.mmdskin.stage.mouse_released"), false);
-            }
-        } else {
-            minecraft.mouseHandler.grabMouse();
-            mouseReleased = !minecraft.mouseHandler.isMouseGrabbed();
-        }
+    void releaseForControls(Minecraft minecraft) {
+        minecraft.mouseHandler.releaseMouse();
+        mouseReleased = true;
     }
 
     void restoreMouseGrab(Minecraft minecraft) {

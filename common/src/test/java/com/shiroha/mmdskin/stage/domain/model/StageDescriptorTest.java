@@ -40,7 +40,15 @@ class StageDescriptorTest {
                 "music.ogg"
         );
 
-        assertEquals(tempDir.resolve("music.ogg").toFile().getAbsolutePath(), descriptor.resolveAudioPath(tempDir.toFile()));
+        Path music = java.nio.file.Files.createDirectory(tempDir.resolve("audio")).resolve("music.ogg");
+        java.nio.file.Files.createFile(music);
+        descriptor.setAudioFile("audio/music.ogg");
+        assertTrue(descriptor.isValid());
+        assertEquals(music.toRealPath().toString(), descriptor.resolveAudioPath(tempDir.toFile()));
+
+        descriptor.setAudioFile("audio/../music.ogg");
+        assertFalse(descriptor.isValid());
+        org.junit.jupiter.api.Assertions.assertNull(descriptor.resolveAudioPath(tempDir.toFile()));
     }
 
     @Test

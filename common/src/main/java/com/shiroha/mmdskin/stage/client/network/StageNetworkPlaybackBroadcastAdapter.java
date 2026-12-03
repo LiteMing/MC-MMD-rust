@@ -13,6 +13,7 @@ import java.util.UUID;
 /** 文件职责：把舞台播放广播请求适配到网络层。 */
 public final class StageNetworkPlaybackBroadcastAdapter implements StagePlaybackBroadcastPort, StageCameraBroadcastPort {
     private final StageSessionService sessionService;
+    private UUID activeEntityStage;
 
     public StageNetworkPlaybackBroadcastAdapter(StageSessionService sessionService) {
         this.sessionService = Objects.requireNonNull(sessionService, "sessionService");
@@ -44,8 +45,27 @@ public final class StageNetworkPlaybackBroadcastAdapter implements StagePlayback
     }
 
     @Override
+    public void startStageEntities(UUID sessionId, java.util.List<UUID> entityIds) {
+        if (entityIds.isEmpty()) return;
+        activeEntityStage = sessionId == null ? UUID.randomUUID() : sessionId;
+        StageNetworkHandler.startStageEntities(activeEntityStage, entityIds);
+    }
+
+    @Override
+    public void stopStageEntities() {
+        UUID session = activeEntityStage;
+        activeEntityStage = null;
+        StageNetworkHandler.stopStageEntities(session);
+    }
+
+    @Override
     public void sendFrameSync(UUID sessionId, float frame) {
-        StageNetworkHandler.sendFrameSync(sessionId, frame);
+        sendFrameSync(sessionId, frame, 1f, false);
+    }
+
+    @Override
+    public void sendFrameSync(UUID sessionId, float frame, float speed, boolean seek) {
+        StageNetworkHandler.sendFrameSync(sessionId, frame, speed, seek);
     }
 
     @Override

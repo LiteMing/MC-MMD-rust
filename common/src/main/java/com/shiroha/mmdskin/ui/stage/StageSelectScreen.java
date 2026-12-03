@@ -2,6 +2,7 @@
 package com.shiroha.mmdskin.ui.stage;
 
 import com.shiroha.mmdskin.config.StagePack;
+import com.shiroha.mmdskin.stage.client.playback.StageLocalPlaybackPreferences;
 import com.shiroha.mmdskin.ui.chrome.TranslucentTrayChrome;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
@@ -21,7 +22,7 @@ public class StageSelectScreen extends Screen {
     private static final int LIST_ROW_HEIGHT = 16;
     private static final int ROW_GAP = 2;
     private static final int GUEST_FOOTER_HEIGHT = 120;
-    private static final int HOST_FOOTER_HEIGHT = 126;
+    private static final int HOST_FOOTER_HEIGHT = 146;
     private static final int SECTION_GAP = 6;
     private static final int BUTTON_HEIGHT = 16;
 
@@ -58,6 +59,7 @@ public class StageSelectScreen extends Screen {
     private int hoveredMotionIndex = -1;
     private boolean hoveredRefresh;
     private boolean hoveredCinematic;
+    private boolean hoveredLocalPlayerPerforms;
     private boolean hoveredUseHostCamera;
     private boolean hoveredAudioSlider;
     private boolean hoveredPrimary;
@@ -81,12 +83,14 @@ public class StageSelectScreen extends Screen {
     private int cameraSliderTrackY;
     private int cameraSliderX;
     private int cameraSliderWidth;
+    private int audioSourceY;
     private int audioSliderLabelY;
     private int audioSliderTrackY;
     private int audioSliderX;
     private int audioSliderWidth;
     private int useHostCameraY;
     private int cinematicToggleY;
+    private int localPlayerPerformsY;
 
     public StageSelectScreen() {
         this(StageWorkbenchFacade.getInstance());
@@ -140,7 +144,7 @@ public class StageSelectScreen extends Screen {
         drawHeader(graphics);
         drawPackList(graphics);
         drawMotionSection(graphics);
-        drawFooter(graphics);
+        drawFooter(graphics, mouseX, mouseY);
         if (assignPanel != null) {
             assignPanel.render(graphics, mouseX, mouseY);
         }
@@ -165,8 +169,21 @@ public class StageSelectScreen extends Screen {
             state.toggleCinematicMode();
             return true;
         }
+        if (hoveredLocalPlayerPerforms) {
+            state.toggleLocalPlayerPerforms();
+            return true;
+        }
         if (facade.isSessionMember() && hoveredUseHostCamera) {
             facade.toggleUseHostCamera();
+            return true;
+        }
+        if (isAudioSourceHovered(mouseX, mouseY)) {
+            StagePack pack = state.selectedPack();
+            var prefs = StageLocalPlaybackPreferences.getInstance();
+            String selected = prefs.stageAudio(pack.getName());
+            List<String> tracks = pack.getAudioFiles().stream().map(file -> file.name).toList();
+            int next = selected == null ? 0 : tracks.indexOf(selected) + 1;
+            prefs.setStageAudio(pack.getName(), next == tracks.size() ? null : tracks.get(next));
             return true;
         }
         if (isAudioSliderHovered(mouseX, mouseY)) {
@@ -311,6 +328,8 @@ public class StageSelectScreen extends Screen {
         audioSliderWidth = LEFT_PANEL_WIDTH - 16;
         useHostCameraY = footerTop + 7;
         cinematicToggleY = audioSliderTrackY + 10;
+        localPlayerPerformsY = cinematicToggleY + 18;
+        audioSourceY = localPlayerPerformsY + 17;
 
         if (assignPanel != null) {
             assignPanel.layout(this.width, this.height, facade.isSessionMember());
@@ -321,7 +340,7 @@ public class StageSelectScreen extends Screen {
 
     private void syncAssignPanel() {
         if (assignPanel != null) {
-            assignPanel.sync(collectMotionFiles());
+            assignPanel.sync(state.selectedPack(), collectMotionFiles());
         }
     }
 
@@ -334,6 +353,8 @@ public class StageSelectScreen extends Screen {
         hoveredMotionIndex = -1;
         hoveredRefresh = isRectHovered(mouseX, mouseY, leftPanelX + LEFT_PANEL_WIDTH - 70, leftPanelY + 8, 60, BUTTON_HEIGHT);
         hoveredCinematic = isRectHovered(mouseX, mouseY, leftPanelX + 10, cinematicToggleY, LEFT_PANEL_WIDTH - 20, 14);
+        hoveredLocalPlayerPerforms = !facade.isSessionMember()
+                && isRectHovered(mouseX, mouseY, leftPanelX + 10, localPlayerPerformsY, LEFT_PANEL_WIDTH - 20, 14);
         hoveredUseHostCamera = facade.isSessionMember() && isRectHovered(mouseX, mouseY, leftPanelX + 10, useHostCameraY, LEFT_PANEL_WIDTH - 20, 14);
         hoveredAudioSlider = isAudioSliderHovered(mouseX, mouseY);
         hoveredPrimary = isRectHovered(mouseX, mouseY, footerPrimaryX, footerButtonY, footerButtonWidth, BUTTON_HEIGHT);
@@ -422,7 +443,7 @@ public class StageSelectScreen extends Screen {
         drawScrollbar(graphics, leftPanelX + LEFT_PANEL_WIDTH - 4, motionListTop, motionListBottom, motionScroll, maxMotionScroll());
     }
 
-    private void drawFooter(GuiGraphics graphics) {
+    private void drawFooter(GuiGraphics graphics, int mouseXForAudio, int mouseYForAudio) {
         TranslucentTrayChrome.drawSeparator(graphics, leftPanelX + 10, footerTop - 4, LEFT_PANEL_WIDTH - 20);
         if (facade.isSessionMember()) {
             drawToggle(graphics, leftPanelX + 10, useHostCameraY, LEFT_PANEL_WIDTH - 20, 14, facade.isUseHostCamera(), hoveredUseHostCamera,
@@ -433,6 +454,22 @@ public class StageSelectScreen extends Screen {
         drawAudioSlider(graphics);
         drawToggle(graphics, leftPanelX + 10, cinematicToggleY, LEFT_PANEL_WIDTH - 20, 14, state.cinematicMode(), hoveredCinematic,
                 Component.translatable("gui.mmdskin.stage.cinematic").getString());
+        if (!facade.isSessionMember()) {
+            drawToggle(graphics, leftPanelX + 10, localPlayerPerformsY, LEFT_PANEL_WIDTH - 20, 14,
+                    state.localPlayerPerforms(), hoveredLocalPlayerPerforms,
+                    Component.translatable("gui.mmdskin.stage.local_player_performs").getString());
+            StagePack pack = state.selectedPack();
+            String track = pack == null ? null : StageLocalPlaybackPreferences.getInstance().stageAudio(pack.getName());
+            String label = Component.translatable("gui.mmdskin.stage.music",
+                    track == null ? Component.translatable(pack != null && pack.hasAudio()
+                            ? "gui.mmdskin.stage.music_auto" : "gui.mmdskin.stage.music_empty") : track).getString();
+            int width = LEFT_PANEL_WIDTH - 20;
+            drawButton(graphics, leftPanelX + 10, audioSourceY, width, 14, font.plainSubstrByWidth(label, width - 10),
+                    isAudioSourceHovered(mouseXForAudio, mouseYForAudio), false, false, pack != null && pack.hasAudio());
+            if (track != null && isAudioSourceHovered(mouseXForAudio, mouseYForAudio)) {
+                graphics.renderTooltip(font, Component.literal(track), mouseXForAudio, mouseYForAudio);
+            }
+        }
 
         boolean hostCanStart = facade.canStartStage(state.selectedPack());
         String primaryText = facade.isSessionMember()
@@ -544,7 +581,8 @@ public class StageSelectScreen extends Screen {
             return;
         }
         persistPreferences();
-        if (!facade.startStage(state.selectedPack(), state.cinematicMode(), state.cameraHeightOffset(), state.selectedHostMotionFileName())) {
+        if (!facade.startStage(state.selectedPack(), state.cinematicMode(), state.cameraHeightOffset(),
+                state.selectedHostMotionFileName(), state.localPlayerPerforms())) {
             return;
         }
         stageStarted = true;
@@ -557,7 +595,8 @@ public class StageSelectScreen extends Screen {
                 selectedPack != null ? selectedPack.getName() : "",
                 state.cinematicMode(),
                 state.cameraHeightOffset(),
-                state.audioVolume()
+                state.audioVolume(),
+                state.localPlayerPerforms()
         );
     }
 
@@ -606,6 +645,12 @@ public class StageSelectScreen extends Screen {
                 && mouseX <= cameraSliderX + cameraSliderWidth
                 && mouseY >= cameraSliderTrackY - 4
                 && mouseY <= cameraSliderTrackY + 8;
+    }
+
+    private boolean isAudioSourceHovered(double mouseX, double mouseY) {
+        StagePack pack = state.selectedPack();
+        return !facade.isSessionMember() && pack != null && pack.hasAudio()
+                && isRectHovered(mouseX, mouseY, leftPanelX + 10, audioSourceY, LEFT_PANEL_WIDTH - 20, 14);
     }
 
     private boolean isAudioSliderHovered(double mouseX, double mouseY) {

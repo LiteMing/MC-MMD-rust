@@ -24,6 +24,7 @@ public class StageConfig {
     public boolean cinematicMode = true;
     public float cameraHeightOffset = 0.0f;
     public float audioVolume = 1.0f;
+    public boolean localPlayerPerforms = true;
 
     private StageConfig() {}
 
@@ -80,6 +81,7 @@ public class StageConfig {
         if (root == null || !root.has("audioVolume") || !Float.isFinite(audioVolume)) {
             audioVolume = 1.0f;
         }
+        if (root == null || !root.has("localPlayerPerforms")) localPlayerPerforms = true;
         audioVolume = clamp(audioVolume, 0.0f, 1.0f);
     }
 

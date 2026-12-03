@@ -15,5 +15,7 @@ public interface StageServerPlatformPort {
 
     default boolean isNearbyStageEntity(UUID playerId, UUID entityId) { return false; }
 
+    default Runnable pauseStageEntity(UUID playerId, UUID entityId) { return null; }
+
     void sendPacket(UUID targetPlayerId, UUID sourcePlayerId, StagePacket packet);
 }

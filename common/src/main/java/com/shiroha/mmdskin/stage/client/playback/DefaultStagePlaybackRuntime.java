@@ -9,16 +9,18 @@ import com.shiroha.mmdskin.entity.ModelEntityTarget;
 import com.shiroha.mmdskin.entity.NearbyMmdEntities;
 import com.shiroha.mmdskin.stage.client.camera.MMDCameraController;
 import com.shiroha.mmdskin.stage.client.StageClientContext;
+import com.shiroha.mmdskin.stage.client.StageClientRuntime;
 import com.shiroha.mmdskin.stage.client.sync.StageAnimSyncHelper;
 import com.shiroha.mmdskin.stage.client.playback.port.StageLocalModelBindingPort;
 import com.shiroha.mmdskin.stage.client.playback.port.StagePlaybackRuntimePort;
-import com.shiroha.mmdskin.stage.client.playback.StageLocalPlaybackPreferences;
 import com.shiroha.mmdskin.stage.domain.model.StageDescriptor;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
 import java.io.File;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.Map;
 import java.util.List;
 import java.util.Objects;
 import java.util.Set;
@@ -28,12 +30,12 @@ import java.util.stream.Collectors;
 /** 文件职责：执行舞台播放运行时逻辑并驱动相机控制器。 */
 public final class DefaultStagePlaybackRuntime implements StagePlaybackRuntimePort {
     private static final Logger LOGGER = LogManager.getLogger();
-    private static final float VMD_FPS = 30.0f;
 
     private final StageLocalModelBindingPort localModelBindingPort;
     private final NativeAnimationPort animationPort;
     private final MMDCameraController cameraController;
     private boolean localModelRebindPending;
+    private boolean localPlayerPerforms;
 
     public DefaultStagePlaybackRuntime(StageLocalModelBindingPort localModelBindingPort,
                                        NativeAnimationPort animationPort,
@@ -80,20 +82,24 @@ public final class DefaultStagePlaybackRuntime implements StagePlaybackRuntimePo
     }
 
     @Override
+    public void applyFrameSync(float frame, Float speed, boolean seek) {
+        cameraController.onFrameSync(frame, speed, seek);
+    }
+
+    @Override
     public void applyInitialFrameSync(float frame) {
-        cameraController.onFrameSync(frame);
-        cameraController.syncAudioPosition(frame / VMD_FPS);
+        cameraController.onFrameSync(frame, null, true);
     }
 
     public void requestLocalModelRebind() {
-        if (cameraController.getMotionAnimationHandle() != 0L) {
+        if (localPlayerPerforms && cameraController.getMotionAnimationHandle() != 0L) {
             localModelRebindPending = true;
         }
     }
 
     public void tickLocalModelRebind() {
         if (!localModelRebindPending) return;
-        if (!cameraController.isPlaying() && !cameraController.isWatching()) {
+        if (!localPlayerPerforms || (!cameraController.isPlaying() && !cameraController.isWatching())) {
             localModelRebindPending = false;
             return;
         }
@@ -108,6 +114,13 @@ public final class DefaultStagePlaybackRuntime implements StagePlaybackRuntimePo
     @Override
     public HostStartResult startHostPlayback(StagePack pack, boolean cinematicMode,
                                              float cameraHeightOffset, String selectedMotionFileName) {
+        return startHostPlayback(pack, cinematicMode, cameraHeightOffset, selectedMotionFileName, true);
+    }
+
+    @Override
+    public HostStartResult startHostPlayback(StagePack pack, boolean cinematicMode,
+                                             float cameraHeightOffset, String selectedMotionFileName,
+                                             boolean localPlayerPerforms) {
         if (pack == null || !pack.hasMotionVmd()) {
             return HostStartResult.failed();
         }
@@ -165,20 +178,24 @@ public final class DefaultStagePlaybackRuntime implements StagePlaybackRuntimePo
         }
 
         StageDescriptor sessionDescriptor = buildSessionDescriptor(pack, motionFiles, cameraFile);
+        List<UUID> entityPerformers = selectedStageEntityPerformers();
+        sessionDescriptor.setEntityMotions(resolveEntityMotions(pack, motionFiles.get(0).name, entityPerformers));
         if (sessionDescriptor == null || !sessionDescriptor.isValid()) {
             cleanupHandles(mergedAnim, cameraAnim);
             LOGGER.warn("[舞台模式] 舞台描述构建失败");
             return HostStartResult.failed();
         }
 
-        StageLocalModelBindingPort.StageLocalModelBinding localModelBinding = localModelBindingPort.bindLocalModel(mergedAnim);
+        StageLocalModelBindingPort.StageLocalModelBinding localModelBinding = localPlayerPerforms
+                ? localModelBindingPort.bindLocalModel(mergedAnim)
+                : StageLocalModelBindingPort.StageLocalModelBinding.empty();
         boolean started = cameraController.startStage(
                 mergedAnim,
                 cameraAnim,
                 cinematicMode,
                 localModelBinding.modelHandle(),
                 localModelBinding.modelName(),
-                pack.getFirstAudioPath(),
+                sessionDescriptor.resolveAudioPath(new File(pack.getFolderPath())),
                 cameraHeightOffset
         );
         if (!started) {
@@ -187,10 +204,12 @@ public final class DefaultStagePlaybackRuntime implements StagePlaybackRuntimePo
             LOGGER.warn("[舞台模式] 相机控制器启动失败，已释放动画句柄");
             return HostStartResult.failed();
         }
-        StageDescriptor remoteDescriptor = buildRemoteStageDescriptor(sessionDescriptor, null);
-        List<UUID> entityPerformers = selectedStageEntityPerformers();
-        StageAnimSyncHelper.getInstance().startEntityPerformers(entityPerformers, mergedAnim, 0f);
-        return HostStartResult.success(sessionDescriptor, remoteDescriptor, entityPerformers);
+        StageDescriptor remoteDescriptor = localPlayerPerforms
+                ? buildRemoteStageDescriptor(sessionDescriptor, null) : null;
+        this.localPlayerPerforms = localPlayerPerforms;
+        localModelRebindPending = false;
+        List<UUID> startedEntities = startEntityPerformers(sessionDescriptor, entityPerformers, 0f);
+        return HostStartResult.success(sessionDescriptor, remoteDescriptor, startedEntities);
     }
 
     @Override
@@ -250,9 +269,6 @@ public final class DefaultStagePlaybackRuntime implements StagePlaybackRuntimePo
             }
 
             String audioPath = effectiveDescriptor.resolveAudioPath(hostStageDir);
-            if (audioPath == null) {
-                audioPath = findFirstAudio(hostStageDir);
-            }
 
             float hostHeightOffset = request.hostHeightOffset() != null ? request.hostHeightOffset() : 0.0f;
             float effectiveHeight = useHostCamera ? hostHeightOffset : StageConfig.getInstance().cameraHeightOffset;
@@ -267,10 +283,11 @@ public final class DefaultStagePlaybackRuntime implements StagePlaybackRuntimePo
                 if (cameraAnim != 0) {
                     cameraController.setWatchCamera(cameraAnim, effectiveHeight);
                 }
-                if (mergedAnim != 0) localModelBinding = localModelBindingPort.bindLocalModel(mergedAnim);
+                if (mergedAnim != 0L) {
+                    localModelBinding = localModelBindingPort.bindLocalModel(mergedAnim);
+                }
                 cameraController.setWatchMotion(mergedAnim, localModelBinding.modelHandle(), localModelBinding.modelName());
-                StageAnimSyncHelper.getInstance().startEntityPerformers(
-                        request.stageEntityPerformers(), mergedAnim, request.startFrame() == null ? 0f : request.startFrame());
+                startGuestEntityPerformers(request, effectiveDescriptor);
                 if (audioPath != null && !audioPath.isEmpty()) {
                     cameraController.loadWatchAudio(audioPath);
                 }
@@ -280,7 +297,9 @@ public final class DefaultStagePlaybackRuntime implements StagePlaybackRuntimePo
                 );
             }
 
-            if (mergedAnim != 0) localModelBinding = localModelBindingPort.bindLocalModel(mergedAnim);
+            if (mergedAnim != 0L) {
+                localModelBinding = localModelBindingPort.bindLocalModel(mergedAnim);
+            }
             boolean started = cameraController.startStage(
                     mergedAnim != 0 ? mergedAnim : cameraAnim,
                     cameraAnim,
@@ -296,8 +315,7 @@ public final class DefaultStagePlaybackRuntime implements StagePlaybackRuntimePo
                 LOGGER.warn("[多人舞台] 启动播放失败");
                 return GuestStartResult.failed();
             }
-            StageAnimSyncHelper.getInstance().startEntityPerformers(
-                    request.stageEntityPerformers(), mergedAnim, request.startFrame() == null ? 0f : request.startFrame());
+            startGuestEntityPerformers(request, effectiveDescriptor);
             return GuestStartResult.success(
                     effectiveDescriptor,
                     buildRemoteStageDescriptor(effectiveDescriptor, motionPackName)
@@ -319,7 +337,10 @@ public final class DefaultStagePlaybackRuntime implements StagePlaybackRuntimePo
 
         String audioFileName = null;
         if (pack.hasAudio() && !pack.getAudioFiles().isEmpty()) {
-            audioFileName = pack.getAudioFiles().get(0).name;
+            String selectedAudio = StageLocalPlaybackPreferences.getInstance().stageAudio(pack.getName());
+            audioFileName = pack.getAudioFiles().stream().map(file -> file.name)
+                    .filter(name -> name.equals(selectedAudio))
+                    .findFirst().orElse(pack.getAudioFiles().get(0).name);
         }
 
         return new StageDescriptor(
@@ -328,17 +349,6 @@ public final class DefaultStagePlaybackRuntime implements StagePlaybackRuntimePo
                 cameraFile != null ? cameraFile.name : null,
                 audioFileName
         );
-    }
-
-    private String findFirstAudio(File stageDir) {
-        File[] audioFiles = stageDir.listFiles((dir, name) -> {
-            String lower = name.toLowerCase();
-            return lower.endsWith(".mp3") || lower.endsWith(".ogg") || lower.endsWith(".wav");
-        });
-        if (audioFiles != null && audioFiles.length > 0) {
-            return audioFiles[0].getAbsolutePath();
-        }
-        return null;
     }
 
     private File resolveMotionStageDir(File hostStageDir, String motionPackName) {
@@ -363,7 +373,38 @@ public final class DefaultStagePlaybackRuntime implements StagePlaybackRuntimePo
         }
         remoteDescriptor.setCameraFile(null);
         remoteDescriptor.setAudioFile(null);
+        remoteDescriptor.setEntityMotions(Map.of());
         return remoteDescriptor.isValid() ? remoteDescriptor : null;
+    }
+
+    private Map<String, String> resolveEntityMotions(StagePack pack, String defaultMotion, List<UUID> entityIds) {
+        Set<String> available = pack.getVmdFiles().stream()
+                .filter(file -> file.hasBones || file.hasMorphs)
+                .map(file -> file.name)
+                .collect(Collectors.toSet());
+        var preferences = StageLocalPlaybackPreferences.getInstance();
+        Map<String, String> assignments = new LinkedHashMap<>();
+        for (UUID entityId : entityIds) {
+            String chosen = preferences.entityMotion(pack.getName(), entityId);
+            assignments.put(entityId.toString(), available.contains(chosen) ? chosen : defaultMotion);
+        }
+        return assignments;
+    }
+
+    private void startGuestEntityPerformers(StagePlaybackStartRequest request, StageDescriptor descriptor) {
+        localPlayerPerforms = true;
+        localModelRebindPending = false;
+        startEntityPerformers(descriptor, request.stageEntityPerformers(),
+                request.startFrame() == null ? 0f : request.startFrame());
+    }
+
+    private List<UUID> startEntityPerformers(StageDescriptor descriptor, List<UUID> entityIds, float frame) {
+        var stage = StageClientRuntime.get();
+        var sync = stage.animSyncHelper();
+        sync.synchronizeSession(stage.sessionService().getSessionId());
+        List<UUID> started = sync.startEntityPerformers(descriptor, entityIds, frame);
+        cameraController.extendPlaybackForEntityMotions(sync.getEntityMaxFrame());
+        return started;
     }
 
     private List<UUID> selectedStageEntityPerformers() {

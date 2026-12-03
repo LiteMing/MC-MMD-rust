@@ -29,8 +29,9 @@ public final class StageWorkbenchFacade {
         this(
                 new RuntimeLobbyAccess(),
                 () -> LocalStagePackRepository.getInstance().loadStagePacks(),
-                (pack, cinematicMode, cameraHeightOffset, selectedMotionFileName) ->
-                        StageClientRuntime.get().hostPlaybackService().startPack(pack, cinematicMode, cameraHeightOffset, selectedMotionFileName),
+                (pack, cinematicMode, cameraHeightOffset, selectedMotionFileName, localPlayerPerforms) ->
+                        StageClientRuntime.get().hostPlaybackService().startPack(pack, cinematicMode,
+                                cameraHeightOffset, selectedMotionFileName, localPlayerPerforms),
                 new RuntimeSelectionLifecycle(),
                 configAccess
         );
@@ -62,11 +63,17 @@ public final class StageWorkbenchFacade {
 
     public void savePreferences(String selectedPackName, boolean cinematicMode, float cameraHeightOffset,
                                 float audioVolume) {
+        savePreferences(selectedPackName, cinematicMode, cameraHeightOffset, audioVolume, true);
+    }
+
+    public void savePreferences(String selectedPackName, boolean cinematicMode, float cameraHeightOffset,
+                                float audioVolume, boolean localPlayerPerforms) {
         configAccess.savePreferences(new WorkbenchPreferences(
                 selectedPackName == null ? "" : selectedPackName,
                 cinematicMode,
                 cameraHeightOffset,
-                audioVolume
+                audioVolume,
+                localPlayerPerforms
         ));
     }
 
@@ -110,8 +117,8 @@ public final class StageWorkbenchFacade {
         return lobbyAccess.getHostPanelEntries();
     }
 
-    public List<StageLobbyViewModel.EntityPerformerView> getNearbyMmdEntities() {
-        return StageLobbyViewModel.getInstance().getNearbyMmdEntities();
+    public List<StageLobbyViewModel.EntityPerformerView> getNearbyMmdEntities(String packName) {
+        return StageLobbyViewModel.getInstance().getNearbyMmdEntities(packName);
     }
 
     public boolean canAssignMmdEntities() {
@@ -128,6 +135,10 @@ public final class StageWorkbenchFacade {
 
     public void toggleMmdEntity(UUID entityId) {
         StageLobbyViewModel.getInstance().toggleMmdEntity(entityId);
+    }
+
+    void setEntityMotion(String packName, UUID entityId, String motion) {
+        StageLobbyViewModel.getInstance().setEntityMotion(packName, entityId, motion);
     }
 
     public void toggleLocalCustomMotionEnabled() {
@@ -163,7 +174,13 @@ public final class StageWorkbenchFacade {
     }
 
     public boolean startStage(StagePack pack, boolean cinematicMode, float cameraHeightOffset, String selectedMotionFileName) {
-        return pack != null && stageStarter.start(pack, cinematicMode, cameraHeightOffset, selectedMotionFileName);
+        return startStage(pack, cinematicMode, cameraHeightOffset, selectedMotionFileName, true);
+    }
+
+    public boolean startStage(StagePack pack, boolean cinematicMode, float cameraHeightOffset,
+                              String selectedMotionFileName, boolean localPlayerPerforms) {
+        return pack != null && stageStarter.start(pack, cinematicMode, cameraHeightOffset,
+                selectedMotionFileName, localPlayerPerforms);
     }
 
     public void inviteAllNearby() {
@@ -202,7 +219,11 @@ public final class StageWorkbenchFacade {
     }
 
     public record WorkbenchPreferences(String lastStagePack, boolean cinematicMode, float cameraHeightOffset,
-                                       float audioVolume) {
+                                       float audioVolume, boolean localPlayerPerforms) {
+        public WorkbenchPreferences(String lastStagePack, boolean cinematicMode, float cameraHeightOffset,
+                                    float audioVolume) {
+            this(lastStagePack, cinematicMode, cameraHeightOffset, audioVolume, true);
+        }
     }
 
     interface ConfigAccess {
@@ -258,7 +279,8 @@ public final class StageWorkbenchFacade {
     }
 
     interface StageStarter {
-        boolean start(StagePack pack, boolean cinematicMode, float cameraHeightOffset, String selectedMotionFileName);
+        boolean start(StagePack pack, boolean cinematicMode, float cameraHeightOffset, String selectedMotionFileName,
+                      boolean localPlayerPerforms);
     }
 
     interface SelectionLifecycle {
@@ -389,7 +411,8 @@ public final class StageWorkbenchFacade {
                     config.lastStagePack,
                     config.cinematicMode,
                     config.cameraHeightOffset,
-                    config.audioVolume
+                    config.audioVolume,
+                    config.localPlayerPerforms
             );
         }
 
@@ -400,6 +423,7 @@ public final class StageWorkbenchFacade {
             config.cinematicMode = preferences.cinematicMode();
             config.cameraHeightOffset = preferences.cameraHeightOffset();
             config.audioVolume = preferences.audioVolume();
+            config.localPlayerPerforms = preferences.localPlayerPerforms();
             config.save();
         }
     }

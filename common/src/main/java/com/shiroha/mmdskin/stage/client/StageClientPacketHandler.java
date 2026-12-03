@@ -75,7 +75,8 @@ public final class StageClientPacketHandler {
                     StageClientPacketMapper.toPlaybackStartRequest(packet)
             );
             case PLAYBACK_STOP -> playbackCoordinator.handlePlaybackStop(senderUUID, sessionId);
-            case FRAME_SYNC -> playbackCoordinator.handleFrameSync(senderUUID, sessionId, packet.frame);
+            case FRAME_SYNC -> playbackCoordinator.handleFrameSync(senderUUID, sessionId, packet.frame,
+                    packet.playbackSpeed, packet.seek);
             case REMOTE_STAGE_START -> {
                 if (!shouldHandleRemoteStagePacket(localPlayerId, senderUUID, sessionId)
                         || minecraft.level == null

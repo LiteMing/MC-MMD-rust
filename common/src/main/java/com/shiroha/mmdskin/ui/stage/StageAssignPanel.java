@@ -72,6 +72,7 @@ final class StageAssignPanel {
     private List<StageLobbyViewModel.HostEntry> hostEntries = List.of();
     private List<StageLobbyViewModel.EntityPerformerView> entityPerformers = List.of();
     private List<StagePack.VmdFileInfo> motionFiles = List.of();
+    private String packName;
 
     StageAssignPanel(Font font, StageWorkbenchFacade facade) {
         this.font = Objects.requireNonNull(font, "font");
@@ -102,10 +103,11 @@ final class StageAssignPanel {
         clampScrolls();
     }
 
-    void sync(List<StagePack.VmdFileInfo> selectedPackMotionFiles) {
+    void sync(StagePack pack, List<StagePack.VmdFileInfo> selectedPackMotionFiles) {
+        this.packName = pack == null ? null : pack.getName();
         this.memberViews = List.copyOf(facade.getSessionMembersView());
         this.hostEntries = List.copyOf(facade.getHostPanelEntries());
-        this.entityPerformers = List.copyOf(facade.getNearbyMmdEntities());
+        this.entityPerformers = List.copyOf(facade.getNearbyMmdEntities(packName));
         this.motionFiles = List.copyOf(selectedPackMotionFiles);
         clampScrolls();
     }
@@ -150,8 +152,16 @@ final class StageAssignPanel {
                 net.minecraft.client.Minecraft.getInstance().gui.setOverlayMessage(
                         Component.translatable("gui.mmdskin.stage.entity_performer.permission_required"), false);
             } else {
-                facade.toggleMmdEntity(entityPerformers.get(hoveredEntityIndex).uuid());
-                entityPerformers = List.copyOf(facade.getNearbyMmdEntities());
+                var entity = entityPerformers.get(hoveredEntityIndex);
+                if (entity.selected() && mouseX >= panelX + PANEL_WIDTH - 74 && !motionFiles.isEmpty()) {
+                    var options = new ArrayList<String>();
+                    options.add(null);
+                    motionFiles.forEach(motion -> options.add(motion.name));
+                    facade.setEntityMotion(packName, entity.uuid(), options.get((options.indexOf(entity.motion()) + 1) % options.size()));
+                } else {
+                    facade.toggleMmdEntity(entity.uuid());
+                }
+                entityPerformers = List.copyOf(facade.getNearbyMmdEntities(packName));
             }
             return true;
         }
@@ -260,9 +270,19 @@ final class StageAssignPanel {
                 fillRow(graphics, y, COLOR_ROW);
             }
             drawCheckbox(graphics, panelX + PANEL_PADDING, y + 4, entity.selected());
-            String label = shorten(entity.name() + " / " + entity.modelName(), 20);
+            String label = font.plainSubstrByWidth(entity.name() + " / " + entity.modelName(), entity.selected() ? 98 : 156);
             graphics.drawString(font, label, panelX + PANEL_PADDING + 12, y + 4,
                     canAssign ? COLOR_TEXT : COLOR_TEXT_MUTED, false);
+            if (entity.selected()) {
+                String motion = entity.motion() == null ? wb("host.entity_default_motion") : stripExtension(entity.motion());
+                int x = panelX + PANEL_WIDTH - 74;
+                boolean motionHovered = hovered && mouseX >= x;
+                TranslucentTrayChrome.drawButton(graphics, font, x, y, 66, LIST_ROW_HEIGHT,
+                        font.plainSubstrByWidth(motion, 60), motionHovered, canAssign && !motionFiles.isEmpty());
+                if (motionHovered) {
+                    graphics.renderTooltip(font, Component.literal(motion), mouseX, mouseY);
+                }
+            }
         }
     }
 

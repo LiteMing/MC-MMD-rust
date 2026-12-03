@@ -52,9 +52,13 @@ final class StageCameraPlaybackSession {
         this.motionAnimHandle = motionAnim;
         this.modelHandle = modelHandle;
         this.modelName = modelName;
-        if (this.maxFrame <= 0.0f && motionAnim != 0L) {
-            this.maxFrame = animationPort.getAnimationMaxFrame(motionAnim);
+        if (motionAnim != 0L) {
+            extendMaxFrame(animationPort.getAnimationMaxFrame(motionAnim));
         }
+    }
+
+    void extendMaxFrame(float animationEndFrame) {
+        maxFrame = Math.max(maxFrame, animationEndFrame);
     }
 
     void updateModelBinding(long modelHandle, String modelName) {
@@ -92,6 +96,11 @@ final class StageCameraPlaybackSession {
         return false;
     }
 
+    void seek(float frame) {
+        currentFrame = Math.max(0f, Math.min(frame, maxFrame));
+        targetSyncFrame = UNSET_SYNC_FRAME;
+    }
+
     void setTargetSyncFrame(float targetSyncFrame) {
         this.targetSyncFrame = targetSyncFrame;
     }
@@ -102,6 +111,7 @@ final class StageCameraPlaybackSession {
         this.modelHandle = 0L;
         this.modelName = null;
         this.currentFrame = 0.0f;
+        this.playbackSpeed = 1f;
         this.maxFrame = 0.0f;
         this.frameSyncCounter = 0;
         this.targetSyncFrame = UNSET_SYNC_FRAME;
@@ -130,7 +140,7 @@ final class StageCameraPlaybackSession {
     }
 
     void setPlaybackSpeed(float playbackSpeed) {
-        this.playbackSpeed = playbackSpeed;
+        if (Float.isFinite(playbackSpeed)) this.playbackSpeed = Math.max(0.25f, Math.min(2f, playbackSpeed));
     }
 
     float cameraHeightOffset() {
@@ -168,12 +178,8 @@ final class StageCameraPlaybackSession {
     }
 
     private static float resolveMaxFrame(long motionAnim, long resolvedCameraAnim, NativeAnimationPort animationPort) {
-        if (resolvedCameraAnim != 0L) {
-            return animationPort.getAnimationMaxFrame(resolvedCameraAnim);
-        }
-        if (motionAnim != 0L) {
-            return animationPort.getAnimationMaxFrame(motionAnim);
-        }
-        return 0.0f;
+        float motionEnd = motionAnim == 0L ? 0f : animationPort.getAnimationMaxFrame(motionAnim);
+        float cameraEnd = resolvedCameraAnim == 0L ? 0f : animationPort.getAnimationMaxFrame(resolvedCameraAnim);
+        return Math.max(motionEnd, cameraEnd);
     }
 }

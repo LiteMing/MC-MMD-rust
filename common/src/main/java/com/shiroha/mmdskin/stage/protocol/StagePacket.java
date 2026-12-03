@@ -16,6 +16,8 @@ public final class StagePacket {
     public Boolean ready;
     public StageCameraMode cameraMode;
     public Float frame;
+    public Float playbackSpeed;
+    public boolean seek;
     public Long playbackServerGameTime;
     public Float heightOffset;
     public StageDescriptor descriptor;
