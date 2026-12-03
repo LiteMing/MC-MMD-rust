@@ -8,7 +8,7 @@ architectury {
 	minecraft = '1.20.1'
 }
 
-ext.distributionVersionSuffix = 'HCDRS_0.5.3'
+ext.distributionVersionSuffix = 'HCDRS_0.6.0'
 if (!providers.gradleProperty("prebuiltNativesDir").isPresent()) {
     def os = System.getProperty('os.name').toLowerCase(Locale.ROOT)
     def arch = System.getProperty('os.arch')
