@@ -84,16 +84,18 @@ public class ModelConfigData {
     }
 
     public record ClayStroke(String bone, float x, float y, float z, float strength,
-                             @SerializedName("flags") Integer options, ArrangementAnchor anchor, ArrangementBrush brush) {
+                             @SerializedName("flags") Integer options, ArrangementAnchor anchor, ArrangementBrush brush, ArrangementAnchor releasedPose) {
         public static final int STRETCH = 1;
         public static final int LOCK_POSITION = 2;
         public static final int LOCK_DIRECTION = 4;
         public static final int COLLISION = 8;
+        public static final int LINKED_PULL = 16;
 
         public ClayStroke {
             strength = clampOrDefault(strength, 0f, 2f, 1f);
+            if (releasedPose != null && !releasedPose.finite()) releasedPose = null;
             // Records written by the clay tool contain a translation without any options.
-            options = options == null ? STRETCH : options & 15;
+            options = options == null ? STRETCH : options & (STRETCH | LOCK_POSITION | LOCK_DIRECTION | COLLISION | LINKED_PULL);
             if (anchor == null || !anchor.finite()) {
                 anchor = null;
                 options &= ~(LOCK_POSITION | LOCK_DIRECTION);
@@ -101,18 +103,26 @@ public class ModelConfigData {
         }
 
         public ClayStroke(String bone, float x, float y, float z, float strength, int flags) {
-            this(bone, x, y, z, strength, flags, null, null);
+            this(bone, x, y, z, strength, flags, null, null, null);
         }
 
         public ClayStroke(String bone, float x, float y, float z, float strength, int flags,
                           float patchRadius, float sphereRadius, float hitX, float hitY, float hitZ) {
-            this(bone, x, y, z, strength, flags, null, new ArrangementBrush(patchRadius, sphereRadius, hitX, hitY, hitZ));
+            this(bone, x, y, z, strength, flags, null, new ArrangementBrush(patchRadius, sphereRadius, hitX, hitY, hitZ), null);
         }
 
         public int flags() { return options; }
 
+        public boolean holdsPose() {
+            return strength > 0 && (flags() & (LOCK_POSITION | LOCK_DIRECTION | STRETCH)) != 0;
+        }
+
+        public ClayStroke withReleasedPose(ArrangementAnchor pose) {
+            return new ClayStroke(bone, x, y, z, strength, options, anchor, brush, pose);
+        }
+
         public ClayStroke withStrength(float value) {
-            return new ClayStroke(bone, x, y, z, value, options, anchor, brush);
+            return new ClayStroke(bone, x, y, z, value, options, anchor, brush, releasedPose);
         }
 
         public ClayStroke toggle(int option, ArrangementAnchor captured) {
@@ -126,7 +136,7 @@ public class ModelConfigData {
                 else updated = new ArrangementAnchor(anchor.px, anchor.py, anchor.pz, captured.qx, captured.qy, captured.qz, captured.qw);
             }
             if ((next & (LOCK_POSITION | LOCK_DIRECTION)) == 0) updated = null;
-            return new ClayStroke(bone, x, y, z, strength, next, updated, brush);
+            return new ClayStroke(bone, x, y, z, strength, next, updated, brush, releasedPose);
         }
 
         boolean valid() {

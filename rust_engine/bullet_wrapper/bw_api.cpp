@@ -188,6 +188,16 @@ void bw_world_anchor_rigid_body_position(BW_World* w, BW_RigidBody* rb,
     w->world->updateSingleAabb(body);
 }
 
+void bw_world_release_rigid_body_at(BW_World* w, BW_RigidBody* rb, const float* matrix4x4) {
+    if (!w || !rb || !matrix4x4) return;
+    auto* body = (btRigidBody*)rb;
+    bw_rigid_body_reset_transform(rb, matrix4x4);
+    w->world->refreshBroadphaseProxy(body);
+    for (int i = 0; i < body->getNumConstraintRefs(); ++i) {
+        body->getConstraintRef(i)->internalSetAppliedImpulse(btScalar(0));
+    }
+}
+
 void bw_world_set_static_box(BW_World* w, BW_RigidBody* rb, const float* matrix4x4,
                              float hx, float hy, float hz, bool update_size, bool in_world) {
     auto* body = (btRigidBody*)rb;

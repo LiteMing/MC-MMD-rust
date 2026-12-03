@@ -207,6 +207,7 @@ pub struct MMDPhysics {
     target_sampled: Vec<Pose>,
     render_previous_dynamic_pose: Vec<Option<Pose>>,
     render_current_dynamic_pose: Vec<Option<Pose>>,
+    arrangement_releases: Vec<(usize, Pose)>,
     previous_model_pose: Option<Pose>,
     simulated_model_pose: Option<Pose>,
     is_gliding: bool,
@@ -275,6 +276,7 @@ impl MMDPhysics {
             target_sampled: Vec::new(),
             render_previous_dynamic_pose: Vec::new(),
             render_current_dynamic_pose: Vec::new(),
+            arrangement_releases: Vec::new(),
             previous_model_pose: None,
             simulated_model_pose: None,
             is_gliding: false,
@@ -785,8 +787,10 @@ impl MMDPhysics {
             }
             self.reset_dynamic_targets(bone_transforms);
             self.update_gravity(current_model.rotation, config.gravity_y);
+            self.apply_arrangement_releases();
             return;
         };
+        self.apply_arrangement_releases();
         if !elapsed.is_finite() || elapsed <= 0.0 {
             return;
         }
@@ -1555,6 +1559,40 @@ impl MMDPhysics {
     /// 获取动态骨骼索引集合的引用（构建时已预计算，零分配）
     pub fn get_dynamic_bone_indices(&self) -> &HashSet<usize> {
         &self.dynamic_bone_indices
+    }
+
+    pub(crate) fn queue_arrangement_release(&mut self, before: &[Mat4], after: &[Mat4]) {
+        for (body_index, rigid) in self.rigid_bodies.iter().enumerate() {
+            if rigid.physics_mode == PhysicsMode::FollowBone || rigid.bullet_body.is_none() {
+                continue;
+            }
+            let bone = rigid.bone_index as usize;
+            let (Some(&original), Some(&arranged)) = (before.get(bone), after.get(bone)) else {
+                continue;
+            };
+            if original.abs_diff_eq(arranged, 1e-5) {
+                continue;
+            }
+            let released = Pose::from_matrix(rigid.compute_body_matrix(super::inv_z(arranged)));
+            if !released.is_finite() {
+                continue;
+            }
+            if let Some((_, pending)) = self.arrangement_releases.iter_mut().find(|(index, _)| *index == body_index) {
+                *pending = released;
+            } else {
+                self.arrangement_releases.push((body_index, released));
+            }
+        }
+    }
+
+    fn apply_arrangement_releases(&mut self) {
+        for (index, pose) in self.arrangement_releases.drain(..) {
+            let body = self.rigid_bodies[index].bullet_body.as_ref().unwrap();
+            self.world.release_rigid_body_at(body, pose.matrix());
+            self.previous_velocities[index] = [VelocityHistory::default(); 2];
+            self.render_previous_dynamic_pose[index] = Some(pose);
+            self.render_current_dynamic_pose[index] = Some(pose);
+        }
     }
 
     pub(crate) fn arrangement_colliders(

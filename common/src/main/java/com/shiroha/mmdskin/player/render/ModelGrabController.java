@@ -2,6 +2,7 @@ package com.shiroha.mmdskin.player.render;
 
 import com.mojang.blaze3d.platform.InputConstants;
 import com.shiroha.mmdskin.NativeFunc;
+import com.shiroha.mmdskin.config.ModelConfigData.ArrangementAnchor;
 import com.shiroha.mmdskin.config.ModelConfigData.ClayStroke;
 import com.mojang.blaze3d.vertex.PoseStack;
 import net.minecraft.client.renderer.RenderType;
@@ -73,12 +74,22 @@ public final class ModelGrabController {
 
     public static ClayStroke finishClay(long handle) {
         ClayDrag drag = clayDrag;
+        if (drag == null || drag.grab.handle() != handle || drag.offset.lengthSquared() < 0.0004) {
+            clear();
+            return null;
+        }
+        float[] anchor = new float[7];
+        ArrangementAnchor releasedPose = null;
+        if (NativeFunc.GetInst().ReleaseModelArrangement(handle, anchor)) {
+            releasedPose = new ArrangementAnchor(anchor[0], anchor[1], anchor[2], anchor[3], anchor[4], anchor[5], anchor[6]);
+            clayDrag = null;
+        }
         clear();
-        if (drag == null || drag.grab.handle() != handle || drag.offset.lengthSquared() < 0.0004) return null;
         Vec3 contact = drag.grab.contact();
         return new ClayStroke(drag.bone,
                 (float) drag.offset.x, (float) drag.offset.y, (float) drag.offset.z, 1f, drag.flags,
-                drag.patchRadius, drag.sphereRadius, (float) contact.x, (float) contact.y, (float) contact.z);
+                drag.patchRadius, drag.sphereRadius, (float) contact.x, (float) contact.y, (float) contact.z)
+                .withReleasedPose(releasedPose);
     }
     private static Input previousInput;
     private static long nextProbe;
@@ -323,7 +334,7 @@ public final class ModelGrabController {
                 }
                 float patchRadius = stage != null ? stage.patchRadius() : editor.patchRadius();
                 float sphereRadius = stage != null ? stage.sphereRadius() : editor.sphereRadius();
-                int flags = stage != null ? stage.arrangementFlags() : editor.arrangementFlags();
+                int flags = (stage != null ? stage.arrangementFlags() : editor.arrangementFlags()) | ClayStroke.LINKED_PULL;
                 Vec3 direction = ray.direction();
                 double scale = modelFromWorld.transformDirection(new Vector3d(direction.x, direction.y, direction.z)).length();
                 clayDrag = new ClayDrag(candidate, bone, flags,
@@ -331,7 +342,8 @@ public final class ModelGrabController {
             }
             // Stage motion can move the camera while the left button is down.
             Vec3 delta = point.subtract(ray.at(depth));
-            if (delta.lengthSqr() > 0.65 * 0.65) delta = delta.normalize().scale(0.65);
+            double maxPull = (clayDrag.flags & ClayStroke.STRETCH) != 0 ? 0.65 : 1.5;
+            if (delta.lengthSqr() > maxPull * maxPull) delta = delta.normalize().scale(maxPull);
             clayDrag.boneFromWorld.transformDirection(new Vector3d(delta.x, delta.y, delta.z), clayDrag.offset);
             if (!clayDrag.offset.isFinite()) {
                 clear();

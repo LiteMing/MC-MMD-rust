@@ -36,7 +36,7 @@ public final class ModelClay {
 
     public static void apply(long handle, List<ClayStroke> strokes) {
         if (handle == 0) return;
-        var active = strokes.stream().filter(stroke -> stroke.strength() > 0).toList();
+        var active = strokes.stream().filter(ClayStroke::holdsPose).toList();
         String[] names = new String[active.size()];
         int[] flags = new int[active.size()];
         float[] values = new float[active.size() * 15];

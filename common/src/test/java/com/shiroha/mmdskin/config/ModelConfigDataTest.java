@@ -11,6 +11,8 @@ import java.util.HashSet;
 import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
 
 class ModelConfigDataTest {
@@ -45,6 +47,29 @@ class ModelConfigDataTest {
     }
 
     @Test
+    void normalPullReturnsToPhysicsAndCanLaterBePinnedAtItsReleasePose(@TempDir Path directory) {
+        var release = new ModelConfigData.ArrangementAnchor(2f, 4f, 1f, 0f, 0f, 0f, 1f);
+        var config = new ModelConfigData();
+        var stroke = new ModelConfigData.ClayStroke("sleeve", 1f, 0f, 0f, 1f,
+                ModelConfigData.ClayStroke.LINKED_PULL | ModelConfigData.ClayStroke.COLLISION);
+        assertFalse(stroke.holdsPose());
+        config.clayStrokes.add(stroke.withReleasedPose(release));
+        var file = directory.resolve("model.json").toFile();
+        config.save(file);
+        var restored = ModelConfigData.load(file).clayStrokes.get(0);
+        assertFalse(restored.holdsPose());
+        assertEquals(release, restored.releasedPose());
+        var pinned = restored.toggle(ModelConfigData.ClayStroke.LOCK_POSITION, restored.releasedPose());
+        assertTrue(pinned.holdsPose());
+        assertEquals(release, pinned.anchor());
+        assertFalse(pinned.toggle(ModelConfigData.ClayStroke.LOCK_POSITION, null).holdsPose());
+        var direction = restored.toggle(ModelConfigData.ClayStroke.LOCK_DIRECTION, release);
+        assertTrue(direction.holdsPose());
+        assertFalse(direction.withStrength(0).holdsPose());
+        assertTrue(stroke.toggle(ModelConfigData.ClayStroke.STRETCH, null).holdsPose());
+    }
+
+    @Test
     void loadsPreviousClayAsStretchAndSavesIndividualPoseLocks(@TempDir Path directory) throws Exception {
         Path file = directory.resolve("model.json");
         java.nio.file.Files.writeString(file, """
@@ -54,11 +79,12 @@ class ModelConfigDataTest {
         assertEquals(ModelConfigData.ClayStroke.STRETCH, model.clayStrokes.get(0).flags());
 
         var config = new ModelConfigData.ClayStroke("sleeve", 2f, 0f, 0f, 1f,
-                ModelConfigData.ClayStroke.COLLISION, 1.5f, 0.8f, 0f, 1f, 2f);
+                ModelConfigData.ClayStroke.COLLISION | ModelConfigData.ClayStroke.LINKED_PULL, 1.5f, 0.8f, 0f, 1f, 2f);
         var first = new ModelConfigData.ArrangementAnchor(1, 2, 3, 0, 0, 0, 1);
         var second = new ModelConfigData.ArrangementAnchor(4, 5, 6, 0, 1, 0, 0);
         var locked = config.toggle(ModelConfigData.ClayStroke.LOCK_POSITION, first)
                 .toggle(ModelConfigData.ClayStroke.LOCK_DIRECTION, second).withStrength(0.7f);
+        assertEquals(ModelConfigData.ClayStroke.LINKED_PULL, locked.flags() & ModelConfigData.ClayStroke.LINKED_PULL);
         assertEquals(1f, locked.anchor().px());
         assertEquals(1f, locked.anchor().qy());
         model.clayStrokes.add(locked);

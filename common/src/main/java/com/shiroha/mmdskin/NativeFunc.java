@@ -405,6 +405,7 @@ public class NativeFunc {
     public native void SetModelArrangements(long model, String[] bones, float[] values, int[] flags);
     public native void SetModelArrangementPreview(long model, int bone, float x, float y, float z, int flags,
                                                   float patchRadius, float sphereRadius, float hitX, float hitY, float hitZ);
+    public native boolean ReleaseModelArrangement(long model, float[] releasedAnchor);
     public native boolean GetModelArrangementAnchor(long model, String bone, float[] anchor);
     public native boolean GetClothTouchProbe(long model, float[] output);
 

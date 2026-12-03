@@ -123,7 +123,8 @@ public final class ClayHistoryPanel {
             int option = localY < 18 ? (left ? ClayStroke.LOCK_POSITION : ClayStroke.LOCK_DIRECTION)
                     : (left ? ClayStroke.COLLISION : ClayStroke.STRETCH);
             boolean capture = !on(stroke, option) && (option == ClayStroke.LOCK_POSITION || option == ClayStroke.LOCK_DIRECTION);
-            var anchor = capture ? ModelClay.capture(modelHandle.getAsLong(), stroke.bone()) : null;
+            var anchor = stroke.releasedPose();
+            if (capture && anchor == null) anchor = ModelClay.capture(modelHandle.getAsLong(), stroke.bone());
             if (capture && anchor == null) {
                 net.minecraft.client.Minecraft.getInstance().gui.setOverlayMessage(Component.translatable(LANG + "no_pose"), false);
                 return true;

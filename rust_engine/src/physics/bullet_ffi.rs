@@ -83,6 +83,11 @@ mod ffi {
             y: c_float,
             z: c_float,
         );
+        pub fn bw_world_release_rigid_body_at(
+            world: *mut BW_World,
+            rb: *mut BW_RigidBody,
+            matrix4x4: *const c_float,
+        );
         pub fn bw_world_set_static_box(
             world: *mut BW_World,
             rb: *mut BW_RigidBody,
@@ -316,6 +321,12 @@ impl BulletWorld {
             ffi::bw_world_anchor_rigid_body_position(
                 self.ptr, rb.ptr, position.x, position.y, position.z,
             )
+        }
+    }
+
+    pub(crate) fn release_rigid_body_at(&self, rb: &BulletRigidBody, transform: Mat4) {
+        unsafe {
+            ffi::bw_world_release_rigid_body_at(self.ptr, rb.ptr, transform.to_cols_array().as_ptr());
         }
     }
 

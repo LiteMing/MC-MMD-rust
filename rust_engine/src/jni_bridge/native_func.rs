@@ -4226,7 +4226,18 @@ pub extern "system" fn Java_com_shiroha_mmdskin_NativeFunc_SetModelArrangementPr
     let values = [x, y, z, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, patch_radius, sphere_radius, hit_x, hit_y, hit_z];
     model.arrangement_preview = usize::try_from(bone).ok()
         .filter(|&bone| model.bone_manager.get_bone(bone).is_some())
-        .and_then(|bone| Arrangement::new(bone, &values, flags & 9));
+        .and_then(|bone| Arrangement::new(bone, &values, flags & (1 | 8 | 16)));
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_shiroha_mmdskin_NativeFunc_ReleaseModelArrangement(
+    env: JNIEnv, _class: JClass, model: jlong, output: JFloatArray,
+) -> jboolean {
+    if env.get_array_length(&output).ok().is_none_or(|length| length < 7) { return 0; }
+    let models = MODELS.read().unwrap();
+    let Some(slot) = models.get(&model) else { return 0 };
+    let anchor = slot.lock().unwrap().release_arrangement_preview();
+    anchor.is_some_and(|anchor| env.set_float_array_region(&output, 0, &anchor).is_ok()) as jboolean
 }
 
 #[no_mangle]

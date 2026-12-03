@@ -291,6 +291,7 @@ pub fn load_pmx<P: AsRef<Path>>(path: P) -> Result<MmdModel> {
     }
     model.bone_manager = bone_manager;
     model.morph_manager = morph_manager;
+    model.rebuild_arrangement_rig();
 
     // 初始化 Morph 系统缓冲区（材质 Morph 结果 + UV Morph 偏移）
     model

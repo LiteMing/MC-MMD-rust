@@ -1,6 +1,7 @@
 //! MMD 模型运行时管理
 
 mod arrangement;
+mod arrangement_rig;
 mod loader;
 mod material;
 mod part_selection;

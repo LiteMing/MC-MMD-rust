@@ -1,3 +1,4 @@
+use super::arrangement_rig::ArrangementRig;
 use crate::physics::MMDPhysics;
 use crate::skeleton::BoneManager;
 use glam::{Mat4, Quat, Vec3};
@@ -7,6 +8,7 @@ pub(crate) struct Arrangement {
     pub bone: usize,
     offset: Vec3,
     stretch: bool,
+    linked: bool,
     position: Option<Vec3>,
     direction: Option<Quat>,
     pub collision: bool,
@@ -17,6 +19,10 @@ pub(crate) struct Arrangement {
 
 impl Arrangement {
     pub const STRIDE: usize = 15;
+
+    pub(crate) fn stretches(&self) -> bool {
+        self.stretch
+    }
 
     pub fn new(bone: usize, values: &[f32; Self::STRIDE], flags: i32) -> Option<Self> {
         let offset = Vec3::from_slice(values);
@@ -38,7 +44,8 @@ impl Arrangement {
         }
         Some(Self {
             bone,
-            offset: offset.clamp_length_max(6.0),
+            offset: offset.clamp_length_max(if flags & 17 == 16 { 32.0 } else { 6.0 }),
+            linked: flags & 16 != 0,
             stretch: flags & 1 != 0,
             position,
             direction: direction.map(Quat::normalize),
@@ -47,6 +54,235 @@ impl Arrangement {
             sphere_radius: values[11].clamp(0.0, 24.0),
             hit,
         })
+    }
+
+    pub fn apply_to_rig(
+        &self,
+        bones: &BoneManager,
+        pose: &mut [Mat4],
+        affected: &mut Vec<usize>,
+        physics: Option<&MMDPhysics>,
+        keep_dynamic_descendants: bool,
+        rig: &ArrangementRig,
+        previous: &[Arrangement],
+    ) {
+        if !self.linked || self.stretch || !rig.movable(self.bone) {
+            let local = Self {
+                offset: self.offset.clamp_length_max(6.0),
+                ..*self
+            };
+            local.apply(bones, pose, affected, physics, keep_dynamic_descendants);
+            return;
+        }
+
+        let selected = pose[self.bone];
+        let contact_local = if self.position.is_some() {
+            Vec3::ZERO
+        } else {
+            self.hit
+        };
+        let origin = selected.transform_point3(contact_local);
+        let target = self
+            .position
+            .unwrap_or_else(|| origin + selected.transform_vector3(self.offset));
+        let mut links = Vec::new();
+        let mut link = self.bone;
+        // CCD only turns links on the garment side of its attachment. A rotation of a
+        // common link also carries the other strips sewn into that part of the sleeve.
+        while rig.movable(link) && links.len() < 12 {
+            let Ok(parent) = usize::try_from(bones.parent_index(link)) else {
+                break;
+            };
+            if Self::carries_lock(link, previous, bones) {
+                break;
+            }
+            links.push((link, parent));
+            link = parent;
+        }
+        if links.is_empty() {
+            return;
+        }
+        let length = selected
+            .w_axis
+            .truncate()
+            .distance(pose[links[0].1].w_axis.truncate());
+        let slack = (0.12 * length).max(0.005);
+
+        // Use the undisturbed pose of this stroke, so an inherited movement of a
+        // neighbouring strip is never applied a second time.
+        let mut neighbors = Vec::new();
+        for &neighbor in rig
+            .seams(self.bone)
+            .iter()
+            .chain(bones.children(self.bone))
+            .chain(bones.children(links[0].1))
+        {
+            if !rig.movable(neighbor)
+                || links.iter().any(|&(bone, _)| bone == neighbor)
+                || neighbors.iter().any(|&(bone, _, _)| bone == neighbor)
+                || Self::carries_lock(neighbor, previous, bones)
+                || Self::descends_from(self.bone, neighbor, bones)
+            {
+                continue;
+            }
+            let point = pose[neighbor].w_axis.truncate();
+            let distance = origin.distance(point);
+            let brush = if self.patch_radius > 0.0 {
+                (1.0 - distance / self.patch_radius).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            if brush > 0.0 || rig.seams(self.bone).contains(&neighbor) {
+                neighbors.push((neighbor, point, brush * brush));
+            }
+        }
+
+        let mut local_excess = 0.0;
+        for (index, &(bone, parent)) in links.iter().enumerate() {
+            let contact = pose[self.bone].transform_point3(contact_local);
+            let residual = target - contact;
+            let remaining = residual.length();
+            if index == 1 {
+                local_excess = (remaining - slack).max(0.0);
+            }
+            if index != 0 && remaining <= slack {
+                break;
+            }
+            let goal = if index == 0 {
+                target
+            } else {
+                target - residual * (slack / remaining)
+            };
+            let angle_limit = if index == 0 {
+                65f32.to_radians()
+            } else {
+                32f32.to_radians()
+            };
+            self.rotate_link(
+                bone,
+                parent,
+                contact,
+                goal,
+                angle_limit,
+                bones,
+                pose,
+                affected,
+                physics,
+                rig,
+            );
+        }
+        if links.len() == 1 {
+            local_excess =
+                (target.distance(pose[self.bone].transform_point3(contact_local)) - slack).max(0.0);
+        }
+
+        let contact = pose[self.bone].transform_point3(contact_local);
+        let travel = contact - origin;
+        for (bone, before, brush) in neighbors {
+            let Ok(parent) = usize::try_from(bones.parent_index(bone)) else {
+                continue;
+            };
+            let current = pose[bone].w_axis.truncate();
+            let gap = contact - current;
+            let distance = gap.length();
+            // A transverse joint only transfers tension once its original separation
+            // has been used. A wider brush can pick the adjacent strip up sooner.
+            let taut = (distance - before.distance(origin) - slack).clamp(0.0, local_excess);
+            let mut goal = current + gap.normalize_or_zero() * taut;
+            if brush > 0.0 {
+                goal = goal.lerp(before + travel, brush * 0.35);
+            }
+            self.rotate_link(
+                bone,
+                parent,
+                current,
+                goal,
+                32f32.to_radians(),
+                bones,
+                pose,
+                affected,
+                physics,
+                rig,
+            );
+        }
+
+        if self.direction.is_some() {
+            let lock = Self {
+                offset: Vec3::ZERO,
+                position: None,
+                ..*self
+            };
+            lock.apply_to_bone(bones, pose, affected, physics, false, None, Some(rig));
+        }
+    }
+
+    fn descends_from(mut bone: usize, ancestor: usize, bones: &BoneManager) -> bool {
+        for _ in 0..bones.bone_count() {
+            if bone == ancestor {
+                return true;
+            }
+            let Ok(parent) = usize::try_from(bones.parent_index(bone)) else {
+                break;
+            };
+            bone = parent;
+        }
+        false
+    }
+
+    fn carries_lock(bone: usize, previous: &[Arrangement], bones: &BoneManager) -> bool {
+        previous.iter().any(|edit| {
+            (edit.position.is_some() || edit.direction.is_some())
+                && Self::descends_from(edit.bone, bone, bones)
+        })
+    }
+
+    fn rotate_link(
+        &self,
+        bone: usize,
+        parent: usize,
+        contact: Vec3,
+        goal: Vec3,
+        limit: f32,
+        bones: &BoneManager,
+        pose: &mut [Mat4],
+        affected: &mut Vec<usize>,
+        physics: Option<&MMDPhysics>,
+        rig: &ArrangementRig,
+    ) {
+        if contact.distance_squared(goal) < 1e-10 {
+            return;
+        }
+        let pivot = pose[parent].w_axis.truncate();
+        let (Some(from), Some(to)) = (
+            (contact - pivot).try_normalize(),
+            (goal - pivot).try_normalize(),
+        ) else {
+            return;
+        };
+        let arc = Quat::from_rotation_arc(from, to);
+        let angle = arc.angle_between(Quat::IDENTITY);
+        let swing = if angle > limit {
+            Quat::IDENTITY.slerp(arc, limit / angle)
+        } else {
+            arc
+        };
+        let link = Self {
+            bone,
+            offset: Vec3::ZERO,
+            position: None,
+            direction: None,
+            hit: pose[bone].inverse().transform_point3(contact),
+            ..*self
+        };
+        link.apply_to_bone(
+            bones,
+            pose,
+            affected,
+            physics,
+            false,
+            Some(swing),
+            Some(rig),
+        );
     }
 
     pub fn apply(
@@ -84,10 +320,26 @@ impl Arrangement {
                     hit: transform.inverse().transform_point3(hit),
                     ..*self
                 };
-                adjacent.apply_to_bone(bones, pose, affected, physics, keep_dynamic_descendants);
+                adjacent.apply_to_bone(
+                    bones,
+                    pose,
+                    affected,
+                    physics,
+                    keep_dynamic_descendants,
+                    None,
+                    None,
+                );
             }
         }
-        self.apply_to_bone(bones, pose, affected, physics, keep_dynamic_descendants);
+        self.apply_to_bone(
+            bones,
+            pose,
+            affected,
+            physics,
+            keep_dynamic_descendants,
+            None,
+            None,
+        );
     }
 
     fn apply_to_bone(
@@ -97,6 +349,8 @@ impl Arrangement {
         affected: &mut Vec<usize>,
         physics: Option<&MMDPhysics>,
         keep_dynamic_descendants: bool,
+        requested_swing: Option<Quat>,
+        rig: Option<&ArrangementRig>,
     ) {
         let initial = pose[self.bone];
         let (scale, initial_rotation, initial_position) = initial.to_scale_rotation_translation();
@@ -120,7 +374,9 @@ impl Arrangement {
                     .unwrap_or(segment.normalize_or_zero())
             })
             .unwrap_or(Vec3::ZERO);
-        let swing = if rigid_segment && length > 1e-6 {
+        let swing = if let Some(rotation) = requested_swing {
+            rotation
+        } else if rigid_segment && length > 1e-6 {
             Quat::from_rotation_arc(segment / length, desired_direction)
         } else {
             Quat::IDENTITY
@@ -152,9 +408,11 @@ impl Arrangement {
         let mut cursor = 0;
         while let Some(&bone) = affected.get(cursor) {
             affected.extend(bones.children(bone).iter().copied().filter(|&child| {
-                !keep_dynamic_descendants
-                    || !physics
-                        .is_some_and(|physics| physics.get_dynamic_bone_indices().contains(&child))
+                rig.is_none_or(|rig| rig.movable(child))
+                    && (!keep_dynamic_descendants
+                        || !physics.is_some_and(|physics| {
+                            physics.get_dynamic_bone_indices().contains(&child)
+                        }))
             }));
             cursor += 1;
         }
