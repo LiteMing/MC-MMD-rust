@@ -22,8 +22,7 @@ final class HeldItemTransform {
     private static final Vector3f TRIDENT_CARRY_GRIP = new Vector3f(-0.5f, -1.88f, -0.5f);
     private static final Vector3f TRIDENT_SHAFT = new Vector3f(-0.5f, -1.34f, -0.5f);
 
-    private static final Vector3f CENTER_GRIP = new Vector3f();
-    private static final Vector3f HANDHELD_GRIP = new Vector3f(-4.5f / 16f, -4.5f / 16f, 0);
+    private static final Vector3f HAND_GRIP_PIVOT = new Vector3f(0, -4.0f / 16f, 0);
     private static final Quaternionf DISPLAY_RIGHT = displayToPalm(1);
     private static final Quaternionf DISPLAY_LEFT = displayToPalm(-1);
 
@@ -149,10 +148,7 @@ final class HeldItemTransform {
     static void applyDisplayFrame(PoseStack pose, ItemTransform transform, boolean left) {
         DISPLAY.setIdentity();
         transform.apply(left, DISPLAY);
-        // The stock handheld templates put the handle toward the lower-left of the sprite.
-        var rotation = transform.rotation;
-        boolean handheld = rotation.x() == 0 && Math.abs(rotation.y()) == 90 && Math.abs(rotation.z()) == 55;
-        DISPLAY.last().pose().transformPosition(handheld ? HANDHELD_GRIP : CENTER_GRIP, PIVOT_OFFSET);
+        DISPLAY.last().pose().transformPosition(HAND_GRIP_PIVOT, PIVOT_OFFSET);
         var frame = left ? DISPLAY_LEFT : DISPLAY_RIGHT;
         PIVOT_OFFSET.rotate(frame).negate();
         pose.translate(PIVOT_OFFSET.x, PIVOT_OFFSET.y, PIVOT_OFFSET.z);

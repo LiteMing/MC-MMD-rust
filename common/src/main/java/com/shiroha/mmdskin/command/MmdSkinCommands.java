@@ -411,7 +411,8 @@ public final class MmdSkinCommands {
     private static int listModels(CommandContext<CommandSourceStack> ctx, String filter) {
         String query = filter == null ? "" : filter.trim().toLowerCase(Locale.ROOT);
         List<ModelCatalogEntry> models = ModelCatalogEntry.scanModels().stream()
-                .filter(entry -> query.isEmpty() || entry.getFolderName().toLowerCase(Locale.ROOT).contains(query))
+                .filter(entry -> query.isEmpty() || entry.getFolderName().toLowerCase(Locale.ROOT).contains(query)
+                        || entry.getDisplayName().toLowerCase(Locale.ROOT).contains(query))
                 .toList();
         if (models.isEmpty()) {
             ctx.getSource().sendSuccess(() -> Component.translatableWithFallback(
@@ -426,7 +427,8 @@ public final class MmdSkinCommands {
         for (int i = 0; i < limit; i++) {
             ModelCatalogEntry entry = models.get(i);
             String line = "  " + MmdSkinCommandSuggestions.escapeIfRequired(entry.getFolderName())
-                    + " (" + entry.getFormatDescription() + ", " + entry.getFormattedSize() + ")";
+                    + " [" + entry.getDisplayName() + "] (" + entry.getFormatDescription()
+                    + ", " + entry.getFormattedSize() + ")";
             ctx.getSource().sendSuccess(() -> Component.literal(line), false);
         }
         if (models.size() > limit) {

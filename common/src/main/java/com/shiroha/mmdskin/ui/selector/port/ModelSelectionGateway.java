@@ -4,7 +4,7 @@ import com.shiroha.mmdskin.entity.ModelEntityTarget;
 import java.util.List;
 
 public interface ModelSelectionGateway {
-    List<String> loadAvailableModelNames();
+    List<ModelOption> loadAvailableModels();
 
     void refreshModelCatalog();
 
@@ -19,4 +19,6 @@ public interface ModelSelectionGateway {
     boolean canBindEntityModels();
 
     boolean requestEntityModelBinding(ModelEntityTarget target, String modelName);
+
+    record ModelOption(String id, String displayName) {}
 }

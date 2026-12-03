@@ -30,6 +30,7 @@ public final class MaterialSidecarEditor {
         putPath(maps, "normal", pbr.normal());
         putPath(maps, "packed", pbr.packed());
         putPath(maps, "emission", pbr.emission());
+        putPath(maps, "diffuse", pbr.diffuse());
         putPath(maps, "layout", pbr.layout());
         maps.remove("flipNormalY");
         if (pbr.flipNormalY() != null) maps.addProperty("flipNormalY", pbr.flipNormalY());

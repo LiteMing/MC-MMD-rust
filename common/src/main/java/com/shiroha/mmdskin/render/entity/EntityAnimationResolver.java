@@ -29,6 +29,8 @@ public final class EntityAnimationResolver {
         params.bodyPitch = 0.0f;
         params.translation.zero();
 
+        if (model.entityState().playStageAnim && entity.isAlive()) return;
+
         if (entity instanceof LivingEntity living) {
             if (ScriptedModelStateClient.updateAnimation(living, model, !living.isSleeping())) {
                 NpcSpeechPresentationController.update(living, model);

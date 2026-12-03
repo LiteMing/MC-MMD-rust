@@ -5,9 +5,11 @@ import java.util.List;
 import java.util.UUID;
 
 public interface MaidModelSelectionService {
-    List<String> loadAvailableModels();
+    List<ModelOption> loadAvailableModels();
 
     String getCurrentModel(UUID maidUUID);
 
     void selectModel(UUID maidUUID, int maidEntityId, String modelName);
+
+    record ModelOption(String id, String displayName) {}
 }

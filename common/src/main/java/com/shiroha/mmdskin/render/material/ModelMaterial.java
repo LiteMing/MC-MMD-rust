@@ -19,6 +19,7 @@ public class ModelMaterial {
     public boolean hasAlpha = false;
     public String name = "";
     public String texturePath = "";
+    private String diffuseTexturePath = "";
     public boolean ownsTexture = false;
     public int sphereTexture;
     public int sphereMode;
@@ -84,6 +85,26 @@ public class ModelMaterial {
         pbrMaps = maps;
     }
 
+    public void bindDiffuseTexture(String path, List<String> textureKeys) {
+        String next = path == null ? "" : path;
+        if (diffuseTexturePath.equals(next)) return;
+        var texture = acquire(next, textureKeys, true);
+        if (tex != 0 && !diffuseTexturePath.isEmpty()) {
+            TextureRepository.release(diffuseTexturePath);
+            textureKeys.remove(diffuseTexturePath);
+        }
+        diffuseTexturePath = next;
+        tex = texture == null ? 0 : texture.tex;
+        hasAlpha = texture != null && texture.hasAlpha;
+        cachedIsAlphaHair = null;
+        cachedIsFacialFeature = explicitFace;
+        updateGeneratedToonWarmth(texture);
+    }
+
+    public String diffuseTexturePath() {
+        return diffuseTexturePath;
+    }
+
     private static int replaceMap(String previous, int id, String next, List<String> keys) {
         if (previous.equals(next)) return id;
         var texture = acquire(next, keys, false);
@@ -104,6 +125,7 @@ public class ModelMaterial {
         String path = backend.getMaterialTexturePath(model, index);
         material.texturePath = path == null ? "" : path;
         var base = acquire(path, keys, true);
+        material.diffuseTexturePath = material.texturePath;
         if (base != null) {
             material.tex = base.tex;
             material.hasAlpha = base.hasAlpha;
@@ -124,18 +146,20 @@ public class ModelMaterial {
         if (toon != null) {
             material.toonTexture = toon.tex;
         }
-        if (material.pmx != null && material.toonTexture == 0) {
-            int rgb = base != null ? base.representativeRgb : 0xFFFFFF;
-            float red = parameters[0] * ((rgb >>> 16) & 255);
-            float blue = parameters[2] * (rgb & 255);
-            // Relative chroma keeps the palette stable across light and dark base textures.
-            material.generatedToonWarmth = Math.max(0f, Math.min(1f, 3f * (red - blue) / Math.max(32f, Math.max(red, blue))));
-        }
+        material.updateGeneratedToonWarmth(base);
         String label = (material.name + " " + material.texturePath).toLowerCase(Locale.ROOT);
         material.pupilParallax = base != null && (label.contains("pupil") || label.contains("iris") || label.contains("瞳"))
                 && !label.contains("highlight") && !label.contains("ハイライト");
         material.authoredPupilParallax = material.pupilParallax;
         return material;
+    }
+
+    private void updateGeneratedToonWarmth(TextureRepository.Texture texture) {
+        if (pmx == null || toonTexture != 0) return;
+        int rgb = texture != null ? texture.representativeRgb : 0xFFFFFF;
+        float red = pmx.values()[0] * ((rgb >>> 16) & 255);
+        float blue = pmx.values()[2] * (rgb & 255);
+        generatedToonWarmth = Math.max(0f, Math.min(1f, 3f * (red - blue) / Math.max(32f, Math.max(red, blue))));
     }
 
     /** A negative value selects the original material shading. Sidecar flags may change after load. */

@@ -11,7 +11,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class HeldItemTransformTest {
     @Test
-    void displayGripMapsToThePalmInEitherHand() {
+    void bottomQuarterGripMapsToThePalmInEitherHand() {
         for (boolean left : new boolean[]{false, true}) {
             PoseStack pose = new PoseStack();
             float side = left ? -1f : 1f;
@@ -20,7 +20,7 @@ class HeldItemTransformTest {
             HeldItemTransform.applyDisplayFrame(pose, vanillaDisplay, left);
             vanillaDisplay.apply(left, pose);
             Matrix4f frame = pose.last().pose();
-            Vector3f grip = frame.transformPosition(new Vector3f(-4.5f / 16, -4.5f / 16, 0));
+            Vector3f grip = frame.transformPosition(new Vector3f(0, -4.0f / 16, 0));
             assertTrue(grip.lengthSquared() < 1e-10f);
             assertEquals(0.85f * 0.85f * 0.85f, frame.determinant(), 1e-5f);
         }

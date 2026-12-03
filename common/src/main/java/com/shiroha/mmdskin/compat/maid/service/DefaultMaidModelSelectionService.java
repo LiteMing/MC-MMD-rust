@@ -13,7 +13,7 @@ import java.util.function.Function;
 import java.util.function.Supplier;
 
 public class DefaultMaidModelSelectionService implements MaidModelSelectionService {
-    private final Supplier<List<String>> availableModelsSupplier;
+    private final Supplier<List<ModelOption>> availableModelsSupplier;
     private final Function<UUID, String> currentModelReader;
     private final MaidModelBindingPort bindingPort;
     private final MaidModelSyncPort syncPort;
@@ -23,7 +23,7 @@ public class DefaultMaidModelSelectionService implements MaidModelSelectionServi
                 MaidMMDModelManager::bindModel, MaidModelNetworkHandler.getInstance());
     }
 
-    DefaultMaidModelSelectionService(Supplier<List<String>> availableModelsSupplier,
+    DefaultMaidModelSelectionService(Supplier<List<ModelOption>> availableModelsSupplier,
                                      Function<UUID, String> currentModelReader,
                                      MaidModelBindingPort bindingPort,
                                      MaidModelSyncPort syncPort) {
@@ -34,7 +34,7 @@ public class DefaultMaidModelSelectionService implements MaidModelSelectionServi
     }
 
     @Override
-    public List<String> loadAvailableModels() {
+    public List<ModelOption> loadAvailableModels() {
         return List.copyOf(availableModelsSupplier.get());
     }
 
@@ -53,11 +53,11 @@ public class DefaultMaidModelSelectionService implements MaidModelSelectionServi
         syncPort.syncMaidModel(maidEntityId, modelName);
     }
 
-    private static List<String> scanAvailableModels() {
-        List<String> models = new ArrayList<>();
-        models.add(UIConstants.DEFAULT_MODEL_NAME);
+    private static List<ModelOption> scanAvailableModels() {
+        List<ModelOption> models = new ArrayList<>();
+        models.add(new ModelOption(UIConstants.DEFAULT_MODEL_NAME, UIConstants.DEFAULT_MODEL_NAME));
         for (ModelCatalogEntry info : ModelCatalogEntry.scanModels()) {
-            models.add(info.getDisplayName());
+            models.add(new ModelOption(info.getFolderName(), info.getDisplayName()));
         }
         return models;
     }

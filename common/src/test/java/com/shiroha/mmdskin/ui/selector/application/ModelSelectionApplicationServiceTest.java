@@ -18,7 +18,8 @@ class ModelSelectionApplicationServiceTest {
     @Test
     void shouldLoadDefaultAndScannedModels() {
         FakeSelectionGateway gateway = new FakeSelectionGateway();
-        gateway.availableModels = List.of("alice", "bob");
+        gateway.availableModels = List.of(new ModelSelectionGateway.ModelOption("alice", "Alice"),
+                new ModelSelectionGateway.ModelOption("bob", "Bob"));
         ModelSelectionApplicationService service = new ModelSelectionApplicationService(gateway, modelName -> {
         });
 
@@ -27,7 +28,8 @@ class ModelSelectionApplicationServiceTest {
         assertEquals(3, cards.size());
         assertEquals(UIConstants.DEFAULT_MODEL_NAME, cards.get(0).displayName());
         assertFalse(cards.get(0).configurable());
-        assertEquals("alice", cards.get(1).displayName());
+        assertEquals("alice", cards.get(1).modelId());
+        assertEquals("Alice", cards.get(1).displayName());
         assertTrue(cards.get(1).configurable());
     }
 
@@ -72,14 +74,14 @@ class ModelSelectionApplicationServiceTest {
     }
 
     private static final class FakeSelectionGateway implements ModelSelectionGateway {
-        private List<String> availableModels = List.of();
+        private List<ModelOption> availableModels = List.of();
         private final String[] quickSlots = new String[4];
         private String selectedModel = UIConstants.DEFAULT_MODEL_NAME;
         private ModelEntityTarget lastBoundTarget;
         private String lastBoundModel;
 
         @Override
-        public List<String> loadAvailableModelNames() {
+        public List<ModelOption> loadAvailableModels() {
             return availableModels;
         }
 

@@ -37,11 +37,9 @@ public class ModelSelectorScreen extends Screen {
     private static final int LIST_PADDING = 5;
     private static final int CARD_HEIGHT = 14;
     private static final int CARD_GAP = 4;
-    private static final int TARGET_ROW_HEIGHT = 26;
-    private static final int TARGET_ROW_GAP = 2;
 
     private final List<ModelSelectionApplicationService.ModelCard> modelCards = new ArrayList<>();
-    private List<ModelEntityTarget> entityTargets = List.of();
+    private final ModelEntityPanel entityPanel = new ModelEntityPanel();
 
     private ModelEntityTarget selectedTarget;
     private String currentModel;
@@ -53,10 +51,7 @@ public class ModelSelectorScreen extends Screen {
     private net.minecraft.client.gui.components.EditBox searchField;
     private float targetScroll;
     private float animatedScroll;
-    private float targetEntityScroll;
-    private float animatedEntityScroll;
     private int hoveredCard = -1;
-    private int hoveredEntity = -1;
     private int entityRefreshTicks;
     private ButtonTarget hoveredButton = ButtonTarget.NONE;
     private Layout layout = Layout.empty();
@@ -98,8 +93,8 @@ public class ModelSelectorScreen extends Screen {
             updateLayout();
             updateHoverState(mouseX, mouseY);
             updateScrollAnimation();
-            updateEntityScrollAnimation();
             renderFallback(guiGraphics);
+            entityPanel.draw(guiGraphics, font, selectedTarget == null ? null : selectedTarget.uuid(), mouseX, mouseY);
             super.render(guiGraphics, mouseX, mouseY, partialTick);
             if (hoveredButton == ButtonTarget.OPEN_FOLDER) {
                 guiGraphics.renderTooltip(this.font,
@@ -120,6 +115,11 @@ public class ModelSelectorScreen extends Screen {
         if (searchField.isMouseOver(mouseX, mouseY)) return super.mouseClicked(mouseX, mouseY, button);
         setFocused(null);
         updateHoverState((int) mouseX, (int) mouseY);
+        if (entityPanel.contains(mouseX, mouseY)) {
+            ModelEntityTarget target = entityPanel.targetAt(mouseX, mouseY);
+            if (target != null) selectTarget(target);
+            return true;
+        }
         if (!layout.panel.contains(mouseX, mouseY)) {
             return super.mouseClicked(mouseX, mouseY, button);
         }
@@ -137,7 +137,7 @@ public class ModelSelectorScreen extends Screen {
         if (selectedCard != null
                 && selectedCard.configurable()
                 && layout.settingsButton.contains(mouseX, mouseY)) {
-            pendingSettingsModel = selectedCard.displayName();
+            pendingSettingsModel = selectedCard.modelId();
             return true;
         }
 
@@ -146,13 +146,8 @@ public class ModelSelectorScreen extends Screen {
             return true;
         }
 
-        if (layout.entityListBox.contains(mouseX, mouseY) && hoveredEntity >= 0 && hoveredEntity < entityTargets.size()) {
-            selectTarget(entityTargets.get(hoveredEntity));
-            return true;
-        }
-
         if (layout.listBox.contains(mouseX, mouseY) && hoveredCard >= 0 && hoveredCard < search.results().size()) {
-            selectModel(search.results().get(hoveredCard).displayName());
+            selectModel(search.results().get(hoveredCard).modelId());
             return true;
         }
 
@@ -161,11 +156,7 @@ public class ModelSelectorScreen extends Screen {
 
     @Override
     public boolean mouseScrolled(double mouseX, double mouseY, double delta) {
-        if (layout.entityListBox.contains(mouseX, mouseY)) {
-            float step = TARGET_ROW_HEIGHT + TARGET_ROW_GAP;
-            targetEntityScroll = Mth.clamp(targetEntityScroll - (float) delta * step, 0f, maxEntityScroll());
-            return true;
-        }
+        if (entityPanel.scroll(mouseX, mouseY, delta)) return true;
         if (!layout.listBox.contains(mouseX, mouseY)) {
             return super.mouseScrolled(mouseX, mouseY, delta);
         }
@@ -193,6 +184,8 @@ public class ModelSelectorScreen extends Screen {
         int panelWidth = Math.min(this.width - WINDOW_MARGIN * 2,
                 Mth.clamp(Math.round(this.width * 0.32f), MIN_WINDOW_WIDTH, MAX_WINDOW_WIDTH));
         int panelHeight = Math.max(MIN_WINDOW_HEIGHT, this.height - WINDOW_MARGIN * 2);
+        int entityWidth = Mth.clamp(this.width / 5, 92, 132);
+        panelWidth = Math.min(panelWidth, this.width - entityWidth - WINDOW_MARGIN * 3);
         int panelX = this.width - panelWidth - WINDOW_MARGIN;
         int panelY = WINDOW_MARGIN;
 
@@ -209,19 +202,14 @@ public class ModelSelectorScreen extends Screen {
         int listY = header.y + header.h + 22;
         int listBottom = buttonY - 4;
         int listHeight = Math.max(48, listBottom - listY);
-        int entityWidth = Mth.clamp(header.w / 3, 92, 132);
-        int contentGap = 6;
-        UiRect entityListBox = new UiRect(header.x, listY, entityWidth, listHeight);
-        UiRect listBox = new UiRect(header.x + entityWidth + contentGap, listY,
-                header.w - entityWidth - contentGap, listHeight);
-        layout = new Layout(panel, header, entityListBox, listBox,
+        entityPanel.layout(WINDOW_MARGIN, panelY, entityWidth, this.height - WINDOW_MARGIN * 2);
+        UiRect listBox = new UiRect(header.x, listY, header.w, listHeight);
+        layout = new Layout(panel, header, listBox,
                 doneButton, refreshButton, settingsButton, folderButton);
 
         float maxScroll = maxScroll();
         targetScroll = Mth.clamp(targetScroll, 0.0f, maxScroll);
         animatedScroll = Mth.clamp(animatedScroll, 0.0f, maxScroll);
-        targetEntityScroll = Mth.clamp(targetEntityScroll, 0f, maxEntityScroll());
-        animatedEntityScroll = Mth.clamp(animatedEntityScroll, 0f, maxEntityScroll());
         if (searchField != null) {
             searchField.setX(listBox.x);
             searchField.setWidth(listBox.w);
@@ -231,7 +219,6 @@ public class ModelSelectorScreen extends Screen {
     private void updateHoverState(int mouseX, int mouseY) {
         hoveredButton = ButtonTarget.NONE;
         hoveredCard = -1;
-        hoveredEntity = -1;
 
         if (layout.doneButton.contains(mouseX, mouseY)) {
             hoveredButton = ButtonTarget.DONE;
@@ -249,19 +236,9 @@ public class ModelSelectorScreen extends Screen {
             return;
         }
         if (selectedCard != null && selectedCard.configurable()
-                && modelFolderExists(selectedCard.displayName())
+                && modelFolderExists(selectedCard.modelId())
                 && layout.folderButton.contains(mouseX, mouseY)) {
             hoveredButton = ButtonTarget.OPEN_FOLDER;
-            return;
-        }
-
-        if (layout.entityListBox.contains(mouseX, mouseY)) {
-            float localY = (float) mouseY - layout.entityListBox.y + animatedEntityScroll - LIST_PADDING;
-            int index = (int) (localY / (TARGET_ROW_HEIGHT + TARGET_ROW_GAP));
-            float rowOffset = localY - index * (TARGET_ROW_HEIGHT + TARGET_ROW_GAP);
-            if (index >= 0 && index < entityTargets.size() && rowOffset <= TARGET_ROW_HEIGHT) {
-                hoveredEntity = index;
-            }
             return;
         }
 
@@ -294,14 +271,6 @@ public class ModelSelectorScreen extends Screen {
         }
     }
 
-    private void updateEntityScrollAnimation() {
-        targetEntityScroll = Mth.clamp(targetEntityScroll, 0f, maxEntityScroll());
-        animatedEntityScroll = Mth.lerp(0.24f, animatedEntityScroll, targetEntityScroll);
-        if (Math.abs(animatedEntityScroll - targetEntityScroll) < 0.25f) {
-            animatedEntityScroll = targetEntityScroll;
-        }
-    }
-
     private float maxScroll() {
         int count = search.results().size();
         float contentHeight = count <= 0
@@ -310,21 +279,16 @@ public class ModelSelectorScreen extends Screen {
         return Math.max(0.0f, contentHeight - layout.listBox.h);
     }
 
-    private float maxEntityScroll() {
-        float contentHeight = LIST_PADDING * 2f
-                + entityTargets.size() * TARGET_ROW_HEIGHT
-                + Math.max(0, entityTargets.size() - 1) * TARGET_ROW_GAP;
-        return Math.max(0f, contentHeight - layout.entityListBox.h);
-    }
-
     private void renderFallback(GuiGraphics guiGraphics) {
         TranslucentTrayChrome.drawOverlay(guiGraphics, this.width, this.height);
         TranslucentTrayChrome.drawPanel(guiGraphics, layout.panel.x, layout.panel.y, layout.panel.w, layout.panel.h);
 
         guiGraphics.drawString(this.font, this.title.getString(), layout.header.x, layout.header.y + 1, TranslucentTrayChrome.TITLE_TEXT, false);
+        ModelSelectionApplicationService.ModelCard selectedCard = getSelectedCard();
+        String selectedName = selectedCard == null ? currentModel : selectedCard.displayName();
         String stats = Component.translatable("gui.mmdskin.model_selector.stats",
                 Math.max(0, modelCards.size() - 1),
-                shorten(currentModel, 8)).getString();
+                shorten(selectedName, 8)).getString();
         guiGraphics.drawString(this.font, stats, layout.header.x, layout.header.y + 10, TranslucentTrayChrome.SUBTITLE_TEXT, false);
         if (selectedTarget != null && !selectedTarget.localPlayer() && !SERVICE.canBindEntityModels()) {
             guiGraphics.drawString(this.font,
@@ -333,14 +297,12 @@ public class ModelSelectorScreen extends Screen {
         }
         drawFallbackButton(guiGraphics, layout.doneButton, Component.translatable("gui.done").getString(), hoveredButton == ButtonTarget.DONE, true);
         drawFallbackButton(guiGraphics, layout.refreshButton, Component.translatable("gui.mmdskin.model_selector.refresh_short").getString(), hoveredButton == ButtonTarget.REFRESH, true);
-        ModelSelectionApplicationService.ModelCard selectedCard = getSelectedCard();
         boolean settingsEnabled = selectedCard != null && selectedCard.configurable();
         boolean folderEnabled = selectedCard != null && selectedCard.configurable()
-                && modelFolderExists(selectedCard.displayName());
+                && modelFolderExists(selectedCard.modelId());
         drawFallbackButton(guiGraphics, layout.settingsButton, Component.translatable("gui.mmdskin.model_selector.settings_short").getString(), hoveredButton == ButtonTarget.SETTINGS, settingsEnabled);
         drawFallbackButton(guiGraphics, layout.folderButton, Component.translatable("gui.mmdskin.model_selector.folder_short").getString(), hoveredButton == ButtonTarget.OPEN_FOLDER, folderEnabled);
 
-        renderEntityTargets(guiGraphics);
 
         UiRect list = layout.listBox;
         TranslucentTrayChrome.fillListArea(guiGraphics, list.x, list.y, list.w, list.h);
@@ -360,7 +322,7 @@ public class ModelSelectorScreen extends Screen {
             if (y > list.y + list.h) {
                 break;
             }
-            boolean selected = card.displayName().equals(currentModel);
+            boolean selected = card.modelId().equals(currentModel);
             boolean hovered = i == hoveredCard;
             int bg = TranslucentTrayChrome.cardBackground(selected, hovered);
             guiGraphics.fill(list.x + 4, y, list.x + list.w - 4, y + CARD_HEIGHT, bg);
@@ -368,42 +330,6 @@ public class ModelSelectorScreen extends Screen {
             y += CARD_HEIGHT + CARD_GAP;
         }
         guiGraphics.disableScissor();
-    }
-
-    private void renderEntityTargets(GuiGraphics guiGraphics) {
-        UiRect list = layout.entityListBox;
-        guiGraphics.drawString(font, Component.translatable("gui.mmdskin.model_selector.targets"),
-                list.x, list.y - 13, TranslucentTrayChrome.SUBTITLE_TEXT, false);
-        TranslucentTrayChrome.fillListArea(guiGraphics, list.x, list.y, list.w, list.h);
-        guiGraphics.enableScissor(list.x, list.y, list.x + list.w, list.y + list.h);
-        int y = Math.round(list.y + LIST_PADDING - animatedEntityScroll);
-        for (int i = 0; i < entityTargets.size(); i++) {
-            ModelEntityTarget target = entityTargets.get(i);
-            if (y + TARGET_ROW_HEIGHT < list.y) {
-                y += TARGET_ROW_HEIGHT + TARGET_ROW_GAP;
-                continue;
-            }
-            if (y > list.y + list.h) break;
-
-            boolean selected = selectedTarget != null && selectedTarget.uuid().equals(target.uuid());
-            boolean hovered = i == hoveredEntity;
-            guiGraphics.fill(list.x + 3, y, list.x + list.w - 3, y + TARGET_ROW_HEIGHT,
-                    TranslucentTrayChrome.cardBackground(selected, hovered));
-            guiGraphics.drawString(font, shorten(target.displayName(), 15), list.x + 6, y + 4,
-                    target.localPlayer() ? TranslucentTrayChrome.ACCENT : TranslucentTrayChrome.BODY_TEXT, false);
-            String boundModel = target.modelName() == null
-                    ? Component.translatable("gui.mmdskin.model_selector.unbound").getString()
-                    : shorten(target.modelName(), 15);
-            guiGraphics.drawString(font, boundModel, list.x + 6, y + 14,
-                    target.modelName() == null ? TranslucentTrayChrome.MUTED_TEXT : TranslucentTrayChrome.SUBTITLE_TEXT, false);
-            y += TARGET_ROW_HEIGHT + TARGET_ROW_GAP;
-        }
-        guiGraphics.disableScissor();
-        if (entityTargets.isEmpty()) {
-            guiGraphics.drawCenteredString(font, Component.translatable("gui.mmdskin.model_selector.no_targets"),
-                    list.centerX(), list.centerY() - 4, TranslucentTrayChrome.MUTED_TEXT);
-        }
-        drawScrollbar(guiGraphics, list, animatedEntityScroll, maxEntityScroll());
     }
 
     private void drawScrollbar(GuiGraphics graphics, UiRect list, float scroll, float maxScroll) {
@@ -417,7 +343,7 @@ public class ModelSelectorScreen extends Screen {
 
     private void openModelFolder(ModelSelectionApplicationService.ModelCard card) {
         if (card == null || !card.configurable()) return;
-        ModelCatalogEntry entry = ModelCatalogEntry.findByFolderName(card.displayName());
+        ModelCatalogEntry entry = ModelCatalogEntry.findByFolderName(card.modelId());
         if (entry == null) return;
         Path folder = Path.of(entry.getFolderPath());
         if (!Files.isDirectory(folder)) return;
@@ -435,8 +361,8 @@ public class ModelSelectorScreen extends Screen {
         return entry != null;
     }
 
-    private void drawFallbackButton(GuiGraphics guiGraphics, UiRect rect, String text, boolean hovered, boolean enabled) {
-        TranslucentTrayChrome.drawButton(guiGraphics, this.font, rect.x, rect.y, rect.w, rect.h, text, hovered, enabled);
+    private void drawFallbackButton(GuiGraphics graphics, UiRect rect, String text, boolean hovered, boolean enabled) {
+        TranslucentTrayChrome.drawButton(graphics, font, rect.x, rect.y, rect.w, rect.h, text, hovered, enabled);
     }
 
     private void reloadModelCards() {
@@ -450,7 +376,8 @@ public class ModelSelectorScreen extends Screen {
 
     private void reloadEntityTargets() {
         UUID previousTarget = selectedTarget == null ? null : selectedTarget.uuid();
-        entityTargets = SERVICE.loadEntityTargets();
+        List<ModelEntityTarget> entityTargets = SERVICE.loadEntityTargets();
+        entityPanel.setTargets(entityTargets);
         selectedTarget = entityTargets.stream()
                 .filter(target -> target.uuid().equals(previousTarget))
                 .findFirst()
@@ -459,7 +386,6 @@ public class ModelSelectorScreen extends Screen {
             currentModel = selectedTarget.localPlayer() ? SERVICE.getCurrentModel()
                     : selectedTarget.modelName() == null ? UIConstants.DEFAULT_MODEL_NAME : selectedTarget.modelName();
         }
-        targetEntityScroll = Mth.clamp(targetEntityScroll, 0f, maxEntityScroll());
     }
 
     private void refreshModels() {
@@ -497,7 +423,7 @@ public class ModelSelectorScreen extends Screen {
 
     private ModelSelectionApplicationService.ModelCard getSelectedCard() {
         for (ModelSelectionApplicationService.ModelCard card : modelCards) {
-            if (card.displayName().equals(currentModel)) {
+            if (card.modelId().equals(currentModel)) {
                 return card;
             }
         }
@@ -559,11 +485,11 @@ public class ModelSelectorScreen extends Screen {
         }
     }
 
-    private record Layout(UiRect panel, UiRect header, UiRect entityListBox, UiRect listBox,
+    private record Layout(UiRect panel, UiRect header, UiRect listBox,
                           UiRect doneButton, UiRect refreshButton, UiRect settingsButton, UiRect folderButton) {
         static Layout empty() {
             UiRect empty = UiRect.empty();
-            return new Layout(empty, empty, empty, empty, empty, empty, empty, empty);
+            return new Layout(empty, empty, empty, empty, empty, empty, empty);
         }
     }
 }

@@ -2,6 +2,7 @@ package com.shiroha.mmdskin.asset.catalog;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.File;
 import java.nio.file.Files;
@@ -61,8 +62,33 @@ class ModelCatalogEntryTest {
         org.junit.jupiter.api.Assertions.assertFalse(ModelCatalogEntry.isLikelyPropFile(variant, main));
     }
 
+    @Test
+    void indexesDistinctPmxVariantsByTheirDifferingFilenameParts() throws Exception {
+        File folder = new File(temporaryDirectory, "Marisa");
+        assertTrue(folder.mkdir());
+        createFile(folder, "霧雨 魔理沙【和風メイド　黒　『袴ショート)】ver1.01.pmx", 700);
+        createFile(folder, "霧雨 魔理沙【和風メイド　黒　『袴セミショート』】ver1.01.pmx", 700);
+        createFile(folder, "霧雨 魔理沙【和風メイド　梅桜　『袴ショート)】ver1.01.pmx", 700);
+        createFile(folder, "霧雨 魔理沙【和風メイド　梅桜　『袴セミショート』】ver1.01.pmx", 700);
+        createFile(folder, "霧雨 魔理沙【香霖堂衣装】ver1.01.pmx", 700);
+        createFile(folder, "霧雨 魔理沙【香霖堂衣装アレンジ】ver1.01.pmx", 700);
+
+        var entries = ModelCatalogEntry.scanModelFolderEntries(folder);
+
+        assertEquals(6, entries.size());
+        assertEquals(6, entries.stream().map(ModelCatalogEntry::getDisplayName).distinct().count());
+        assertEquals("Marisa", entries.stream().filter(entry -> entry.getFolderName().equals("Marisa"))
+                .findFirst().orElseThrow().getFolderName());
+        assertTrue(entries.stream().filter(entry -> !entry.getFolderName().equals("Marisa"))
+                .allMatch(entry -> entry.getFolderName().startsWith("@pmx_")));
+    }
+
     private File createFile(String name, int length) throws Exception {
-        File file = new File(temporaryDirectory, name);
+        return createFile(temporaryDirectory, name, length);
+    }
+
+    private File createFile(File directory, String name, int length) throws Exception {
+        File file = new File(directory, name);
         Files.write(file.toPath(), new byte[length]);
         return file;
     }

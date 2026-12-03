@@ -31,11 +31,12 @@ public class MaidModelSelectorScreen extends Screen {
     private final int maidEntityId;
     private final String maidName;
     private final MaidModelSelectionService maidModelSelectionService;
-    private final List<String> modelCards = new ArrayList<>();
+    private final List<MaidModelSelectionService.ModelOption> modelCards = new ArrayList<>();
 
     private String currentModel;
     private boolean pendingClose;
-    private final SelectorSearch<String> search = new SelectorSearch<>(value -> value,
+    private final SelectorSearch<MaidModelSelectionService.ModelOption> search = new SelectorSearch<>(
+            MaidModelSelectionService.ModelOption::displayName,
             "gui.mmdskin.search.models");
     private net.minecraft.client.gui.components.EditBox searchField;
     private float targetScroll;
@@ -142,7 +143,7 @@ public class MaidModelSelectorScreen extends Screen {
         guiGraphics.drawString(this.font,
                 Component.translatable("gui.mmdskin.model_selector.stats",
                         Math.max(0, modelCards.size() - 1),
-                        shorten(currentModel, 14)),
+                        shorten(currentModelDisplayName(), 14)),
                 layout.header.x, layout.header.y + 21, TranslucentTrayChrome.DETAIL_TEXT, false);
     }
 
@@ -176,12 +177,13 @@ public class MaidModelSelectorScreen extends Screen {
         drawScrollBar(guiGraphics, list);
     }
 
-    private void drawModelCard(GuiGraphics guiGraphics, UiRect list, int y, String modelName, boolean hovered) {
-        boolean selected = modelName.equals(currentModel);
+    private void drawModelCard(GuiGraphics guiGraphics, UiRect list, int y,
+                               MaidModelSelectionService.ModelOption model, boolean hovered) {
+        boolean selected = model.id().equals(currentModel);
         int bg = TranslucentTrayChrome.cardBackground(selected, hovered);
         guiGraphics.fill(list.x + 4, y, list.x + list.w - 4, y + CARD_HEIGHT, bg);
         guiGraphics.fill(list.x + 4, y, list.x + 6, y + CARD_HEIGHT, selected ? TranslucentTrayChrome.ACCENT_STRIP_ACTIVE : TranslucentTrayChrome.ACCENT_STRIP);
-        guiGraphics.drawString(this.font, shorten(modelName, 24), list.x + 10, y + 4, TranslucentTrayChrome.BODY_TEXT, false);
+        guiGraphics.drawString(this.font, shorten(model.displayName(), 24), list.x + 10, y + 4, TranslucentTrayChrome.BODY_TEXT, false);
     }
 
     private void drawScrollBar(GuiGraphics guiGraphics, UiRect list) {
@@ -281,9 +283,14 @@ public class MaidModelSelectorScreen extends Screen {
         currentModel = maidModelSelectionService.getCurrentModel(maidUUID);
     }
 
-    private void selectModel(String modelName) {
-        currentModel = modelName;
-        maidModelSelectionService.selectModel(maidUUID, maidEntityId, modelName);
+    private String currentModelDisplayName() {
+        return modelCards.stream().filter(model -> model.id().equals(currentModel))
+                .map(MaidModelSelectionService.ModelOption::displayName).findFirst().orElse(currentModel);
+    }
+
+    private void selectModel(MaidModelSelectionService.ModelOption model) {
+        currentModel = model.id();
+        maidModelSelectionService.selectModel(maidUUID, maidEntityId, model.id());
     }
 
     private void flushPendingActions(Minecraft minecraft) {

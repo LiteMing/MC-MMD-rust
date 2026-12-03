@@ -29,7 +29,8 @@ class DefaultMaidModelSelectionServiceTest {
         AtomicReference<String> syncedModel = new AtomicReference<>();
         AtomicReference<Integer> syncedEntityId = new AtomicReference<>();
         DefaultMaidModelSelectionService service = new DefaultMaidModelSelectionService(
-                () -> List.of(UIConstants.DEFAULT_MODEL_NAME, "Alice"),
+                () -> List.of(new MaidModelSelectionService.ModelOption(UIConstants.DEFAULT_MODEL_NAME, UIConstants.DEFAULT_MODEL_NAME),
+                        new MaidModelSelectionService.ModelOption("Alice", "Alice")),
                 uuid -> UIConstants.DEFAULT_MODEL_NAME,
                 (uuid, modelName) -> boundModel.set(uuid + ":" + modelName),
                 (entityId, modelName) -> {

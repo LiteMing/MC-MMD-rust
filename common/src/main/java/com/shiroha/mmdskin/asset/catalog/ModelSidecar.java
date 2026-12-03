@@ -38,9 +38,13 @@ public record ModelSidecar(Scale scale, Map<String, Socket> sockets, Map<String,
     }
 
     public record Pbr(Boolean enabled, String normal, String packed, String layout, Boolean flipNormalY, String emission,
-                      String faceSdf, String hairAniso) {
+                      String faceSdf, String hairAniso, String diffuse) {
+        public Pbr(Boolean enabled, String normal, String packed, String layout, Boolean flipNormalY, String emission,
+                   String faceSdf, String hairAniso) {
+            this(enabled, normal, packed, layout, flipNormalY, emission, faceSdf, hairAniso, "");
+        }
         public Pbr(Boolean enabled, String normal, String packed, String layout, Boolean flipNormalY, String emission) {
-            this(enabled, normal, packed, layout, flipNormalY, emission, "", "");
+            this(enabled, normal, packed, layout, flipNormalY, emission, "", "", "");
         }
     }
     public record Material(Boolean face, Boolean pupil, Boolean alphaHair, Boolean noRain, Boolean emissive, Pbr pbr) {
@@ -136,7 +140,7 @@ public record ModelSidecar(Scale scale, Map<String, Socket> sockets, Map<String,
     private static Pbr parsePbr(JsonObject p) {
         return new Pbr(bool(p, "enabled"), text(p.get("normal")), text(p.get("packed")),
                 text(p.get("layout")), bool(p, "flipNormalY"), text(p.get("emission")),
-                text(p.get("faceSdf")), text(p.get("hairAniso")));
+                text(p.get("faceSdf")), text(p.get("hairAniso")), text(p.get("diffuse")));
     }
 
     private static JsonObject object(JsonObject json, String key) {

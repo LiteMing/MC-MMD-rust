@@ -13,7 +13,6 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.screens.Screen;
-import net.minecraft.client.gui.components.CycleButton;
 import net.minecraft.network.chat.Component;
 import net.minecraft.util.Mth;
 import org.apache.logging.log4j.LogManager;
@@ -44,7 +43,8 @@ public class MaterialVisibilityScreen extends Screen {
 
     private MaterialScreenContext context;
     private final java.util.function.Supplier<java.util.Optional<MaterialScreenContext>> liveContext;
-    private List<ModelEntityTarget> focusTargets = List.of();
+    private final ModelEntityPanel entityPanel = new ModelEntityPanel();
+    private int entityRefreshTicks;
     private int selectedMorph = -1;
     private final List<MaterialEntryState> materials = new ArrayList<>();
     private final Set<Integer> initialHiddenMaterials = new HashSet<>();
@@ -54,7 +54,6 @@ public class MaterialVisibilityScreen extends Screen {
     private final SelectorSearch<MaterialEntryState> search = new SelectorSearch<>(MaterialEntryState::name,
             "gui.mmdskin.search.materials");
     private net.minecraft.client.gui.components.EditBox searchField;
-    private CycleButton<ModelEntityTarget> focusTargetPicker;
     private float targetScroll;
     private float animatedScroll;
     private int hoveredCard = -1;
@@ -125,6 +124,10 @@ public class MaterialVisibilityScreen extends Screen {
     @Override
     public void tick() {
         refreshContext();
+        if (++entityRefreshTicks >= 20) {
+            entityRefreshTicks = 0;
+            entityPanel.setTargets(NearbyMmdEntities.scan(false));
+        }
     }
 
     private void refreshContext() {
@@ -164,7 +167,7 @@ public class MaterialVisibilityScreen extends Screen {
         updateSelection();
         updateLayout();
         if (morphOpen) morphPanel.layout(layout.panel.w, height);
-        addFocusTargetPicker();
+        entityPanel.setTargets(NearbyMmdEntities.scan(false));
         addSearchField();
     }
 
@@ -180,12 +183,15 @@ public class MaterialVisibilityScreen extends Screen {
                 TranslucentTrayChrome.drawPanel(guiGraphics, layout.panel.x, layout.panel.y, layout.panel.w, layout.panel.h);
                 guiGraphics.drawString(font, Component.translatable("gui.mmdskin.material_visibility.loading"),
                         layout.header.x, layout.header.y, TranslucentTrayChrome.BODY_TEXT);
+                entityPanel.draw(guiGraphics, font, context.subjectUuid(), mouseX, mouseY);
                 return;
             }
             ModelPartPicker.drawOutline(this);
             renderFallback(guiGraphics);
             if (morphOpen) {
                 morphPanel.draw(guiGraphics);
+            } else {
+                entityPanel.draw(guiGraphics, font, context.subjectUuid(), mouseX, mouseY);
             }
             super.render(guiGraphics, mouseX, mouseY, partialTick);
             if (layout.header.contains(mouseX, mouseY)) {
@@ -201,6 +207,11 @@ public class MaterialVisibilityScreen extends Screen {
 
     @Override
     public boolean mouseClicked(double mouseX, double mouseY, int button) {
+        if ((!morphOpen || modelLoading) && entityPanel.contains(mouseX, mouseY)) {
+            ModelEntityTarget target = button == 0 ? entityPanel.targetAt(mouseX, mouseY) : null;
+            if (target != null && !target.uuid().equals(context.subjectUuid())) switchFocusTarget(target);
+            return true;
+        }
         if (modelLoading) return true;
         if ((button == 1 || button == 2) && inViewport(mouseX, mouseY)) {
             cameraButton = button;
@@ -271,7 +282,8 @@ public class MaterialVisibilityScreen extends Screen {
     }
 
     private boolean inViewport(double x, double y) {
-        return !layout.panel.contains(x, y) && !(morphOpen && morphPanel.contains(x, y));
+        return !layout.panel.contains(x, y)
+                && (morphOpen ? !morphPanel.contains(x, y) : !entityPanel.contains(x, y));
     }
 
     @Override
@@ -301,6 +313,7 @@ public class MaterialVisibilityScreen extends Screen {
 
     @Override
     public boolean mouseScrolled(double mouseX, double mouseY, double delta) {
+        if ((!morphOpen || modelLoading) && entityPanel.scroll(mouseX, mouseY, delta)) return true;
         if (inViewport(mouseX, mouseY)) {
             camera.zoom(delta);
             return true;
@@ -386,30 +399,12 @@ public class MaterialVisibilityScreen extends Screen {
         setFocused(null);
         clearWidgets();
         updateLayout();
-        focusTargetPicker = null;
-        addFocusTargetPicker();
         addSearchField();
     }
 
     private void addSearchField() {
         searchField = addRenderableWidget(search.field(font, layout.header.x, layout.listBox.y - 20, layout.header.w,
                 () -> { targetScroll = animatedScroll = 0f; hoveredCard = -1; }));
-    }
-
-    private void addFocusTargetPicker() {
-        focusTargets = NearbyMmdEntities.scan(false);
-        if (focusTargets.isEmpty()) return;
-        ModelEntityTarget initial = focusTargets.stream()
-                .filter(target -> target.uuid().equals(context.subjectUuid()))
-                .findFirst()
-                .orElse(focusTargets.get(0));
-        focusTargetPicker = addRenderableWidget(CycleButton.builder((ModelEntityTarget target) ->
-                        Component.literal(font.plainSubstrByWidth(target.displayName(), layout.targetPicker.w - 26)))
-                .withValues(focusTargets)
-                .withInitialValue(initial)
-                .create(layout.targetPicker.x, layout.targetPicker.y, layout.targetPicker.w, layout.targetPicker.h,
-                        Component.translatable("gui.mmdskin.material_visibility.target"),
-                        (button, target) -> switchFocusTarget(target)));
     }
 
     private void switchFocusTarget(ModelEntityTarget target) {
@@ -423,14 +418,14 @@ public class MaterialVisibilityScreen extends Screen {
 
     private void updateLayout() {
         int panelWidth = Mth.clamp(Math.round(this.width * 0.14f), MIN_WINDOW_WIDTH, MAX_WINDOW_WIDTH);
-        if (morphOpen) panelWidth = Math.min(panelWidth, Math.max(84, (this.width - 36) / 3));
+        panelWidth = Math.min(panelWidth, Math.max(84, (this.width - 36) / 3));
         int panelHeight = this.height - WINDOW_MARGIN * 2;
         int panelX = this.width - panelWidth - WINDOW_MARGIN;
         int panelY = WINDOW_MARGIN;
 
         UiRect panel = new UiRect(panelX, panelY, panelWidth, panelHeight);
         UiRect header = new UiRect(panelX + 8, panelY + 5, panelWidth - 16, HEADER_HEIGHT);
-        UiRect targetPicker = new UiRect(header.x, header.y + 25, header.w, 14);
+        entityPanel.layout(WINDOW_MARGIN, WINDOW_MARGIN, panelWidth, panelHeight);
 
         int doneY = panel.y + panel.h - BUTTON_HEIGHT - 6;
         UiRect doneButton = new UiRect(header.x, doneY, header.w, BUTTON_HEIGHT);
@@ -446,13 +441,8 @@ public class MaterialVisibilityScreen extends Screen {
         int listBottom = morphButton.y - 4;
         int listHeight = Math.max(48, listBottom - listY);
         UiRect listBox = new UiRect(header.x, listY, header.w, listHeight);
-        layout = new Layout(panel, header, targetPicker, listBox,
+        layout = new Layout(panel, header, listBox,
                 showAllButton, hideAllButton, invertButton, doneButton, morphButton);
-        if (focusTargetPicker != null) {
-            focusTargetPicker.setX(targetPicker.x);
-            focusTargetPicker.setY(targetPicker.y);
-            focusTargetPicker.setWidth(targetPicker.w);
-        }
         if (searchField != null) {
             searchField.setX(header.x);
             searchField.setWidth(header.w);
@@ -534,7 +524,7 @@ public class MaterialVisibilityScreen extends Screen {
         drawFallbackButton(guiGraphics, layout.invertButton, Component.translatable("gui.mmdskin.material_visibility.invert").getString(), hoveredButton == ButtonTarget.INVERT);
         drawFallbackButton(guiGraphics, layout.doneButton, Component.translatable("gui.done").getString(), hoveredButton == ButtonTarget.DONE);
         if (context.model() != null) drawFallbackButton(guiGraphics, layout.morphButton,
-Component.translatable(morphOpen ? "gui.mmdskin.model_morph.close" : "gui.mmdskin.model_morph.title").getString(), false);
+Component.translatable(morphOpen ? "gui.mmdskin.model_selector.targets" : "gui.mmdskin.model_morph.title").getString(), false);
 
         UiRect list = layout.listBox;
         TranslucentTrayChrome.fillListArea(guiGraphics, list.x, list.y, list.w, list.h);
@@ -659,7 +649,6 @@ Component.translatable(morphOpen ? "gui.mmdskin.model_morph.close" : "gui.mmdski
     private record Layout(
             UiRect panel,
             UiRect header,
-            UiRect targetPicker,
             UiRect listBox,
             UiRect showAllButton,
             UiRect hideAllButton,
@@ -669,7 +658,7 @@ Component.translatable(morphOpen ? "gui.mmdskin.model_morph.close" : "gui.mmdski
     ) {
         static Layout empty() {
             UiRect empty = UiRect.empty();
-            return new Layout(empty, empty, empty, empty, empty, empty, empty, empty, empty);
+            return new Layout(empty, empty, empty, empty, empty, empty, empty, empty);
         }
     }
 }

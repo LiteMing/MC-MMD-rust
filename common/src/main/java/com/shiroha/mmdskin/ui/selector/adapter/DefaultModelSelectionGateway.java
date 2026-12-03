@@ -12,9 +12,9 @@ import net.minecraft.client.Minecraft;
 
 public class DefaultModelSelectionGateway implements ModelSelectionGateway {
     @Override
-    public List<String> loadAvailableModelNames() {
+    public List<ModelOption> loadAvailableModels() {
         return ModelCatalogEntry.scanModels().stream()
-                .map(ModelCatalogEntry::getDisplayName)
+                .map(entry -> new ModelOption(entry.getFolderName(), entry.getDisplayName()))
                 .toList();
     }
 

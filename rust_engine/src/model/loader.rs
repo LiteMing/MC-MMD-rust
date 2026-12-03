@@ -108,7 +108,7 @@ pub fn load_pmx<P: AsRef<Path>>(path: P) -> Result<MmdModel> {
             && relative.components().all(|part| matches!(part, std::path::Component::Normal(_) | std::path::Component::CurDir));
         let mut full_path = model_dir.join(relative);
         if portable && !full_path.exists() {
-            if let Some(actual) = case_insensitive_texture(&model_dir, relative) {
+            if let Some(actual) = resolve_texture_spelling(&model_dir, relative) {
                 full_path = actual;
             }
         }
@@ -382,15 +382,67 @@ fn attach_unparented_chest_bones(
     }
 }
 
-fn case_insensitive_texture(root: &Path, relative: &Path) -> Option<std::path::PathBuf> {
+fn resolve_texture_spelling(root: &Path, relative: &Path) -> Option<std::path::PathBuf> {
     let mut current = root.to_path_buf();
     for component in relative.components() {
         let std::path::Component::Normal(name) = component else { continue; };
+        let exact = current.join(name);
+        if exact.exists() {
+            current = exact;
+            continue;
+        }
+
         let wanted = name.to_string_lossy().to_lowercase();
-        current = std::fs::read_dir(&current).ok()?.filter_map(std::result::Result::ok)
-            .find(|entry| entry.file_name().to_string_lossy().to_lowercase() == wanted)?.path();
+        let normalized_wanted = normalize_texture_dash(&wanted);
+        let mut equivalent = None;
+        let mut ambiguous = false;
+        for entry in std::fs::read_dir(&current).ok()?.filter_map(std::result::Result::ok) {
+            let candidate = entry.file_name().to_string_lossy().to_lowercase();
+            if candidate == wanted {
+                equivalent = Some(entry.path());
+                ambiguous = false;
+                break;
+            }
+            if normalize_texture_dash(&candidate) == normalized_wanted {
+                ambiguous |= equivalent.replace(entry.path()).is_some();
+            }
+        }
+        if ambiguous {
+            return None;
+        }
+        current = equivalent?;
     }
     Some(current)
+}
+
+fn normalize_texture_dash(name: &str) -> std::borrow::Cow<'_, str> {
+    if name.contains(['－', '−']) {
+        name.replace(['－', '−'], "-").into()
+    } else {
+        name.into()
+    }
+}
+
+#[cfg(test)]
+mod texture_spelling_tests {
+    use super::*;
+
+    #[test]
+    fn resolves_pmx_texture_dash_variant_only_when_unambiguous() {
+        let root = std::env::temp_dir().join(format!("mmdskin-texture-spelling-{}", std::process::id()));
+        let textures = root.join("tex");
+        std::fs::create_dir_all(&textures).unwrap();
+        let wanted = Path::new("tex/髪１－２.png");
+        let actual = textures.join("髪１−２.png");
+        std::fs::write(&actual, []).unwrap();
+        assert_eq!(resolve_texture_spelling(&root, wanted), Some(actual));
+        std::fs::write(textures.join("髪１-２.png"), []).unwrap();
+        assert_eq!(resolve_texture_spelling(&root, wanted), None);
+        let exact = root.join(wanted);
+        std::fs::write(&exact, []).unwrap();
+        assert_eq!(resolve_texture_spelling(&root, wanted), Some(exact));
+        std::fs::remove_dir_all(root).unwrap();
+    }
 }
 
 fn bounded(section: &str, count: i64, maximum: i64) -> Result<()> {

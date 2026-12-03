@@ -243,9 +243,12 @@ public abstract class BaseModelInstance implements ModelInstance {
             var material = materials[i];
             var flags = sidecar.materials().get(Integer.toString(i));
             if (flags == null) flags = sidecar.materials().get(material.name);
+            if (material.pmx != null) {
+                material.bindDiffuseTexture(pbr.resolveDiffuse(material.texturePath, flags == null ? null : flags.pbr()), textureKeys);
+            }
             material.applySidecar(flags == null ? com.shiroha.mmdskin.asset.catalog.ModelSidecar.Material.DEFAULT : flags);
             if (material.pmx != null) {
-                material.bindPbrMaps(pbr.resolve(material.texturePath, flags == null ? null : flags.pbr()), textureKeys);
+                material.bindPbrMaps(pbr.resolve(material.diffuseTexturePath(), flags == null ? null : flags.pbr()), textureKeys);
                 if (material.pbrNormal != 0) withNormals++;
                 if (material.pbrPacked != 0) withPacked++;
                 if (material.emissionTexture != 0) withEmission++;
@@ -276,6 +279,11 @@ public abstract class BaseModelInstance implements ModelInstance {
                 material.pbrNormal != 0 ? maps.normal() : "",
                 material.pbrPacked != 0 ? maps.packed() : "", maps.layout(), maps.flipNormalY(),
                 material.emissionTexture != 0 ? maps.emission() : "");
+    }
+
+    public String loadedDiffuseTexture(int index) {
+        var materials = sidecarMaterials();
+        return supportsMaterialMaps(index) ? materials[index].diffuseTexturePath() : "";
     }
 
     @Override

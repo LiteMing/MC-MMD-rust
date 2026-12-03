@@ -351,7 +351,9 @@ public class ModelSettingsScreen extends Screen {
         TranslucentTrayChrome.drawPanel(guiGraphics, layout.panel.x, layout.panel.y, layout.panel.w, layout.panel.h);
 
         guiGraphics.drawString(this.font, this.title.getString(), layout.header.x, layout.header.y + 1, TranslucentTrayChrome.TITLE_TEXT, false);
-        guiGraphics.drawString(this.font, shorten(modelName, 14), layout.header.x, layout.header.y + 10, TranslucentTrayChrome.SUBTITLE_TEXT, false);
+        guiGraphics.drawString(this.font, shorten(com.shiroha.mmdskin.asset.catalog.ModelCatalogEntry
+                .displayNameForId(modelName), 14), layout.header.x, layout.header.y + 10,
+                TranslucentTrayChrome.SUBTITLE_TEXT, false);
 
         drawFallbackCard(guiGraphics, layout.eyeCard, Component.translatable("gui.mmdskin.model_settings.eye_tracking").getString());
         guiGraphics.drawString(this.font, Component.translatable("gui.mmdskin.model_settings.eye_tracking_enabled").getString(), layout.eyeCard.x + 4, layout.eyeCard.y + 13, TranslucentTrayChrome.BODY_TEXT, false);

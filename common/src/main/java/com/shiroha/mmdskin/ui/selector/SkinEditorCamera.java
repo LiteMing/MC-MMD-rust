@@ -66,8 +66,8 @@ public final class SkinEditorCamera {
     public float pitch() { return pitch; }
 
     void orbit(double dx, double dy) {
-        yaw = Mth.wrapDegrees(yaw - (float)dx * 0.55f);
-        pitch = Mth.clamp(pitch + (float)dy * 0.55f, -89f, 89f);
+        yaw = Mth.wrapDegrees(yaw + (float)dx * 0.55f);
+        pitch = Mth.clamp(pitch - (float)dy * 0.55f, -89f, 89f);
     }
 
     void pan(double dx, double dy, int height) {

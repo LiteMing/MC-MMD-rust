@@ -189,17 +189,25 @@ public final class FirstPersonManager {
 
     /** 判断实体是否处于游泳或鞘翅滑翔等大幅度身体旋转姿态。 */
     public static boolean isLargeBodyRotationPose(Entity entity) {
-        return entity instanceof Player player && (AnimationStateManager.isSwimmingPose(player) || player.isFallFlying());
+        return entity instanceof Player player && (AnimationStateManager.isSwimmingPose(player)
+                || player.isFallFlying() || player.isVisuallyCrawling());
     }
 
     /** 纯策略判断：桌面第一人称是否采用“原版镜头 + 平移模型头部对齐镜头”。 */
     public static boolean shouldUseModelShiftAlignment(boolean swimming,
                                                        boolean fallFlying,
                                                        FirstPersonCameraMode mode) {
+        return shouldUseModelShiftAlignment(swimming, fallFlying, false, mode);
+    }
+
+    public static boolean shouldUseModelShiftAlignment(boolean swimming,
+                                                       boolean fallFlying,
+                                                       boolean crawling,
+                                                       FirstPersonCameraMode mode) {
         if (mode == FirstPersonCameraMode.VANILLA_CAMERA) {
             return true;
         }
-        return swimming || fallFlying;
+        return swimming || fallFlying || crawling;
     }
 
     /** 判断桌面第一人称在当前实体姿态下是否采用“原版镜头 + 模型头部对齐镜头”。 */
@@ -209,7 +217,9 @@ public final class FirstPersonManager {
         }
         boolean swimming = entity instanceof Player player && AnimationStateManager.isSwimmingPose(player);
         boolean fallFlying = entity instanceof Player player && player.isFallFlying();
-        return shouldUseModelShiftAlignment(swimming, fallFlying, RuntimeConfigPortHolder.get().getFirstPersonCameraMode());
+        boolean crawling = entity instanceof Player player && player.isVisuallyCrawling();
+        return shouldUseModelShiftAlignment(swimming, fallFlying, crawling,
+                RuntimeConfigPortHolder.get().getFirstPersonCameraMode());
     }
 
     /** 判断桌面第一人称在当前实体姿态下是否应移动相机以跟随模型动画眼睛骨骼。 */

@@ -137,7 +137,8 @@ public final class MmdSkinCommandSuggestions {
         List<ModelCatalogEntry> models = ModelCatalogEntry.scanModels();
         List<QuotedCandidate> candidates = new ArrayList<>(models.size());
         for (ModelCatalogEntry entry : models) {
-            Component tooltip = Component.literal(entry.getFormatDescription() + " · " + entry.getFormattedSize());
+            Component tooltip = Component.literal(entry.getDisplayName() + " · " + entry.getFormatDescription()
+                    + " · " + entry.getFormattedSize());
             candidates.add(new QuotedCandidate(entry.getFolderName(), tooltip));
         }
         return suggestQuotedCandidates(candidates, builder);

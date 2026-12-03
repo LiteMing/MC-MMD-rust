@@ -31,6 +31,7 @@
   "gui.mmdskin.material_maps.off": "Off",
   "gui.mmdskin.material_maps.pbr": "PBR",
   "gui.mmdskin.material_maps.glow": "Emission",
+  "gui.mmdskin.material_maps.diffuse": "Base color",
   "gui.mmdskin.material_maps.normal": "Normal map",
   "gui.mmdskin.material_maps.packed": "Packed map",
   "gui.mmdskin.material_maps.emission": "Emission map",

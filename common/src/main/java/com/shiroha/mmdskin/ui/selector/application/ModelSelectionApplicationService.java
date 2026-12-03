@@ -21,9 +21,9 @@ public class ModelSelectionApplicationService {
 
     public List<ModelCard> loadModelCards() {
         List<ModelCard> cards = new ArrayList<>();
-        cards.add(new ModelCard(UIConstants.DEFAULT_MODEL_NAME, false));
-        for (String modelName : gateway.loadAvailableModelNames()) {
-            cards.add(new ModelCard(modelName, true));
+        cards.add(new ModelCard(UIConstants.DEFAULT_MODEL_NAME, UIConstants.DEFAULT_MODEL_NAME, false));
+        for (var model : gateway.loadAvailableModels()) {
+            cards.add(new ModelCard(model.id(), model.displayName(), true));
         }
         return cards;
     }
@@ -74,7 +74,7 @@ public class ModelSelectionApplicationService {
         return new QuickSwitchResult(QuickSwitchStatus.SWITCHED, modelName);
     }
 
-    public record ModelCard(String displayName, boolean configurable) {
+    public record ModelCard(String modelId, String displayName, boolean configurable) {
     }
 
     public record QuickSwitchResult(QuickSwitchStatus status, String targetModelName) {

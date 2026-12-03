@@ -239,11 +239,14 @@ class RenderPerformanceOptimizationTest {
         assertFalse(FirstPersonManager.shouldUseModelShiftAlignment(false, false, FirstPersonCameraMode.MODEL_CAMERA));
         assertTrue(FirstPersonManager.shouldUseModelShiftAlignment(true, false, FirstPersonCameraMode.MODEL_CAMERA));
         assertTrue(FirstPersonManager.shouldUseModelShiftAlignment(false, true, FirstPersonCameraMode.MODEL_CAMERA));
+        assertFalse(FirstPersonManager.shouldUseModelShiftAlignment(false, false, false, FirstPersonCameraMode.MODEL_CAMERA));
+        assertTrue(FirstPersonManager.shouldUseModelShiftAlignment(false, false, true, FirstPersonCameraMode.MODEL_CAMERA));
 
         // 原版视角模式：所有姿态均采用原版镜头+模型平移
         assertTrue(FirstPersonManager.shouldUseModelShiftAlignment(false, false, FirstPersonCameraMode.VANILLA_CAMERA));
         assertTrue(FirstPersonManager.shouldUseModelShiftAlignment(true, false, FirstPersonCameraMode.VANILLA_CAMERA));
         assertTrue(FirstPersonManager.shouldUseModelShiftAlignment(false, true, FirstPersonCameraMode.VANILLA_CAMERA));
+        assertTrue(FirstPersonManager.shouldUseModelShiftAlignment(false, false, true, FirstPersonCameraMode.VANILLA_CAMERA));
     }
 
     @Test

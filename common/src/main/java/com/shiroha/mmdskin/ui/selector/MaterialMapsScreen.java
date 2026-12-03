@@ -19,7 +19,7 @@ import org.lwjgl.util.tinyfd.TinyFileDialogs;
 
 final class MaterialMapsScreen extends Screen {
     private static final String LANG = "gui.mmdskin.material_maps.";
-    private static final String[] CHANNELS = {"normal", "packed", "emission"};
+    private static final String[] CHANNELS = {"diffuse", "normal", "packed", "emission"};
     private enum Choice {
         AUTO(null), ON(true), OFF(false);
         final Boolean value;
@@ -30,7 +30,7 @@ final class MaterialMapsScreen extends Screen {
     private final MaterialVisibilityScreen parent;
     private final MaterialEntryState material;
     private final Path folder;
-    private final EditBox[] paths = new EditBox[3];
+    private final EditBox[] paths = new EditBox[4];
     private ModelSidecar.Pbr draft;
     private Choice glow;
     private CycleButton<Choice> pbrButton, glowButton;
@@ -52,21 +52,22 @@ final class MaterialMapsScreen extends Screen {
         glow = Choice.of(entry == null ? null : entry.emissive());
         var maps = model.loadedMaterialMaps(material.index());
         initialFlip = draft.flipNormalY() != null ? draft.flipNormalY() : maps != null && maps.flipNormalY();
-        loadedPaths = maps == null ? new String[]{"", "", ""}
-                : new String[]{maps.normal(), maps.packed(), Boolean.FALSE.equals(glow.value) ? "" : maps.emission()};
+        loadedPaths = maps == null ? new String[]{"", "", "", ""}
+                : new String[]{model.loadedDiffuseTexture(material.index()), maps.normal(), maps.packed(),
+                Boolean.FALSE.equals(glow.value) ? "" : maps.emission()};
     }
 
     @Override
     protected void init() {
         if (paths[0] != null) captureDraft();
         panelWidth = Math.min(380, width - 28);
-        rowHeight = Math.min(43, Math.max(28, (height - 104) / 3));
+        rowHeight = Math.min(43, Math.max(28, (height - 104) / 4));
         left = (width - panelWidth) / 2;
-        top = Math.max(5, (height - (100 + 3 * rowHeight)) / 2);
+        top = Math.max(5, (height - (100 + 4 * rowHeight)) / 2);
         int half = (panelWidth - 6) / 2;
         pbrButton = addRenderableWidget(choiceButton("pbr", Choice.of(draft.enabled()), left, top + 21, half));
         glowButton = addRenderableWidget(choiceButton("glow", glow, left + half + 6, top + 21, half));
-        String[] values = {draft.normal(), draft.packed(), draft.emission()};
+        String[] values = {draft.diffuse(), draft.normal(), draft.packed(), draft.emission()};
         for (int i = 0; i < paths.length; i++) {
             int index = i, y = top + 53 + i * rowHeight;
             EditBox field = new EditBox(font, left, y, panelWidth - 50, 18, Component.translatable(LANG + CHANNELS[i]));
@@ -78,7 +79,7 @@ final class MaterialMapsScreen extends Screen {
             addRenderableWidget(Button.builder(Component.translatable(LANG + "browse"), b -> chooseImage(index))
                     .bounds(left + panelWidth - 46, y, 46, 18).build());
         }
-        int y = top + 46 + rowHeight * 3;
+        int y = top + 46 + rowHeight * 4;
         String layout = draft.layout().toUpperCase(java.util.Locale.ROOT);
         var layouts = List.of("", "RMO", "MRA", "ORM", "ROUGHNESS");
         layoutButton = addRenderableWidget(CycleButton.<String>builder(value ->
@@ -131,16 +132,17 @@ final class MaterialMapsScreen extends Screen {
     }
 
     private void captureDraft() {
-        draft = new ModelSidecar.Pbr(pbrButton.getValue().value, paths[0].getValue().strip().replace('\\', '/'),
-                paths[1].getValue().strip().replace('\\', '/'), layoutButton.getValue(), flipButton.getValue(),
-                paths[2].getValue().strip().replace('\\', '/'));
+        draft = new ModelSidecar.Pbr(pbrButton.getValue().value, paths[1].getValue().strip().replace('\\', '/'),
+                paths[2].getValue().strip().replace('\\', '/'), layoutButton.getValue(), flipButton.getValue(),
+                paths[3].getValue().strip().replace('\\', '/'), "", "",
+                paths[0].getValue().strip().replace('\\', '/'));
         glow = glowButton.getValue();
     }
 
     private void save() {
         captureDraft();
         try {
-            for (String path : List.of(draft.normal(), draft.packed(), draft.emission())) {
+            for (String path : List.of(draft.diffuse(), draft.normal(), draft.packed(), draft.emission())) {
                 if (!path.isEmpty() && (!ModelContent.validRelativePath(path)
                         || !Files.isRegularFile(folder.resolve(path)) || !folder.resolve(path).toRealPath().startsWith(folder))) {
                     status = Component.translatable(LANG + "local_file");
@@ -179,7 +181,7 @@ final class MaterialMapsScreen extends Screen {
             graphics.drawString(font, font.plainSubstrByWidth(label, panelWidth), left, paths[i].getY() - 10, 0xFFD0D4DD);
         }
         if (status != null) graphics.drawString(font, font.plainSubstrByWidth(status.getString(), panelWidth),
-                left, top + 89 + rowHeight * 3, 0xFFFFAAAA);
+                    left, top + 89 + rowHeight * 4, 0xFFFFAAAA);
         super.render(graphics, mouseX, mouseY, partialTick);
     }
 

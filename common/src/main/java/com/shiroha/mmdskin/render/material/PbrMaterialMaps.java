@@ -42,6 +42,12 @@ public record PbrMaterialMaps(String normal, String packed, Layout layout, boole
             return apply(automatic.computeIfAbsent(diffuse, this::discover), override);
         }
 
+        public String resolveDiffuse(String diffuse, ModelSidecar.Pbr override) {
+            if (override == null || override.diffuse().isEmpty()) return diffuse == null ? "" : diffuse;
+            String replacement = explicit(override.diffuse());
+            return replacement.isEmpty() ? diffuse == null ? "" : diffuse : replacement;
+        }
+
         private PbrMaterialMaps apply(PbrMaterialMaps maps, ModelSidecar.Pbr override) {
             if (override == null) return maps;
             String emission = override.emission().isEmpty() ? maps.emission : explicit(override.emission());

@@ -94,4 +94,19 @@ class PbrMaterialMapsTest {
         var bad = new ModelSidecar.Pbr(true, "../coat_normal.png", "", "", false, "");
         assertEquals("", resolver.resolve(diffuse.toString(), bad).normal());
     }
+
+    @Test
+    void resolvesMaterialBaseColorOverrideInsideTheModelFolder(@TempDir Path root) throws Exception {
+        var original = Files.createFile(root.resolve("hair_white.png")).toRealPath();
+        var replacement = Files.createFile(root.resolve("hair_gold.png")).toRealPath();
+        var flags = ModelSidecar.parse("""
+                {"materials":{"Hair":{"pbr":{"diffuse":"hair_gold.png"}}}}
+                """.getBytes(StandardCharsets.UTF_8)).materials().get("Hair");
+        var resolver = new PbrMaterialMaps.Resolver(root);
+
+        assertEquals(replacement.toString(), resolver.resolveDiffuse(original.toString(), flags.pbr()));
+        assertEquals(original.toString(), resolver.resolveDiffuse(original.toString(), null));
+        var invalid = new ModelSidecar.Pbr(null, "", "", "", null, "", "", "", "../hair.png");
+        assertEquals(original.toString(), resolver.resolveDiffuse(original.toString(), invalid));
+    }
 }

@@ -103,6 +103,10 @@ public final class PathConstants {
     }
 
     public static File getModelDir(String modelName) {
+        if (modelName != null && modelName.startsWith("@pmx_")) {
+            String folderName = com.shiroha.mmdskin.asset.catalog.ModelCatalogEntry.folderNameForId(modelName);
+            if (!folderName.equals(modelName)) return new File(getEntityPlayerDir(), folderName);
+        }
         return new File(getEntityPlayerDir(), modelName);
     }
 
