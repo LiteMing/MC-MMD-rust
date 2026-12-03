@@ -213,11 +213,13 @@ struct BW_PenetrationCheck final : btCollisionWorld::ContactResultCallback {
 
     btScalar min_depth;
     bool penetrates = false;
+    btScalar depth = 0;
 
     btScalar addSingleResult(
         btManifoldPoint& point,
         const btCollisionObjectWrapper*, int, int,
         const btCollisionObjectWrapper*, int, int) override {
+        depth = btMax(depth, -point.getDistance());
         if (point.getDistance() < -min_depth) penetrates = true;
         return btScalar(0);
     }
@@ -230,6 +232,40 @@ bool bw_world_pair_has_penetration(BW_World* w, BW_RigidBody* a, BW_RigidBody* b
     BW_PenetrationCheck check{btScalar(min_depth)};
     w->world->contactPairTest((btCollisionObject*)a, (btCollisionObject*)b, check);
     return check.penetrates;
+}
+
+static bool aabb_overlaps_sphere(const btCollisionShape& shape, const btTransform& pose,
+                                 const btVector3& center, float radius) {
+    btVector3 min_bound, max_bound;
+    shape.getAabb(pose, min_bound, max_bound);
+    for (int axis = 0; axis < 3; ++axis) {
+        if (center[axis] < min_bound[axis] - radius || center[axis] > max_bound[axis] + radius) return false;
+    }
+    return true;
+}
+
+bool bw_rigid_body_aabb_overlaps_sphere(BW_RigidBody* body, const float* body_matrix,
+                                       const float* center, float radius) {
+    const auto* shape = ((btRigidBody*)body)->getCollisionShape();
+    return aabb_overlaps_sphere(*shape, mat4_to_bt(body_matrix), btVector3(center[0], center[1], center[2]), radius);
+}
+
+float bw_world_sphere_penetration(BW_World* w, const float* center, float radius,
+                                 BW_RigidBody* body, const float* body_matrix) {
+    if (!w || !body || radius <= 0) return 0;
+    const btVector3 probe_center(center[0], center[1], center[2]);
+    const btTransform body_pose = mat4_to_bt(body_matrix);
+    auto* shape = ((btRigidBody*)body)->getCollisionShape();
+    if (!aabb_overlaps_sphere(*shape, body_pose, probe_center, radius)) return 0;
+    btSphereShape sphere(radius);
+    btCollisionObject probe, target;
+    probe.setCollisionShape(&sphere);
+    probe.setWorldTransform(btTransform(btQuaternion::getIdentity(), probe_center));
+    target.setCollisionShape(shape);
+    target.setWorldTransform(body_pose);
+    BW_PenetrationCheck check{0};
+    w->world->contactPairTest(&probe, &target, check);
+    return check.depth;
 }
 
 void bw_world_add_constraint(BW_World* w, BW_Constraint* c, bool disable_collision) {

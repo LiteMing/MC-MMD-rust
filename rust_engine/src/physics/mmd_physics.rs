@@ -105,6 +105,12 @@ struct KinematicTarget {
     current: Pose,
 }
 
+pub(crate) struct ArrangementCollider {
+    body_index: usize,
+    pose: Mat4,
+    baseline: f32,
+}
+
 // Above one turn/second the head carries the excess rotation of its attached
 // chains. Bullet still sees ordinary turns and solves the remaining inertia.
 const HEAD_TURN_RATE: f32 = std::f32::consts::TAU;
@@ -1549,6 +1555,51 @@ impl MMDPhysics {
     /// 获取动态骨骼索引集合的引用（构建时已预计算，零分配）
     pub fn get_dynamic_bone_indices(&self) -> &HashSet<usize> {
         &self.dynamic_bone_indices
+    }
+
+    pub(crate) fn arrangement_colliders(
+        &self, pose: &[Mat4], affected: &[usize], source_bone: usize, center: Vec3, radius: f32, travel: f32,
+    ) -> Vec<ArrangementCollider> {
+        let center = to_bullet_space(center);
+        let sources: Vec<_> = self.rigid_bodies.iter().enumerate()
+            .filter(|(_, rigid)| rigid.bone_index == source_bone as i32 && rigid.bullet_body.is_some())
+            .collect();
+        self.rigid_bodies.iter().enumerate().filter_map(|(body_index, rigid)| {
+            let body = rigid.bullet_body.as_ref()?;
+            if !sources.is_empty() && !sources.iter().any(|&(source_index, source)| {
+                let pair = (source_index.min(body_index), source_index.max(body_index));
+                source.group_mask & (1 << rigid.group.min(15)) != 0
+                    && rigid.group_mask & (1 << source.group.min(15)) != 0
+                    && !self.ignored_collision_pairs.contains(&pair)
+                    && !self.jointed_collision_pairs.contains(&pair)
+            }) {
+                return None;
+            }
+            let transform = match usize::try_from(rigid.bone_index) {
+                Ok(index) if affected.contains(&index) => return None,
+                Ok(index) => rigid.compute_body_matrix(super::inv_z(*pose.get(index)?)),
+                Err(_) => rigid.initial_transform,
+            };
+            if !body.aabb_overlaps_sphere(transform, center, radius + travel) {
+                return None;
+            }
+            Some(ArrangementCollider {
+                body_index,
+                pose: transform,
+                baseline: self.world.sphere_penetration(center, radius, body, transform),
+            })
+        }).collect()
+    }
+
+    pub(crate) fn arrangement_increases_penetration(
+        &self, colliders: &[ArrangementCollider], center: Vec3, radius: f32,
+    ) -> bool {
+        let center = to_bullet_space(center);
+        colliders.iter().any(|collider| {
+            self.rigid_bodies[collider.body_index].bullet_body.as_ref().is_some_and(|body| {
+                self.world.sphere_penetration(center, radius, body, collider.pose) > collider.baseline + 0.001
+            })
+        })
     }
 
     /// 获取 C++ 侧存活对象计数（调试用）

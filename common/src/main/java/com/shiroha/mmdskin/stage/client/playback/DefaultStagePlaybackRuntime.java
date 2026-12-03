@@ -133,44 +133,22 @@ public final class DefaultStagePlaybackRuntime implements StagePlaybackRuntimePo
         config.save();
 
         StagePack.VmdFileInfo cameraFile = null;
-        List<StagePack.VmdFileInfo> motionFiles = new ArrayList<>();
         for (StagePack.VmdFileInfo info : pack.getVmdFiles()) {
-            if (info.hasCamera && cameraFile == null) {
+            if (info.hasCamera) {
                 cameraFile = info;
-            }
-            if (info.hasBones || info.hasMorphs) {
-                motionFiles.add(info);
+                break;
             }
         }
-
-        if (selectedMotionFileName != null && !selectedMotionFileName.isEmpty()) {
-            motionFiles = motionFiles.stream()
-                    .filter(info -> selectedMotionFileName.equals(info.name))
-                    .collect(Collectors.toCollection(ArrayList::new));
-        }
-
+        var preferences = StageLocalPlaybackPreferences.getInstance();
+        List<StagePack.VmdFileInfo> motionFiles = pack.selectMotion(selectedMotionFileName, preferences.hostExpression(pack.getName()));
         if (motionFiles.isEmpty()) {
             LOGGER.warn("[舞台模式] 没有可用的动作 VMD");
             return HostStartResult.failed();
         }
 
-        long mergedAnim = animationPort.loadAnimation(0, motionFiles.get(0).path);
-        if (mergedAnim == 0) {
-            LOGGER.error("[舞台模式] 动作 VMD 加载失败: {}", motionFiles.get(0).path);
-            return HostStartResult.failed();
-        }
-
-        List<Long> tempHandles = new ArrayList<>();
-        for (int i = 1; i < motionFiles.size(); i++) {
-            long tempAnim = animationPort.loadAnimation(0, motionFiles.get(i).path);
-            if (tempAnim != 0) {
-                animationPort.mergeAnimation(mergedAnim, tempAnim);
-                tempHandles.add(tempAnim);
-            }
-        }
-        for (long handle : tempHandles) {
-            animationPort.deleteAnimation(handle);
-        }
+        File folder = new File(pack.getFolderPath());
+        long mergedAnim = StageMotionLoader.load(animationPort, folder, motionFiles.stream().map(file -> file.name).toList());
+        if (mergedAnim == 0) return HostStartResult.failed();
 
         long cameraAnim = 0;
         if (cameraFile != null) {
@@ -179,8 +157,8 @@ public final class DefaultStagePlaybackRuntime implements StagePlaybackRuntimePo
 
         StageDescriptor sessionDescriptor = buildSessionDescriptor(pack, motionFiles, cameraFile);
         List<UUID> entityPerformers = selectedStageEntityPerformers();
-        sessionDescriptor.setEntityMotions(resolveEntityMotions(pack, motionFiles.get(0).name, entityPerformers));
-        if (sessionDescriptor == null || !sessionDescriptor.isValid()) {
+        assignEntityClips(sessionDescriptor, pack, motionFiles.get(0).name, entityPerformers);
+        if (!sessionDescriptor.isValid()) {
             cleanupHandles(mergedAnim, cameraAnim);
             LOGGER.warn("[舞台模式] 舞台描述构建失败");
             return HostStartResult.failed();
@@ -236,31 +214,11 @@ public final class DefaultStagePlaybackRuntime implements StagePlaybackRuntimePo
         StageLocalModelBindingPort.StageLocalModelBinding localModelBinding = StageLocalModelBindingPort.StageLocalModelBinding.empty();
 
         try {
-            for (String motionFile : effectiveDescriptor.getMotionFiles()) {
-                String filePath = new File(motionStageDir, motionFile).getAbsolutePath();
-                long tempAnim = animationPort.loadAnimation(0, filePath);
-                if (tempAnim == 0) {
-                    continue;
-                }
-
-                boolean hasMotion = animationPort.hasBoneData(tempAnim) || animationPort.hasMorphData(tempAnim);
-                if (hasMotion) {
-                    if (mergedAnim == 0) {
-                        mergedAnim = tempAnim;
-                    } else {
-                        animationPort.mergeAnimation(mergedAnim, tempAnim);
-                        animationPort.deleteAnimation(tempAnim);
-                    }
-                } else {
-                    animationPort.deleteAnimation(tempAnim);
-                }
-            }
+            mergedAnim = StageMotionLoader.load(animationPort, motionStageDir, effectiveDescriptor.getMotionFiles());
 
             if (effectiveDescriptor.getCameraFile() != null && !effectiveDescriptor.getCameraFile().isEmpty()) {
-                cameraAnim = animationPort.loadAnimation(
-                        0,
-                        new File(hostStageDir, effectiveDescriptor.getCameraFile()).getAbsolutePath()
-                );
+                String cameraPath = StageDescriptor.resolveMotionPath(hostStageDir, effectiveDescriptor.getCameraFile());
+                if (cameraPath != null) cameraAnim = animationPort.loadAnimation(0, cameraPath);
             }
 
             if (mergedAnim == 0 && cameraAnim == 0) {
@@ -374,21 +332,24 @@ public final class DefaultStagePlaybackRuntime implements StagePlaybackRuntimePo
         remoteDescriptor.setCameraFile(null);
         remoteDescriptor.setAudioFile(null);
         remoteDescriptor.setEntityMotions(Map.of());
+        remoteDescriptor.setEntityExpressions(Map.of());
         return remoteDescriptor.isValid() ? remoteDescriptor : null;
     }
 
-    private Map<String, String> resolveEntityMotions(StagePack pack, String defaultMotion, List<UUID> entityIds) {
-        Set<String> available = pack.getVmdFiles().stream()
-                .filter(file -> file.hasBones || file.hasMorphs)
-                .map(file -> file.name)
-                .collect(Collectors.toSet());
+    private void assignEntityClips(StageDescriptor descriptor, StagePack pack, String defaultBody, List<UUID> entities) {
         var preferences = StageLocalPlaybackPreferences.getInstance();
-        Map<String, String> assignments = new LinkedHashMap<>();
-        for (UUID entityId : entityIds) {
-            String chosen = preferences.entityMotion(pack.getName(), entityId);
-            assignments.put(entityId.toString(), available.contains(chosen) ? chosen : defaultMotion);
+        Map<String, String> bodies = new LinkedHashMap<>();
+        Map<String, String> faces = new LinkedHashMap<>();
+        for (UUID entity : entities) {
+            String body = preferences.entityMotion(pack.getName(), entity);
+            String face = preferences.entityExpression(pack.getName(), entity);
+            List<StagePack.VmdFileInfo> clips = pack.selectMotion(body == null ? defaultBody : body, face);
+            if (clips.isEmpty()) clips = pack.selectMotion(defaultBody, face);
+            bodies.put(entity.toString(), clips.get(0).name);
+            if (clips.size() > 1) faces.put(entity.toString(), clips.get(1).name);
         }
-        return assignments;
+        descriptor.setEntityMotions(bodies);
+        descriptor.setEntityExpressions(faces);
     }
 
     private void startGuestEntityPerformers(StagePlaybackStartRequest request, StageDescriptor descriptor) {

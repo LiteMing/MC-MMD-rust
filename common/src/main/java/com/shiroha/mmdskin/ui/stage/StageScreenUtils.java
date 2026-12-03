@@ -25,11 +25,7 @@ final class StageScreenUtils {
     }
 
     static String motionTag(StagePack.VmdFileInfo info) {
-        StringBuilder sb = new StringBuilder();
-        if (info.hasBones) sb.append('B');
-        if (info.hasMorphs) { if (sb.length() > 0) sb.append('/'); sb.append('M'); }
-        if (info.hasCamera) { if (sb.length() > 0) sb.append('/'); sb.append('C'); }
-        return sb.toString();
+        return wb(info.hasBones ? "body" : "face");
     }
 
     static String stripExtension(String text) {

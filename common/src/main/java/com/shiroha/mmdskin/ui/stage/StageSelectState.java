@@ -2,6 +2,7 @@
 package com.shiroha.mmdskin.ui.stage;
 
 import com.shiroha.mmdskin.config.StagePack;
+import com.shiroha.mmdskin.stage.client.playback.StageLocalPlaybackPreferences;
 import net.minecraft.util.Mth;
 
 import java.util.List;
@@ -40,20 +41,29 @@ final class StageSelectState {
             return false;
         }
         selectedPackIndex = packIndex;
+        selectedHostMotionFileName = null;
         normalizeSelectedHostMotion();
         return true;
     }
 
     void toggleSelectedHostMotion(String fileName) {
-        if (fileName == null || fileName.isEmpty()) {
-            return;
+        StagePack pack = selectedPack();
+        if (pack == null) return;
+        for (var file : pack.getVmdFiles()) {
+            if (!file.name.equals(fileName)) continue;
+            if (file.hasBones || !pack.defaultMotion().hasBones) selectedHostMotionFileName = fileName;
+            else if (file.hasMorphs) {
+                var prefs = StageLocalPlaybackPreferences.getInstance();
+                prefs.setHostExpression(pack.getName(), fileName.equals(prefs.hostExpression(pack.getName())) ? null : fileName);
+            }
+            break;
         }
-        selectedHostMotionFileName = fileName.equals(selectedHostMotionFileName) ? null : fileName;
-        normalizeSelectedHostMotion();
     }
 
-    void clearSelectedHostMotion() {
-        selectedHostMotionFileName = null;
+    boolean isSelected(StagePack.VmdFileInfo file) {
+        if (file.name.equals(selectedHostMotionFileName)) return true;
+        return !file.hasBones && file.hasMorphs && file.name.equals(
+                StageLocalPlaybackPreferences.getInstance().hostExpression(selectedPack().getName()));
     }
 
     void toggleCinematicMode() {
@@ -120,19 +130,10 @@ final class StageSelectState {
     }
 
     private void normalizeSelectedHostMotion() {
-        if (selectedHostMotionFileName == null) {
-            return;
-        }
-        StagePack selectedPack = selectedPack();
-        if (selectedPack == null) {
-            selectedHostMotionFileName = null;
-            return;
-        }
-        for (StagePack.VmdFileInfo info : selectedPack.getVmdFiles()) {
-            if ((info.hasBones || info.hasMorphs) && info.name.equals(selectedHostMotionFileName)) {
-                return;
-            }
-        }
-        selectedHostMotionFileName = null;
+        StagePack pack = selectedPack();
+        if (pack != null && pack.getVmdFiles().stream().anyMatch(
+                file -> file.hasBones && file.name.equals(selectedHostMotionFileName))) return;
+        var first = pack == null ? null : pack.defaultMotion();
+        selectedHostMotionFileName = first == null ? null : first.name;
     }
 }

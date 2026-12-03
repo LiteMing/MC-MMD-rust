@@ -9,7 +9,7 @@ public interface NativeAnimationPort {
 
     void deleteAnimation(long animationHandle);
 
-    void mergeAnimation(long mergedAnimationHandle, long sourceAnimationHandle);
+    void overlayStageMorphs(long mergedAnimationHandle, long sourceAnimationHandle);
 
     boolean hasCameraData(long animationHandle);
 

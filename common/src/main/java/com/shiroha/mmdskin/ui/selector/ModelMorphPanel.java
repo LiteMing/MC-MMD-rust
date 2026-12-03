@@ -38,7 +38,7 @@ final class ModelMorphPanel {
     private List<MorphEntry> filtered = List.of();
     private String partName = "", query = "";
     private int page, capacity, width, height;
-    private static final int LEFT = 14, TOP = 14;
+    private static final int LEFT = 14, TOP = 34;
     private Button previous, next;
     private boolean changed;
 
@@ -56,7 +56,7 @@ final class ModelMorphPanel {
     void layout(int panelWidth, int screenHeight) {
         width = panelWidth - 8;
         height = screenHeight;
-        capacity = Math.max(1, (height - 104) / 22);
+        capacity = Math.max(1, (height - 124) / 22);
         sliders.clear();
         var search = new EditBox(font, LEFT, TOP + 27, width, 17, Component.translatable(LANG + "search"));
         search.setHint(Component.translatable(LANG + "search"));
@@ -74,7 +74,7 @@ final class ModelMorphPanel {
     }
 
     boolean contains(double x, double y) {
-        return x >= LEFT - 4 && x <= LEFT + width + 4 && y >= 10 && y < height - 10;
+        return x >= LEFT - 4 && x <= LEFT + width + 4 && y >= TOP - 4 && y < height - 10;
     }
 
     boolean scroll(double x, double y, double delta) {
@@ -148,7 +148,7 @@ final class ModelMorphPanel {
     }
 
     void draw(GuiGraphics graphics) {
-        TranslucentTrayChrome.drawPanel(graphics, LEFT - 4, 10, width + 8, height - 20);
+        TranslucentTrayChrome.drawPanel(graphics, LEFT - 4, TOP - 4, width + 8, height - TOP - 6);
         graphics.drawString(font, Component.translatable(LANG + "title"), LEFT, TOP, TranslucentTrayChrome.TITLE_TEXT);
         String scope = partMorphs == null ? Component.translatable(LANG + "all").getString() : partName;
         graphics.drawString(font, font.plainSubstrByWidth(scope + " · " + filtered.size(), width),

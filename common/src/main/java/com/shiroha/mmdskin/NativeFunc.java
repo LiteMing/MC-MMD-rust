@@ -187,6 +187,7 @@ public class NativeFunc {
     public native boolean HasMorphData(long anim);
 
     public native void MergeAnimation(long target, long source);
+    public native void OverlayStageMorphs(long target, long source);
 
     public native void SetHeadAngle(long model, float x, float y, float z, boolean flag);
 
@@ -401,8 +402,10 @@ public class NativeFunc {
     public native int RaycastModelGrab(long model, float[] ray, boolean hideHead, float[] output);
     public native void SetModelTouch(long model, int bone, float[] contact, float[] probe, float radius);
     public native String GetBoneName(long model, int bone);
-    public native void SetModelClay(long model, String[] bones, float[] offsets);
-    public native void SetModelClayPreview(long model, int bone, float x, float y, float z);
+    public native void SetModelArrangements(long model, String[] bones, float[] values, int[] flags);
+    public native void SetModelArrangementPreview(long model, int bone, float x, float y, float z, int flags,
+                                                  float patchRadius, float sphereRadius, float hitX, float hitY, float hitZ);
+    public native boolean GetModelArrangementAnchor(long model, String bone, float[] anchor);
     public native boolean GetClothTouchProbe(long model, float[] output);
 
     public native boolean GetBoneTransform(long model, String boneName, float[] matrix);

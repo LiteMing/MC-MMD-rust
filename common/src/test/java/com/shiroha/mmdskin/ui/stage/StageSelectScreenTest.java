@@ -38,7 +38,7 @@ class StageSelectScreenTest {
         screen.debugState().replaceStagePacks(List.of(createPack("alpha", List.of("dance.vmd"))), "alpha");
 
         assertEquals("alpha", screen.debugState().selectedPack().getName());
-        assertNull(screen.debugState().selectedHostMotionFileName());
+        assertEquals("dance.vmd", screen.debugState().selectedHostMotionFileName());
     }
 
     @Test
@@ -182,7 +182,7 @@ class StageSelectScreenTest {
         }
 
         @Override
-        public void toggleLocalCustomMotion(String fileName) {
+        public void setGuestClips(String body, String face) {
         }
 
         @Override

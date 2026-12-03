@@ -452,6 +452,13 @@ impl VmdAnimation {
         self.motion.merge(&other.motion);
     }
 
+    pub fn overlay_morphs(&mut self, source: &VmdAnimation) {
+        for (name, track) in &source.motion.morph_tracks {
+            self.motion.morph_tracks.insert(name.clone(), track.clone());
+        }
+        self.motion.dirty = true;
+    }
+
     /// 获取相机帧变换
     pub fn get_camera_transform(&self, frame: f32) -> CameraFrameTransform {
         let frame = frame.max(0.0);
@@ -617,6 +624,22 @@ impl VmdAnimation {
 mod talk_vmd_tests {
     use super::*;
     use std::path::PathBuf;
+
+    #[test]
+    fn stage_face_replaces_the_whole_matching_curve_and_preserves_other_tracks() {
+        let mut body = Motion::new();
+        body.insert_bone_keyframe("center", BoneKeyframe::default());
+        body.insert_morph_keyframe("blink", MorphKeyframe::new(4, 1.0));
+        body.insert_morph_keyframe("smile", MorphKeyframe::new(4, 0.7));
+        let mut face = Motion::new();
+        face.insert_morph_keyframe("blink", MorphKeyframe::new(0, 0.0));
+        face.insert_morph_keyframe("blink", MorphKeyframe::new(8, 0.0));
+        let mut base = VmdAnimation::from_motion(body);
+        base.overlay_morphs(&VmdAnimation::from_motion(face));
+        assert_eq!(base.get_morph_weight("blink", 4, 0.0), 0.0);
+        assert_eq!(base.get_morph_weight("smile", 4, 0.0), 0.7);
+        assert!(base.contains_bone_track("center"));
+    }
 
     #[test]
     fn bundled_talk_vmds_parse_cleanly_with_upper_body_bones_and_no_morphs() {

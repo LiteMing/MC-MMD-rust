@@ -72,6 +72,10 @@ void bw_world_set_static_box(BW_World* world, BW_RigidBody* rb, const float* mat
                              float hx, float hy, float hz, bool update_size, bool in_world);
 bool bw_world_has_broadphase_pair(BW_World* world, BW_RigidBody* a, BW_RigidBody* b);
 bool bw_world_pair_has_penetration(BW_World* world, BW_RigidBody* a, BW_RigidBody* b, float min_depth);
+float bw_world_sphere_penetration(BW_World* world, const float* center, float radius,
+                                 BW_RigidBody* body, const float* body_matrix);
+bool bw_rigid_body_aabb_overlaps_sphere(BW_RigidBody* body, const float* body_matrix,
+                                       const float* center, float radius);
 void bw_world_add_constraint(BW_World* world, BW_Constraint* c, bool disable_collision);
 void bw_world_remove_constraint(BW_World* world, BW_Constraint* c);
 void bw_rigid_body_ignore_pair(BW_RigidBody* a, BW_RigidBody* b);

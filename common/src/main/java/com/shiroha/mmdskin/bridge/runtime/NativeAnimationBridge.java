@@ -17,8 +17,8 @@ public final class NativeAnimationBridge implements NativeAnimationPort {
     }
 
     @Override
-    public void mergeAnimation(long mergedAnimationHandle, long sourceAnimationHandle) {
-        NativeFunc.GetInst().MergeAnimation(mergedAnimationHandle, sourceAnimationHandle);
+    public void overlayStageMorphs(long mergedAnimationHandle, long sourceAnimationHandle) {
+        NativeFunc.GetInst().OverlayStageMorphs(mergedAnimationHandle, sourceAnimationHandle);
     }
 
     @Override

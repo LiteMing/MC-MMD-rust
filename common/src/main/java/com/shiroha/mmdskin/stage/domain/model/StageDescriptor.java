@@ -12,6 +12,7 @@ public final class StageDescriptor {
     private String cameraFile;
     private String audioFile;
     private Map<String, String> entityMotions = Map.of();
+    private Map<String, String> entityExpressions = Map.of();
 
     public StageDescriptor() {
     }
@@ -62,6 +63,7 @@ public final class StageDescriptor {
     public StageDescriptor copy() {
         var descriptor = new StageDescriptor(packName, motionFiles, cameraFile, audioFile);
         descriptor.setEntityMotions(getEntityMotions());
+        descriptor.setEntityExpressions(getEntityExpressions());
         return descriptor;
     }
 
@@ -73,33 +75,47 @@ public final class StageDescriptor {
         entityMotions = new java.util.LinkedHashMap<>(motions);
     }
 
+    public Map<String, String> getEntityExpressions() {
+        return entityExpressions == null ? Map.of() : Collections.unmodifiableMap(entityExpressions);
+    }
+
+    public void setEntityExpressions(Map<String, String> expressions) {
+        entityExpressions = Map.copyOf(expressions);
+    }
+
     public boolean isValid() {
         if (!isSafeName(packName) || motionFiles.isEmpty()) {
             return false;
         }
         for (String motionFile : motionFiles) {
-            if (!isSafeName(motionFile)) {
+            if (!isMotionFileName(motionFile)) {
                 return false;
             }
         }
         var assignments = getEntityMotions();
-        return isOptionalSafeName(cameraFile) && (audioFile == null || audioFile.isEmpty() || isAudioFileName(audioFile))
+        return (cameraFile == null || cameraFile.isEmpty() || isMotionFileName(cameraFile)) && (audioFile == null || audioFile.isEmpty() || isAudioFileName(audioFile))
+                && assignments.keySet().containsAll(getEntityExpressions().keySet())
+                && getEntityExpressions().values().stream().allMatch(StageDescriptor::isMotionFileName)
                 && assignments.size() <= 16
                 && assignments.values().stream().allMatch(StageDescriptor::isMotionFileName);
     }
 
     public static boolean isMotionFileName(String name) {
-        return isSafeName(name) && name.length() <= 255
-                && name.chars().noneMatch(ch -> Character.isISOControl(ch) || ":*?\"<>|".indexOf(ch) >= 0)
+        return isRelativeAssetName(name) && name.length() <= 255
                 && name.toLowerCase(java.util.Locale.ROOT).endsWith(".vmd");
     }
 
-    public static boolean isAudioFileName(String name) {
+    private static boolean isRelativeAssetName(String name) {
         if (name == null || name.isEmpty() || name.chars().anyMatch(ch ->
                 Character.isISOControl(ch) || "\\:*?\"<>|".indexOf(ch) >= 0)) return false;
         for (String part : name.split("/", -1)) {
             if (part.isEmpty() || part.equals(".") || part.equals("..")) return false;
         }
+        return true;
+    }
+
+    public static boolean isAudioFileName(String name) {
+        if (!isRelativeAssetName(name)) return false;
         String lower = name.toLowerCase(java.util.Locale.ROOT);
         for (String extension : com.shiroha.mmdskin.config.PathConstants.AUDIO_EXTENSIONS) {
             if (lower.endsWith(extension)) return true;
@@ -108,18 +124,22 @@ public final class StageDescriptor {
     }
 
     public String resolveAudioPath(File stageDir) {
-        if (stageDir == null || !isAudioFileName(audioFile)) return null;
+        return isAudioFileName(audioFile) ? resolveAsset(stageDir, audioFile) : null;
+    }
+
+    public static String resolveMotionPath(File stageDir, String name) {
+        return isMotionFileName(name) ? resolveAsset(stageDir, name) : null;
+    }
+
+    private static String resolveAsset(File stageDir, String name) {
+        if (stageDir == null) return null;
         try {
             var root = stageDir.toPath().toRealPath();
-            var file = root.resolve(audioFile).toRealPath();
+            var file = root.resolve(name).toRealPath();
             return file.startsWith(root) && java.nio.file.Files.isRegularFile(file) ? file.toString() : null;
         } catch (java.io.IOException | java.nio.file.InvalidPathException unavailable) {
             return null;
         }
-    }
-
-    private static boolean isOptionalSafeName(String name) {
-        return name == null || name.isEmpty() || isSafeName(name);
     }
 
     private static boolean isSafeName(String name) {

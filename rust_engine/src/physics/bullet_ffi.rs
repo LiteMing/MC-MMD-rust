@@ -105,6 +105,19 @@ mod ffi {
             b: *mut BW_RigidBody,
             min_depth: c_float,
         ) -> bool;
+        pub fn bw_world_sphere_penetration(
+            world: *mut BW_World,
+            center: *const c_float,
+            radius: c_float,
+            body: *mut BW_RigidBody,
+            body_matrix: *const c_float,
+        ) -> c_float;
+        pub fn bw_rigid_body_aabb_overlaps_sphere(
+            body: *mut BW_RigidBody,
+            body_matrix: *const c_float,
+            center: *const c_float,
+            radius: c_float,
+        ) -> bool;
         pub fn bw_world_add_constraint(
             world: *mut BW_World,
             c: *mut BW_Constraint,
@@ -343,6 +356,13 @@ impl BulletWorld {
         unsafe { ffi::bw_world_pair_has_penetration(self.ptr, a.ptr, b.ptr, min_depth) }
     }
 
+    pub fn sphere_penetration(&self, center: Vec3, radius: f32, body: &BulletRigidBody, transform: Mat4) -> f32 {
+        unsafe {
+            ffi::bw_world_sphere_penetration(self.ptr, center.to_array().as_ptr(), radius,
+                body.ptr, transform.to_cols_array().as_ptr())
+        }
+    }
+
     pub fn add_constraint(&self, constraint: &BulletConstraint, disable_collision: bool) {
         unsafe { ffi::bw_world_add_constraint(self.ptr, constraint.ptr, disable_collision) }
     }
@@ -460,6 +480,13 @@ impl BulletRigidBody {
         let mut matrix = [0.0f32; 16];
         unsafe { ffi::bw_rigid_body_get_simulated_transform(self.ptr, matrix.as_mut_ptr()) }
         col_major_to_mat4(matrix)
+    }
+
+    pub fn aabb_overlaps_sphere(&self, transform: Mat4, center: Vec3, radius: f32) -> bool {
+        unsafe {
+            ffi::bw_rigid_body_aabb_overlaps_sphere(self.ptr, transform.to_cols_array().as_ptr(),
+                center.to_array().as_ptr(), radius)
+        }
     }
 
     pub fn ignore_pair(&self, other: &Self) {

@@ -199,7 +199,7 @@ class MMDCameraControllerPortTest {
         }
 
         @Override
-        public void mergeAnimation(long mergedAnimationHandle, long sourceAnimationHandle) {
+        public void overlayStageMorphs(long mergedAnimationHandle, long sourceAnimationHandle) {
         }
 
         @Override
@@ -280,7 +280,7 @@ class MMDCameraControllerPortTest {
         }
 
         @Override
-        public void mergeAnimation(long mergedAnimationHandle, long sourceAnimationHandle) {
+        public void overlayStageMorphs(long mergedAnimationHandle, long sourceAnimationHandle) {
         }
 
         @Override

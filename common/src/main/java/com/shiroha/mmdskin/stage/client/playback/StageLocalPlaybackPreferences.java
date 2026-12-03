@@ -26,6 +26,32 @@ public final class StageLocalPlaybackPreferences {
         if (fileName == null) stageAudio.remove(packName);
         else stageAudio.put(packName, fileName);
     }
+    private final Map<String, String> hostExpressions = new HashMap<>();
+    private final Map<UUID, EntityMotion> entityExpressions = new HashMap<>();
+
+    public synchronized String hostExpression(String pack) {
+        return hostExpressions.get(pack);
+    }
+
+    public synchronized void setHostExpression(String pack, String name) {
+        if (name == null) hostExpressions.remove(pack);
+        else if (StageDescriptor.isMotionFileName(name)) hostExpressions.put(pack, name);
+    }
+
+    public synchronized String entityExpression(String pack, UUID entity) {
+        EntityMotion motion = entityExpressions.get(entity);
+        return motion != null && motion.packName().equals(pack) ? motion.fileName() : null;
+    }
+
+    public synchronized void setEntityExpression(String pack, UUID entity, String name) {
+        if (!selectedStageEntities.contains(entity)) return;
+        if (isSafeName(pack) && StageDescriptor.isMotionFileName(name)) {
+            entityExpressions.put(entity, new EntityMotion(pack, name));
+        } else {
+            entityExpressions.remove(entity);
+        }
+    }
+
     private String selectedPackName;
     private final LinkedHashSet<String> selectedMotionFiles = new LinkedHashSet<>();
     private final LinkedHashSet<UUID> selectedStageEntities = new LinkedHashSet<>();
@@ -69,6 +95,7 @@ public final class StageLocalPlaybackPreferences {
         if (!selectedStageEntities.add(entityId)) {
             selectedStageEntities.remove(entityId);
             entityMotionFiles.remove(entityId);
+            entityExpressions.remove(entityId);
         }
     }
 
@@ -93,23 +120,23 @@ public final class StageLocalPlaybackPreferences {
             selectedStageEntities.retainAll(entityIds);
         }
         entityMotionFiles.keySet().retainAll(selectedStageEntities);
+        entityExpressions.keySet().retainAll(selectedStageEntities);
     }
 
     public synchronized void setSelectedPackName(String packName) {
-        this.selectedPackName = isSafeName(packName) ? packName : null;
+        String next = isSafeName(packName) ? packName : null;
+        if (!java.util.Objects.equals(next, selectedPackName)) selectedMotionFiles.clear();
+        selectedPackName = next;
     }
 
     public synchronized boolean isSelected(String fileName) {
         return fileName != null && selectedMotionFiles.contains(fileName);
     }
 
-    public synchronized void toggleMotionFile(String fileName) {
-        if (!isSafeName(fileName)) {
-            return;
-        }
-        if (!selectedMotionFiles.add(fileName)) {
-            selectedMotionFiles.remove(fileName);
-        }
+    public synchronized void setGuestClips(String body, String face) {
+        selectedMotionFiles.clear();
+        if (StageDescriptor.isMotionFileName(body)) selectedMotionFiles.add(body);
+        if (StageDescriptor.isMotionFileName(face)) selectedMotionFiles.add(face);
     }
 
     public synchronized void retainAvailableMotionFiles(Collection<String> availableMotionFiles) {
@@ -120,7 +147,7 @@ public final class StageLocalPlaybackPreferences {
 
         Set<String> available = new LinkedHashSet<>();
         for (String fileName : availableMotionFiles) {
-            if (isSafeName(fileName)) {
+            if (StageDescriptor.isMotionFileName(fileName)) {
                 available.add(fileName);
             }
         }
@@ -139,11 +166,10 @@ public final class StageLocalPlaybackPreferences {
 
         List<String> availableSelections = new ArrayList<>();
         for (String fileName : selectedMotionFiles) {
-            if (!isSafeName(fileName)) {
+            if (!StageDescriptor.isMotionFileName(fileName)) {
                 continue;
             }
-            File file = new File(stageDir, fileName);
-            if (file.isFile()) {
+            if (StageDescriptor.resolveMotionPath(stageDir, fileName) != null) {
                 availableSelections.add(fileName);
             }
         }
@@ -160,6 +186,8 @@ public final class StageLocalPlaybackPreferences {
         selectedMotionFiles.clear();
         selectedStageEntities.clear();
         entityMotionFiles.clear();
+        entityExpressions.clear();
+        hostExpressions.clear();
     }
 
     private static boolean isSafeName(String fileName) {

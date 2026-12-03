@@ -19,7 +19,7 @@ public class MMDCameraData {
         }
 
         @Override
-        public void mergeAnimation(long mergedAnimationHandle, long sourceAnimationHandle) {
+        public void overlayStageMorphs(long mergedAnimationHandle, long sourceAnimationHandle) {
         }
 
         @Override

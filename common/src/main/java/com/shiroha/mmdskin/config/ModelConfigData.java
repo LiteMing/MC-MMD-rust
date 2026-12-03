@@ -68,13 +68,70 @@ public class ModelConfigData {
     public Set<Integer> hiddenMaterials = new HashSet<>();
     public List<ClayStroke> clayStrokes = new ArrayList<>();
 
-    public record ClayStroke(String bone, float x, float y, float z, float strength) {
+    public record ArrangementAnchor(float px, float py, float pz, float qx, float qy, float qz, float qw) {
+        boolean finite() {
+            return Float.isFinite(px) && Float.isFinite(py) && Float.isFinite(pz) && Float.isFinite(qx)
+                    && Float.isFinite(qy) && Float.isFinite(qz) && Float.isFinite(qw);
+        }
+    }
+
+    /** Footprint, collision radius and picked point, expressed in PMX units. */
+    public record ArrangementBrush(float patchRadius, float sphereRadius, float hitX, float hitY, float hitZ) {
+        boolean valid() {
+            return Float.isFinite(patchRadius) && patchRadius >= 0 && Float.isFinite(sphereRadius) && sphereRadius >= 0
+                    && Float.isFinite(hitX) && Float.isFinite(hitY) && Float.isFinite(hitZ);
+        }
+    }
+
+    public record ClayStroke(String bone, float x, float y, float z, float strength,
+                             @SerializedName("flags") Integer options, ArrangementAnchor anchor, ArrangementBrush brush) {
+        public static final int STRETCH = 1;
+        public static final int LOCK_POSITION = 2;
+        public static final int LOCK_DIRECTION = 4;
+        public static final int COLLISION = 8;
+
         public ClayStroke {
             strength = clampOrDefault(strength, 0f, 2f, 1f);
+            // Records written by the clay tool contain a translation without any options.
+            options = options == null ? STRETCH : options & 15;
+            if (anchor == null || !anchor.finite()) {
+                anchor = null;
+                options &= ~(LOCK_POSITION | LOCK_DIRECTION);
+            }
+        }
+
+        public ClayStroke(String bone, float x, float y, float z, float strength, int flags) {
+            this(bone, x, y, z, strength, flags, null, null);
+        }
+
+        public ClayStroke(String bone, float x, float y, float z, float strength, int flags,
+                          float patchRadius, float sphereRadius, float hitX, float hitY, float hitZ) {
+            this(bone, x, y, z, strength, flags, null, new ArrangementBrush(patchRadius, sphereRadius, hitX, hitY, hitZ));
+        }
+
+        public int flags() { return options; }
+
+        public ClayStroke withStrength(float value) {
+            return new ClayStroke(bone, x, y, z, value, options, anchor, brush);
+        }
+
+        public ClayStroke toggle(int option, ArrangementAnchor captured) {
+            int next = flags() ^ option;
+            ArrangementAnchor updated = anchor;
+            if ((next & option) != 0 && (option == LOCK_POSITION || option == LOCK_DIRECTION)) {
+                if (captured == null) return this;
+                if (anchor == null) updated = captured;
+                else if (option == LOCK_POSITION)
+                    updated = new ArrangementAnchor(captured.px, captured.py, captured.pz, anchor.qx, anchor.qy, anchor.qz, anchor.qw);
+                else updated = new ArrangementAnchor(anchor.px, anchor.py, anchor.pz, captured.qx, captured.qy, captured.qz, captured.qw);
+            }
+            if ((next & (LOCK_POSITION | LOCK_DIRECTION)) == 0) updated = null;
+            return new ClayStroke(bone, x, y, z, strength, next, updated, brush);
         }
 
         boolean valid() {
-            return bone != null && !bone.isBlank() && Float.isFinite(x) && Float.isFinite(y) && Float.isFinite(z);
+            return bone != null && !bone.isBlank() && Float.isFinite(x) && Float.isFinite(y) && Float.isFinite(z)
+                    && (brush == null || brush.valid());
         }
     }
 

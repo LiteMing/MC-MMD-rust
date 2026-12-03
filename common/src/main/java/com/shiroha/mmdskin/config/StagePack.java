@@ -3,7 +3,11 @@ package com.shiroha.mmdskin.config;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
+import com.shiroha.mmdskin.stage.domain.model.StageDescriptor;
 import java.io.File;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.util.Comparator;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -45,6 +49,26 @@ public class StagePack {
         return false;
     }
 
+    public VmdFileInfo defaultMotion() {
+        return vmdFiles.stream().filter(file -> file.hasBones).findFirst()
+                .orElseGet(() -> vmdFiles.stream().filter(file -> file.hasMorphs).findFirst().orElse(null));
+    }
+
+    public List<VmdFileInfo> selectMotion(String bodyName, String expressionName) {
+        VmdFileInfo first = defaultMotion();
+        if (first == null) return List.of();
+        VmdFileInfo body = bodyName == null ? first : vmdFiles.stream()
+                .filter(file -> (file.hasBones || !first.hasBones && file.hasMorphs) && file.name.equals(bodyName))
+                .findFirst().orElse(null);
+        if (body == null) return List.of();
+        for (VmdFileInfo file : vmdFiles) {
+            if (!file.hasBones && file.hasMorphs && file != body && file.name.equals(expressionName)) {
+                return List.of(body, file);
+            }
+        }
+        return List.of(body);
+    }
+
     public boolean hasCameraVmd() {
         for (VmdFileInfo info : vmdFiles) {
             if (info.hasCamera) return true;
@@ -83,17 +107,20 @@ public class StagePack {
     private static List<VmdFileInfo> scanVmdFiles(File dir, VmdFileInspector inspector) {
         List<VmdFileInfo> results = new ArrayList<>();
 
-        File[] files = dir.listFiles((d, name) -> name.toLowerCase().endsWith(PathConstants.VMD_EXTENSION));
-        if (files == null) return results;
-
-        for (File file : files) {
-            boolean[] info = inspector.inspect(file.getAbsolutePath());
-            if (info == null) continue;
-
-            results.add(new VmdFileInfo(file.getName(), file.getAbsolutePath(), info[0], info[1], info[2]));
+        var root = dir.toPath();
+        try (var paths = Files.walk(root)) {
+            paths.filter(path -> Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)).forEach(path -> {
+                String name = root.relativize(path).toString().replace(File.separatorChar, '/');
+                if (!StageDescriptor.isMotionFileName(name)) return;
+                String fullPath = path.toAbsolutePath().toString();
+                boolean[] info = inspector.inspect(fullPath);
+                if (info != null) results.add(new VmdFileInfo(name, fullPath, info[0], info[1], info[2]));
+            });
+        } catch (java.io.IOException | java.io.UncheckedIOException error) {
+            logger.warn("Could not scan stage VMDs in {}", dir, error);
         }
-
-        results.sort((a, b) -> a.name.compareToIgnoreCase(b.name));
+        results.sort(Comparator.comparing((VmdFileInfo file) -> file.name.contains("/"))
+                .thenComparing(file -> file.name, String.CASE_INSENSITIVE_ORDER).thenComparing(file -> file.name));
         return results;
     }
 

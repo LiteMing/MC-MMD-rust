@@ -137,12 +137,18 @@ public final class StageWorkbenchFacade {
         StageLobbyViewModel.getInstance().toggleMmdEntity(entityId);
     }
 
+    void setEntityExpression(String packName, UUID entityId, String expression) {
+        StageLobbyViewModel.getInstance().setEntityExpression(packName, entityId, expression);
+    }
+
     void setEntityMotion(String packName, UUID entityId, String motion) {
         StageLobbyViewModel.getInstance().setEntityMotion(packName, entityId, motion);
     }
 
-    public void toggleLocalCustomMotionEnabled() {
-        lobbyAccess.setLocalCustomMotionEnabled(!lobbyAccess.isLocalCustomMotionEnabled());
+    public void toggleLocalCustomMotionEnabled(List<StagePack.VmdFileInfo> files) {
+        boolean enable = !lobbyAccess.isLocalCustomMotionEnabled();
+        if (enable) ensureGuestBody(files);
+        lobbyAccess.setLocalCustomMotionEnabled(enable);
     }
 
     public void toggleUseHostCamera() {
@@ -153,8 +159,20 @@ public final class StageWorkbenchFacade {
         lobbyAccess.setLocalReady(!lobbyAccess.isLocalReady());
     }
 
-    public void toggleLocalCustomMotion(String fileName) {
-        lobbyAccess.toggleLocalCustomMotion(fileName);
+    void selectGuestClip(List<StagePack.VmdFileInfo> files, StagePack.VmdFileInfo chosen) {
+        // Keep the body first on the wire, including when changing it after choosing a face.
+        String body = null;
+        String face = null;
+        for (var file : files) {
+            if (isLocalCustomMotionSelected(file.name)) {
+                if (file.hasBones) body = file.name;
+                else if (file.hasMorphs) face = file.name;
+            }
+        }
+        if (chosen.hasBones) body = chosen.name;
+        else face = chosen.name.equals(face) ? null : chosen.name;
+        if (body == null) body = files.stream().filter(file -> file.hasBones).map(file -> file.name).findFirst().orElse(null);
+        lobbyAccess.setGuestClips(body, face);
     }
 
     public void syncGuestPackPreferences(StagePack selectedPack, List<StagePack.VmdFileInfo> motionFiles) {
@@ -163,6 +181,12 @@ public final class StageWorkbenchFacade {
         }
         lobbyAccess.setLocalCustomMotionPack(selectedPack != null ? selectedPack.getName() : null);
         lobbyAccess.retainLocalCustomMotionFiles(motionFiles.stream().map(info -> info.name).toList());
+        if (lobbyAccess.isLocalCustomMotionEnabled()) ensureGuestBody(motionFiles);
+    }
+
+    private void ensureGuestBody(List<StagePack.VmdFileInfo> files) {
+        if (files.stream().anyMatch(file -> file.hasBones && isLocalCustomMotionSelected(file.name))) return;
+        files.stream().filter(file -> file.hasBones).findFirst().ifPresent(file -> selectGuestClip(files, file));
     }
 
     public boolean canStartStage(StagePack pack) {
@@ -267,7 +291,7 @@ public final class StageWorkbenchFacade {
 
         void setLocalCustomMotionEnabled(boolean enabled);
 
-        void toggleLocalCustomMotion(String fileName);
+        void setGuestClips(String body, String face);
 
         void retainLocalCustomMotionFiles(List<String> availableMotionFiles);
 
@@ -376,8 +400,8 @@ public final class StageWorkbenchFacade {
         }
 
         @Override
-        public void toggleLocalCustomMotion(String fileName) {
-            StageLobbyViewModel.getInstance().toggleLocalCustomMotion(fileName);
+        public void setGuestClips(String body, String face) {
+            StageLobbyViewModel.getInstance().setGuestClips(body, face);
         }
 
         @Override

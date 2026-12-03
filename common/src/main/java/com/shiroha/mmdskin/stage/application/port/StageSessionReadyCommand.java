@@ -13,8 +13,7 @@ public record StageSessionReadyCommand(UUID hostUUID, UUID sessionId, boolean re
         cameraMode = cameraMode != null ? cameraMode : StageCameraMode.HOST_CAMERA;
         motionPackName = sanitizeName(motionPackName);
         motionFiles = motionFiles == null ? List.of() : motionFiles.stream()
-                .map(StageSessionReadyCommand::sanitizeName)
-                .filter(name -> name != null && !name.isEmpty())
+                .filter(com.shiroha.mmdskin.stage.domain.model.StageDescriptor::isMotionFileName)
                 .distinct()
                 .toList();
     }

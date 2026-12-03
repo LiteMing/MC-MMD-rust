@@ -39,8 +39,7 @@ class StageLocalPlaybackPreferencesTest {
         StageDescriptor descriptor = new StageDescriptor("demo_pack", List.of("host_dance.vmd"), "camera.vmd", "music.ogg");
 
         preferences.setCustomMotionEnabled(true);
-        preferences.toggleMotionFile("self_a.vmd");
-        preferences.toggleMotionFile("self_b.vmd");
+        preferences.setGuestClips("self_a.vmd", "self_b.vmd");
 
         StageDescriptor resolved = preferences.resolveDescriptor(descriptor, tempDir.toFile());
 

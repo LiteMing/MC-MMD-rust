@@ -64,7 +64,6 @@ public class StageSelectScreen extends Screen {
     private boolean hoveredAudioSlider;
     private boolean hoveredPrimary;
     private boolean hoveredCancel;
-    private boolean hoveredMergeAll;
 
     private int leftPanelX;
     private int leftPanelY;
@@ -148,6 +147,9 @@ public class StageSelectScreen extends Screen {
         if (assignPanel != null) {
             assignPanel.render(graphics, mouseX, mouseY);
         }
+        if (hoveredMotionIndex >= 0) {
+            graphics.renderTooltip(font, Component.literal(collectMotionFiles().get(hoveredMotionIndex).name), mouseX, mouseY);
+        }
     }
 
     @Override
@@ -206,10 +208,6 @@ public class StageSelectScreen extends Screen {
         }
         if (hoveredCancel) {
             onClose();
-            return true;
-        }
-        if (hoveredMergeAll) {
-            state.clearSelectedHostMotion();
             return true;
         }
         if (hoveredPackIndex >= 0 && hoveredPackIndex < state.stagePacks().size()) {
@@ -359,14 +357,10 @@ public class StageSelectScreen extends Screen {
         hoveredAudioSlider = isAudioSliderHovered(mouseX, mouseY);
         hoveredPrimary = isRectHovered(mouseX, mouseY, footerPrimaryX, footerButtonY, footerButtonWidth, BUTTON_HEIGHT);
         hoveredCancel = isRectHovered(mouseX, mouseY, footerSecondaryX, footerButtonY, footerButtonWidth, BUTTON_HEIGHT);
-        hoveredMergeAll = false;
-
-        hoveredPackIndex = resolveHoveredIndex(mouseX, mouseY, packListTop, packScroll, state.stagePacks().size());
-        if (!facade.isSessionMember() && state.selectedPack() != null && isRectHovered(mouseX, mouseY, leftPanelX + 10, motionListTop, LEFT_PANEL_WIDTH - 20, LIST_ROW_HEIGHT)) {
-            hoveredMergeAll = true;
-        }
-        int motionRowTop = motionListTop + (!facade.isSessionMember() && state.selectedPack() != null ? LIST_ROW_HEIGHT + ROW_GAP : 0);
-        hoveredMotionIndex = resolveHoveredIndex(mouseX, mouseY, motionRowTop, motionScroll, collectMotionFiles().size());
+        hoveredPackIndex = mouseY < packListBottom
+                ? resolveHoveredIndex(mouseX, mouseY, packListTop, packScroll, state.stagePacks().size()) : -1;
+        hoveredMotionIndex = mouseY < motionListBottom
+                ? resolveHoveredIndex(mouseX, mouseY, motionListTop, motionScroll, collectMotionFiles().size()) : -1;
     }
 
     private void drawHeader(GuiGraphics graphics) {
@@ -416,13 +410,7 @@ public class StageSelectScreen extends Screen {
 
         List<StagePack.VmdFileInfo> motionFiles = collectMotionFiles();
         graphics.enableScissor(leftPanelX + 8, motionListTop, leftPanelX + LEFT_PANEL_WIDTH - 8, motionListBottom);
-        int y = motionListTop;
-        if (!facade.isSessionMember()) {
-            drawRow(graphics, leftPanelX + 10, y, LEFT_PANEL_WIDTH - 20, state.selectedHostMotionFileName() == null, hoveredMergeAll);
-            graphics.drawString(this.font, wb("playback.merge_all.short"), leftPanelX + 14, y + 4, COLOR_TEXT, false);
-            y += LIST_ROW_HEIGHT + ROW_GAP;
-        }
-        y = rowY(y, 0, motionScroll);
+        int y = rowY(motionListTop, 0, motionScroll);
         for (int i = 0; i < motionFiles.size(); i++) {
             StagePack.VmdFileInfo motionFile = motionFiles.get(i);
             if (y + LIST_ROW_HEIGHT < motionListTop) {
@@ -432,7 +420,7 @@ public class StageSelectScreen extends Screen {
             if (y > motionListBottom) {
                 break;
             }
-            boolean selected = !facade.isSessionMember() && motionFile.name.equals(state.selectedHostMotionFileName());
+            boolean selected = !facade.isSessionMember() && state.isSelected(motionFile);
             drawRow(graphics, leftPanelX + 10, y, LEFT_PANEL_WIDTH - 20, selected, i == hoveredMotionIndex);
             graphics.drawString(this.font, shorten(stripExtension(motionFile.name), 14), leftPanelX + 14, y + 4, COLOR_TEXT, false);
             String tag = motionTag(motionFile);
@@ -613,8 +601,7 @@ public class StageSelectScreen extends Screen {
     }
 
     private float maxMotionScroll() {
-        int extra = !facade.isSessionMember() && state.selectedPack() != null ? 1 : 0;
-        return Math.max(0.0f, (collectMotionFiles().size() + extra) * (LIST_ROW_HEIGHT + ROW_GAP) - (motionListBottom - motionListTop));
+        return Math.max(0.0f, collectMotionFiles().size() * (LIST_ROW_HEIGHT + ROW_GAP) - (motionListBottom - motionListTop));
     }
 
     private int rowY(int top, int index, float scroll) {

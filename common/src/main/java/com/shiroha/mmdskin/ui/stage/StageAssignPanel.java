@@ -153,11 +153,16 @@ final class StageAssignPanel {
                         Component.translatable("gui.mmdskin.stage.entity_performer.permission_required"), false);
             } else {
                 var entity = entityPerformers.get(hoveredEntityIndex);
-                if (entity.selected() && mouseX >= panelX + PANEL_WIDTH - 74 && !motionFiles.isEmpty()) {
+                if (entity.selected() && mouseX >= panelX + PANEL_WIDTH - 124 && !motionFiles.isEmpty()) {
+                    boolean face = mouseX >= panelX + PANEL_WIDTH - 61;
                     var options = new ArrayList<String>();
                     options.add(null);
-                    motionFiles.forEach(motion -> options.add(motion.name));
-                    facade.setEntityMotion(packName, entity.uuid(), options.get((options.indexOf(entity.motion()) + 1) % options.size()));
+                    motionFiles.stream().filter(file -> face ? !file.hasBones && file.hasMorphs : file.hasBones)
+                            .forEach(file -> options.add(file.name));
+                    String current = face ? entity.expression() : entity.motion();
+                    String next = options.get((options.indexOf(current) + 1) % options.size());
+                    if (face) facade.setEntityExpression(packName, entity.uuid(), next);
+                    else facade.setEntityMotion(packName, entity.uuid(), next);
                 } else {
                     facade.toggleMmdEntity(entity.uuid());
                 }
@@ -166,7 +171,7 @@ final class StageAssignPanel {
             return true;
         }
         if (facade.isSessionMember() && hoveredCustomMotionToggle) {
-            facade.toggleLocalCustomMotionEnabled();
+            facade.toggleLocalCustomMotionEnabled(motionFiles);
             clampScrolls();
             return true;
         }
@@ -178,7 +183,7 @@ final class StageAssignPanel {
                 && facade.isLocalCustomMotionEnabled()
                 && hoveredMotionIndex >= 0
                 && hoveredMotionIndex < motionFiles.size()) {
-            facade.toggleLocalCustomMotion(motionFiles.get(hoveredMotionIndex).name);
+            facade.selectGuestClip(motionFiles, motionFiles.get(hoveredMotionIndex));
             return true;
         }
         return false;
@@ -270,20 +275,26 @@ final class StageAssignPanel {
                 fillRow(graphics, y, COLOR_ROW);
             }
             drawCheckbox(graphics, panelX + PANEL_PADDING, y + 4, entity.selected());
-            String label = font.plainSubstrByWidth(entity.name() + " / " + entity.modelName(), entity.selected() ? 98 : 156);
+            String label = font.plainSubstrByWidth(entity.name() + " / " + entity.modelName(), entity.selected() ? PANEL_WIDTH - 150 : PANEL_WIDTH - 28);
             graphics.drawString(font, label, panelX + PANEL_PADDING + 12, y + 4,
                     canAssign ? COLOR_TEXT : COLOR_TEXT_MUTED, false);
             if (entity.selected()) {
-                String motion = entity.motion() == null ? wb("host.entity_default_motion") : stripExtension(entity.motion());
-                int x = panelX + PANEL_WIDTH - 74;
-                boolean motionHovered = hovered && mouseX >= x;
-                TranslucentTrayChrome.drawButton(graphics, font, x, y, 66, LIST_ROW_HEIGHT,
-                        font.plainSubstrByWidth(motion, 60), motionHovered, canAssign && !motionFiles.isEmpty());
-                if (motionHovered) {
-                    graphics.renderTooltip(font, Component.literal(motion), mouseX, mouseY);
-                }
+                drawClipButton(graphics, y, panelX + PANEL_WIDTH - 124, entity.motion(),
+                        wb("body"), hovered, mouseX, mouseY, canAssign);
+                drawClipButton(graphics, y, panelX + PANEL_WIDTH - 61, entity.expression(),
+                        wb("face"), hovered, mouseX, mouseY, canAssign);
+
             }
         }
+    }
+
+    private void drawClipButton(GuiGraphics graphics, int y, int x, String path, String label,
+                                boolean rowHovered, int mouseX, int mouseY, boolean canAssign) {
+        String text = path == null ? label : stripExtension(path.substring(path.lastIndexOf('/') + 1));
+        boolean hovered = rowHovered && mouseX >= x && mouseX < x + 56;
+        TranslucentTrayChrome.drawButton(graphics, font, x, y, 56, LIST_ROW_HEIGHT,
+                font.plainSubstrByWidth(text, 51), hovered, canAssign);
+        if (hovered) graphics.renderTooltip(font, Component.literal(path == null ? label : label + " · " + path), mouseX, mouseY);
     }
 
     private void drawTab(GuiGraphics graphics, int x, int y, int width, String label,
@@ -384,11 +395,14 @@ final class StageAssignPanel {
             }
             drawCheckbox(graphics, panelX + PANEL_PADDING, y + 4, facade.isLocalCustomMotionSelected(info.name));
             graphics.drawString(font, shorten(stripExtension(info.name), 14), panelX + PANEL_PADDING + 13, y + 4, COLOR_TEXT, false);
-            String tag = motionTag(info);
+            String tag = StageScreenUtils.motionTag(info);
             graphics.drawString(font, tag, panelX + PANEL_WIDTH - PANEL_PADDING - font.width(tag), y + 4, COLOR_TEXT_MUTED, false);
         }
         graphics.disableScissor();
         drawScrollbar(graphics, guestMotionTop, guestMotionBottom, motionScroll, maxMotionScroll());
+        if (hoveredMotionIndex >= 0) {
+            graphics.renderTooltip(font, Component.literal(motionFiles.get(hoveredMotionIndex).name), mouseX, mouseY);
+        }
     }
 
     private void drawToggle(GuiGraphics graphics, int x, int y, int width, int height,
@@ -518,20 +532,6 @@ final class StageAssignPanel {
         int g = Math.min(255, ((color >>> 8) & 0xFF) + 18);
         int b = Math.min(255, (color & 0xFF) + 18);
         return (a << 24) | (r << 16) | (g << 8) | b;
-    }
-
-    private static String motionTag(StagePack.VmdFileInfo info) {
-        List<String> tags = new ArrayList<>(3);
-        if (info.hasBones) {
-            tags.add("B");
-        }
-        if (info.hasMorphs) {
-            tags.add("M");
-        }
-        if (info.hasCamera) {
-            tags.add("C");
-        }
-        return String.join("/", tags);
     }
 
     private static String stripExtension(String text) {

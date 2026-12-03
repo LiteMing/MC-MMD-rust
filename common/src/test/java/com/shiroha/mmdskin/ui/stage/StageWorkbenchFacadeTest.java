@@ -179,7 +179,7 @@ class StageWorkbenchFacadeTest {
         }
 
         @Override
-        public void toggleLocalCustomMotion(String fileName) {
+        public void setGuestClips(String body, String face) {
         }
 
         @Override

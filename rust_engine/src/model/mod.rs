@@ -1,5 +1,6 @@
 //! MMD 模型运行时管理
 
+mod arrangement;
 mod loader;
 mod material;
 mod part_selection;
@@ -16,6 +17,7 @@ mod vrm_morph;
 mod vrm_skeleton;
 
 pub use loader::load_pmx;
+pub(crate) use arrangement::Arrangement;
 pub use material::MmdMaterial;
 pub use runtime::{MmdModel, ModelVrDebugSnapshot};
 pub use submesh::SubMesh;

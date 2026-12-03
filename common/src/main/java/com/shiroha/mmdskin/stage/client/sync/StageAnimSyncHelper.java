@@ -1,6 +1,7 @@
 package com.shiroha.mmdskin.stage.client.sync;
 
 import com.shiroha.mmdskin.bridge.runtime.NativeAnimationPort;
+import com.shiroha.mmdskin.stage.client.playback.StageMotionLoader;
 import com.shiroha.mmdskin.compat.maid.runtime.MaidMMDModelManager;
 import com.shiroha.mmdskin.config.PathConstants;
 import com.shiroha.mmdskin.entity.NearbyMmdEntities;
@@ -38,7 +39,7 @@ public final class StageAnimSyncHelper {
     private final Map<UUID, RemoteStageBinding> remoteStageModels = new ConcurrentHashMap<>();
     private final Map<UUID, ManagedModel> stageEntityModels = new ConcurrentHashMap<>();
     private final Map<UUID, Long> stageEntityMotions = new LinkedHashMap<>();
-    private final Map<String, Long> stageEntityMotionHandles = new HashMap<>();
+    private final Map<List<String>, Long> stageEntityMotionHandles = new HashMap<>();
     private final Map<UUID, PendingStageAnim> pendingAnims = new ConcurrentHashMap<>();
     private final StageFrameQueryPort frameQueryPort;
     private final NativeAnimationPort animationPort;
@@ -215,10 +216,10 @@ public final class StageAnimSyncHelper {
         for (UUID entityId : entityIds) {
             String motionFile = descriptor.getEntityMotions().get(entityId.toString());
             if (!StageDescriptor.isMotionFileName(motionFile)) continue;
-            long handle = stageEntityMotionHandles.computeIfAbsent(motionFile, name -> {
-                File file = new File(stageDir, name);
-                return file.isFile() ? loadAndMergeAnimations(stageDir, List.of(name)) : 0L;
-            });
+            String expression = descriptor.getEntityExpressions().get(entityId.toString());
+            List<String> clips = expression == null ? List.of(motionFile) : List.of(motionFile, expression);
+            long handle = stageEntityMotionHandles.computeIfAbsent(clips,
+                    names -> StageMotionLoader.load(animationPort, stageDir, names));
             if (handle != 0L) stageEntityMotions.put(entityId, handle);
         }
         stageEntityFrame = Math.max(0f, startFrame);
@@ -319,7 +320,7 @@ public final class StageAnimSyncHelper {
             return;
         }
 
-        long mergedAnim = loadAndMergeAnimations(stageDir, descriptor.getMotionFiles());
+        long mergedAnim = StageMotionLoader.load(animationPort, stageDir, descriptor.getMotionFiles());
         if (mergedAnim == 0L) {
             return;
         }
@@ -337,36 +338,6 @@ public final class StageAnimSyncHelper {
             float end = animationPort.getAnimationMaxFrame(mergedAnim);
             if (end > 0) animationPort.seekLayer(modelHandle, 0, frame % end);
         }
-    }
-
-    private long loadAndMergeAnimations(File stageDir, List<String> motionFiles) {
-        if (motionFiles == null || motionFiles.isEmpty()) {
-            return 0L;
-        }
-
-        List<Long> loadedAnimations = new ArrayList<>();
-        String firstFile = new File(stageDir, motionFiles.get(0)).getAbsolutePath();
-        long mergedAnimation = animationPort.loadAnimation(0, firstFile);
-        if (mergedAnimation == 0L) {
-            LOGGER.warn("[StageSync] Failed to load motion {}", firstFile);
-            return 0L;
-        }
-        loadedAnimations.add(mergedAnimation);
-
-        for (int i = 1; i < motionFiles.size(); i++) {
-            String filePath = new File(stageDir, motionFiles.get(i)).getAbsolutePath();
-            long tempAnimation = animationPort.loadAnimation(0, filePath);
-            if (tempAnimation != 0L) {
-                animationPort.mergeAnimation(mergedAnimation, tempAnimation);
-                loadedAnimations.add(tempAnimation);
-            }
-        }
-
-        for (int i = 1; i < loadedAnimations.size(); i++) {
-            animationPort.deleteAnimation(loadedAnimations.get(i));
-        }
-
-        return mergedAnimation;
     }
 
     private void cleanupRemoteStageAnim(UUID playerUUID, Player player) {

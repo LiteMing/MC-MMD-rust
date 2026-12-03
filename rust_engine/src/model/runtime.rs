@@ -20,7 +20,7 @@ use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use super::VrmExtensions;
-use super::{MmdMaterial, RuntimeVertex, SubMesh, VertexWeight};
+use super::{Arrangement, MmdMaterial, RuntimeVertex, SubMesh, VertexWeight};
 
 const MMD_NEUTRAL_BONES: &[(&str, f32)] = &[
     ("センター", 0.0), ("下半身", 0.0), ("上半身", 0.0), ("上半身2", 0.0),
@@ -238,8 +238,10 @@ pub struct MmdModel {
     // VPD 骨骼姿势覆盖（骨骼索引 -> (位移, 旋转)）
     vpd_bone_overrides: HashMap<usize, (Vec3, Quat)>,
     model_touch: Option<(crate::physics::touch_probe::TouchProbe, std::time::Instant)>,
-    pub(crate) clay_offsets: Vec<(usize, Vec3)>,
-    pub(crate) clay_preview: Option<(usize, Vec3)>,
+    pub(crate) arrangements: Vec<Arrangement>,
+    pub(crate) arrangement_preview: Option<Arrangement>,
+    arrangement_pose: Vec<Mat4>,
+    arrangement_affected: Vec<usize>,
     external_ik_overrides: HashMap<String, bool>,
 
     // ======== 第一人称模式 ========
@@ -384,8 +386,10 @@ impl MmdModel {
             material_morph_results_flat_cache: Vec::new(),
             vpd_bone_overrides: HashMap::new(),
             model_touch: None,
-            clay_offsets: Vec::new(),
-            clay_preview: None,
+            arrangements: Vec::new(),
+            arrangement_preview: None,
+            arrangement_pose: Vec::new(),
+            arrangement_affected: Vec::new(),
             external_ik_overrides: HashMap::new(),
             vr_hand_mode: 0,
             hand_submesh_flags: Vec::new(),
@@ -2765,12 +2769,8 @@ impl MmdModel {
             self.update_breast_physics(elapsed);
         }
 
-        if !self.is_vrm {
-            for &(bone, offset) in self.clay_offsets.iter().chain(self.clay_preview.iter()) {
-                let mut pose = self.bone_manager.get_global_transform(bone);
-                pose.w_axis += pose.transform_vector3(offset.clamp_length_max(6.0)).extend(0.0);
-                self.bone_manager.set_global_transform(bone, pose);
-            }
+        if self.player_ragdoll.is_none() {
+            self.apply_arrangements(physics_enabled);
         }
         self.end_animation();
 
@@ -2796,6 +2796,30 @@ impl MmdModel {
             }
             */
         }
+    }
+
+    pub(crate) fn arrangement_anchor(&self, bone: usize) -> Option<[f32; 7]> {
+        if self.is_vrm { return None; }
+        let transform = self.bone_manager.get_bone(bone)?.local_to_world;
+        let parent = usize::try_from(self.bone_manager.parent_index(bone)).ok()
+            .map(|index| self.bone_manager.get_global_transform(index)).unwrap_or(Mat4::IDENTITY);
+        let (_, rotation, _) = (parent.inverse() * transform).to_scale_rotation_translation();
+        let [x, y, z] = transform.w_axis.truncate().to_array();
+        let [qx, qy, qz, qw] = rotation.to_array();
+        let result = [x, y, z, qx, qy, qz, qw];
+        result.iter().all(|value| value.is_finite()).then_some(result)
+    }
+
+    fn apply_arrangements(&mut self, physics_enabled: bool) {
+        if self.is_vrm || self.arrangements.is_empty() && self.arrangement_preview.is_none() { return; }
+        self.arrangement_pose.clear();
+        self.arrangement_pose.extend((0..self.bone_manager.bone_count())
+            .map(|bone| self.bone_manager.get_global_transform(bone)));
+        for arrangement in self.arrangements.iter().chain(self.arrangement_preview.iter()) {
+            arrangement.apply(&self.bone_manager, &mut self.arrangement_pose, &mut self.arrangement_affected,
+                self.physics.as_ref(), physics_enabled && arrangement.collision);
+        }
+        self.bone_manager.apply_arranged_pose(&self.arrangement_pose);
     }
 
     pub(crate) fn set_model_touch(&mut self, probe: Option<crate::physics::touch_probe::TouchProbe>) {
@@ -3444,6 +3468,11 @@ impl MmdModel {
         for i in 0..bone_count {
             self.physics_bone_transforms_buf[i] = self.bone_manager.get_global_transform(i);
         }
+        for arrangement in self.arrangements.iter().chain(self.arrangement_preview.iter())
+            .filter(|arrangement| arrangement.collision) {
+            arrangement.apply(&self.bone_manager, &mut self.physics_bone_transforms_buf,
+                &mut self.arrangement_affected, self.physics.as_ref(), false);
+        }
 
         let model_transform = self.model_transform;
         let model_is_gliding = self.model_is_gliding;
@@ -3839,6 +3868,9 @@ impl MmdModel {
 
         // 物理缓冲区
         total += (self.physics_bone_transforms_buf.capacity() * size_of::<Mat4>()) as u64;
+        total += (self.arrangements.capacity() * size_of::<Arrangement>()) as u64;
+        total += (self.arrangement_pose.capacity() * size_of::<Mat4>()) as u64;
+        total += (self.arrangement_affected.capacity() * size_of::<usize>()) as u64;
 
         // 材质可见性
         total += (self.material_visible.capacity() * size_of::<bool>()) as u64;
@@ -4238,6 +4270,36 @@ mod tests {
         assert_eq!(head.local_to_world.w_axis.truncate(), Vec3::Y * 0.5);
         assert!(head.animation_rotate.dot(Quat::from_rotation_x(0.25)).abs() > 1.0 - 1e-6);
         assert_eq!(model.bone_manager.get_skinning_matrices()[0], head.get_skinning_matrix());
+    }
+
+    #[test]
+    fn arrangement_collision_moves_the_follow_bone_collider_during_simulation() {
+        use mmd::pmx::rigid_body::{RigidBody, RigidBodyMode, RigidBodyShape};
+
+        let mut model = MmdModel::new();
+        model.bone_manager.add_bone(BoneLink::new("root".into()));
+        let mut joint = BoneLink::new("joint".into());
+        joint.parent_index = 0;
+        joint.initial_position = Vec3::X;
+        model.bone_manager.add_bone(joint);
+        model.bone_manager.build_hierarchy();
+        model.rigid_bodies.push(RigidBody {
+            local_name: "joint".into(), universal_name: "joint".into(), bone_index: 1, group: 0,
+            un_collision_group_flag: u16::MAX, shape: RigidBodyShape::Sphere, size: [0.1; 3],
+            position: [1.0, 0.0, 0.0], rotation: [0.0; 3], mode: RigidBodyMode::Static, mass: 0.0,
+            move_attenuation: 0.0, rotation_attenuation: 0.0, repulsion: 0.0, friction: 0.0,
+        });
+        assert!(model.init_physics());
+        let values = [0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.2, 0.0, 0.0, 0.0];
+        for flags in [8, 0] {
+            model.arrangements = vec![Arrangement::new(1, &values, flags).unwrap()];
+            for _ in 0..3 { model.tick_animation_no_skinning(1.0 / 60.0); }
+            let expected = Vec3::new(1.0, 1.0, 0.0).normalize();
+            assert!(model.bone_manager.get_global_transform(1).w_axis.truncate().abs_diff_eq(expected, 1e-5));
+            let collider = model.physics.as_ref().unwrap().rigid_bodies[0].bullet_body.as_ref().unwrap();
+            let expected_collider = if flags == 8 { expected } else { Vec3::X };
+            assert!(collider.get_simulated_transform().w_axis.truncate().abs_diff_eq(expected_collider, 1e-5));
+        }
     }
 
     #[test]

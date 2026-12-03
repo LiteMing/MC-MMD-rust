@@ -48,7 +48,7 @@ final class StageSessionPermissionGuard {
         if (motionFiles == null || motionFiles.isEmpty()) return List.of();
         LinkedHashSet<String> sanitized = new LinkedHashSet<>();
         for (String f : motionFiles) {
-            if (isSafeName(f)) sanitized.add(f);
+            if (com.shiroha.mmdskin.stage.domain.model.StageDescriptor.isMotionFileName(f)) sanitized.add(f);
         }
         return sanitized.isEmpty() ? List.of() : List.copyOf(sanitized);
     }

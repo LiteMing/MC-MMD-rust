@@ -30,7 +30,7 @@ public final class StageLobbyViewModel {
                             boolean nearby, boolean useHostCamera) {
     }
 
-    public record EntityPerformerView(UUID uuid, String name, String modelName, boolean selected, String motion) {
+    public record EntityPerformerView(UUID uuid, String name, String modelName, boolean selected, String motion, String expression) {
     }
 
     private final StageSessionService sessionService;
@@ -146,7 +146,8 @@ public final class StageLobbyViewModel {
         return candidates.stream()
                 .map(target -> new EntityPerformerView(target.uuid(), target.displayName(),
                         ModelCatalogEntry.displayNameForId(target.modelName()), selected.contains(target.uuid()),
-                        localPlaybackPreferences.entityMotion(packName, target.uuid())))
+                        localPlaybackPreferences.entityMotion(packName, target.uuid()),
+                        localPlaybackPreferences.entityExpression(packName, target.uuid())))
                 .toList();
     }
 
@@ -163,6 +164,10 @@ public final class StageLobbyViewModel {
         if (!canAssignMmdEntities()) return;
         boolean nearbyBoundEntity = getNearbyMmdEntities(null).stream().anyMatch(target -> target.uuid().equals(entityId));
         if (nearbyBoundEntity) localPlaybackPreferences.toggleStageEntity(entityId);
+    }
+
+    public void setEntityExpression(String packName, UUID id, String expression) {
+        if (canAssignMmdEntities()) localPlaybackPreferences.setEntityExpression(packName, id, expression);
     }
 
     public void setEntityMotion(String packName, UUID id, String motion) {
@@ -210,8 +215,8 @@ public final class StageLobbyViewModel {
         sessionService.syncLocalPlaybackPreferences();
     }
 
-    public void toggleLocalCustomMotion(String fileName) {
-        localPlaybackPreferences.toggleMotionFile(fileName);
+    public void setGuestClips(String body, String face) {
+        localPlaybackPreferences.setGuestClips(body, face);
         sessionService.syncLocalPlaybackPreferences();
     }
 

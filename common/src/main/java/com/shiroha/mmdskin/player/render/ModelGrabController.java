@@ -8,13 +8,19 @@ import net.minecraft.client.renderer.RenderType;
 import com.shiroha.mmdskin.compat.vr.VivecraftReflectionBridge;
 import com.shiroha.mmdskin.player.runtime.FirstPersonManager;
 import com.shiroha.mmdskin.render.backend.BaseModelInstance;
+import com.shiroha.mmdskin.render.backend.gpu.GpuSkinningModelInstance;
+import com.shiroha.mmdskin.render.bootstrap.ClientRenderRuntime;
 import com.shiroha.mmdskin.render.scene.RenderScene;
+import com.shiroha.mmdskin.render.shader.ShaderConstants;
+import com.shiroha.mmdskin.ui.selector.ClayHistoryPanel;
 import com.shiroha.mmdskin.ui.selector.MaterialVisibilityScreen;
+import com.shiroha.mmdskin.ui.stage.StagePlaybackControlsScreen;
 import net.minecraft.client.Camera;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.level.ClipContext;
+import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 import org.joml.Matrix4d;
@@ -36,7 +42,6 @@ public final class ModelGrabController {
 
     private static final double REACH = 4d;
     private static final double VR_REACH = 0.45;
-    private static final double PROBE_RADIUS = 0.095;
     private static final float[] BONE_BUFFER = new float[16];
     private static final float[] CONTACT_BUFFER = new float[3];
     private static final long RETRY_NS = 150_000_000L;
@@ -48,14 +53,21 @@ public final class ModelGrabController {
 
     private static final class ClayDrag {
         final Grab grab;
-        final Vec3 origin;
         final String bone;
+        final int flags;
+        final float patchRadius;
+        final float sphereRadius;
+        final Matrix4d boneFromWorld;
         final Vector3d offset = new Vector3d();
 
-        ClayDrag(Grab grab, Vec3 origin, String bone) {
+        ClayDrag(Grab grab, String bone, int flags, float patchRadius, float sphereRadius,
+                 Matrix4d boneFromWorld) {
             this.grab = grab;
-            this.origin = origin;
             this.bone = bone;
+            this.flags = flags;
+            this.patchRadius = patchRadius;
+            this.sphereRadius = sphereRadius;
+            this.boneFromWorld = boneFromWorld;
         }
     }
 
@@ -63,8 +75,10 @@ public final class ModelGrabController {
         ClayDrag drag = clayDrag;
         clear();
         if (drag == null || drag.grab.handle() != handle || drag.offset.lengthSquared() < 0.0004) return null;
+        Vec3 contact = drag.grab.contact();
         return new ClayStroke(drag.bone,
-                (float) drag.offset.x, (float) drag.offset.y, (float) drag.offset.z, 1f);
+                (float) drag.offset.x, (float) drag.offset.y, (float) drag.offset.z, 1f, drag.flags,
+                drag.patchRadius, drag.sphereRadius, (float) contact.x, (float) contact.y, (float) contact.z);
     }
     private static Input previousInput;
     private static long nextProbe;
@@ -72,7 +86,7 @@ public final class ModelGrabController {
 
     private ModelGrabController() {}
 
-    private enum Input { MOUSE, EDITOR, MAIN_HAND, OFF_HAND }
+    private enum Input { MOUSE, EDITOR, STAGE_TOUCH, STAGE_ARRANGEMENT, MAIN_HAND, OFF_HAND }
     private record Ray(Vec3 origin, Vec3 direction) {
         Vec3 at(double distance) {
             return origin.add(direction.scale(distance));
@@ -91,13 +105,24 @@ public final class ModelGrabController {
 
         boolean vr = FirstPersonManager.vrRuntime().isLocalPlayerInVr();
         var editor = mc.screen instanceof MaterialVisibilityScreen materialScreen ? materialScreen : null;
-        if (mc.screen != null && editor == null) {
+        var stage = mc.screen instanceof StagePlaybackControlsScreen controls ? controls : null;
+        if (mc.screen != null && editor == null && stage == null) {
             clear();
             return null;
         }
-        Input input = vr ? (VR_MAIN.isDown() ? Input.MAIN_HAND : VR_OFF.isDown() ? Input.OFF_HAND : null)
-                : editor != null ? (editor.grabMousePosition() == null ? null : Input.EDITOR)
-                : MOUSE.isDown() && mc.mouseHandler.isMouseGrabbed() ? Input.MOUSE : null;
+        Input input;
+        if (stage != null) {
+            input = stage.grabMousePosition(false) == null ? null
+                    : stage.isArranging() ? Input.STAGE_ARRANGEMENT : Input.STAGE_TOUCH;
+        } else if (editor != null && editor.grabMousePosition(false) != null) {
+            input = Input.EDITOR;
+        } else if (vr) {
+            input = VR_MAIN.isDown() ? Input.MAIN_HAND : VR_OFF.isDown() ? Input.OFF_HAND : null;
+        } else if (editor != null) {
+            input = null;
+        } else {
+            input = MOUSE.isDown() && mc.mouseHandler.isMouseGrabbed() ? Input.MOUSE : null;
+        }
         if (input == null) {
             clear();
             return null;
@@ -110,6 +135,7 @@ public final class ModelGrabController {
         if (held == null && now < nextProbe) return null;
 
         Ray ray;
+        Ray dragRay = null;
         if (input == Input.MAIN_HAND || input == Input.OFF_HAND) {
             var hand = VivecraftReflectionBridge.getHandRay(mc.player, input == Input.OFF_HAND);
             if (hand == null) {
@@ -118,18 +144,28 @@ public final class ModelGrabController {
             }
             ray = new Ray(hand.origin(), hand.direction().normalize());
         } else {
-            Vector2d pixel = editor == null ? new Vector2d() : editor.grabMousePosition();
+            Vector2d pixel = stage != null ? stage.grabMousePosition(true)
+                    : editor != null ? editor.grabMousePosition(true) : new Vector2d();
             if (pixel == null) return null;
             ray = viewRay(camera.getPosition(), view, projection, pixel);
+            if (stage != null || editor != null) {
+                Vector2d cursor = stage != null ? stage.grabMousePosition(false) : editor.grabMousePosition(false);
+                if (cursor != pixel) dragRay = viewRay(camera.getPosition(), view, projection, cursor);
+            }
         }
         if (ray == null || ray.direction().lengthSqr() < 0.9) return null;
 
-        double reach = vr ? VR_REACH : REACH;
-        var block = mc.level.clip(new ClipContext(ray.origin(), ray.at(reach),
+        double reach = stage != null ? Math.max(REACH, mc.options.getEffectiveRenderDistance() * 16.0 * Math.sqrt(2.0))
+                : editor != null ? 32.0 : vr ? VR_REACH : REACH;
+        Ray occlusionRay = held != null && dragRay != null ? dragRay : ray;
+        if (held != null && stage != null) reach = Math.min(reach, held.distance() + stage.sphereRadius());
+        var block = mc.level.clip(new ClipContext(occlusionRay.origin(), occlusionRay.at(reach),
                 ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, mc.player));
-        double maxDistance = block.getType() == HitResult.Type.MISS ? reach : ray.origin().distanceTo(block.getLocation());
+        double maxDistance = block.getType() == HitResult.Type.MISS ? reach
+                : occlusionRay.origin().distanceTo(block.getLocation());
         if (held == null) nextProbe = now + RETRY_NS;
-        return new Pass(ray, maxDistance, editor, held, camera.getPosition(), new Matrix4d(view));
+        return new Pass(ray, dragRay == null ? ray : dragRay, maxDistance, editor, stage, held,
+                camera.getPosition(), new Matrix4d(view));
     }
 
     private static Ray viewRay(Vec3 camera, Matrix4fc view, Matrix4fc projection, Vector2d ndc) {
@@ -147,7 +183,8 @@ public final class ModelGrabController {
             held = null;
         }
         if (clayDrag != null) {
-            NativeFunc.GetInst().SetModelClayPreview(clayDrag.grab.handle(), -1, 0, 0, 0);
+            NativeFunc.GetInst().SetModelArrangementPreview(clayDrag.grab.handle(), -1, 0, 0, 0, 0,
+                    0, 0, 0, 0, 0);
             clayDrag = null;
         }
         previousInput = null;
@@ -157,20 +194,25 @@ public final class ModelGrabController {
 
     static final class Pass {
         private final Ray ray;
+        private final Ray dragRay;
         private final double reach;
         private final MaterialVisibilityScreen editor;
+        private final StagePlaybackControlsScreen stage;
         private final Grab initial;
         private Grab candidate;
         private Matrix4d modelFromWorld;
         private final Vec3 camera;
         private final Matrix4d view;
 
-        Pass(Ray ray, double reach, MaterialVisibilityScreen editor, Grab initial, Vec3 camera, Matrix4d view) {
+        Pass(Ray ray, Ray dragRay, double reach, MaterialVisibilityScreen editor, StagePlaybackControlsScreen stage,
+             Grab initial, Vec3 camera, Matrix4d view) {
             this.camera = camera;
             this.view = view;
             this.ray = ray;
+            this.dragRay = dragRay;
             this.reach = reach;
             this.editor = editor;
+            this.stage = stage;
             this.initial = initial;
         }
 
@@ -180,7 +222,7 @@ public final class ModelGrabController {
             if (initial != null && (initial.entity() != entity || initial.model() != model || initial.handle() != handle)) return;
 
             double nearest = candidate == null ? reach : candidate.distance();
-            if (initial == null) {
+            if (initial == null && stage == null) {
                 var bounds = entity.getBoundingBox().inflate(0.85);
                 if (!bounds.contains(ray.origin()) && bounds.clip(ray.origin(), ray.at(nearest)).isEmpty()) return;
             }
@@ -194,6 +236,7 @@ public final class ModelGrabController {
             }
             Vector3d start = toModel(inverse, ray.origin());
             Vector3d end = toModel(inverse, ray.at(nearest));
+            if (stage != null && !intersectsModelBounds(model, start, end)) return;
             RAY_BUFFER[0] = (float) start.x;
             RAY_BUFFER[1] = (float) start.y;
             RAY_BUFFER[2] = (float) start.z;
@@ -209,6 +252,15 @@ public final class ModelGrabController {
         }
 
         void finish() {
+            try {
+                applyInteraction();
+            } finally {
+                if (stage != null) stage.finishModelDrag();
+                else if (editor != null) editor.finishModelDrag();
+            }
+        }
+
+        private void applyInteraction() {
             if (candidate == null) {
                 if (initial != null && (initial.entity().isRemoved()
                         || initial.model().getModelHandle() != initial.handle()
@@ -218,21 +270,23 @@ public final class ModelGrabController {
                 return;
             }
             lastSeen = System.nanoTime();
-            if (editor != null && editor.isClayMode()) {
+            if ((stage != null && stage.isArranging()) || (editor != null && editor.isClayMode())) {
                 previewClay();
                 return;
             }
-            if (reach <= PROBE_RADIUS) {
+            double probeRadius = stage != null ? stage.sphereRadius()
+                    : editor == null ? ClayHistoryPanel.defaultSphereRadius() : editor.sphereRadius();
+            if (reach <= probeRadius) {
                 clear();
                 return;
             }
             // Place the ball partly outside the surface on contact. Preserve depth while dragging.
-            double depth = Math.min(candidate.distance() - PROBE_RADIUS * 0.6, reach - PROBE_RADIUS);
-            Vec3 center = ray.at(Math.max(0.0, depth));
+            double depth = Math.min(candidate.distance() - probeRadius * 0.6, reach - probeRadius);
+            Vec3 center = dragRay.at(Math.max(0.0, depth));
             Vector3d local = toModel(modelFromWorld, center);
-            Vec3 direction = ray.direction();
+            Vec3 direction = dragRay.direction();
             Vector3d inward = modelFromWorld.transformDirection(new Vector3d(direction.x, direction.y, direction.z));
-            float radius = (float) (inward.length() * PROBE_RADIUS);
+            float radius = (float) (inward.length() * probeRadius);
             inward.normalize();
             Vec3 contact = candidate.contact();
             CONTACT_BUFFER[0] = (float) contact.x;
@@ -246,32 +300,51 @@ public final class ModelGrabController {
             RAY_BUFFER[5] = (float) inward.z;
             NativeFunc.GetInst().SetModelTouch(candidate.handle(), candidate.bone(), CONTACT_BUFFER, RAY_BUFFER, radius);
             held = candidate;
-            drawProbe(center.subtract(camera));
+            drawProbe(center.subtract(camera), probeRadius);
         }
 
         private void previewClay() {
-            Vec3 point = ray.at(Math.min(candidate.distance(), reach));
+            double depth = Math.min(candidate.distance(), reach);
+            Vec3 point = dragRay.at(depth);
             NativeFunc nativeFunc = NativeFunc.GetInst();
             if (clayDrag == null) {
                 String bone = nativeFunc.GetBoneName(candidate.handle(), candidate.bone());
-                if (bone == null || bone.isBlank()) return;
-                clayDrag = new ClayDrag(candidate, point, bone);
+                if (bone == null || bone.isBlank() || !nativeFunc.GetBoneTransform(candidate.handle(), bone, BONE_BUFFER)) return;
+                Matrix4d boneFromWorld = new Matrix4d(new org.joml.Matrix4f().set(BONE_BUFFER))
+                        .invert().mul(modelFromWorld);
+                if (!boneFromWorld.isFinite()) return;
+                if (stage != null) {
+                    var models = ClientRenderRuntime.get().modelDiagnostics().loadedModels();
+                    var target = models.stream().filter(model -> model.modelInstance() == candidate.model()
+                                    && model.modelInstance().getModelHandle() == candidate.handle())
+                            .findFirst().orElse(null);
+                    if (target == null || target.modelName().isBlank()) return;
+                    stage.showArrangement(target);
+                }
+                float patchRadius = stage != null ? stage.patchRadius() : editor.patchRadius();
+                float sphereRadius = stage != null ? stage.sphereRadius() : editor.sphereRadius();
+                int flags = stage != null ? stage.arrangementFlags() : editor.arrangementFlags();
+                Vec3 direction = ray.direction();
+                double scale = modelFromWorld.transformDirection(new Vector3d(direction.x, direction.y, direction.z)).length();
+                clayDrag = new ClayDrag(candidate, bone, flags,
+                        (float) (patchRadius * scale), (float) (sphereRadius * scale), boneFromWorld);
             }
-            if (!nativeFunc.GetBoneTransform(candidate.handle(), clayDrag.bone, BONE_BUFFER)) return;
-            Vec3 delta = point.subtract(clayDrag.origin);
+            // Stage motion can move the camera while the left button is down.
+            Vec3 delta = point.subtract(ray.at(depth));
             if (delta.lengthSqr() > 0.65 * 0.65) delta = delta.normalize().scale(0.65);
-            modelFromWorld.transformDirection(new Vector3d(delta.x, delta.y, delta.z), clayDrag.offset);
-            new Matrix4d(new org.joml.Matrix4f().set(BONE_BUFFER)).invert().transformDirection(clayDrag.offset);
+            clayDrag.boneFromWorld.transformDirection(new Vector3d(delta.x, delta.y, delta.z), clayDrag.offset);
             if (!clayDrag.offset.isFinite()) {
                 clear();
                 return;
             }
-            nativeFunc.SetModelClayPreview(candidate.handle(), candidate.bone(),
-                    (float) clayDrag.offset.x, (float) clayDrag.offset.y, (float) clayDrag.offset.z);
+            Vec3 contact = clayDrag.grab.contact();
+            nativeFunc.SetModelArrangementPreview(candidate.handle(), candidate.bone(),
+                    (float) clayDrag.offset.x, (float) clayDrag.offset.y, (float) clayDrag.offset.z, clayDrag.flags,
+                    clayDrag.patchRadius, clayDrag.sphereRadius, (float) contact.x, (float) contact.y, (float) contact.z);
             held = candidate;
         }
 
-        private void drawProbe(Vec3 relative) {
+        private void drawProbe(Vec3 relative, double radius) {
             var buffers = Minecraft.getInstance().renderBuffers().bufferSource();
             var lines = RenderType.debugLineStrip(1.5);
             var pose = new PoseStack();
@@ -280,8 +353,8 @@ public final class ModelGrabController {
                 var vertices = buffers.getBuffer(lines);
                 for (int i = 0; i <= 24; i++) {
                     double angle = i * (2 * Math.PI / 24);
-                    double u = Math.cos(angle) * PROBE_RADIUS;
-                    double v = Math.sin(angle) * PROBE_RADIUS;
+                    double u = Math.cos(angle) * radius;
+                    double v = Math.sin(angle) * radius;
                     float x = (float) (relative.x + (axis == 0 ? 0 : u));
                     float y = (float) (relative.y + (axis == 0 ? u : axis == 1 ? 0 : v));
                     float z = (float) (relative.z + (axis == 2 ? 0 : v));
@@ -289,6 +362,15 @@ public final class ModelGrabController {
                 }
                 buffers.endBatch(lines);
             }
+        }
+
+        private static boolean intersectsModelBounds(BaseModelInstance model, Vector3d start, Vector3d end) {
+            boolean gpu = model instanceof GpuSkinningModelInstance;
+            float[] bounds = model.renderBounds(gpu ? ShaderConstants.MAX_BONES : 0, gpu ? Integer.MAX_VALUE : 0);
+            if (bounds == null) return true;
+            var box = new AABB(bounds[0], bounds[1], bounds[2], bounds[3], bounds[4], bounds[5]).inflate(0.01);
+            var from = new Vec3(start.x, start.y, start.z);
+            return box.contains(from) || box.clip(from, new Vec3(end.x, end.y, end.z)).isPresent();
         }
 
         private static Vector3d toModel(Matrix4d modelFromWorld, Vec3 pos) {

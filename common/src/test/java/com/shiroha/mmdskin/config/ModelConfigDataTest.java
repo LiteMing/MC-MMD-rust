@@ -45,10 +45,32 @@ class ModelConfigDataTest {
     }
 
     @Test
+    void loadsPreviousClayAsStretchAndSavesIndividualPoseLocks(@TempDir Path directory) throws Exception {
+        Path file = directory.resolve("model.json");
+        java.nio.file.Files.writeString(file, """
+                {"clayStrokes":[{"bone":"sleeve","x":1,"y":0,"z":0,"strength":1}]}
+                """);
+        var model = ModelConfigData.load(file.toFile());
+        assertEquals(ModelConfigData.ClayStroke.STRETCH, model.clayStrokes.get(0).flags());
+
+        var config = new ModelConfigData.ClayStroke("sleeve", 2f, 0f, 0f, 1f,
+                ModelConfigData.ClayStroke.COLLISION, 1.5f, 0.8f, 0f, 1f, 2f);
+        var first = new ModelConfigData.ArrangementAnchor(1, 2, 3, 0, 0, 0, 1);
+        var second = new ModelConfigData.ArrangementAnchor(4, 5, 6, 0, 1, 0, 0);
+        var locked = config.toggle(ModelConfigData.ClayStroke.LOCK_POSITION, first)
+                .toggle(ModelConfigData.ClayStroke.LOCK_DIRECTION, second).withStrength(0.7f);
+        assertEquals(1f, locked.anchor().px());
+        assertEquals(1f, locked.anchor().qy());
+        model.clayStrokes.add(locked);
+        model.save(file.toFile());
+        assertEquals(locked, ModelConfigData.load(file.toFile()).clayStrokes.get(1));
+    }
+
+    @Test
     void shouldPreserveClayEditsInOrderWhenReloaded(@TempDir Path directory) {
-        var first = new ModelConfigData.ClayStroke("Skirt A", 0.12f, 0f, -0.3f, 1f);
-        var second = new ModelConfigData.ClayStroke("Skirt A", 0f, 0.2f, 0f, 0.5f);
-        var third = new ModelConfigData.ClayStroke("Skirt B", 0f, -0.3f, 0f, 1f);
+        var first = new ModelConfigData.ClayStroke("Skirt A", 0.12f, 0f, -0.3f, 1f, ModelConfigData.ClayStroke.COLLISION);
+        var second = new ModelConfigData.ClayStroke("Skirt A", 0f, 0.2f, 0f, 0.5f, ModelConfigData.ClayStroke.COLLISION);
+        var third = new ModelConfigData.ClayStroke("Skirt B", 0f, -0.3f, 0f, 1f, ModelConfigData.ClayStroke.COLLISION);
         var config = new ModelConfigData();
         config.clayStrokes.addAll(List.of(first, second, third));
         config.hiddenMaterials.add(3);
@@ -58,7 +80,7 @@ class ModelConfigDataTest {
         var loaded = ModelConfigData.load(file);
         assertEquals(List.of(first, second, third), loaded.clayStrokes);
 
-        var adjusted = new ModelConfigData.ClayStroke(first.bone(), first.x(), first.y(), first.z(), 0.7f);
+        var adjusted = first.withStrength(0.7f);
         loaded.clayStrokes.remove(1);
         loaded.clayStrokes.set(0, adjusted);
         loaded.save(file);

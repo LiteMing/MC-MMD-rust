@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use crate::animation::fbx_loader;
 use crate::animation::{VmdAnimation, VmdFile};
-use crate::model::{load_pmx, load_vrm};
+use crate::model::{load_pmx, load_vrm, Arrangement};
 use crate::texture::load_texture;
 
 use super::{
@@ -1319,6 +1319,17 @@ pub extern "system" fn Java_com_shiroha_mmdskin_NativeFunc_MergeAnimation(
         // 写回 HashMap，替换原 target
         let mut animations = ANIMATIONS.write().unwrap();
         animations.insert(target, Arc::new(merged));
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_shiroha_mmdskin_NativeFunc_OverlayStageMorphs(
+    _env: JNIEnv, _class: JClass, target: jlong, source: jlong,
+) {
+    let mut animations = ANIMATIONS.write().unwrap();
+    let Some(overlay) = animations.get(&source).cloned() else { return };
+    if let Some(base) = animations.get_mut(&target) {
+        Arc::make_mut(base).overlay_morphs(&overlay);
     }
 }
 
@@ -4173,43 +4184,62 @@ pub extern "system" fn Java_com_shiroha_mmdskin_NativeFunc_GetBoneName(
 }
 
 #[no_mangle]
-pub extern "system" fn Java_com_shiroha_mmdskin_NativeFunc_SetModelClay(
-    mut env: JNIEnv, _class: JClass, model: jlong, names: JObjectArray, offsets: JFloatArray,
+pub extern "system" fn Java_com_shiroha_mmdskin_NativeFunc_SetModelArrangements(
+    mut env: JNIEnv, _class: JClass, model: jlong, names: JObjectArray, encoded: JFloatArray, flags: JIntArray,
 ) {
     let Ok(count) = env.get_array_length(&names) else { return };
     let count = count as usize;
-    let mut values = vec![0.0; count * 3];
-    if env.get_float_array_region(&offsets, 0, &mut values).is_err() { return; }
+    if count > 16_384
+        || env.get_array_length(&encoded).ok() != Some((count * Arrangement::STRIDE) as jint)
+        || env.get_array_length(&flags).ok() != Some(count as jint) { return; }
+    let mut values = vec![0.0; count * Arrangement::STRIDE];
+    let mut options = vec![0; count];
+    if env.get_float_array_region(&encoded, 0, &mut values).is_err()
+        || env.get_int_array_region(&flags, 0, &mut options).is_err() { return; }
     let models = MODELS.read().unwrap();
     let Some(slot) = models.get(&model) else { return };
     let mut model = slot.lock().unwrap();
-    let mut entries = Vec::new();
-    for (index, xyz) in values.chunks_exact(3).enumerate() {
+    let mut entries = Vec::with_capacity(count);
+    for (index, (values, flags)) in values.chunks_exact(Arrangement::STRIDE).zip(options).enumerate() {
         let Ok(object) = env.get_object_array_element(&names, index as jint) else { return };
         let name = JString::from(object);
-        let offset = Vec3::new(xyz[0], xyz[1], xyz[2]);
-        if let Ok(name) = env.get_string(&name) {
-            if let Some(bone) = model.bone_manager.find_bone_by_name(&name.to_string_lossy()) {
-                if offset.is_finite() {
-                    entries.push((bone, offset));
-                }
-            }
+        if !name.is_null() {
+            let Ok(decoded) = env.get_string(&name) else { return };
+            if let Some(entry) = model.bone_manager.find_bone_by_name(&decoded.to_string_lossy())
+                .and_then(|bone| Arrangement::new(bone, values.try_into().unwrap(), flags)) {
+                entries.push(entry);
+            };
         }
         let _ = env.delete_local_ref(name);
     }
-    model.clay_offsets = entries;
+    model.arrangements = entries;
 }
 
 #[no_mangle]
-pub extern "system" fn Java_com_shiroha_mmdskin_NativeFunc_SetModelClayPreview(
+pub extern "system" fn Java_com_shiroha_mmdskin_NativeFunc_SetModelArrangementPreview(
     _env: JNIEnv, _class: JClass, model: jlong, bone: jint, x: jfloat, y: jfloat, z: jfloat,
+    flags: jint, patch_radius: jfloat, sphere_radius: jfloat, hit_x: jfloat, hit_y: jfloat, hit_z: jfloat,
 ) {
     let models = MODELS.read().unwrap();
     let Some(slot) = models.get(&model) else { return };
     let mut model = slot.lock().unwrap();
-    let offset = Vec3::new(x, y, z);
-    model.clay_preview = (bone >= 0 && offset.is_finite() && model.bone_manager.get_bone(bone as usize).is_some())
-        .then_some((bone as usize, offset));
+    let values = [x, y, z, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, patch_radius, sphere_radius, hit_x, hit_y, hit_z];
+    model.arrangement_preview = usize::try_from(bone).ok()
+        .filter(|&bone| model.bone_manager.get_bone(bone).is_some())
+        .and_then(|bone| Arrangement::new(bone, &values, flags & 9));
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_shiroha_mmdskin_NativeFunc_GetModelArrangementAnchor(
+    mut env: JNIEnv, _class: JClass, model: jlong, name: JString, output: JFloatArray,
+) -> jboolean {
+    let Ok(decoded) = env.get_string(&name) else { return 0 };
+    let models = MODELS.read().unwrap();
+    let Some(slot) = models.get(&model) else { return 0 };
+    let model = slot.lock().unwrap();
+    model.bone_manager.find_bone_by_name(&decoded.to_string_lossy())
+        .and_then(|bone| model.arrangement_anchor(bone))
+        .is_some_and(|anchor| env.set_float_array_region(&output, 0, &anchor).is_ok()) as jboolean
 }
 
 #[no_mangle]

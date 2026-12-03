@@ -52,6 +52,23 @@ class StageDescriptorTest {
     }
 
     @Test
+    void shouldKeepNestedVmdRolesAndRejectEscapingPaths(@TempDir Path tempDir) throws IOException {
+        Path clip = java.nio.file.Files.createDirectories(tempDir.resolve("tda")).resolve("dance.vmd");
+        java.nio.file.Files.createFile(clip);
+        var descriptor = new StageDescriptor("demo", List.of("tda/dance.vmd", "sub/face.vmd"), "sub/camera.vmd", null);
+        String actor = java.util.UUID.randomUUID().toString();
+        descriptor.setEntityMotions(java.util.Map.of(actor, "lat/dance.vmd"));
+        descriptor.setEntityExpressions(java.util.Map.of(actor, "sub/face.vmd"));
+        assertTrue(descriptor.isValid());
+        assertEquals(descriptor.getEntityExpressions(), descriptor.copy().getEntityExpressions());
+        assertEquals(clip.toRealPath().toString(), StageDescriptor.resolveMotionPath(tempDir.toFile(), "tda/dance.vmd"));
+        for (String bad : List.of("../outside.vmd", "tda/../../outside.vmd", "/outside.vmd", "D:/outside.vmd", "sound.ogg")) {
+            assertFalse(StageDescriptor.isMotionFileName(bad));
+            org.junit.jupiter.api.Assertions.assertNull(StageDescriptor.resolveMotionPath(tempDir.toFile(), bad));
+        }
+    }
+
+    @Test
     void shouldRejectUnsafeDescriptor() {
         StageDescriptor descriptor = new StageDescriptor("../pack", List.of("dance.vmd"), null, null);
 

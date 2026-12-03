@@ -631,6 +631,19 @@ impl BoneSet {
         self.links[index].animation_translate = translation - self.links[index].body_shift;
     }
 
+    pub(crate) fn apply_arranged_pose(&mut self, pose: &[Mat4]) {
+        for (bone, &global) in self.links.iter_mut().zip(pose) {
+            let parent = usize::try_from(bone.parent_index).ok().and_then(|parent| pose.get(parent))
+                .copied().unwrap_or(Mat4::IDENTITY);
+            let parent_changed = !parent.abs_diff_eq(bone.parent_to_world, 1e-6);
+            if parent_changed || !global.abs_diff_eq(bone.local_to_world, 1e-6) {
+                bone.parent_to_world = parent;
+                bone.local_to_world = global;
+                bone.local_to_parent = parent.inverse() * global;
+            }
+        }
+    }
+
     /// 更新单个骨骼的全局变换（VR IK 用：头部旋转后刷新子骨骼链）
     pub fn update_single_bone_global(&mut self, index: usize) {
         if index >= self.links.len() {
