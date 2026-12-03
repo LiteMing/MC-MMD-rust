@@ -398,6 +398,13 @@ public class NativeFunc {
 
     public native String GetBoneNames(long model);
 
+    public native int RaycastModelGrab(long model, float[] ray, boolean hideHead, float[] output);
+    public native void SetModelTouch(long model, int bone, float[] contact, float[] probe, float radius);
+    public native String GetBoneName(long model, int bone);
+    public native void SetModelClay(long model, String[] bones, float[] offsets);
+    public native void SetModelClayPreview(long model, int bone, float x, float y, float z);
+    public native boolean GetClothTouchProbe(long model, float[] output);
+
     public native boolean GetBoneTransform(long model, String boneName, float[] matrix);
     public native boolean GetBoneRestPosition(long model, String boneName, float[] position);
     public native boolean GetItemGripTransform(long model, boolean left, float[] matrix);

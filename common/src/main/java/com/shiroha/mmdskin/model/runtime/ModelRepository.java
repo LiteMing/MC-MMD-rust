@@ -8,6 +8,7 @@ import com.shiroha.mmdskin.model.port.ModelRepositoryPort;
 import com.shiroha.mmdskin.model.port.ModelRuntimeAccessPort;
 import com.shiroha.mmdskin.model.runtime.cache.ModelCache;
 import com.shiroha.mmdskin.model.runtime.loading.ModelLoadCoordinator;
+import com.shiroha.mmdskin.player.render.ModelClay;
 import com.shiroha.mmdskin.render.backend.BaseModelInstance;
 
 import java.util.ArrayList;
@@ -211,10 +212,10 @@ public final class ModelRepository implements ModelRepositoryPort, ModelDiagnost
                 return null;
             }
 
-            if (requestKey.subjectKind() == ModelSubjectKind.PLAYER && !result.modelInfo.isPMD()
-                    && !result.modelInfo.isVRM()
+            if (!result.modelInfo.isPMD() && !result.modelInfo.isVRM()
                     && modelInstance instanceof BaseModelInstance baseModel) {
-                baseModel.setPlayerPmxModelId(requestKey.modelName());
+                baseModel.enablePmxInteraction(requestKey.subjectKind() == ModelSubjectKind.PLAYER
+                        ? requestKey.modelName() : null);
             }
             ManagedModel managedModel = createManagedModel(requestKey, modelInstance, result);
             return managedModel;
@@ -240,6 +241,9 @@ public final class ModelRepository implements ModelRepositoryPort, ModelDiagnost
             modelInstance.changeAnim(managedModel.animationLibrary().animation("idle"), 0);
             applyMaterialVisibility(modelInstance.getModelHandle(), requestKey.modelName());
             var config = ModelConfigManager.getConfig(requestKey.modelName());
+            if (!config.clayStrokes.isEmpty()) {
+                ModelClay.apply(modelInstance.getModelHandle(), config.clayStrokes);
+            }
             if (!config.morphWeights.isEmpty()) {
                 long handle = modelInstance.getModelHandle();
                 var catalog = com.shiroha.mmdskin.expression.ModelMorphCatalog.getOrCreate(handle);

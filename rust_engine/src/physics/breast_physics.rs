@@ -68,6 +68,7 @@ impl BreastChain {
 #[derive(Debug, Clone)]
 pub struct BreastPhysics {
     chains: Vec<BreastChain>,
+    touch_probe: Option<super::touch_probe::TouchProbe>,
 }
 
 fn is_tip_bone_name(name: &str) -> bool {
@@ -318,8 +319,12 @@ impl BreastPhysics {
                     ))
                     .collect::<Vec<_>>()
             );
-            Some(Self { chains })
+            Some(Self { chains, touch_probe: None })
         }
+    }
+
+    pub(crate) fn set_touch_probe(&mut self, probe: Option<super::touch_probe::TouchProbe>) {
+        self.touch_probe = probe;
     }
 
     pub fn chain_count(&self) -> usize {
@@ -356,6 +361,22 @@ impl BreastPhysics {
         let damping_mult = config.breast_physics_damping.clamp(0.3, 2.5);
 
         for chain in &mut self.chains {
+            let touch_drive = self.touch_probe.map_or(Vec3::ZERO, |probe| {
+                let owns_contact = probe.bone == chain.root_bone || Some(probe.bone) == chain.secondary_bone;
+                let root = bones.get_global_transform(chain.root_bone);
+                let point = if owns_contact {
+                    bones.get_global_transform(probe.bone).transform_point3(probe.contact)
+                } else {
+                    root.w_axis.truncate()
+                };
+                let displacement = if owns_contact {
+                    probe.attachment_displacement(point) + probe.contact_displacement(point, probe.radius * 0.35)
+                } else {
+                    probe.contact_displacement(point, probe.radius * 0.35)
+                };
+                bones.get_global_transform(chain.anchor_bone).inverse().transform_vector3(displacement)
+                    * (50.0 / probe.radius)
+            });
             let anchor_world = model_transform * bones.get_global_transform(chain.anchor_bone);
             let (_, world_rot, world_pos) = anchor_world.to_scale_rotation_translation();
             let root_world_pos =
@@ -429,7 +450,7 @@ impl BreastPhysics {
                         let substeps = ((dt * 120.0).ceil() as usize).clamp(1, 16);
                         let h = dt / (substeps as f32);
                         for _ in 0..substeps {
-                            let acc = drive - chain.disp * k - chain.vel * c;
+                            let acc = drive + touch_drive - chain.disp * k - chain.vel * c;
                             chain.vel = (chain.vel + acc * h).clamp_length_max(6.0);
                             chain.disp = (chain.disp + chain.vel * h).clamp_length_max(1.2);
                         }

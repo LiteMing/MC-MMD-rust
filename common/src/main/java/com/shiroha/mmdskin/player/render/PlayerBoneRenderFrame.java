@@ -13,6 +13,9 @@ import java.util.IdentityHashMap;
 import java.util.Map;
 import java.util.Optional;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.Camera;
+import net.minecraft.world.entity.LivingEntity;
+import com.shiroha.mmdskin.render.scene.RenderScene;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.world.entity.player.Player;
 import org.joml.Matrix4d;
@@ -27,42 +30,50 @@ public final class PlayerBoneRenderFrame {
 
     private PlayerBoneRenderFrame() {}
 
-    public static void beginWorldPass(ClientLevel level) {
-        PASSES.push(new WorldPass(level, IrisCompat.isRenderingShadows()));
+    public static void beginWorldPass(ClientLevel level, Camera camera, Matrix4fc view, Matrix4fc projection) {
+        boolean shadow = IrisCompat.isRenderingShadows();
+        PASSES.push(new WorldPass(level, shadow, shadow ? null : ModelGrabController.begin(camera, view, projection)));
     }
 
     public static void endWorldPass() {
-        PASSES.pop();
+        WorldPass pass = PASSES.pop();
+        if (pass.grab != null) pass.grab.finish();
     }
 
-    public static void beginPlayer(Player player, Matrix4fc view, double cameraX, double cameraY, double cameraZ) {
+    public static void beginEntity(LivingEntity entity, Matrix4fc view, double cameraX, double cameraY, double cameraZ) {
         WorldPass pass = PASSES.peek();
         if (pass == null || pass.shadow || IrisCompat.isRenderingShadows()) return;
-        pass.origins.push(new RenderOrigin(player, worldFromView(view, cameraX, cameraY, cameraZ)));
-        pass.draws.remove(player);
+        Matrix4d worldFromView = pass.grab != null || entity instanceof Player
+                ? worldFromView(view, cameraX, cameraY, cameraZ) : null;
+        pass.origins.push(new RenderOrigin(entity, worldFromView));
+        if (entity instanceof Player player) pass.draws.remove(player);
     }
 
     static Matrix4d worldFromView(Matrix4fc view, double cameraX, double cameraY, double cameraZ) {
         return new Matrix4d().translation(cameraX, cameraY, cameraZ).mul(new Matrix4d(view).invert());
     }
 
-    public static void endPlayer() {
+    public static void endEntity() {
         WorldPass pass = PASSES.peek();
         if (pass != null && !pass.shadow && !IrisCompat.isRenderingShadows()) pass.origins.pop();
     }
 
-    public static void recordDraw(Player player, String modelId, BaseModelInstance model, Matrix4f viewFromModel) {
+    public static void recordDraw(LivingEntity entity, String playerModelId, BaseModelInstance model,
+                                  Matrix4f viewFromModel, RenderScene scene) {
         WorldPass pass = PASSES.peek();
         if (pass == null || pass.shadow || IrisCompat.isRenderingShadows()) return;
         RenderOrigin origin = pass.origins.peek();
-        if (origin == null || origin.player() != player || player.level() != pass.level) return;
+        if (origin == null || origin.entity() != entity || origin.worldFromView() == null || entity.level() != pass.level) return;
 
         long revision = model.getNativeUpdateRevision();
         if (!model.hasEvaluatedPlayerBonePose()) return;
         Matrix4d worldFromModel = new Matrix4d(origin.worldFromView()).mul(viewFromModel);
         if (!worldFromModel.isFinite()) return;
-        pass.draws.put(player, new Draw(modelId, model,
-                new RenderedPose(model.getModelHandle(), revision, worldFromModel)));
+        if (pass.grab != null) pass.grab.consider(entity, model, worldFromModel, scene);
+        if (entity instanceof Player player && playerModelId != null) {
+            pass.draws.put(player, new Draw(playerModelId, model,
+                    new RenderedPose(model.getModelHandle(), revision, worldFromModel)));
+        }
     }
 
     public static Optional<Matrix4d> findWorldTransform(Player player, String modelId, String boneName) {
@@ -92,16 +103,18 @@ public final class PlayerBoneRenderFrame {
     private static final class WorldPass {
         private final ClientLevel level;
         private final boolean shadow;
+        private final ModelGrabController.Pass grab;
         private final Deque<RenderOrigin> origins = new ArrayDeque<>();
         private final Map<Player, Draw> draws = new IdentityHashMap<>();
 
-        private WorldPass(ClientLevel level, boolean shadow) {
+        private WorldPass(ClientLevel level, boolean shadow, ModelGrabController.Pass grab) {
+            this.grab = grab;
             this.level = level;
             this.shadow = shadow;
         }
     }
 
-    private record RenderOrigin(Player player, Matrix4dc worldFromView) {}
+    private record RenderOrigin(LivingEntity entity, Matrix4dc worldFromView) {}
 
     private record Draw(String modelId, BaseModelInstance model, RenderedPose pose) {}
 

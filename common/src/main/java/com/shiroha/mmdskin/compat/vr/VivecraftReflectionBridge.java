@@ -46,6 +46,13 @@ public final class VivecraftReflectionBridge {
         return activeSupport != null && activeSupport.isLocalPlayerEyePass();
     }
 
+    public record HandRay(Vec3 origin, Vec3 direction) {}
+
+    public static HandRay getHandRay(Player player, boolean offHand) {
+        Support activeSupport = getSupport();
+        return activeSupport != null ? activeSupport.getHandRay(player, offHand) : null;
+    }
+
     public static Vec3 getWorldRenderHeadPosition(Player player) {
         Support activeSupport = getSupport();
         return activeSupport != null ? activeSupport.getWorldRenderHeadPosition(player) : null;
@@ -358,6 +365,16 @@ public final class VivecraftReflectionBridge {
                 return renderOrigin instanceof Vec3 vec3 ? vec3 : null;
             } catch (Throwable t) {
                 LOGGER.debug("Failed to read Vivecraft render-view entity origin", t);
+                return null;
+            }
+        }
+
+        HandRay getHandRay(Player player, boolean offHand) {
+            try {
+                TrackingPoseResult result = player == null ? null : resolveTrackingPose(player);
+                return result == null ? null : trackingDataReader.extractHandRay(result.pose, offHand);
+            } catch (Exception error) {
+                LOGGER.debug("Failed to read Vivecraft hand tracking", error);
                 return null;
             }
         }

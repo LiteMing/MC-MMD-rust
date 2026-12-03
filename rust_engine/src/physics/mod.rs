@@ -13,6 +13,7 @@ pub(crate) mod player_ragdoll;
 pub(crate) mod cloth_terrain;
 pub mod cloth_mesh;
 pub mod terrain_sdf;
+pub(crate) mod touch_probe;
 
 /// Z 轴翻转变换（左手 ↔ 右手坐标系转换，与 saba InvZ 一致）
 ///

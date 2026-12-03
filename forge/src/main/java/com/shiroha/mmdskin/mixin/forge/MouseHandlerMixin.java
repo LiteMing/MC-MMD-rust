@@ -2,6 +2,7 @@ package com.shiroha.mmdskin.mixin.forge;
 
 import com.shiroha.mmdskin.stage.client.camera.MMDCameraController;
 import net.minecraft.client.MouseHandler;
+import com.shiroha.mmdskin.player.render.ModelGrabController;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.injection.At;
@@ -24,6 +25,8 @@ public abstract class MouseHandlerMixin {
 
         if (action == 1 && button == 1 && controller.hasPlaybackControls()) {
             controller.openPlaybackControls();
+        } else if (ModelGrabController.MOUSE.matchesMouse(button)) {
+            ModelGrabController.MOUSE.setDown(action == 1);
         }
         ci.cancel();
     }

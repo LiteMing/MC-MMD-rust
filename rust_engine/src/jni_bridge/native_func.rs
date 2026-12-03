@@ -1,8 +1,9 @@
 //! JNI 原生函数实现
 
-use jni::objects::{JByteBuffer, JClass, JFloatArray, JIntArray, JString};
+use jni::objects::{JByteBuffer, JClass, JFloatArray, JIntArray, JObjectArray, JString};
 use jni::sys::{jboolean, jbyte, jbyteArray, jfloat, jint, jlong, jstring};
 use jni::JNIEnv;
+use glam::Vec3;
 use std::ptr;
 use std::sync::Arc;
 
@@ -4105,6 +4106,124 @@ pub extern "system" fn Java_com_shiroha_mmdskin_NativeFunc_BatchGetSubMeshData(
 // ============================================================================
 // 公共 API 相关
 // ============================================================================
+
+#[no_mangle]
+pub extern "system" fn Java_com_shiroha_mmdskin_NativeFunc_RaycastModelGrab(
+    env: JNIEnv,
+    _class: JClass,
+    model: jlong,
+    ray: JFloatArray,
+    hide_head: jboolean,
+    output: JFloatArray,
+) -> jint {
+    let mut points = [0.0; 6];
+    if env.get_float_array_region(&ray, 0, &mut points).is_err() { return -1; }
+    let models = MODELS.read().unwrap();
+    let Some(slot) = models.get(&model) else { return -1 };
+    let model = slot.lock().unwrap();
+    let origin = Vec3::new(points[0], points[1], points[2]);
+    let end = Vec3::new(points[3], points[4], points[5]);
+    let Some((bone, contact, fraction)) = model.raycast_model_grab(origin, end, hide_head != 0) else { return -1 };
+    if env.set_float_array_region(&output, 0, &[contact.x, contact.y, contact.z, fraction]).is_err() { return -1; }
+    bone as jint
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_shiroha_mmdskin_NativeFunc_SetModelTouch(
+    env: JNIEnv,
+    _class: JClass,
+    model: jlong,
+    bone: jint,
+    contact: JFloatArray,
+    center: JFloatArray,
+    radius: jfloat,
+) {
+    use crate::physics::touch_probe::TouchProbe;
+    let models = MODELS.read().unwrap();
+    let Some(slot) = models.get(&model) else { return };
+    let mut model = slot.lock().unwrap();
+    if bone < 0 {
+        model.set_model_touch(None);
+        return;
+    }
+    let mut anchor = [0.0; 3];
+    let mut probe = [0.0; 6];
+    if env.get_float_array_region(&contact, 0, &mut anchor).is_err()
+        || env.get_float_array_region(&center, 0, &mut probe).is_err() {
+        return;
+    }
+    model.set_model_touch(Some(TouchProbe {
+        bone: bone as usize,
+        contact: Vec3::from_array(anchor),
+        center: Vec3::new(probe[0], probe[1], probe[2]),
+        direction: Vec3::new(probe[3], probe[4], probe[5]).normalize_or_zero(),
+        radius,
+    }));
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_shiroha_mmdskin_NativeFunc_GetBoneName(
+    env: JNIEnv, _class: JClass, model: jlong, bone: jint,
+) -> jstring {
+    let models = MODELS.read().unwrap();
+    let Some(slot) = models.get(&model) else { return ptr::null_mut() };
+    let model = slot.lock().unwrap();
+    model.bone_manager.bone_name(bone as usize)
+        .and_then(|name| env.new_string(name).ok()).map_or(ptr::null_mut(), JString::into_raw)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_shiroha_mmdskin_NativeFunc_SetModelClay(
+    mut env: JNIEnv, _class: JClass, model: jlong, names: JObjectArray, offsets: JFloatArray,
+) {
+    let Ok(count) = env.get_array_length(&names) else { return };
+    let count = count as usize;
+    let mut values = vec![0.0; count * 3];
+    if env.get_float_array_region(&offsets, 0, &mut values).is_err() { return; }
+    let models = MODELS.read().unwrap();
+    let Some(slot) = models.get(&model) else { return };
+    let mut model = slot.lock().unwrap();
+    let mut entries = Vec::new();
+    for (index, xyz) in values.chunks_exact(3).enumerate() {
+        let Ok(object) = env.get_object_array_element(&names, index as jint) else { return };
+        let name = JString::from(object);
+        let offset = Vec3::new(xyz[0], xyz[1], xyz[2]);
+        if let Ok(name) = env.get_string(&name) {
+            if let Some(bone) = model.bone_manager.find_bone_by_name(&name.to_string_lossy()) {
+                if offset.is_finite() {
+                    entries.push((bone, offset));
+                }
+            }
+        }
+        let _ = env.delete_local_ref(name);
+    }
+    model.clay_offsets = entries;
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_shiroha_mmdskin_NativeFunc_SetModelClayPreview(
+    _env: JNIEnv, _class: JClass, model: jlong, bone: jint, x: jfloat, y: jfloat, z: jfloat,
+) {
+    let models = MODELS.read().unwrap();
+    let Some(slot) = models.get(&model) else { return };
+    let mut model = slot.lock().unwrap();
+    let offset = Vec3::new(x, y, z);
+    model.clay_preview = (bone >= 0 && offset.is_finite() && model.bone_manager.get_bone(bone as usize).is_some())
+        .then_some((bone as usize, offset));
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_shiroha_mmdskin_NativeFunc_GetClothTouchProbe(
+    env: JNIEnv,
+    _class: JClass,
+    model: jlong,
+    output: JFloatArray,
+) -> jboolean {
+    let models = MODELS.read().unwrap();
+    let Some(slot) = models.get(&model) else { return 0 };
+    let model = slot.lock().unwrap();
+    model.cloth_touch_parameters().is_some_and(|data| env.set_float_array_region(&output, 0, &data).is_ok()) as jboolean
+}
 
 #[no_mangle]
 pub extern "system" fn Java_com_shiroha_mmdskin_NativeFunc_GetBoneTransform(

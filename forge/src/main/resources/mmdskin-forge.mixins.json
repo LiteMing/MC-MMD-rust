@@ -12,7 +12,6 @@
     "InventoryScreenMixin",
     "compat.IrisProgramResourceMixin",
     "compat.VivecraftVRArmHelperMixin",
-    "compat.VivecraftVRPlayerRendererMixin",
     "CameraMixin",
     "GameRendererMixin",
     "LevelRendererMixin",

@@ -29,6 +29,9 @@ uniform vec4 SeparationPlane;
 uniform int HasSdf;
 uniform int HasOverflowBoxes;
 uniform float PmxPerMeter;
+uniform vec4 TouchSphere;
+uniform vec3 TouchAnchor;
+uniform vec3 TouchDirection;
 uniform vec4 WorldToModelQuat;
 uniform mat4 ModelToSdfUvw;
 
@@ -478,6 +481,23 @@ void main() {
 
     }
 
+    if (TouchSphere.w > 0.0 && !pinned && !FinishLayers) {
+        float radius = TouchSphere.w;
+        vec3 delta = pNew - TouchSphere.xyz;
+        float distanceToBall = length(delta);
+        float proximity = 1.0 - smoothstep(0.65 * radius, 1.35 * radius, length(pTarget - TouchAnchor));
+        vec3 displacement = TouchSphere.xyz + TouchDirection * radius - TouchAnchor;
+        float attachmentDistance = length(displacement);
+        proximity *= 1.0 - smoothstep(1.2 * radius, 3.0 * radius, attachmentDistance);
+        displacement *= min(1.0, (1.2 * radius) / max(attachmentDistance, 0.0001));
+        vec3 pull = pTarget + displacement - pNew;
+        float mobility = clamp(invMass, 0.0, 1.0);
+        pNew += pull * (0.12 * proximity * mobility);
+        if (distanceToBall < radius && dot(delta, TouchDirection) >= 0.0) {
+            vec3 pushDirection = distanceToBall > 0.0001 ? delta / distanceToBall : TouchDirection;
+            pNew += pushDirection * ((radius - distanceToBall) * mobility * 0.4);
+        }
+    }
     if (!RelaxStretch && contact > 0.02) {
         pNew = projectBodyCapsules(pNew, particleRepVertex[pid]);
     }

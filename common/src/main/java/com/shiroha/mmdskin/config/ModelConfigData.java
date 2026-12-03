@@ -9,7 +9,9 @@ import org.apache.logging.log4j.Logger;
 
 import java.io.*;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Set;
 
 /**
@@ -64,6 +66,18 @@ public class ModelConfigData {
     }
 
     public Set<Integer> hiddenMaterials = new HashSet<>();
+    public List<ClayStroke> clayStrokes = new ArrayList<>();
+
+    public record ClayStroke(String bone, float x, float y, float z, float strength) {
+        public ClayStroke {
+            strength = clampOrDefault(strength, 0f, 2f, 1f);
+        }
+
+        boolean valid() {
+            return bone != null && !bone.isBlank() && Float.isFinite(x) && Float.isFinite(y) && Float.isFinite(z);
+        }
+    }
+
     public java.util.Map<String, Float> morphWeights = new java.util.HashMap<>();
 
     public static ModelConfigData load(File configFile) {
@@ -93,6 +107,7 @@ public class ModelConfigData {
         c.rightHandMount = this.rightHandMount;
         c.hiddenMaterials = this.hiddenMaterials == null ? new HashSet<>() : new HashSet<>(this.hiddenMaterials);
         if (morphWeights != null) c.morphWeights.putAll(morphWeights);
+        if (clayStrokes != null) c.clayStrokes.addAll(clayStrokes);
         return c;
     }
 
@@ -109,6 +124,8 @@ public class ModelConfigData {
                 MAX_HELD_ITEM_SCALE,
                 DEFAULT_HELD_ITEM_SCALE);
         hiddenMaterials = normalizeHiddenMaterials(hiddenMaterials);
+        if (clayStrokes == null) clayStrokes = new ArrayList<>();
+        clayStrokes.removeIf(stroke -> stroke == null || !stroke.valid());
         if (morphWeights == null) morphWeights = new java.util.HashMap<>();
         morphWeights.entrySet().removeIf(e -> e.getKey().isBlank() || e.getValue() == null
                 || !Float.isFinite(e.getValue()) || e.getValue() <= 0.0f);

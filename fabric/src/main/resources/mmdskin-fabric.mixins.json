@@ -13,7 +13,6 @@
     "MobReplacementLivingEntityRendererMixin",
     "compat.IrisProgramResourceMixin",
     "compat.VivecraftVRArmHelperMixin",
-    "compat.VivecraftVRPlayerRendererMixin",
     "CameraMixin",
     "GameRendererMixin",
     "KeyMappingAccessor",

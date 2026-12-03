@@ -7,6 +7,8 @@ import java.io.File;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.StandardCopyOption;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
@@ -60,9 +62,19 @@ public class ModelConfigManager {
         ModelConfigData config = getConfig(modelName);
         config.setHandMount(false, right);
         config.setHandMount(true, left);
+        saveAtomic(modelName, config);
+    }
+
+    public static void saveClayStrokes(String modelName, List<ModelConfigData.ClayStroke> strokes) throws IOException {
+        ModelConfigData config = getConfig(modelName);
+        config.clayStrokes = new ArrayList<>(strokes);
+        saveAtomic(modelName, config);
+    }
+
+    private static void saveAtomic(String modelName, ModelConfigData config) throws IOException {
         var target = getConfigFile(modelName).toPath();
         Files.createDirectories(target.getParent());
-        var pending = Files.createTempFile(target.getParent(), "hand-mounts-", ".json");
+        var pending = Files.createTempFile(target.getParent(), "model-config-", ".json");
         try {
             config.write(pending.toFile());
             Files.move(pending, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);

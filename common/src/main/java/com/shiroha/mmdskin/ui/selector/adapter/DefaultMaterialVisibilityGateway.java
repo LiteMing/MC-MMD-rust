@@ -102,7 +102,7 @@ public class DefaultMaterialVisibilityGateway implements MaterialVisibilityGatew
         return Optional.of(new MaterialScreenContext(
                 model.modelInstance().getModelHandle(),
                 displayName,
-                model.modelInstance().getModelName(), model.modelInstance(), maidUuid));
+                model.modelName(), model.modelInstance(), maidUuid));
     }
 
     @Override
@@ -130,7 +130,7 @@ public class DefaultMaterialVisibilityGateway implements MaterialVisibilityGatew
         return Optional.of(new MaterialScreenContext(
                 model.modelInstance().getModelHandle(),
                 target.displayName(),
-                model.modelInstance().getModelName(),
+                model.modelName(),
                 model.modelInstance(),
                 target.uuid()));
     }

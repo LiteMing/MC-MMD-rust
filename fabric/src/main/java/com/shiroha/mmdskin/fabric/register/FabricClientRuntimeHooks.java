@@ -123,6 +123,7 @@ final class FabricClientRuntimeHooks {
     private void onDisconnect() {
         com.shiroha.mmdskin.scene.client.SceneModelManager.getInstance().disconnect();
         MMDCameraController.getInstance().exitStageMode();
+        com.shiroha.mmdskin.player.render.ModelGrabController.clear();
         PlayerModelSyncService.onDisconnect();
         MmdSkinRendererPlayerHelper.onDisconnect();
         BoneSyncManager.onDisconnect();

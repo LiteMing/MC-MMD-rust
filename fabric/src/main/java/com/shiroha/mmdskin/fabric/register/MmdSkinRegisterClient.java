@@ -17,6 +17,7 @@ import net.fabricmc.fabric.api.client.keybinding.v1.KeyBindingHelper;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import net.fabricmc.fabric.api.client.rendering.v1.EntityRendererRegistry;
 import net.minecraft.client.KeyMapping;
+import com.shiroha.mmdskin.player.render.ModelGrabController;
 import net.minecraft.client.Minecraft;
 import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.world.entity.EntityType;
@@ -69,6 +70,9 @@ public class MmdSkinRegisterClient {
         KeyBindingHelper.registerKeyBinding(keyConfigWheel);
         KeyBindingHelper.registerKeyBinding(keyActionWheel);
         KeyBindingHelper.registerKeyBinding(keyMaterialVisibility);
+        KeyBindingHelper.registerKeyBinding(ModelGrabController.MOUSE);
+        KeyBindingHelper.registerKeyBinding(ModelGrabController.VR_MAIN);
+        KeyBindingHelper.registerKeyBinding(ModelGrabController.VR_OFF);
         if (MaidCompatMixinPlugin.isMaidModLoaded()) {
             KeyBindingHelper.registerKeyBinding(keyMaidConfigWheel);
         }

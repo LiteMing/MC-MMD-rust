@@ -1,4 +1,13 @@
 {
+  "gui.mmdskin.clay.button": "Clay",
+  "gui.mmdskin.clay.title": "Clay drag (experimental)",
+  "gui.mmdskin.clay.empty": "Hold Shift and drag the model. Each release saves a stroke.",
+  "gui.mmdskin.clay.remove": "Undo",
+  "gui.mmdskin.clay.save_failed": "Could not save clay history",
+  "gui.mmdskin.skin.grab": "Shift + drag with left mouse to grab PMX",
+  "key.mmdskin.grab_model": "Grab PMX model",
+  "key.mmdskin.grab_model_main": "Grab PMX model (VR main hand)",
+  "key.mmdskin.grab_model_off": "Grab PMX model (VR off hand)",
   "gui.mmdskin.model_morph.all": "All shape keys",
   "gui.mmdskin.model_morph.close": "Hide shape keys",
   "gui.mmdskin.search.models": "Search models",

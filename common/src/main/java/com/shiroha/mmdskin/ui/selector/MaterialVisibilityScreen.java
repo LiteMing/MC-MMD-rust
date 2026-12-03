@@ -10,6 +10,12 @@ import com.shiroha.mmdskin.ui.selector.application.MaterialVisibilityApplication
 import com.shiroha.mmdskin.ui.selector.application.MaterialVisibilityApplicationService.MaterialEntryState;
 import com.shiroha.mmdskin.ui.selector.application.MaterialVisibilityApplicationService.MaterialScreenContext;
 import net.minecraft.client.Minecraft;
+import com.shiroha.mmdskin.config.ModelConfigManager;
+import com.shiroha.mmdskin.config.ModelConfigData.ClayStroke;
+import com.shiroha.mmdskin.player.render.ModelClay;
+import com.shiroha.mmdskin.player.render.ModelGrabController;
+import com.shiroha.mmdskin.render.backend.BaseModelInstance;
+import com.shiroha.mmdskin.render.bootstrap.ClientRenderRuntime;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.screens.Screen;
@@ -63,6 +69,54 @@ public class MaterialVisibilityScreen extends Screen {
     private double pressX, pressY;
     private long pressTime;
     private boolean cameraDragged;
+    private boolean grabbingModel;
+    private ClayHistoryPanel clayPanel;
+
+    public boolean isClayMode() {
+        return clayPanel != null;
+    }
+
+    private boolean supportsPmxInteraction() {
+        return context.model() instanceof BaseModelInstance base && base.supportsPmxInteraction();
+    }
+
+    private void toggleClayMode() {
+        if (clayPanel != null) {
+            clayPanel = null;
+            return;
+        }
+        closeMorphPanel();
+        String modelId = context.configModelName();
+        clayPanel = new ClayHistoryPanel(ModelConfigManager.getConfig(modelId).clayStrokes,
+                strokes -> saveClay(modelId, strokes));
+        clayPanel.layout(layout.panel.w, height - 20);
+    }
+
+    private boolean saveClay(String modelId, List<ClayStroke> strokes) {
+        try {
+            ModelConfigManager.saveClayStrokes(modelId, strokes);
+            for (var loaded : ClientRenderRuntime.get().modelDiagnostics().loadedModels()) {
+                if (modelId.equals(loaded.modelName())) ModelClay.apply(loaded.modelInstance().getModelHandle(), strokes);
+            }
+            return true;
+        } catch (java.io.IOException error) {
+            LOGGER.warn("Could not save clay history for {}", modelId, error);
+            minecraft.gui.setOverlayMessage(Component.translatable("gui.mmdskin.clay.save_failed"), false);
+            return false;
+        }
+    }
+
+    public boolean grabsModel(long handle) {
+        return grabbingModel && !modelLoading && context.modelHandle() == handle;
+    }
+
+    public org.joml.Vector2d grabMousePosition() {
+        if (!grabbingModel || width <= 0 || height <= 0) return null;
+        var window = minecraft.getWindow();
+        return new org.joml.Vector2d(
+                2d * minecraft.mouseHandler.xpos() / Math.max(1, window.getScreenWidth()) - 1d,
+                1d - 2d * minecraft.mouseHandler.ypos() / Math.max(1, window.getScreenHeight()));
+    }
     public SkinEditorCamera editorCamera() { return camera; }
     private ModelPartPicker.Hit picked;
     private ModelMorphPanel morphPanel;
@@ -136,6 +190,7 @@ public class MaterialVisibilityScreen extends Screen {
         if (modelLoading || current.modelHandle() == context.modelHandle() && current.model() == context.model()) return;
         boolean sameAsset = current.configModelName().equals(context.configModelName());
         boolean reopenMorphs = sameAsset && morphOpen;
+        if (!sameAsset) clayPanel = null;
         int previousMorph = selectedMorph;
         if (morphPanel != null) morphPanel.save();
         closeMorphPanel();
@@ -167,6 +222,7 @@ public class MaterialVisibilityScreen extends Screen {
         updateSelection();
         updateLayout();
         if (morphOpen) morphPanel.layout(layout.panel.w, height);
+        if (clayPanel != null) clayPanel.layout(layout.panel.w, height - 20);
         entityPanel.setTargets(NearbyMmdEntities.scan(false));
         addSearchField();
     }
@@ -188,7 +244,9 @@ public class MaterialVisibilityScreen extends Screen {
             }
             ModelPartPicker.drawOutline(this);
             renderFallback(guiGraphics);
-            if (morphOpen) {
+            if (clayPanel != null) {
+                clayPanel.render(guiGraphics, font, mouseX, mouseY);
+            } else if (morphOpen) {
                 morphPanel.draw(guiGraphics);
             } else {
                 entityPanel.draw(guiGraphics, font, context.subjectUuid(), mouseX, mouseY);
@@ -196,7 +254,8 @@ public class MaterialVisibilityScreen extends Screen {
             super.render(guiGraphics, mouseX, mouseY, partialTick);
             if (layout.header.contains(mouseX, mouseY)) {
                 guiGraphics.renderComponentTooltip(font, List.of(Component.translatable("gui.mmdskin.skin.orbit"),
-                        Component.translatable("gui.mmdskin.skin.pan"), Component.translatable("gui.mmdskin.skin.zoom")),
+                        Component.translatable("gui.mmdskin.skin.pan"), Component.translatable("gui.mmdskin.skin.zoom"),
+                        Component.translatable("gui.mmdskin.skin.grab")),
                         mouseX, mouseY);
             }
             flushPendingActions(minecraft);
@@ -207,7 +266,10 @@ public class MaterialVisibilityScreen extends Screen {
 
     @Override
     public boolean mouseClicked(double mouseX, double mouseY, int button) {
-        if ((!morphOpen || modelLoading) && entityPanel.contains(mouseX, mouseY)) {
+        if (!modelLoading && clayPanel != null && clayPanel.contains(mouseX, mouseY)) {
+            return button != 0 || clayPanel.click(mouseX, mouseY);
+        }
+        if ((!morphOpen && clayPanel == null || modelLoading) && entityPanel.contains(mouseX, mouseY)) {
             ModelEntityTarget target = button == 0 ? entityPanel.targetAt(mouseX, mouseY) : null;
             if (target != null && !target.uuid().equals(context.subjectUuid())) switchFocusTarget(target);
             return true;
@@ -224,6 +286,10 @@ public class MaterialVisibilityScreen extends Screen {
         }
         if (button != 0) {
             return super.mouseClicked(mouseX, mouseY, button);
+        }
+        if (hasShiftDown() && inViewport(mouseX, mouseY)) {
+            grabbingModel = true;
+            return true;
         }
         if (searchField.isMouseOver(mouseX, mouseY)) return super.mouseClicked(mouseX, mouseY, button);
         if (morphOpen && morphPanel.contains(mouseX, mouseY)) {
@@ -254,11 +320,16 @@ public class MaterialVisibilityScreen extends Screen {
             return true;
         }
         if (layout.morphButton.contains(mouseX, mouseY) && context.model() != null) {
+            clayPanel = null;
             if (morphOpen) closeMorphPanel();
             else openMorphPanel();
             return true;
         }
 
+        if (layout.clayButton.contains(mouseX, mouseY) && supportsPmxInteraction()) {
+            toggleClayMode();
+            return true;
+        }
         if (layout.listBox.contains(mouseX, mouseY) && hoveredCard >= 0 && hoveredCard < search.results().size()) {
             var material = search.results().get(hoveredCard);
             if (mouseX >= layout.listBox.x + layout.listBox.w - 29
@@ -302,6 +373,16 @@ public class MaterialVisibilityScreen extends Screen {
 
     @Override
     public boolean mouseReleased(double x, double y, int button) {
+        if (button == 0 && grabbingModel) {
+            grabbingModel = false;
+            if (clayPanel != null) {
+                ClayStroke stroke = ModelGrabController.finishClay(context.modelHandle());
+                if (stroke != null) clayPanel.add(stroke);
+            } else {
+                ModelGrabController.clear();
+            }
+            return true;
+        }
         if (button != cameraButton) return super.mouseReleased(x, y, button);
         cameraButton = -1;
         if (!cameraDragged && net.minecraft.Util.getMillis() - pressTime < 350 && inViewport(x, y)) {
@@ -313,7 +394,8 @@ public class MaterialVisibilityScreen extends Screen {
 
     @Override
     public boolean mouseScrolled(double mouseX, double mouseY, double delta) {
-        if ((!morphOpen || modelLoading) && entityPanel.scroll(mouseX, mouseY, delta)) return true;
+        if (!modelLoading && clayPanel != null && clayPanel.scroll(mouseX, mouseY, delta)) return true;
+        if ((!morphOpen && clayPanel == null || modelLoading) && entityPanel.scroll(mouseX, mouseY, delta)) return true;
         if (inViewport(mouseX, mouseY)) {
             camera.zoom(delta);
             return true;
@@ -344,6 +426,10 @@ public class MaterialVisibilityScreen extends Screen {
 
     @Override
     public void removed() {
+        if (grabbingModel) {
+            grabbingModel = false;
+            ModelGrabController.clear();
+        }
         cameraButton = -1;
         camera.close(minecraft);
         ModelPartPicker.cancel(this);
@@ -437,12 +523,15 @@ public class MaterialVisibilityScreen extends Screen {
         UiRect invertButton = new UiRect(header.x + (rowButtonWidth + BUTTON_GAP) * 2, rowY, rowButtonWidth, BUTTON_HEIGHT);
 
         int listY = header.y + header.h + 22;
-        UiRect morphButton = new UiRect(header.x, rowY - BUTTON_HEIGHT - BUTTON_GAP, header.w, BUTTON_HEIGHT);
+        int half = (header.w - BUTTON_GAP) / 2;
+        UiRect morphButton = new UiRect(header.x, rowY - BUTTON_HEIGHT - BUTTON_GAP,
+                supportsPmxInteraction() ? half : header.w, BUTTON_HEIGHT);
+        UiRect clayButton = new UiRect(header.x + half + BUTTON_GAP, morphButton.y, header.w - half - BUTTON_GAP, BUTTON_HEIGHT);
         int listBottom = morphButton.y - 4;
         int listHeight = Math.max(48, listBottom - listY);
         UiRect listBox = new UiRect(header.x, listY, header.w, listHeight);
         layout = new Layout(panel, header, listBox,
-                showAllButton, hideAllButton, invertButton, doneButton, morphButton);
+                showAllButton, hideAllButton, invertButton, doneButton, morphButton, clayButton);
         if (searchField != null) {
             searchField.setX(header.x);
             searchField.setWidth(header.w);
@@ -524,7 +613,10 @@ public class MaterialVisibilityScreen extends Screen {
         drawFallbackButton(guiGraphics, layout.invertButton, Component.translatable("gui.mmdskin.material_visibility.invert").getString(), hoveredButton == ButtonTarget.INVERT);
         drawFallbackButton(guiGraphics, layout.doneButton, Component.translatable("gui.done").getString(), hoveredButton == ButtonTarget.DONE);
         if (context.model() != null) drawFallbackButton(guiGraphics, layout.morphButton,
-Component.translatable(morphOpen ? "gui.mmdskin.model_selector.targets" : "gui.mmdskin.model_morph.title").getString(), false);
+                Component.translatable(morphOpen ? "gui.mmdskin.model_selector.targets" : "gui.mmdskin.model_morph.title").getString(), false);
+        if (supportsPmxInteraction()) drawFallbackButton(guiGraphics, layout.clayButton,
+                Component.translatable(clayPanel == null ? "gui.mmdskin.clay.button" : "gui.mmdskin.model_selector.targets").getString(),
+                false);
 
         UiRect list = layout.listBox;
         TranslucentTrayChrome.fillListArea(guiGraphics, list.x, list.y, list.w, list.h);
@@ -654,11 +746,12 @@ Component.translatable(morphOpen ? "gui.mmdskin.model_selector.targets" : "gui.m
             UiRect hideAllButton,
             UiRect invertButton,
             UiRect doneButton,
-            UiRect morphButton
+            UiRect morphButton,
+            UiRect clayButton
     ) {
         static Layout empty() {
             UiRect empty = UiRect.empty();
-            return new Layout(empty, empty, empty, empty, empty, empty, empty, empty);
+            return new Layout(empty, empty, empty, empty, empty, empty, empty, empty, empty);
         }
     }
 }

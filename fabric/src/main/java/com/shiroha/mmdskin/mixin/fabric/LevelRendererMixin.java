@@ -17,7 +17,7 @@ import net.minecraft.client.renderer.LevelRenderer;
 import net.minecraft.client.renderer.GameRenderer;
 import net.minecraft.client.renderer.LightTexture;
 import net.minecraft.world.entity.Entity;
-import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.entity.LivingEntity;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.injection.At;
@@ -32,8 +32,10 @@ public abstract class LevelRendererMixin {
     @Shadow private ClientLevel level;
 
     @Inject(method = "renderLevel", at = @At("HEAD"))
-    private void mmdskin$beginBoneRenderPass(CallbackInfo ci) {
-        PlayerBoneRenderFrame.beginWorldPass(level);
+    private void mmdskin$beginBoneRenderPass(PoseStack stack, float tick, long finish, boolean outline,
+                                             Camera camera, GameRenderer renderer, LightTexture light,
+                                             Matrix4f projection, CallbackInfo ci) {
+        PlayerBoneRenderFrame.beginWorldPass(level, camera, stack.last().pose(), projection);
     }
 
     @Inject(method = "renderLevel", at = @At("RETURN"))
@@ -44,15 +46,15 @@ public abstract class LevelRendererMixin {
     @Inject(method = "renderEntity", at = @At("HEAD"))
     private void mmdskin$beginPlayerBoneDraw(Entity entity, double cameraX, double cameraY, double cameraZ,
                                             float partialTick, PoseStack stack, MultiBufferSource buffers, CallbackInfo ci) {
-        if (entity instanceof Player player) {
-            PlayerBoneRenderFrame.beginPlayer(player, stack.last().pose(), cameraX, cameraY, cameraZ);
+        if (entity instanceof LivingEntity living) {
+            PlayerBoneRenderFrame.beginEntity(living, stack.last().pose(), cameraX, cameraY, cameraZ);
         }
     }
 
     @Inject(method = "renderEntity", at = @At("RETURN"))
     private void mmdskin$endPlayerBoneDraw(Entity entity, double cameraX, double cameraY, double cameraZ,
                                           float partialTick, PoseStack stack, MultiBufferSource buffers, CallbackInfo ci) {
-        if (entity instanceof Player) PlayerBoneRenderFrame.endPlayer();
+        if (entity instanceof LivingEntity) PlayerBoneRenderFrame.endEntity();
     }
 
     @Inject(method = "renderLevel", at = @At(value = "INVOKE", target =

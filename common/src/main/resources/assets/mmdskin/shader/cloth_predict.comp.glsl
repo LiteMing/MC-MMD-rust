@@ -35,6 +35,8 @@ uniform vec4 ContactStepRotation;
 uniform float HistoryScale;
 layout(std430, binding = 12) buffer SolveCommands { uint commands[]; };
 uniform vec4 SeparationPlane; // Optional fast path that clears the entire terrain set.
+uniform vec4 TouchSphere;
+uniform vec3 TouchAnchor;
 shared uint needsSolve;
 shared vec4 boxSeparationPlanes[64];
 
@@ -429,7 +431,11 @@ void predict(uint pid) {
     stepMotion[pid] = vec4(curr - prev, 0.0);
     // A separating half-space for ALL endpoints also excludes their edges
     // and triangle interiors. Preserve every deformed/contacting island.
-    if (contact > 0.0 || boardContact > 0.0 || any(notEqual(curr, interpTarget)) || mayContactTerrain(curr)) {
+    bool mayTouch = !pinned && TouchSphere.w > 0.0 &&
+        (distance(curr, TouchSphere.xyz) < TouchSphere.w ||
+            (distance(TouchAnchor, TouchSphere.xyz) < 4.0 * TouchSphere.w &&
+                distance(interpTarget, TouchAnchor) < 1.35 * TouchSphere.w));
+    if (mayTouch || contact > 0.0 || boardContact > 0.0 || any(notEqual(curr, interpTarget)) || mayContactTerrain(curr)) {
         atomicOr(needsSolve, 1u);
     }
 }

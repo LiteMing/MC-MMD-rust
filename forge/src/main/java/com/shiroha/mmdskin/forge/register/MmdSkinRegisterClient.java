@@ -10,6 +10,7 @@ import com.shiroha.mmdskin.forge.config.MmdSkinConfig;
 import com.shiroha.mmdskin.util.KeyMappingUtil;
 import java.io.File;
 import net.minecraft.client.KeyMapping;
+import com.shiroha.mmdskin.player.render.ModelGrabController;
 import net.minecraft.client.Minecraft;
 import net.minecraft.world.entity.EntityType;
 import net.minecraftforge.api.distmarker.Dist;
@@ -96,6 +97,9 @@ public class MmdSkinRegisterClient {
         event.register(keyMaidConfigWheel);
         event.register(keyActionWheel);
         event.register(keyMaterialVisibility);
+        event.register(ModelGrabController.MOUSE);
+        event.register(ModelGrabController.VR_MAIN);
+        event.register(ModelGrabController.VR_OFF);
         for (KeyMapping keyQuickModel : keyQuickModels) {
             event.register(keyQuickModel);
         }

@@ -140,6 +140,12 @@ public class ClothComputeShader {
     private int sHasSdfLoc = -1;
     private int sHasOverflowBoxesLoc = -1;
     private int sPmxPerMeterLoc = -1;
+    private int pTouchSphereLoc;
+    private int pTouchAnchorLoc;
+    private int sTouchSphereLoc;
+    private int sTouchAnchorLoc;
+    private int sTouchDirectionLoc;
+    private final float[] touchProbe = new float[12];
     private int sWorldToModelQuatLoc = -1;
     private int sModelToSdfUvwLoc = -1;
 
@@ -451,6 +457,11 @@ public class ClothComputeShader {
             sHasSdfLoc = GL43C.glGetUniformLocation(solveProgram, "HasSdf");
             sHasOverflowBoxesLoc = GL43C.glGetUniformLocation(solveProgram, "HasOverflowBoxes");
             sPmxPerMeterLoc = GL43C.glGetUniformLocation(solveProgram, "PmxPerMeter");
+            pTouchSphereLoc = GL43C.glGetUniformLocation(predictProgram, "TouchSphere");
+            pTouchAnchorLoc = GL43C.glGetUniformLocation(predictProgram, "TouchAnchor");
+            sTouchSphereLoc = GL43C.glGetUniformLocation(solveProgram, "TouchSphere");
+            sTouchAnchorLoc = GL43C.glGetUniformLocation(solveProgram, "TouchAnchor");
+            sTouchDirectionLoc = GL43C.glGetUniformLocation(solveProgram, "TouchDirection");
             sWorldToModelQuatLoc = GL43C.glGetUniformLocation(solveProgram, "WorldToModelQuat");
             sModelToSdfUvwLoc = GL43C.glGetUniformLocation(solveProgram, "ModelToSdfUvw");
 
@@ -614,7 +625,12 @@ public class ClothComputeShader {
             GL43C.glBindBuffer(GL43C.GL_DISPATCH_INDIRECT_BUFFER, state.solveCommands);
             GL43C.glBufferData(GL43C.GL_DISPATCH_INDIRECT_BUFFER, EMPTY_SOLVE_COMMANDS, GL43C.GL_STREAM_DRAW);
 
+            if (!com.shiroha.mmdskin.NativeFunc.GetInst().GetClothTouchProbe(modelHandle, touchProbe)) {
+                touchProbe[3] = 0f;
+            }
             GL43C.glUseProgram(predictProgram);
+            GL43C.glUniform4f(pTouchSphereLoc, touchProbe[0], touchProbe[1], touchProbe[2], touchProbe[3]);
+            GL43C.glUniform3f(pTouchAnchorLoc, touchProbe[4], touchProbe[5], touchProbe[6]);
             GL43C.glUniform4f(pSeparationPlaneLoc, plane.x, plane.y, plane.z, plane.w);
             if (pParticleCountLoc >= 0) GL43C.glUniform1i(pParticleCountLoc, state.particleCount);
             if (pColliderCountLoc >= 0) GL43C.glUniform1i(pColliderCountLoc, effectiveColliders);
@@ -648,6 +664,9 @@ public class ClothComputeShader {
             if (sHasSdfLoc >= 0) GL43C.glUniform1i(sHasSdfLoc, hasSdf ? 1 : 0);
             if (sHasOverflowBoxesLoc >= 0) GL43C.glUniform1i(sHasOverflowBoxesLoc, hasOverflowBoxes ? 1 : 0);
             if (sPmxPerMeterLoc >= 0) GL43C.glUniform1f(sPmxPerMeterLoc, pmxPerMeter);
+            GL43C.glUniform4f(sTouchSphereLoc, touchProbe[0], touchProbe[1], touchProbe[2], touchProbe[3]);
+            GL43C.glUniform3f(sTouchAnchorLoc, touchProbe[4], touchProbe[5], touchProbe[6]);
+            GL43C.glUniform3f(sTouchDirectionLoc, touchProbe[8], touchProbe[9], touchProbe[10]);
             if (sWorldToModelQuatLoc >= 0) GL43C.glUniform4f(sWorldToModelQuatLoc, qx, qy, qz, qw);
             if (sModelToSdfUvwLoc >= 0) GL43C.glUniformMatrix4fv(sModelToSdfUvwLoc, false, state.modelToSdfView);
 

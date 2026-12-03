@@ -20,7 +20,6 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.ShaderInstance;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
-import net.minecraft.world.entity.player.Player;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.joml.Quaternionf;
@@ -74,6 +73,7 @@ public abstract class BaseModelInstance implements ModelInstance {
     protected String modelDir;
     private String cachedModelName;
     private String playerPmxModelId;
+    private boolean interactivePmx;
     private boolean playerBonePoseNeedsUpdate;
 
     protected long lastUpdateTime = -1;
@@ -172,7 +172,7 @@ public abstract class BaseModelInstance implements ModelInstance {
         if (model != 0) {
             backendPort().changeModelAnimation(model, anim, layer);
             // A new base layer evaluates its first keyframe before the next simulation update.
-            if (playerPmxModelId != null && layer == 0 && anim != 0) playerBonePoseNeedsUpdate = true;
+            if (interactivePmx && layer == 0 && anim != 0) playerBonePoseNeedsUpdate = true;
         }
     }
 
@@ -372,8 +372,8 @@ public abstract class BaseModelInstance implements ModelInstance {
             }
         }
         doRenderModel(entityIn, entityYaw, entityPitch, entityTrans, mat, packedLight, context, glideRotation);
-        if (playerPmxModelId != null && context != null && context.isWorldScene() && entityIn instanceof Player player) {
-            PlayerBoneRenderFrame.recordDraw(player, playerPmxModelId, this, mat.last().pose());
+        if (interactivePmx && context != null && context.isWorldScene()) {
+            PlayerBoneRenderFrame.recordDraw(entityIn, playerPmxModelId, this, mat.last().pose(), context);
         }
     }
 
@@ -413,8 +413,13 @@ public abstract class BaseModelInstance implements ModelInstance {
         return true;
     }
 
-    public final void setPlayerPmxModelId(String modelId) {
-        playerPmxModelId = modelId;
+    public final void enablePmxInteraction(String playerModelId) {
+        interactivePmx = true;
+        playerPmxModelId = playerModelId;
+    }
+
+    public final boolean supportsPmxInteraction() {
+        return interactivePmx;
     }
 
     public final boolean hasEvaluatedPlayerBonePose() {

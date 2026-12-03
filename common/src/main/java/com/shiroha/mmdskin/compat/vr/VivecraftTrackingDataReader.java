@@ -18,6 +18,7 @@ final class VivecraftTrackingDataReader {
     private final Method vrPoseIsLeftHandedMethod;
     private final Method vrBodyPartDataGetPosMethod;
     private final Method vrBodyPartDataGetRotationMethod;
+    private final Method getDirection;
 
     private boolean loggedMissingTracking;
     private String lastTrackingSource;
@@ -34,6 +35,15 @@ final class VivecraftTrackingDataReader {
         this.vrPoseIsLeftHandedMethod = vrPoseIsLeftHandedMethod;
         this.vrBodyPartDataGetPosMethod = vrBodyPartDataGetPosMethod;
         this.vrBodyPartDataGetRotationMethod = vrBodyPartDataGetRotationMethod;
+        this.getDirection = findDirection(vrBodyPartDataGetPosMethod);
+    }
+
+    private static Method findDirection(Method position) {
+        try {
+            return position.getDeclaringClass().getMethod("getDir");
+        } catch (NoSuchMethodException missing) {
+            return null;
+        }
     }
 
     Vec3 extractHeadPosition(Object pose) throws Exception {
@@ -46,6 +56,14 @@ final class VivecraftTrackingDataReader {
             return null;
         }
         return (Vec3) vrBodyPartDataGetPosMethod.invoke(head);
+    }
+
+    VivecraftReflectionBridge.HandRay extractHandRay(Object pose, boolean offHand) throws Exception {
+        Object hand = (offHand ? vrPoseGetOffHandMethod : vrPoseGetMainHandMethod).invoke(pose);
+        if (hand == null || getDirection == null) return null;
+        Vec3 origin = (Vec3) vrBodyPartDataGetPosMethod.invoke(hand);
+        Vec3 direction = (Vec3) getDirection.invoke(hand);
+        return origin == null || direction == null ? null : new VivecraftReflectionBridge.HandRay(origin, direction);
     }
 
     float[] poseToTrackingPacket(Object pose) throws Exception {

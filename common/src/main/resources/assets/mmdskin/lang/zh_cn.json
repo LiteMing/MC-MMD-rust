@@ -1,4 +1,13 @@
 {
+  "gui.mmdskin.clay.button": "橡皮泥",
+  "gui.mmdskin.clay.title": "橡皮泥拖拽（实验）",
+  "gui.mmdskin.clay.empty": "按住 Shift 和左键拖动模型。每次松手会保存一笔。",
+  "gui.mmdskin.clay.remove": "撤销",
+  "gui.mmdskin.clay.save_failed": "保存拖拽记录失败",
+  "gui.mmdskin.skin.grab": "Shift + 左键拖动抓取 PMX",
+  "key.mmdskin.grab_model": "抓取 PMX 模型",
+  "key.mmdskin.grab_model_main": "抓取 PMX 模型（VR 主手）",
+  "key.mmdskin.grab_model_off": "抓取 PMX 模型（VR 副手）",
   "gui.mmdskin.model_morph.all": "全部形态键",
   "gui.mmdskin.model_morph.close": "收起形态键",
   "gui.mmdskin.search.models": "搜索模型",

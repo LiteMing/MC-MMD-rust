@@ -176,6 +176,8 @@ pub struct MMDPhysics {
     /// Bullet3 物理世界
     world: BulletWorld,
     cloth_terrain: Option<ClothTerrain>,
+    touch_probe: Option<super::touch_probe::TouchProbe>,
+    touch_bodies: Vec<usize>,
     /// 物理 FPS
     fps: f32,
     /// 当前求解器迭代次数（随运行时物理 FPS 变化同步更新）
@@ -249,6 +251,8 @@ impl MMDPhysics {
             rigid_bodies: Vec::new(),
             world,
             cloth_terrain: None,
+            touch_probe: None,
+            touch_bodies: Vec::new(),
             inertia_multiplier: 1.0,
             fps: initial_fps,
             solver_iterations,
@@ -911,6 +915,7 @@ impl MMDPhysics {
         let gravity_scale = if self.is_gliding { GLIDE_GRAVITY_SCALE } else { 1.0 };
         self.update_gravity(pose.rotation, config.gravity_y * gravity_scale);
         self.apply_inertia(pose, step, config, self.is_gliding);
+        self.apply_touch_probe(config.breast_physics_enabled);
         self.world.step(step, 1, step);
         self.post_step_velocity_control(config);
         if config.anti_clipping_enabled {
@@ -920,6 +925,76 @@ impl MMDPhysics {
             self.capture_dynamic_poses();
         } else {
             self.anchor_physics_with_bone_poses();
+        }
+    }
+
+    pub(crate) fn set_touch_probe(&mut self, probe: Option<super::touch_probe::TouchProbe>) {
+        self.touch_probe = probe;
+    }
+
+    pub(crate) fn bind_touch_bodies(&mut self, bones: &crate::skeleton::BoneSet) {
+        fn is_body_bone(name: &str) -> bool {
+            let name = name.to_ascii_lowercase();
+            matches!(name.as_str(), "root" | "全ての親" | "センター" | "グルーブ" | "腰" |
+                "pelvis" | "hips" | "chest" | "torso" | "head" | "neck" | "首" | "頭")
+                || ["上半身", "下半身", "肩", "腕", "手首", "ひじ", "足", "ひざ", "spine", "shoulder",
+                    "upperarm", "forearm", "thigh", "calf", "wrist", "ankle"].iter()
+                    .any(|term| name.contains(term))
+        }
+
+        self.touch_bodies.clear();
+        for (index, body) in self.rigid_bodies.iter().enumerate() {
+            let bone = body.bone_index as usize;
+            if body.physics_mode == PhysicsMode::FollowBone || body.bone_index < 0 || body.mass <= 0.0
+                || (body.physics_mode == PhysicsMode::PhysicsWithBone && !body.is_breast_body) {
+                continue;
+            }
+            if bones.bone_name(bone).is_some_and(|name| !is_body_bone(name))
+                && bones.collect_descendants(bone).into_iter()
+                    .all(|child| bones.bone_name(child).is_none_or(|name| !is_body_bone(name))) {
+                self.touch_bodies.push(index);
+            }
+        }
+    }
+
+    fn apply_touch_probe(&self, breast_enabled: bool) {
+        let Some(probe) = self.touch_probe else { return };
+        let flip = Vec3::new(1.0, 1.0, -1.0);
+        for &index in &self.touch_bodies {
+            let rb = &self.rigid_bodies[index];
+            if rb.is_breast_body && !breast_enabled { continue; }
+            let Some(body) = &rb.bullet_body else { continue };
+            let matrix = body.get_simulated_transform();
+            let origin = matrix.w_axis.truncate();
+            let radius = rb.collision_radius.min(probe.radius);
+            let pressure = probe.contact_displacement(origin * flip, radius) * flip;
+            let attached = rb.bone_index as usize == probe.bone;
+            if !attached && pressure == Vec3::ZERO {
+                continue;
+            }
+            let contact = if attached {
+                (matrix * rb.body_offset_matrix_inverse).transform_point3(probe.contact * flip)
+            } else {
+                let direction = -pressure.normalize_or_zero();
+                origin + direction * radius
+            };
+            let lever = contact - origin;
+            let velocity = body.get_linear_velocity() + body.get_angular_velocity().cross(lever);
+            let displacement = if attached {
+                probe.attachment_displacement(contact * flip) * flip + pressure
+            } else {
+                pressure
+            };
+            if displacement == Vec3::ZERO {
+                continue;
+            }
+            let force = (displacement * 180.0 - velocity * 13.0).clamp_length_max(probe.radius * 180.0)
+                * rb.mass;
+            if rb.physics_mode == PhysicsMode::Physics {
+                body.apply_central_force(force.x, force.y, force.z);
+            }
+            let torque = lever.cross(force).clamp_length_max(rb.mass * probe.radius * probe.radius * 120.0);
+            body.apply_torque(torque.x, torque.y, torque.z);
         }
     }
 

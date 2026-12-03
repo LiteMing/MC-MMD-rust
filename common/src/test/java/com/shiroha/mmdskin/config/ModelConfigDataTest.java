@@ -2,7 +2,10 @@
 package com.shiroha.mmdskin.config;
 
 import java.io.File;
+import java.nio.file.Path;
+import java.util.List;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 import java.util.HashSet;
 import java.util.Set;
@@ -39,6 +42,30 @@ class ModelConfigDataTest {
         assertNotSame(config.hiddenMaterials, copied.hiddenMaterials);
         assertEquals(Set.of(7), config.hiddenMaterials);
         assertEquals(Set.of(7, 9), copied.hiddenMaterials);
+    }
+
+    @Test
+    void shouldPreserveClayEditsInOrderWhenReloaded(@TempDir Path directory) {
+        var first = new ModelConfigData.ClayStroke("Skirt A", 0.12f, 0f, -0.3f, 1f);
+        var second = new ModelConfigData.ClayStroke("Skirt A", 0f, 0.2f, 0f, 0.5f);
+        var third = new ModelConfigData.ClayStroke("Skirt B", 0f, -0.3f, 0f, 1f);
+        var config = new ModelConfigData();
+        config.clayStrokes.addAll(List.of(first, second, third));
+        config.hiddenMaterials.add(3);
+        File file = directory.resolve("model.json").toFile();
+
+        config.save(file);
+        var loaded = ModelConfigData.load(file);
+        assertEquals(List.of(first, second, third), loaded.clayStrokes);
+
+        var adjusted = new ModelConfigData.ClayStroke(first.bone(), first.x(), first.y(), first.z(), 0.7f);
+        loaded.clayStrokes.remove(1);
+        loaded.clayStrokes.set(0, adjusted);
+        loaded.save(file);
+
+        var reopened = ModelConfigData.load(file);
+        assertEquals(List.of(adjusted, third), reopened.clayStrokes);
+        assertEquals(Set.of(3), reopened.hiddenMaterials);
     }
 
     @Test

@@ -84,7 +84,7 @@ struct FootSupport {
     grants: Vec<usize>,
 }
 
-/// MMD 运行时模型
+/// MMD runtime model.
 pub struct MmdModel {
     // 静态数据
     pub name: String,
@@ -237,6 +237,9 @@ pub struct MmdModel {
 
     // VPD 骨骼姿势覆盖（骨骼索引 -> (位移, 旋转)）
     vpd_bone_overrides: HashMap<usize, (Vec3, Quat)>,
+    model_touch: Option<(crate::physics::touch_probe::TouchProbe, std::time::Instant)>,
+    pub(crate) clay_offsets: Vec<(usize, Vec3)>,
+    pub(crate) clay_preview: Option<(usize, Vec3)>,
     external_ik_overrides: HashMap<String, bool>,
 
     // ======== 第一人称模式 ========
@@ -380,6 +383,9 @@ impl MmdModel {
             effective_weights_buf: Vec::new(),
             material_morph_results_flat_cache: Vec::new(),
             vpd_bone_overrides: HashMap::new(),
+            model_touch: None,
+            clay_offsets: Vec::new(),
+            clay_preview: None,
             external_ik_overrides: HashMap::new(),
             vr_hand_mode: 0,
             hand_submesh_flags: Vec::new(),
@@ -2759,6 +2765,13 @@ impl MmdModel {
             self.update_breast_physics(elapsed);
         }
 
+        if !self.is_vrm {
+            for &(bone, offset) in self.clay_offsets.iter().chain(self.clay_preview.iter()) {
+                let mut pose = self.bone_manager.get_global_transform(bone);
+                pose.w_axis += pose.transform_vector3(offset.clamp_length_max(6.0)).extend(0.0);
+                self.bone_manager.set_global_transform(bone, pose);
+            }
+        }
         self.end_animation();
 
         self.with_vrm_runtime_state(|model, runtime_state| {
@@ -2783,6 +2796,87 @@ impl MmdModel {
             }
             */
         }
+    }
+
+    pub(crate) fn set_model_touch(&mut self, probe: Option<crate::physics::touch_probe::TouchProbe>) {
+        self.model_touch = probe.filter(|probe| !self.is_vrm
+            && self.bone_manager.get_bone(probe.bone).is_some()
+            && probe.contact.is_finite() && probe.center.is_finite()
+            && probe.direction.is_finite() && probe.direction.is_normalized()
+            && probe.radius.is_finite() && probe.radius > 0.0)
+            .map(|probe| (probe, std::time::Instant::now()));
+    }
+
+    fn active_model_touch(&self) -> Option<crate::physics::touch_probe::TouchProbe> {
+        self.model_touch.filter(|(_, refreshed)| refreshed.elapsed().as_millis() < 350)
+            .map(|(probe, _)| probe)
+    }
+
+    pub(crate) fn cloth_touch_parameters(&self) -> Option<[f32; 12]> {
+        if !self.physics_enabled { return None; }
+        let probe = self.active_model_touch()?;
+        let point = self.bone_manager.get_global_transform(probe.bone).transform_point3(probe.contact);
+        Some([probe.center.x, probe.center.y, probe.center.z, probe.radius,
+              point.x, point.y, point.z, 0.0,
+              probe.direction.x, probe.direction.y, probe.direction.z, 0.0])
+    }
+
+    pub(crate) fn raycast_model_grab(&self, origin: Vec3, end: Vec3, hide_head: bool) -> Option<(usize, Vec3, f32)> {
+        let ray = end - origin;
+        if self.is_vrm || !origin.is_finite() || !ray.is_finite() || ray.length_squared() < 1e-10 {
+            return None;
+        }
+        let bones = self.bone_manager.get_skinning_matrices();
+        let positions: Vec<_> = self.vertices.par_iter().zip(self.weights.par_iter())
+            .map(|(vertex, weight)| compute_vertex_skinning(vertex.position, vertex.normal, weight, bones).0)
+            .collect();
+        let mut nearest = 1.0;
+        let mut hit = None;
+        for mesh in &self.submeshes {
+            if !self.is_material_visible(mesh.material_id as usize) {
+                continue;
+            }
+            let first = mesh.begin_index as usize;
+            let Some(indices) = self.indices.get(first..first.saturating_add(mesh.index_count as usize)) else { continue };
+            for (index, triangle) in indices.chunks_exact(3).enumerate() {
+                if hide_head && self.first_person_hidden_triangles.binary_search(&((first + index * 3) as u32)).is_ok() {
+                    continue;
+                }
+                let [Some(&a), Some(&b), Some(&c)] = [
+                    positions.get(triangle[0] as usize),
+                    positions.get(triangle[1] as usize),
+                    positions.get(triangle[2] as usize),
+                ] else { continue };
+                if let Some((distance, barycentric)) = model_grab_triangle(origin, ray, a, b, c, nearest) {
+                    nearest = distance;
+                    hit = Some(([triangle[0], triangle[1], triangle[2]], barycentric));
+                }
+            }
+        }
+        let (triangle, barycentric) = hit?;
+        let mut influences = HashMap::<usize, f32>::new();
+        for (vertex, factor) in triangle.into_iter().zip(barycentric) {
+            let mut add = |bone: i32, weight: f32| {
+                if weight > 0.0 && self.bone_manager.get_bone(bone as usize).is_some() {
+                    *influences.entry(bone as usize).or_default() += weight * factor;
+                }
+            };
+            match self.weights.get(vertex as usize)? {
+                VertexWeight::Bdef1 { bone } => add(*bone, 1.0),
+                VertexWeight::Bdef2 { bones, weight } | VertexWeight::Sdef { bones, weight, .. } => {
+                    add(bones[0], *weight);
+                    add(bones[1], 1.0 - weight);
+                }
+                VertexWeight::Bdef4 { bones, weights } | VertexWeight::Qdef { bones, weights } => {
+                    for (&bone, &weight) in bones.iter().zip(weights) {
+                        add(bone, weight);
+                    }
+                }
+            }
+        }
+        let (bone, _) = influences.into_iter().max_by(|(a, x), (b, y)| x.total_cmp(y).then_with(|| b.cmp(a)))?;
+        let contact = self.bone_manager.get_global_transform(bone).inverse().transform_point3(origin + ray * nearest);
+        contact.is_finite().then_some((bone, contact, nearest))
     }
 
     pub fn foot_ik_position(&self, side: usize) -> Option<[f32; 3]> {
@@ -3114,6 +3208,7 @@ impl MmdModel {
                     if let Some(head) = head {
                         physics.bind_head_attachments(head, &self.bone_manager.collect_descendants(head));
                     }
+                    physics.bind_touch_bodies(&self.bone_manager);
                     physics.apply_contact_exclusions(&self.physics_contact_exclusions);
                     let ignored_overlaps = physics.ignore_initial_kinematic_overlaps(0.001);
                     if ignored_overlaps > 0 {
@@ -3188,6 +3283,7 @@ impl MmdModel {
         let config = crate::physics::config::get_config();
         let model_transform = self.model_transform;
         if let Some(mut bp) = self.breast_physics.take() {
+            bp.set_touch_probe(self.active_model_touch());
             bp.update(&mut self.bone_manager, model_transform, delta_time, &config);
             self.breast_physics = Some(bp);
         }
@@ -3357,6 +3453,7 @@ impl MmdModel {
 
         // Advance kinematic colliders and dynamics on the same fixed clock.
         physics.set_gliding(model_is_gliding);
+        physics.set_touch_probe(self.active_model_touch());
         physics.advance_with_fps_cap(
             &self.physics_bone_transforms_buf,
             delta_time,
@@ -4307,6 +4404,39 @@ mod tests {
 }
 
 /// 计算单个顶点的蒙皮
+#[cfg(test)]
+mod model_grab_tests {
+    use super::*;
+
+    #[test]
+    fn grab_raycast_reports_contact_weights_and_respects_nearer_hits() {
+        let origin = Vec3::new(0.25, 0.5, -2.0);
+        let segment = Vec3::Z * 4.0;
+        let hit = model_grab_triangle(origin, segment, Vec3::ZERO, Vec3::X, Vec3::Y, 1.0);
+        assert_eq!(hit, Some((0.5, [0.25, 0.25, 0.5])));
+        assert!(model_grab_triangle(origin, segment, Vec3::ZERO, Vec3::X, Vec3::Y, 0.4).is_none());
+    }
+
+
+}
+
+fn model_grab_triangle(origin: Vec3, ray: Vec3, a: Vec3, b: Vec3, c: Vec3, nearest: f32) -> Option<(f32, [f32; 3])> {
+    let ab = b - a;
+    let ac = c - a;
+    let across = ray.cross(ac);
+    let determinant = ab.dot(across);
+    if determinant.abs() < 1e-7 {
+        return None;
+    }
+    let from_a = origin - a;
+    let u = from_a.dot(across) / determinant;
+    let cross = from_a.cross(ab);
+    let v = ray.dot(cross) / determinant;
+    let distance = ac.dot(cross) / determinant;
+    (u >= 0.0 && v >= 0.0 && u + v <= 1.0 && distance > 0.0 && distance < nearest)
+        .then_some((distance, [1.0 - u - v, u, v]))
+}
+
 fn compute_vertex_skinning(
     position: Vec3,
     normal: Vec3,
