@@ -27,8 +27,8 @@ public class ModelSelectorScreen extends Screen {
     private static final ModelSelectionApplicationService SERVICE = ModelSelectorServices.modelSelection();
 
     private static final int WINDOW_MARGIN = 10;
-    private static final int MIN_WINDOW_WIDTH = 300;
-    private static final int MAX_WINDOW_WIDTH = 480;
+    private static final int MIN_WINDOW_WIDTH = 150;
+    private static final int MAX_WINDOW_WIDTH = 190;
     private static final int MIN_WINDOW_HEIGHT = 220;
 
     private static final int HEADER_HEIGHT = 30;
@@ -52,6 +52,8 @@ public class ModelSelectorScreen extends Screen {
     private float targetScroll;
     private float animatedScroll;
     private int hoveredCard = -1;
+    private String marqueeModelId;
+    private long marqueeStart;
     private int entityRefreshTicks;
     private ButtonTarget hoveredButton = ButtonTarget.NONE;
     private Layout layout = Layout.empty();
@@ -93,6 +95,11 @@ public class ModelSelectorScreen extends Screen {
             updateLayout();
             updateHoverState(mouseX, mouseY);
             updateScrollAnimation();
+            String hoveredId = hoveredCard < 0 ? null : search.results().get(hoveredCard).modelId();
+            if (!java.util.Objects.equals(marqueeModelId, hoveredId)) {
+                marqueeModelId = hoveredId;
+                marqueeStart = Util.getMillis();
+            }
             renderFallback(guiGraphics);
             entityPanel.draw(guiGraphics, font, selectedTarget == null ? null : selectedTarget.uuid(), mouseX, mouseY);
             super.render(guiGraphics, mouseX, mouseY, partialTick);
@@ -182,7 +189,7 @@ public class ModelSelectorScreen extends Screen {
 
     private void updateLayout() {
         int panelWidth = Math.min(this.width - WINDOW_MARGIN * 2,
-                Mth.clamp(Math.round(this.width * 0.32f), MIN_WINDOW_WIDTH, MAX_WINDOW_WIDTH));
+                Mth.clamp(Math.round(this.width * 0.14f), MIN_WINDOW_WIDTH, MAX_WINDOW_WIDTH));
         int panelHeight = Math.max(MIN_WINDOW_HEIGHT, this.height - WINDOW_MARGIN * 2);
         int entityWidth = Mth.clamp(this.width / 5, 92, 132);
         panelWidth = Math.min(panelWidth, this.width - entityWidth - WINDOW_MARGIN * 3);
@@ -326,7 +333,22 @@ public class ModelSelectorScreen extends Screen {
             boolean hovered = i == hoveredCard;
             int bg = TranslucentTrayChrome.cardBackground(selected, hovered);
             guiGraphics.fill(list.x + 4, y, list.x + list.w - 4, y + CARD_HEIGHT, bg);
-            guiGraphics.drawString(this.font, buildCardLabel(card), list.x + 7, y + 3, TranslucentTrayChrome.BODY_TEXT, false);
+            String text = card.displayName();
+            int textWidth = list.w - 16;
+            int overflow = font.width(text) - textWidth;
+            if (hovered && overflow > 0) {
+                long elapsed = Util.getMillis() - marqueeStart;
+                long travel = (long) (overflow * 1000.0 / 32.0);
+                long time = elapsed % (travel * 2 + 1400L);
+                long position = Math.min(time - 700L, travel * 2 + 700L - time);
+                int shift = (int) Math.min(overflow, Math.max(0L, position) * 32 / 1000L);
+                guiGraphics.enableScissor(list.x + 7, y, list.x + 7 + textWidth, y + CARD_HEIGHT);
+                guiGraphics.drawString(font, text, list.x + 7 - shift, y + 3, TranslucentTrayChrome.BODY_TEXT, false);
+                guiGraphics.disableScissor();
+            } else {
+                String visible = overflow > 0 ? font.plainSubstrByWidth(text, textWidth - font.width("…")) + "…" : text;
+                guiGraphics.drawString(font, visible, list.x + 7, y + 3, TranslucentTrayChrome.BODY_TEXT, false);
+            }
             y += CARD_HEIGHT + CARD_GAP;
         }
         guiGraphics.disableScissor();
@@ -450,11 +472,6 @@ public class ModelSelectorScreen extends Screen {
         if (minecraft.screen == this) {
             minecraft.setScreen(null);
         }
-    }
-
-    private static String buildCardLabel(ModelSelectionApplicationService.ModelCard card) {
-        String name = shorten(card.displayName(), 14);
-        return card.configurable() ? name : name + " (Default)";
     }
 
     private static String shorten(String value, int maxChars) {

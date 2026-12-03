@@ -7,6 +7,8 @@ import com.shiroha.mmdskin.player.sync.EntityModelBindingRequestService;
 import com.shiroha.mmdskin.ui.config.ModelSelectorConfig;
 import com.shiroha.mmdskin.ui.selector.port.ModelSelectionGateway;
 
+import java.io.File;
+import java.util.Comparator;
 import java.util.List;
 import net.minecraft.client.Minecraft;
 
@@ -14,7 +16,10 @@ public class DefaultModelSelectionGateway implements ModelSelectionGateway {
     @Override
     public List<ModelOption> loadAvailableModels() {
         return ModelCatalogEntry.scanModels().stream()
-                .map(entry -> new ModelOption(entry.getFolderName(), entry.getDisplayName()))
+                .map(entry -> new ModelOption(entry.getFolderName(), entry.isPMD() || entry.isVRM()
+                        ? entry.getDisplayName()
+                        : new File(entry.getFolderPath()).getName() + " / " + entry.getModelFileName()))
+                .sorted(Comparator.comparing(ModelOption::displayName, String.CASE_INSENSITIVE_ORDER))
                 .toList();
     }
 
