@@ -1,5 +1,6 @@
 package com.shiroha.mmdskin.digitalhuman;
 
+import com.shiroha.mmdskin.api.DigitalHumanApi;
 import com.shiroha.mmdskin.bridge.runtime.NativeMorphPort;
 import com.shiroha.mmdskin.digitalhuman.DigitalHumanFaceSolver.FrameInput;
 import com.shiroha.mmdskin.digitalhuman.DigitalHumanFaceSolver.Phase;
@@ -105,6 +106,41 @@ public final class DigitalHumanClientController {
         if (state != null) {
             state.clearArkitFrame();
         }
+    }
+
+    /** Client-thread hot path. The caller may reuse and mutate {@code frame} after this returns. */
+    public static void receiveRealtimePerformance(UUID entityId, DigitalHumanApi.RealtimePerformance frame) {
+        if (entityId == null || frame == null) return;
+        EntityState state = STATES.computeIfAbsent(entityId, EntityState::new);
+        state.setRealtimePerformance(frame);
+    }
+
+    public static void clearRealtimePerformance(UUID entityId) {
+        if (entityId == null) return;
+        EntityState state = STATES.get(entityId);
+        if (state != null) state.clearRealtimePerformance();
+    }
+
+    static boolean resolveSpeaking(boolean realtimeActive, boolean realtimeSpeaking,
+                                    boolean explicitSpeech, boolean providerSpeaking,
+                                    boolean explicitViseme, boolean arkitActive) {
+        return realtimeActive ? realtimeSpeaking
+                : explicitSpeech || providerSpeaking || explicitViseme || arkitActive;
+    }
+
+    static float decrementRealtimeTtl(float remainingSeconds, float deltaSeconds) {
+        return Math.max(0f, remainingSeconds - Math.max(0f, deltaSeconds));
+    }
+
+    static boolean shouldUseIdleAmbient(boolean idle, boolean dead, boolean sleeping,
+                                        boolean hasExplicitMood, boolean realtimeActive) {
+        return idle && !dead && !sleeping && !hasExplicitMood && !realtimeActive;
+    }
+
+    static float resolveRealtimeSpeechEnergy(boolean realtimeActive, boolean realtimeSpeaking,
+                                             float realtimeEnergy, float fallbackEnergy) {
+        if (!realtimeActive || !realtimeSpeaking || !Float.isFinite(realtimeEnergy)) return fallbackEnergy;
+        return Mth.clamp(realtimeEnergy, 0f, 1f);
     }
 
     public static void update(LivingEntity entity, ManagedModel managed) {
@@ -311,9 +347,17 @@ public final class DigitalHumanClientController {
         // Real-time ARKit 52 / NeuroSync 68 blendshape stream frame
         private DigitalHumanArkitMapper.MappedFrame activeArkitFrame;
         private float arkitRemainingSec;
+        private final DigitalHumanArkitMapper.MappedFrame realtimeArkitFrame =
+                new DigitalHumanArkitMapper.MappedFrame(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+        private final DigitalHumanFaceSolver.ContinuousChannels realtimeChannels = new DigitalHumanFaceSolver.ContinuousChannels();
+        private boolean realtimeSpeaking;
+        private float realtimeRemainingSec;
+        private String realtimeMoodId;
+        private float realtimeMoodIntensity;
 
         // Explicit raw morph overrides
         private final Map<String, RawMorphLease> rawMorphLeases = new LinkedHashMap<>();
+        private final Map<String, Float> rawMorphFrame = new HashMap<>();
 
         // Explicit wink pulse
         private float explicitWinkRemainingSec;
@@ -383,6 +427,58 @@ public final class DigitalHumanClientController {
 
         private EntityState(UUID entityId) {
             this.entityId = entityId;
+        }
+
+        synchronized void setRealtimePerformance(DigitalHumanApi.RealtimePerformance frame) {
+            realtimeChannels.active = true;
+            realtimeSpeaking = frame.speaking;
+            realtimeChannels.speaking = frame.speaking;
+            realtimeChannels.vowelA = frame.vowelA; realtimeChannels.vowelI = frame.vowelI;
+            realtimeChannels.vowelU = frame.vowelU; realtimeChannels.vowelE = frame.vowelE;
+            realtimeChannels.vowelO = frame.vowelO;
+            realtimeChannels.vocalEnergy = frame.vocalEnergy;
+            realtimeRemainingSec = Math.max(0.02f, Math.min(2.0f,
+                    Float.isFinite(frame.ttlSeconds) ? frame.ttlSeconds : 0.20f));
+            realtimeMoodId = frame.moodId;
+            realtimeMoodIntensity = Mth.clamp(Float.isFinite(frame.moodIntensity) ? frame.moodIntensity : 0f, 0f, 1f);
+            realtimeChannels.moodIntensity = realtimeMoodIntensity;
+            realtimeChannels.mouthSmileL = frame.mouthSmileL; realtimeChannels.mouthSmileR = frame.mouthSmileR;
+            realtimeChannels.mouthGrin = frame.mouthGrin; realtimeChannels.mouthCat = frame.mouthCat;
+            realtimeChannels.mouthFrown = frame.mouthFrown; realtimeChannels.mouthPout = frame.mouthPout;
+            realtimeChannels.browHappyL = frame.browHappyL; realtimeChannels.browHappyR = frame.browHappyR;
+            realtimeChannels.browUpL = frame.browUpL; realtimeChannels.browUpR = frame.browUpR;
+            realtimeChannels.browDownL = frame.browDownL; realtimeChannels.browDownR = frame.browDownR;
+            realtimeChannels.browAngryL = frame.browAngryL; realtimeChannels.browAngryR = frame.browAngryR;
+            realtimeChannels.browSadL = frame.browSadL; realtimeChannels.browSadR = frame.browSadR;
+            realtimeChannels.eyeSmile = frame.eyeSmile; realtimeChannels.eyeGentleL = frame.eyeGentleL;
+            realtimeChannels.eyeGentleR = frame.eyeGentleR; realtimeChannels.eyeHalfL = frame.eyeHalfL;
+            realtimeChannels.eyeHalfR = frame.eyeHalfR; realtimeChannels.eyeSerious = frame.eyeSerious;
+            realtimeChannels.eyeSurprise = frame.eyeSurprise; realtimeChannels.eyeShy = frame.eyeShy;
+            realtimeChannels.eyeWinkL = frame.eyeWinkL; realtimeChannels.eyeWinkR = frame.eyeWinkR;
+            realtimeChannels.pupilSmall = frame.pupilSmall; realtimeChannels.blush = frame.blush;
+            realtimeChannels.pale = frame.pale; realtimeChannels.sweat = frame.sweat;
+            realtimeChannels.headPitchDeg = frame.headPitchDeg; realtimeChannels.headYawDeg = frame.headYawDeg;
+            realtimeChannels.headRollDeg = frame.headRollDeg; realtimeChannels.eyeYawDeg = frame.eyeYawDeg;
+            realtimeChannels.eyePitchDeg = frame.eyePitchDeg;
+            if (frame.arkitWeights != null && frame.arkitWeights.length > 0) {
+                activeArkitFrame = DigitalHumanArkitMapper.map(frame.arkitWeights, realtimeArkitFrame);
+                arkitRemainingSec = realtimeRemainingSec;
+            } else {
+                activeArkitFrame = null;
+                arkitRemainingSec = 0f;
+            }
+        }
+
+        synchronized void clearRealtimePerformance() {
+            realtimeChannels.active = false;
+            realtimeChannels.speaking = false;
+            realtimeSpeaking = false;
+            realtimeRemainingSec = 0f;
+            realtimeMoodId = null;
+            realtimeMoodIntensity = 0f;
+            realtimeChannels.moodIntensity = 0f;
+            activeArkitFrame = null;
+            arkitRemainingSec = 0f;
         }
 
         synchronized void applyAction(DigitalHumanAction a) {
@@ -634,11 +730,12 @@ public final class DigitalHumanClientController {
             boolean dead = entity.getHealth() <= 0.0f || entity.isDeadOrDying();
             boolean sleeping = entity.isSleeping();
             boolean hurt = entity.hurtTime > 0;
+            if (dead && realtimeChannels.active) clearRealtimePerformance();
 
             // Combine explicit speech/thinking with external pluggable providers (e.g. CChat) and live ARKit stream
             Snapshot providerSnap = pollProviders(entityId);
-            boolean speaking = !dead && !sleeping && (explicitSpeechActive || providerSnap.speaking()
-                    || explicitViseme != null || activeArkitFrame != null);
+            boolean speaking = !dead && !sleeping && resolveSpeaking(realtimeChannels.active, realtimeSpeaking,
+                    explicitSpeechActive, providerSnap.speaking(), explicitViseme != null, activeArkitFrame != null);
             boolean thinking = !dead && !sleeping && !speaking && (explicitThinking || providerSnap.thinking());
 
             // 1. Speech & mood signals
@@ -672,8 +769,13 @@ public final class DigitalHumanClientController {
                     syllablePulse = Mth.lerp(Mth.clamp(dt * 12.0f, 0.0f, 1.0f), syllablePulse, rawEnergy);
                     emphasisPulse = Math.max(emphasisPulse * Math.max(0.0f, 1.0f - dt * 2.8f), rawEmph * 0.85f);
                 } else {
-                    rawEnergy = targetVowel.pause() ? syllablePulse * 0.25f : syllablePulse;
+                    rawEnergy = resolveRealtimeSpeechEnergy(realtimeChannels.active, realtimeSpeaking,
+                            realtimeChannels.vocalEnergy,
+                            targetVowel.pause() ? syllablePulse * 0.25f : syllablePulse);
                     rawEmph = emphasisPulse;
+                }
+                if (realtimeChannels.active && realtimeSpeaking && activeArkitFrame == null) {
+                    syllablePulse = Mth.lerp(Mth.clamp(dt * 12f, 0f, 1f), syllablePulse, rawEnergy);
                 }
                 float energyRate = rawEnergy > smoothedVocalEnergy ? 10.0f : 4.5f;
                 smoothedVocalEnergy += (rawEnergy - smoothedVocalEnergy) * Mth.clamp(dt * energyRate, 0.0f, 1.0f);
@@ -702,10 +804,11 @@ public final class DigitalHumanClientController {
                 vocalEmphasis = Math.max(0.0f, vocalEmphasis - dt * 3.5f);
                 speechPauseSec = 0.0f;
                 targetVowel = VowelTarget.SILENT;
-                if (!dead && !sleeping && afterglowRemaining > 0.0f) {
+                if (!realtimeChannels.active && !dead && !sleeping && afterglowRemaining > 0.0f) {
                     afterglowRemaining = Math.max(0.0f, afterglowRemaining - dt);
                     phase = Phase.AFTERGLOW;
                 } else {
+                    if (realtimeChannels.active) afterglowRemaining = 0f;
                     phase = Phase.IDLE;
                 }
             }
@@ -719,6 +822,10 @@ public final class DigitalHumanClientController {
                 activeMood = new MoodResult(timelineKf.mood(), timelineKf.intensity());
             } else if (explicitMood != null) {
                 activeMood = new MoodResult(explicitMood, explicitMoodIntensity);
+            } else if (realtimeChannels.active && realtimeMoodId != null && !realtimeMoodId.isBlank()) {
+                DigitalHumanMood parsedRealtimeMood = DigitalHumanMood.parse(realtimeMoodId);
+                activeMood = parsedRealtimeMood == null ? MoodResult.NEUTRAL
+                        : new MoodResult(parsedRealtimeMood, Math.max(0.3f, realtimeMoodIntensity));
             } else if (autoMoodEnabled) {
                 activeMood = liveMood;
             } else {
@@ -736,7 +843,8 @@ public final class DigitalHumanClientController {
 
             float afterglowFactor = (AFTERGLOW_DURATION_SEC > 0f)
                     ? Mth.clamp(afterglowRemaining / AFTERGLOW_DURATION_SEC, 0f, 1f) : 0f;
-            boolean idleAmbient = (phase == Phase.IDLE && !dead && !sleeping && !hasExplicitMood);
+            boolean idleAmbient = shouldUseIdleAmbient(phase == Phase.IDLE, dead, sleeping,
+                    hasExplicitMood, realtimeChannels.active);
             float proximity = idleAmbient ? computeProximityWarmth(entity) : 0f;
             float ambientRain = idleAmbient ? computeAmbientRain(entity) : 0f;
             float ambientNight = idleAmbient ? computeAmbientNight(entity) : 0f;
@@ -770,7 +878,8 @@ public final class DigitalHumanClientController {
                     activeArkitFrame,
                     ambientRain,
                     ambientNight,
-                    ambientUsingItem);
+                    ambientUsingItem,
+                    realtimeChannels);
 
             faceSolver.step(dt, input);
             ResolvedMorphs resolved = DigitalHumanMorphResolver.resolve(handle);
@@ -779,6 +888,10 @@ public final class DigitalHumanClientController {
         }
 
         private void tickLeases(float dt) {
+            if (realtimeChannels.active) {
+                realtimeRemainingSec = decrementRealtimeTtl(realtimeRemainingSec, dt);
+                if (realtimeRemainingSec <= 0f) clearRealtimePerformance();
+            }
             if (activeTimeline != null) {
                 timelineElapsedSec += dt;
                 if (timelineElapsedSec >= activeTimeline.totalDurationSeconds()) {
@@ -787,7 +900,7 @@ public final class DigitalHumanClientController {
                     applyTimelineKeyframeIfChanged();
                 }
             }
-            if (activeArkitFrame != null) {
+            if (activeArkitFrame != null && !realtimeChannels.active) {
                 arkitRemainingSec -= dt;
                 if (arkitRemainingSec <= 0f) {
                     activeArkitFrame = null;
@@ -1050,11 +1163,11 @@ public final class DigitalHumanClientController {
         }
 
         private Map<String, Float> buildRawMorphMap() {
-            Map<String, Float> copy = new HashMap<>(rawMorphLeases.size());
+            rawMorphFrame.clear();
             for (Map.Entry<String, RawMorphLease> entry : rawMorphLeases.entrySet()) {
-                copy.put(entry.getKey(), entry.getValue().weight);
+                rawMorphFrame.put(entry.getKey(), entry.getValue().weight);
             }
-            return copy;
+            return rawMorphFrame;
         }
 
         synchronized String toStatusJson() {

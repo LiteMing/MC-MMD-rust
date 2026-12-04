@@ -63,12 +63,47 @@ public final class DigitalHumanArkitMapper {
     public static final int EMO_SURPRISED = 66;
     public static final int EMO_NEUTRAL = 67;
 
-    public record MappedFrame(
-            float vowelA, float vowelI, float vowelU, float vowelE, float vowelO,
-            float mouthSmileL, float mouthSmileR, float mouthFrown, float mouthPout,
-            float browUpL, float browUpR, float browDownL, float browDownR, float browSadL, float browSadR,
-            float eyeSmile, float eyeSurprise, float eyeWinkL, float eyeWinkR, float eyeHalfL, float eyeHalfR,
-            float blushBoost) {
+    public static final class MappedFrame {
+        private float vowelA, vowelI, vowelU, vowelE, vowelO;
+        private float mouthSmileL, mouthSmileR, mouthFrown, mouthPout;
+        private float browUpL, browUpR, browDownL, browDownR, browSadL, browSadR;
+        private float eyeSmile, eyeSurprise, eyeWinkL, eyeWinkR, eyeHalfL, eyeHalfR;
+        private float blushBoost;
+
+        public MappedFrame(float vowelA, float vowelI, float vowelU, float vowelE, float vowelO,
+                           float mouthSmileL, float mouthSmileR, float mouthFrown, float mouthPout,
+                           float browUpL, float browUpR, float browDownL, float browDownR,
+                           float browSadL, float browSadR, float eyeSmile, float eyeSurprise,
+                           float eyeWinkL, float eyeWinkR, float eyeHalfL, float eyeHalfR, float blushBoost) {
+            set(vowelA, vowelI, vowelU, vowelE, vowelO, mouthSmileL, mouthSmileR, mouthFrown, mouthPout,
+                    browUpL, browUpR, browDownL, browDownR, browSadL, browSadR, eyeSmile, eyeSurprise,
+                    eyeWinkL, eyeWinkR, eyeHalfL, eyeHalfR, blushBoost);
+        }
+
+        private void set(float vowelA, float vowelI, float vowelU, float vowelE, float vowelO,
+                         float mouthSmileL, float mouthSmileR, float mouthFrown, float mouthPout,
+                         float browUpL, float browUpR, float browDownL, float browDownR,
+                         float browSadL, float browSadR, float eyeSmile, float eyeSurprise,
+                         float eyeWinkL, float eyeWinkR, float eyeHalfL, float eyeHalfR, float blushBoost) {
+            this.vowelA = vowelA; this.vowelI = vowelI; this.vowelU = vowelU; this.vowelE = vowelE; this.vowelO = vowelO;
+            this.mouthSmileL = mouthSmileL; this.mouthSmileR = mouthSmileR; this.mouthFrown = mouthFrown; this.mouthPout = mouthPout;
+            this.browUpL = browUpL; this.browUpR = browUpR; this.browDownL = browDownL; this.browDownR = browDownR;
+            this.browSadL = browSadL; this.browSadR = browSadR; this.eyeSmile = eyeSmile; this.eyeSurprise = eyeSurprise;
+            this.eyeWinkL = eyeWinkL; this.eyeWinkR = eyeWinkR; this.eyeHalfL = eyeHalfL; this.eyeHalfR = eyeHalfR;
+            this.blushBoost = blushBoost;
+        }
+
+        public float vowelA() { return vowelA; } public float vowelI() { return vowelI; }
+        public float vowelU() { return vowelU; } public float vowelE() { return vowelE; }
+        public float vowelO() { return vowelO; } public float mouthSmileL() { return mouthSmileL; }
+        public float mouthSmileR() { return mouthSmileR; } public float mouthFrown() { return mouthFrown; }
+        public float mouthPout() { return mouthPout; } public float browUpL() { return browUpL; }
+        public float browUpR() { return browUpR; } public float browDownL() { return browDownL; }
+        public float browDownR() { return browDownR; } public float browSadL() { return browSadL; }
+        public float browSadR() { return browSadR; } public float eyeSmile() { return eyeSmile; }
+        public float eyeSurprise() { return eyeSurprise; } public float eyeWinkL() { return eyeWinkL; }
+        public float eyeWinkR() { return eyeWinkR; } public float eyeHalfL() { return eyeHalfL; }
+        public float eyeHalfR() { return eyeHalfR; } public float blushBoost() { return blushBoost; }
     }
 
     private DigitalHumanArkitMapper() {
@@ -79,35 +114,44 @@ public final class DigitalHumanArkitMapper {
      * Safe for arrays shorter or longer than 52 floats (missing indices default to 0).
      */
     public static MappedFrame map(float[] w) {
+        return map(w, null);
+    }
+
+    /** Maps into a caller-owned frame when supplied, avoiding a per-frame allocation. */
+    public static MappedFrame map(float[] w, MappedFrame reusable) {
+        MappedFrame result = reusable;
         if (w == null || w.length == 0) {
-            return new MappedFrame(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+            if (result == null) return new MappedFrame(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+            result.set(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+            return result;
         }
 
-        // Photorealistic MetaHuman (NeuroSync) outputs sit in ~0.08..0.38 during normal speech;
-        // expand with noise-floor deadzone + anime gamma curve so PMX faces read vividly in Minecraft.
-        float jawOpen = animeExpand(get(w, JAW_OPEN), 0.025f, 0.68f, 1.85f);
+        // Keep speech mouth motion close to the source signal. Large sub-linear gains make
+        // ordinary Claire/NeuroSync weights look like emphatic anime poses.
+        float jawOpen = animeExpand(get(w, JAW_OPEN), 0.025f, 1.05f, 1.40f);
         float mouthClose = get(w, MOUTH_CLOSE);
-        float funnel = animeExpand(get(w, MOUTH_FUNNEL), 0.03f, 0.72f, 1.70f);
-        float pucker = animeExpand(get(w, MOUTH_PUCKER), 0.03f, 0.72f, 1.70f);
-        float smileL = animeExpand(get(w, MOUTH_SMILE_L), 0.04f, 0.65f, 2.25f);
-        float smileR = animeExpand(get(w, MOUTH_SMILE_R), 0.04f, 0.65f, 2.25f);
+        float funnel = animeExpand(get(w, MOUTH_FUNNEL), 0.03f, 1.05f, 1.20f);
+        float pucker = animeExpand(get(w, MOUTH_PUCKER), 0.03f, 1.05f, 1.20f);
+        float smileL = animeExpand(get(w, MOUTH_SMILE_L), 0.04f, 1.10f, 1.45f);
+        float smileR = animeExpand(get(w, MOUTH_SMILE_R), 0.04f, 1.10f, 1.45f);
         float smileAvg = 0.5f * (smileL + smileR);
-        float stretchAvg = animeExpand(0.5f * (get(w, MOUTH_STRETCH_L) + get(w, MOUTH_STRETCH_R)), 0.03f, 0.70f, 1.80f);
-        float frownAvg = animeExpand(0.5f * (get(w, MOUTH_FROWN_L) + get(w, MOUTH_FROWN_R)), 0.04f, 0.65f, 2.35f);
-        float cheekPuff = animeExpand(get(w, CHEEK_PUFF), 0.04f, 0.70f, 1.90f);
+        float stretchAvg = animeExpand(0.5f * (get(w, MOUTH_STRETCH_L) + get(w, MOUTH_STRETCH_R)), 0.03f, 1.05f, 1.30f);
+        float frownAvg = animeExpand(0.5f * (get(w, MOUTH_FROWN_L) + get(w, MOUTH_FROWN_R)), 0.04f, 1.05f, 1.45f);
+        float cheekPuff = animeExpand(get(w, CHEEK_PUFF), 0.04f, 1.05f, 1.25f);
         float cheekSquint = animeExpand(0.5f * (get(w, CHEEK_SQUINT_L) + get(w, CHEEK_SQUINT_R)), 0.03f, 0.65f, 2.30f);
 
-        float lowerDownAvg = animeExpand(0.5f * (get(w, MOUTH_LOWER_DOWN_L) + get(w, MOUTH_LOWER_DOWN_R)), 0.08f, 0.78f, 1.15f);
-        float upperUpAvg = animeExpand(0.5f * (get(w, MOUTH_UPPER_UP_L) + get(w, MOUTH_UPPER_UP_R)), 0.06f, 0.75f, 1.10f);
+        float lowerDownAvg = animeExpand(0.5f * (get(w, MOUTH_LOWER_DOWN_L) + get(w, MOUTH_LOWER_DOWN_R)), 0.08f, 1.05f, 1.15f);
+        float upperUpAvg = animeExpand(0.5f * (get(w, MOUTH_UPPER_UP_L) + get(w, MOUTH_UPPER_UP_R)), 0.06f, 1.05f, 1.15f);
 
         // 1. Vowels (A/I/U/E/O) calibrated for crisp anime lip-sync (supports both jaw-driven NeuroSync and lip-driven LAM-A2E)
         float openDrive = Math.max(jawOpen, Math.max(lowerDownAvg * 0.88f, upperUpAvg * 0.55f));
         float effectiveOpen = clamp01(openDrive * (1.0f - 0.60f * mouthClose));
-        float vowelO = clamp01(effectiveOpen * (0.55f * funnel + 0.45f * pucker) * 1.30f);
-        float vowelU = clamp01((pucker * 0.85f + funnel * 0.35f) * (1.0f - 0.50f * effectiveOpen));
+        float roundedDrive = clamp01(0.55f * funnel + 0.45f * pucker);
+        float vowelO = clamp01(effectiveOpen * roundedDrive * 1.30f);
+        float vowelU = clamp01((pucker * 0.85f + funnel * 0.35f) * (1.0f - effectiveOpen));
         float vowelI = clamp01((stretchAvg * 0.80f + smileAvg * 0.35f) * (1.0f - 0.45f * effectiveOpen));
         float vowelE = clamp01(effectiveOpen * (0.55f * stretchAvg + 0.40f * smileAvg) * 1.25f);
-        float vowelA = clamp01(effectiveOpen * 1.05f - 0.50f * vowelO - 0.30f * vowelE);
+        float vowelA = clamp01(effectiveOpen * 1.05f * (1.0f - roundedDrive) - 0.30f * vowelE);
 
         // 2. Mouth expressions
         float mouthSmileL = clamp01(smileL);
@@ -137,14 +181,16 @@ public final class DigitalHumanArkitMapper {
         float squintR = animeExpand(get(w, EYE_SQUINT_R), 0.03f, 0.68f, 2.20f);
         float wideAvg = animeExpand(0.5f * (get(w, EYE_WIDE_L) + get(w, EYE_WIDE_R)), 0.03f, 0.65f, 2.40f);
 
-        float eyeSmile = clamp01(Math.max(cheekSquint * 0.72f, smileAvg * 0.42f) * (1.0f - 0.65f * wideAvg));
+        float expressionSmile = 0.5f * (animeExpand(get(w, MOUTH_SMILE_L), 0.04f, 0.65f, 2.25f)
+                + animeExpand(get(w, MOUTH_SMILE_R), 0.04f, 0.65f, 2.25f));
+        float eyeSmile = clamp01(Math.max(cheekSquint * 0.72f, expressionSmile * 0.42f) * (1.0f - 0.65f * wideAvg));
         float eyeSurprise = clamp01(wideAvg);
         float eyeWinkL = clamp01(blinkL);
         float eyeWinkR = clamp01(blinkR);
         float eyeHalfL = clamp01(squintL * 0.85f * (1.0f - eyeSmile));
         float eyeHalfR = clamp01(squintR * 0.85f * (1.0f - eyeSmile));
 
-        float blushBoost = clamp01(cheekSquint * 0.50f * smileAvg);
+        float blushBoost = clamp01(cheekSquint * 0.50f * expressionSmile);
 
         // 5. Optional NeuroSync 68-dim emotion tail (61..67) -> contrast-boosted anime accents
         if (w.length >= 68) {
@@ -155,9 +201,12 @@ public final class DigitalHumanArkitMapper {
             float emoHappy = animeExpand(Math.max(0f, get(w, EMO_HAPPY) - baseline), 0.02f, 0.68f, 2.40f);
             float emoSad = animeExpand(Math.max(0f, get(w, EMO_SAD) - baseline), 0.02f, 0.68f, 2.40f);
             float emoSurprised = animeExpand(Math.max(0f, get(w, EMO_SURPRISED) - baseline), 0.02f, 0.68f, 2.40f);
+            float emoAngryMouth = animeExpand(Math.max(0f, get(w, EMO_ANGRY) - baseline), 0.02f, 1.05f, 1.25f);
+            float emoHappyMouth = animeExpand(Math.max(0f, get(w, EMO_HAPPY) - baseline), 0.02f, 1.05f, 1.25f);
+            float emoSadMouth = animeExpand(Math.max(0f, get(w, EMO_SAD) - baseline), 0.02f, 1.05f, 1.25f);
             eyeSmile = clamp01(Math.max(eyeSmile, emoHappy * 0.72f));
-            mouthSmileL = clamp01(Math.max(mouthSmileL, emoHappy * 0.60f));
-            mouthSmileR = clamp01(Math.max(mouthSmileR, emoHappy * 0.60f));
+            mouthSmileL = clamp01(Math.max(mouthSmileL, emoHappyMouth * 0.55f));
+            mouthSmileR = clamp01(Math.max(mouthSmileR, emoHappyMouth * 0.55f));
             blushBoost = clamp01(Math.max(blushBoost, emoHappy * 0.55f));
             eyeSurprise = clamp01(Math.max(eyeSurprise, emoSurprised * 0.78f));
             browUpL = clamp01(Math.max(browUpL, emoSurprised * 0.65f));
@@ -167,15 +216,16 @@ public final class DigitalHumanArkitMapper {
             float sadFear = Math.max(emoSad, emoFearful);
             browSadL = clamp01(Math.max(browSadL, sadFear * 0.75f));
             browSadR = clamp01(Math.max(browSadR, sadFear * 0.75f));
-            mouthFrown = clamp01(Math.max(mouthFrown, Math.max(emoAngry, emoSad) * 0.60f));
+            mouthFrown = clamp01(Math.max(mouthFrown, Math.max(emoAngryMouth, emoSadMouth) * 0.55f));
         }
 
-        return new MappedFrame(
-                vowelA, vowelI, vowelU, vowelE, vowelO,
-                mouthSmileL, mouthSmileR, mouthFrown, mouthPout,
-                browUpL, browUpR, browDownL, browDownR, browSadL, browSadR,
-                eyeSmile, eyeSurprise, eyeWinkL, eyeWinkR, eyeHalfL, eyeHalfR,
-                blushBoost);
+        if (result == null) return new MappedFrame(vowelA, vowelI, vowelU, vowelE, vowelO,
+                mouthSmileL, mouthSmileR, mouthFrown, mouthPout, browUpL, browUpR, browDownL, browDownR,
+                browSadL, browSadR, eyeSmile, eyeSurprise, eyeWinkL, eyeWinkR, eyeHalfL, eyeHalfR, blushBoost);
+        result.set(vowelA, vowelI, vowelU, vowelE, vowelO, mouthSmileL, mouthSmileR, mouthFrown, mouthPout,
+                browUpL, browUpR, browDownL, browDownR, browSadL, browSadR, eyeSmile, eyeSurprise,
+                eyeWinkL, eyeWinkR, eyeHalfL, eyeHalfR, blushBoost);
+        return result;
     }
 
     private static float get(float[] arr, int index) {
@@ -190,6 +240,6 @@ public final class DigitalHumanArkitMapper {
     }
 
     private static float clamp01(float v) {
-        return Math.max(0.0f, Math.min(1.0f, v));
+        return Float.isFinite(v) ? Math.max(0.0f, Math.min(1.0f, v)) : 0.0f;
     }
 }

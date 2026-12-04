@@ -42,6 +42,24 @@ public final class DigitalHumanApi {
     private DigitalHumanApi() {
     }
 
+    /** Reusable mutable frame for allocation-free client render-loop updates. Angles are degrees. */
+    public static final class RealtimePerformance {
+        public boolean speaking;
+        public float[] arkitWeights;
+        public String moodId;
+        public float moodIntensity;
+        public float vowelA, vowelI, vowelU, vowelE, vowelO;
+        public float vocalEnergy;
+        public float mouthSmileL, mouthSmileR, mouthGrin, mouthCat, mouthFrown, mouthPout;
+        public float browHappyL, browHappyR, browUpL, browUpR, browDownL, browDownR;
+        public float browAngryL, browAngryR, browSadL, browSadR;
+        public float eyeSmile, eyeGentleL, eyeGentleR, eyeHalfL, eyeHalfR, eyeSerious;
+        public float eyeSurprise, eyeShy, eyeWinkL, eyeWinkR, pupilSmall;
+        public float blush, pale, sweat;
+        public float headPitchDeg, headYawDeg, headRollDeg, eyeYawDeg, eyePitchDeg;
+        public float ttlSeconds = 0.20f;
+    }
+
     // ==================== Capability & Introspection (Rhino-safe) ====================
 
     /** Returns true if this entity is a LivingEntity capable of receiving digital-human directives. */
@@ -175,6 +193,21 @@ public final class DigitalHumanApi {
             return true;
         }
         return stopSpeech(entity);
+    }
+
+    /** Atomically replaces a client-side real-time performance frame. Reuse the frame instance. */
+    public static boolean pushRealtimePerformance(LivingEntity entity, RealtimePerformance frame) {
+        if (entity == null || frame == null) return false;
+        if (!entity.level().isClientSide()) return false;
+        DigitalHumanClientController.receiveRealtimePerformance(entity.getUUID(), frame);
+        return true;
+    }
+
+    /** Releases the real-time frame and lets the solver's springs return channels to neutral. */
+    public static void clearRealtimePerformance(LivingEntity entity) {
+        if (entity != null && entity.level().isClientSide()) {
+            DigitalHumanClientController.clearRealtimePerformance(entity.getUUID());
+        }
     }
 
     /** Directly drives any raw PMX/VRM morph by name (e.g. "照れ", "星目", "ハイライト消し", "ω"). */

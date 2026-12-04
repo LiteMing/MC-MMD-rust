@@ -203,6 +203,149 @@ class DigitalHumanFoundationTest {
     }
 
     @Test
+    void realtimePerformanceChannelsBlendInIdleAndRespectExplicitMoodPriority() {
+        DigitalHumanFaceSolver.ContinuousChannels continuous = new DigitalHumanFaceSolver.ContinuousChannels();
+        continuous.active = true;
+        continuous.mouthSmileL = 0.92f;
+        continuous.mouthSmileR = 0.68f;
+        continuous.eyeShy = 0.88f;
+        continuous.browUpL = 0.74f;
+        continuous.headPitchDeg = 45f;
+        float[] arkitWeights = new float[52];
+        arkitWeights[17] = 0.92f;
+        DigitalHumanArkitMapper.MappedFrame arkit = DigitalHumanArkitMapper.map(arkitWeights);
+        FrameInput realtimeIdle = new FrameInput(Phase.IDLE, MoodResult.NEUTRAL, false,
+                VowelTarget.SILENT, false, 0f, 0f, 0f, 0f, false, false, false, 11, 1f,
+                0f, 0f, 0f, 0f, 0f, 0f, 0f, Map.of(), arkit, 0f, 0f, false, continuous);
+        DigitalHumanFaceSolver solver = new DigitalHumanFaceSolver();
+        ResolvedWeights output = null;
+        for (int i = 0; i < 60; i++) output = solver.step(1f / 60f, realtimeIdle);
+        assertNotNull(output);
+        assertTrue(output.eyeShy > 0.75f, "A non-speaking realtime frame must keep driving continuous emotion channels");
+        assertTrue(output.mouthSmileL > 0.2f, "ARKit mouth opening shares the existing expression budget");
+        assertTrue(output.vowelA > 0.1f, "ARKit mouth motion remains active during an IDLE emotion afterglow");
+        assertTrue(output.mouthSmileL <= 1f && output.eyeShy <= 1f,
+                "Continuous channels still pass through anatomical arbitration");
+        assertTrue(Math.abs(solver.poseOffsets().headPitchRad()) < 0.5f,
+                "Semantic degree offsets are clamped before entering the pose spring");
+
+        DigitalHumanFaceSolver.ContinuousChannels overridden = new DigitalHumanFaceSolver.ContinuousChannels();
+        overridden.active = true;
+        overridden.eyeShy = 1f;
+        FrameInput explicitMood = new FrameInput(Phase.IDLE, new MoodResult(DigitalHumanMood.HAPPY, 0.9f), true,
+                VowelTarget.SILENT, false, 0f, 0f, 0f, 0f, false, false, false, 12, 1f,
+                0f, 0f, 0f, 0f, 0f, 0f, 0f, Map.of(), null, 0f, 0f, false, overridden);
+        DigitalHumanFaceSolver explicitSolver = new DigitalHumanFaceSolver();
+        for (int i = 0; i < 60; i++) output = explicitSolver.step(1f / 60f, explicitMood);
+        assertEquals(0f, output.eyeShy, 0.01f, "Explicit moods retain priority over realtime channels");
+
+        float[] malformedArkit = new float[52];
+        malformedArkit[17] = Float.NaN;
+        assertEquals(0f, DigitalHumanArkitMapper.map(malformedArkit).vowelA(), 0f,
+                "Non-finite external weights are sanitized before they reach face springs");
+    }
+
+    @Test
+    void automaticMoodRestoresEyesAndHeadWithoutChangingRealtimeMouth() {
+        var realtime = new DigitalHumanFaceSolver.ContinuousChannels();
+        realtime.active = true;
+        realtime.speaking = true;
+        float[] weights = new float[52];
+        weights[17] = 0.95f;
+        weights[19] = 1f;
+        weights[20] = 1f;
+        var arkit = DigitalHumanArkitMapper.map(weights);
+        var neutral = new DigitalHumanFaceSolver();
+        var curious = new DigitalHumanFaceSolver();
+        var neutralInput = new FrameInput(Phase.SPEAKING, MoodResult.NEUTRAL, false,
+                VowelTarget.SILENT, false, 0f, 0f, 0f, 0f, false, false, false, 11, 1f,
+                0f, 0f, 0f, 0f, 0f, 0f, 0f, Map.of(), arkit, 0f, 0f, false, realtime);
+        var curiousInput = new FrameInput(Phase.SPEAKING, new MoodResult(DigitalHumanMood.CURIOUS, 0.9f), false,
+                VowelTarget.SILENT, false, 0f, 0f, 0f, 0f, false, false, false, 11, 1f,
+                0f, 0f, 0f, 0f, 0f, 0f, 0f, Map.of(), arkit, 0f, 0f, false, realtime);
+        for (int i = 0; i < 60; i++) {
+            neutral.step(1f / 60f, neutralInput);
+            curious.step(1f / 60f, curiousInput);
+        }
+        var baseline = neutral.currentWeights();
+        var expression = curious.currentWeights();
+        assertTrue(expression.browUpR > baseline.browUpR + 0.2f);
+        assertTrue(expression.eyeSurprise > baseline.eyeSurprise + 0.2f);
+        assertTrue(Math.abs(curious.poseOffsets().headRollRad() - neutral.poseOffsets().headRollRad()) > 0.015f);
+        assertEquals(baseline.vowelO, expression.vowelO);
+        assertEquals(baseline.vowelU, expression.vowelU);
+        assertEquals(baseline.vowelA, expression.vowelA);
+        assertEquals(baseline.mouthSmile, expression.mouthSmile);
+        assertTrue(expression.vowelO > 0.85f);
+    }
+
+    @Test
+    void vocalAccentRequiresAnActiveTaggedMood() {
+        DigitalHumanFaceSolver.ContinuousChannels neutral = new DigitalHumanFaceSolver.ContinuousChannels();
+        neutral.active = true;
+        neutral.speaking = true;
+        neutral.vocalEnergy = 1f;
+        DigitalHumanFaceSolver neutralSolver = new DigitalHumanFaceSolver();
+        ResolvedWeights output = null;
+        FrameInput neutralSpeech = new FrameInput(Phase.IDLE, MoodResult.NEUTRAL, false,
+                VowelTarget.SILENT, false, 0f, 0f, 0f, 0f, false, false, false, 13, 1f,
+                0f, 0f, 0f, 0f, 0f, 0f, 0f, Map.of(), null, 0f, 0f, false, neutral);
+        for (int i = 0; i < 60; i++) output = neutralSolver.step(1f / 60f, neutralSpeech);
+        assertEquals(0f, output.eyeSurprise, 0.001f);
+        assertEquals(0f, output.browUpL, 0.001f);
+
+        neutral.moodIntensity = 0.8f;
+        DigitalHumanFaceSolver taggedSolver = new DigitalHumanFaceSolver();
+        for (int i = 0; i < 60; i++) output = taggedSolver.step(1f / 60f, neutralSpeech);
+        assertTrue(output.eyeSurprise > 0.05f);
+        assertTrue(output.browUpL > 0.05f);
+    }
+
+    @Test
+    void silentRealtimeAfterglowStaysIdleAndTtlExpiresWithoutSpeechFallback() {
+        assertFalse(DigitalHumanClientController.resolveSpeaking(true, false, true, true, true, true),
+                "An active silent afterglow must hold IDLE even if stale speech or ARKit sources exist");
+        assertTrue(DigitalHumanClientController.resolveSpeaking(true, true, false, false, false, false));
+        assertTrue(DigitalHumanClientController.resolveSpeaking(false, false, false, true, false, false),
+                "Legacy callers retain their speaking sources without a realtime frame");
+        assertEquals(0f, DigitalHumanClientController.decrementRealtimeTtl(0.03f, 0.05f));
+        assertEquals(0.15f, DigitalHumanClientController.decrementRealtimeTtl(0.20f, 0.05f), 0.0001f);
+        assertFalse(DigitalHumanClientController.shouldUseIdleAmbient(true, false, false, false, true),
+                "Realtime afterglow must not acquire proximity warmth or environmental smiles");
+        assertTrue(DigitalHumanClientController.shouldUseIdleAmbient(true, false, false, false, false));
+        assertEquals(0.82f, DigitalHumanClientController.resolveRealtimeSpeechEnergy(true, true, 0.82f, 0f));
+        assertEquals(0f, DigitalHumanClientController.resolveRealtimeSpeechEnergy(true, false, 0.82f, 0f));
+    }
+
+    @Test
+    void continuousChannelsRespectExpressionScaleAndMouthArbitrationIncludesSplitSmiles() {
+        DigitalHumanFaceSolver.ContinuousChannels continuous = new DigitalHumanFaceSolver.ContinuousChannels();
+        continuous.active = true;
+        continuous.mouthSmileL = 0.8f;
+        continuous.mouthSmileR = 0.8f;
+        continuous.mouthGrin = 0.75f;
+        continuous.mouthFrown = 0.75f;
+        continuous.browHappyL = 0.8f;
+        FrameInput scaled = new FrameInput(Phase.IDLE, MoodResult.NEUTRAL, false, VowelTarget.SILENT,
+                false, 0f, 0f, 0f, 0f, false, false, false, 13, 0.5f, 0f, 0f,
+                0f, 0f, 0f, 0f, 0f, Map.of(), null, 0f, 0f, false, continuous);
+        DigitalHumanFaceSolver solver = new DigitalHumanFaceSolver();
+        ResolvedWeights weights = null;
+        for (int i = 0; i < 60; i++) weights = solver.step(1f / 60f, scaled);
+        assertNotNull(weights);
+        assertTrue(weights.browHappyL <= 0.51f, "Continuous expressions follow expressionScale");
+        assertTrue(Math.max(weights.mouthSmile, (weights.mouthSmileL + weights.mouthSmileR) * 0.5f)
+                + weights.mouthGrin + weights.mouthCat + weights.mouthFrown + weights.mouthPout <= 1.06f);
+
+        ResolvedWeights direct = new ResolvedWeights();
+        direct.mouthSmileL = 0.9f; direct.mouthSmileR = 0.9f;
+        direct.mouthGrin = 0.7f; direct.mouthFrown = 0.7f;
+        DigitalHumanFaceSolver.arbitrate(direct);
+        assertTrue(Math.max(direct.mouthSmile, (direct.mouthSmileL + direct.mouthSmileR) * 0.5f)
+                + direct.mouthGrin + direct.mouthCat + direct.mouthFrown + direct.mouthPout <= 1.051f);
+    }
+
+    @Test
     void digitalHumanActionNetworkRoundTrip() {
         UUID id = UUID.randomUUID();
         DigitalHumanAction original = DigitalHumanAction.playGesture(id, "挥手", 0.55f, true, 0.25f, 4.5f, "jev:turn1");
@@ -258,6 +401,61 @@ class DigitalHumanFoundationTest {
         assertNotNull(out);
         assertTrue(out.vowelA > 0.45f, "ARKit frame should drive solver vowelA, got " + out.vowelA);
         assertTrue(out.eyeSurprise > 0.40f, "ARKit frame should drive solver eyeSurprise, got " + out.eyeSurprise);
+    }
+
+    @Test
+    void moderateArkitMouthWeightsStayNaturalAndRespectExpressionScale() {
+        float[] moderateFrame = new float[52];
+        moderateFrame[DigitalHumanArkitMapper.JAW_OPEN] = 0.20f;
+        moderateFrame[DigitalHumanArkitMapper.MOUTH_SMILE_L] = 0.20f;
+        moderateFrame[DigitalHumanArkitMapper.MOUTH_SMILE_R] = 0.20f;
+        DigitalHumanArkitMapper.MappedFrame mapped = DigitalHumanArkitMapper.map(moderateFrame);
+
+        assertTrue(mapped.vowelA() < 0.30f, "Moderate jaw input must not become a wide-open vowel");
+        assertTrue(mapped.mouthSmileL() < 0.25f && mapped.mouthSmileR() < 0.25f,
+                "Moderate smile input must remain a subtle mouth-corner motion");
+
+        FrameInput fullScale = new FrameInput(Phase.IDLE, MoodResult.NEUTRAL, false, VowelTarget.SILENT,
+                false, 0f, 0f, 0f, 0f, false, false, false, 17, 1.0f, 0f, 0f,
+                0f, 0f, 0f, 0f, 0f, java.util.Map.of(), mapped);
+        FrameInput halfScale = new FrameInput(Phase.IDLE, MoodResult.NEUTRAL, false, VowelTarget.SILENT,
+                false, 0f, 0f, 0f, 0f, false, false, false, 17, 0.5f, 0f, 0f,
+                0f, 0f, 0f, 0f, 0f, java.util.Map.of(), mapped);
+        DigitalHumanFaceSolver fullSolver = new DigitalHumanFaceSolver();
+        DigitalHumanFaceSolver halfSolver = new DigitalHumanFaceSolver();
+        ResolvedWeights full = null;
+        ResolvedWeights half = null;
+        for (int i = 0; i < 90; i++) {
+            full = fullSolver.step(1f / 60f, fullScale);
+            half = halfSolver.step(1f / 60f, halfScale);
+        }
+        assertNotNull(full);
+        assertNotNull(half);
+        assertEquals(full.vowelA * 0.5f, half.vowelA, 0.015f,
+                "ARKit vowel motion must respect expressionScale");
+    }
+
+    @Test
+    void roundedArkitMouthSelectsOpenOOverClosedUAndCapsCombinedVowels() {
+        float[] roundedFrame = new float[52];
+        roundedFrame[DigitalHumanArkitMapper.JAW_OPEN] = 0.80f;
+        roundedFrame[DigitalHumanArkitMapper.MOUTH_FUNNEL] = 0.80f;
+        roundedFrame[DigitalHumanArkitMapper.MOUTH_PUCKER] = 0.80f;
+        DigitalHumanArkitMapper.MappedFrame mapped = DigitalHumanArkitMapper.map(roundedFrame);
+        assertTrue(mapped.vowelO() > 0.75f, "An open rounded source should select vowelO");
+        assertTrue(mapped.vowelO() > mapped.vowelU(), "Open O should not stack with closed U");
+        assertTrue(mapped.vowelU() < 0.05f, "Closed U should fade as jaw opening reaches its maximum");
+        assertTrue(mapped.vowelA() < 0.15f, "Rounded articulation should suppress the wide A shape");
+
+        DigitalHumanFaceSolver.ResolvedWeights weights = new DigitalHumanFaceSolver.ResolvedWeights();
+        weights.vowelA = 0.72f;
+        weights.vowelI = 0.48f;
+        weights.vowelU = 0.64f;
+        weights.vowelE = 0.52f;
+        weights.vowelO = 0.82f;
+        DigitalHumanFaceSolver.arbitrate(weights);
+        float total = weights.vowelA + weights.vowelI + weights.vowelU + weights.vowelE + weights.vowelO;
+        assertEquals(1.15f, total, 0.001f, "Vowel morphs share a bounded mouth-motion budget");
     }
 
     @Test

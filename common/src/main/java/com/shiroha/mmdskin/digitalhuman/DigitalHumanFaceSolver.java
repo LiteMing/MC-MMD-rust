@@ -57,9 +57,45 @@ public final class DigitalHumanFaceSolver {
             MappedFrame arkitFrame,
             float ambientRain,
             float ambientNight,
-            boolean ambientUsingItem) {
+            boolean ambientUsingItem,
+            ContinuousChannels continuousChannels) {
 
-        /** Backward-compatible constructor without ambient environment hints. */
+        /** Backward-compatible constructor without continuous performance channels. */
+        public FrameInput(
+                Phase phase,
+                MoodResult mood,
+                boolean explicitMoodActive,
+                VowelTarget vowel,
+                boolean explicitVisemeActive,
+                float syllablePulse,
+                float emphasisPulse,
+                float afterglowFactor,
+                float proximityWarmth,
+                boolean hurt,
+                boolean sleeping,
+                boolean dead,
+                int entitySeed,
+                float expressionScale,
+                float explicitWinkL,
+                float explicitWinkR,
+                float extraHeadPitchRad,
+                float extraHeadYawRad,
+                float extraHeadRollRad,
+                float extraEyePitchRad,
+                float extraEyeYawRad,
+                Map<String, Float> rawMorphTargets,
+                MappedFrame arkitFrame,
+                float ambientRain,
+                float ambientNight,
+                boolean ambientUsingItem) {
+            this(phase, mood, explicitMoodActive, vowel, explicitVisemeActive, syllablePulse, emphasisPulse,
+                    afterglowFactor, proximityWarmth, hurt, sleeping, dead, entitySeed, expressionScale,
+                    explicitWinkL, explicitWinkR, extraHeadPitchRad, extraHeadYawRad, extraHeadRollRad,
+                    extraEyePitchRad, extraEyeYawRad, rawMorphTargets, arkitFrame, ambientRain, ambientNight,
+                    ambientUsingItem, null);
+        }
+
+        /** Backward-compatible constructor without ambient environment hints or continuous channels. */
         public FrameInput(
                 Phase phase,
                 MoodResult mood,
@@ -87,7 +123,7 @@ public final class DigitalHumanFaceSolver {
             this(phase, mood, explicitMoodActive, vowel, explicitVisemeActive, syllablePulse, emphasisPulse,
                     afterglowFactor, proximityWarmth, hurt, sleeping, dead, entitySeed, expressionScale,
                     explicitWinkL, explicitWinkR, extraHeadPitchRad, extraHeadYawRad, extraHeadRollRad,
-                    extraEyePitchRad, extraEyeYawRad, rawMorphTargets, arkitFrame, 0.0f, 0.0f, false);
+                    extraEyePitchRad, extraEyeYawRad, rawMorphTargets, arkitFrame, 0.0f, 0.0f, false, null);
         }
 
         /** Backward-compatible constructor without ARKit stream frame. */
@@ -137,6 +173,22 @@ public final class DigitalHumanFaceSolver {
                     afterglowFactor, proximityWarmth, hurt, sleeping, dead, entitySeed,
                     1.0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, Map.of());
         }
+    }
+
+    /** Mutable semantic channels copied into entity-owned storage by the API controller. */
+    public static final class ContinuousChannels {
+        public boolean active;
+        public boolean speaking;
+        public float moodIntensity;
+        public float vowelA, vowelI, vowelU, vowelE, vowelO;
+        public float vocalEnergy;
+        public float mouthSmileL, mouthSmileR, mouthGrin, mouthCat, mouthFrown, mouthPout;
+        public float browHappyL, browHappyR, browUpL, browUpR, browDownL, browDownR;
+        public float browAngryL, browAngryR, browSadL, browSadR;
+        public float eyeSmile, eyeGentleL, eyeGentleR, eyeHalfL, eyeHalfR, eyeSerious;
+        public float eyeSurprise, eyeShy, eyeWinkL, eyeWinkR, pupilSmall;
+        public float blush, pale, sweat;
+        public float headPitchDeg, headYawDeg, headRollDeg, eyeYawDeg, eyePitchDeg;
     }
 
     public record PoseOffsets(
@@ -282,6 +334,8 @@ public final class DigitalHumanFaceSolver {
     private final ResolvedWeights targets = new ResolvedWeights();
     private final ResolvedWeights output = new ResolvedWeights();
     private final Set<Integer> touchedMorphs = new HashSet<>();
+    private final Set<Integer> writtenMorphs = new HashSet<>();
+    private final float[] poseBias = new float[5];
 
     private float lifeClock;
     private float glanceTimer = 2.0f;
@@ -323,11 +377,11 @@ public final class DigitalHumanFaceSolver {
         // 1. Speech lip-sync vowels (ARKit/NeuroSync > explicit viseme > text-driven vowel target)
         if (in.arkitFrame() != null) {
             MappedFrame af = in.arkitFrame();
-            targets.vowelA = clamp01(af.vowelA());
-            targets.vowelI = clamp01(af.vowelI());
-            targets.vowelU = clamp01(af.vowelU());
-            targets.vowelE = clamp01(af.vowelE());
-            targets.vowelO = clamp01(af.vowelO());
+            targets.vowelA = clamp01(af.vowelA() * scale);
+            targets.vowelI = clamp01(af.vowelI() * scale);
+            targets.vowelU = clamp01(af.vowelU() * scale);
+            targets.vowelE = clamp01(af.vowelE() * scale);
+            targets.vowelO = clamp01(af.vowelO() * scale);
         } else if (in.explicitVisemeActive() && in.vowel() != null) {
             VowelTarget v = in.vowel();
             targets.vowelA = clamp01(v.a());
@@ -362,16 +416,24 @@ public final class DigitalHumanFaceSolver {
         float tiltSign = ((in.entitySeed() & 1) == 0) ? 1.0f : -1.0f;
 
         // 3. Populate vivid anime-calibrated mood channels
+        ContinuousChannels continuous = in.continuousChannels();
+        boolean realtimeMood = continuous != null && continuous.active && !in.explicitMoodActive();
+        boolean continuousOwnsMood = realtimeMood && continuous.moodIntensity > 0.001f;
         if (in.phase() == Phase.THINKING && !in.explicitMoodActive()) {
             targets.browSadL = 0.48f * exprGain;
             targets.browUpR = 0.56f * exprGain;
             targets.eyeHalfL = 0.48f * exprGain;
             targets.eyeHalfR = 0.48f * exprGain;
             targets.mouthPout = 0.42f * exprGain;
-        } else if (exprGain > 0.01f) {
+        } else if (!continuousOwnsMood && exprGain > 0.01f) {
             float effectiveGain = (in.arkitFrame() != null && !in.explicitMoodActive() && mood == DigitalHumanMood.NEUTRAL)
                     ? exprGain * 0.35f : exprGain;
-            applyMoodTargets(mood, effectiveGain, in.phase() == Phase.SPEAKING, tiltSign, dt, in.entitySeed());
+            applyMoodTargets(mood, effectiveGain, in.phase() == Phase.SPEAKING, tiltSign, dt, in.entitySeed(),
+                    !realtimeMood);
+            if (realtimeMood) {
+                targets.mouthSmile = targets.mouthSmileL = targets.mouthSmileR = 0f;
+                targets.mouthGrin = targets.mouthCat = targets.mouthFrown = targets.mouthPout = 0f;
+            }
         }
 
         // 4. Conversational brow & eye emphasis synced with speaking syllables (skipped when ARKit drives brows)
@@ -468,6 +530,56 @@ public final class DigitalHumanFaceSolver {
             targets.blush = Math.max(targets.blush, af.blushBoost() * scale);
         }
 
+        if (continuous != null && continuous.active && continuous.speaking && in.arkitFrame() == null) {
+            targets.vowelA = Math.max(targets.vowelA, clamp01(continuous.vowelA) * scale);
+            targets.vowelI = Math.max(targets.vowelI, clamp01(continuous.vowelI) * scale);
+            targets.vowelU = Math.max(targets.vowelU, clamp01(continuous.vowelU) * scale);
+            targets.vowelE = Math.max(targets.vowelE, clamp01(continuous.vowelE) * scale);
+            targets.vowelO = Math.max(targets.vowelO, clamp01(continuous.vowelO) * scale);
+        }
+        if (continuous != null && continuous.active && !in.explicitMoodActive()) {
+            targets.mouthSmileL = Math.max(targets.mouthSmileL, clamp01(continuous.mouthSmileL) * scale);
+            targets.mouthSmileR = Math.max(targets.mouthSmileR, clamp01(continuous.mouthSmileR) * scale);
+            targets.mouthGrin = Math.max(targets.mouthGrin, clamp01(continuous.mouthGrin) * scale);
+            targets.mouthCat = Math.max(targets.mouthCat, clamp01(continuous.mouthCat) * scale);
+            targets.mouthFrown = Math.max(targets.mouthFrown, clamp01(continuous.mouthFrown) * scale);
+            targets.mouthPout = Math.max(targets.mouthPout, clamp01(continuous.mouthPout) * scale);
+            targets.browHappyL = Math.max(targets.browHappyL, clamp01(continuous.browHappyL) * scale);
+            targets.browHappyR = Math.max(targets.browHappyR, clamp01(continuous.browHappyR) * scale);
+            targets.browUpL = Math.max(targets.browUpL, clamp01(continuous.browUpL) * scale);
+            targets.browUpR = Math.max(targets.browUpR, clamp01(continuous.browUpR) * scale);
+            targets.browDownL = Math.max(targets.browDownL, clamp01(continuous.browDownL) * scale);
+            targets.browDownR = Math.max(targets.browDownR, clamp01(continuous.browDownR) * scale);
+            targets.browAngryL = Math.max(targets.browAngryL, clamp01(continuous.browAngryL) * scale);
+            targets.browAngryR = Math.max(targets.browAngryR, clamp01(continuous.browAngryR) * scale);
+            targets.browSadL = Math.max(targets.browSadL, clamp01(continuous.browSadL) * scale);
+            targets.browSadR = Math.max(targets.browSadR, clamp01(continuous.browSadR) * scale);
+            targets.eyeSmile = Math.max(targets.eyeSmile, clamp01(continuous.eyeSmile) * scale);
+            targets.eyeGentleL = Math.max(targets.eyeGentleL, clamp01(continuous.eyeGentleL) * scale);
+            targets.eyeGentleR = Math.max(targets.eyeGentleR, clamp01(continuous.eyeGentleR) * scale);
+            targets.eyeHalfL = Math.max(targets.eyeHalfL, clamp01(continuous.eyeHalfL) * scale);
+            targets.eyeHalfR = Math.max(targets.eyeHalfR, clamp01(continuous.eyeHalfR) * scale);
+            targets.eyeSerious = Math.max(targets.eyeSerious, clamp01(continuous.eyeSerious) * scale);
+            targets.eyeSurprise = Math.max(targets.eyeSurprise, clamp01(continuous.eyeSurprise) * scale);
+            targets.eyeShy = Math.max(targets.eyeShy, clamp01(continuous.eyeShy) * scale);
+            targets.eyeWinkL = Math.max(targets.eyeWinkL, clamp01(continuous.eyeWinkL) * scale);
+            targets.eyeWinkR = Math.max(targets.eyeWinkR, clamp01(continuous.eyeWinkR) * scale);
+            targets.pupilSmall = Math.max(targets.pupilSmall, clamp01(continuous.pupilSmall) * scale);
+            targets.blush = Math.max(targets.blush, clamp01(continuous.blush) * scale);
+            targets.pale = Math.max(targets.pale, clamp01(continuous.pale) * scale);
+            targets.sweat = Math.max(targets.sweat, clamp01(continuous.sweat) * scale);
+        }
+
+        if (continuous != null && continuous.active && continuous.speaking && continuous.moodIntensity > 0.001f
+                && continuous.vocalEnergy > 0.01f) {
+            float vocalAccent = clamp01(continuous.vocalEnergy) * scale;
+            if (in.arkitFrame() == null) {
+                targets.browUpL = Math.max(targets.browUpL, vocalAccent * 0.10f);
+                targets.browUpR = Math.max(targets.browUpR, vocalAccent * 0.085f);
+            }
+            targets.eyeSurprise = Math.max(targets.eyeSurprise, vocalAccent * 0.08f);
+        }
+
         // 8. HAST-SEC Anatomical Arbitration (prevents clipping/distortion while keeping anime readability)
         arbitrate(targets);
 
@@ -477,6 +589,14 @@ public final class DigitalHumanFaceSolver {
         float targetHeadRoll = in.extraHeadRollRad();
         float targetEyePitch = in.extraEyePitchRad();
         float targetEyeYaw = in.extraEyeYawRad();
+
+        if (continuous != null && continuous.active && !in.explicitMoodActive()) {
+            targetHeadPitch += (float) Math.toRadians(clamp(continuous.headPitchDeg * scale, -18f, 18f));
+            targetHeadYaw += (float) Math.toRadians(clamp(continuous.headYawDeg * scale, -24f, 24f));
+            targetHeadRoll += (float) Math.toRadians(clamp(continuous.headRollDeg * scale, -16f, 16f));
+            targetEyeYaw += (float) Math.toRadians(clamp(continuous.eyeYawDeg * scale, -22f, 22f));
+            targetEyePitch += (float) Math.toRadians(clamp(continuous.eyePitchDeg * scale, -16f, 16f));
+        }
 
         if (in.phase() == Phase.THINKING) {
             targetHeadPitch += -0.095f + 0.016f * (float) Math.sin(lifeClock * 1.4f);
@@ -490,14 +610,18 @@ public final class DigitalHumanFaceSolver {
             targetHeadPitch += (0.046f * (float) Math.sin(lifeClock * 4.2f) * cadence) + 0.048f * emph;
             targetHeadYaw += 0.040f * (float) Math.sin(lifeClock * 2.1f) * cadence;
             targetHeadRoll += 0.052f * (float) Math.sin(lifeClock * 1.65f + tiltSign);
-            float[] bias = computeMoodPoseBias(mood, intensity, tiltSign, dt, in.entitySeed(), true);
+            if (!continuousOwnsMood)
+                computeMoodPoseBias(mood, intensity, tiltSign, dt, in.entitySeed(), true, poseBias);
+            else java.util.Arrays.fill(poseBias, 0f);
+            float[] bias = poseBias;
             targetHeadPitch += bias[0];
             targetHeadYaw += bias[1];
             targetHeadRoll += bias[2];
             targetEyePitch += bias[3];
             targetEyeYaw += bias[4];
-        } else if (in.explicitMoodActive()) {
-            float[] bias = computeMoodPoseBias(mood, intensity, tiltSign, dt, in.entitySeed(), false);
+        } else if (!continuousOwnsMood && in.explicitMoodActive()) {
+            computeMoodPoseBias(mood, intensity, tiltSign, dt, in.entitySeed(), false, poseBias);
+            float[] bias = poseBias;
             targetHeadPitch += bias[0];
             targetHeadYaw += bias[1];
             targetHeadRoll += bias[2];
@@ -542,7 +666,8 @@ public final class DigitalHumanFaceSolver {
         return output;
     }
 
-    private void applyMoodTargets(DigitalHumanMood mood, float gain, boolean speaking, float tiltSign, float dt, int seed) {
+    private void applyMoodTargets(DigitalHumanMood mood, float gain, boolean speaking, float tiltSign, float dt,
+                                  int seed, boolean mouthEnabled) {
         switch (mood) {
             case HAPPY -> {
                 targets.browHappyL = 0.74f * gain;
@@ -632,7 +757,7 @@ public final class DigitalHumanFaceSolver {
                 targets.browUpR = 0.90f * gain;
                 targets.eyeSurprise = 0.85f * gain;
                 targets.pupilSmall = 0.60f * gain;
-                if (!speaking) {
+                if (!speaking && mouthEnabled) {
                     targets.vowelO = Math.max(targets.vowelO, 0.55f * gain);
                 }
             }
@@ -681,8 +806,8 @@ public final class DigitalHumanFaceSolver {
         }
     }
 
-    private float[] computeMoodPoseBias(DigitalHumanMood mood, float intensity, float tiltSign, float dt,
-                                        int seed, boolean speaking) {
+    private void computeMoodPoseBias(DigitalHumanMood mood, float intensity, float tiltSign, float dt,
+                                     int seed, boolean speaking, float[] out) {
         float hp = 0f, hy = 0f, hr = 0f, ep = 0f, ey = 0f;
         switch (mood) {
             case CURIOUS -> {
@@ -751,7 +876,7 @@ public final class DigitalHumanFaceSolver {
             ep += glancePitch;
             hy += glanceYaw * 0.28f;
         }
-        return new float[]{hp, hy, hr, ep, ey};
+        out[0] = hp; out[1] = hy; out[2] = hr; out[3] = ep; out[4] = ey;
     }
 
     private void updatePlayfulWink(float dt, int seed, float gain) {
@@ -778,6 +903,16 @@ public final class DigitalHumanFaceSolver {
      * morph channels never sum past mesh distortion limits.
      */
     static void arbitrate(ResolvedWeights w) {
+        float vowelSum = w.vowelA + w.vowelI + w.vowelU + w.vowelE + w.vowelO;
+        if (vowelSum > 1.15f) {
+            float inv = 1.15f / vowelSum;
+            w.vowelA *= inv;
+            w.vowelI *= inv;
+            w.vowelU *= inv;
+            w.vowelE *= inv;
+            w.vowelO *= inv;
+        }
+
         // 1. Mouth-vs-emotion budget: keep vowels clear while letting smile/frown stay clearly visible!
         float speechOpen = Math.max(
                 Math.max(w.vowelA, w.vowelO),
@@ -792,10 +927,13 @@ public final class DigitalHumanFaceSolver {
         w.mouthSmileR = clamp01(w.mouthSmileR * mouthExprAllowance);
 
         // Mouth expression mutual budget
-        float mouthExprSum = w.mouthSmile + w.mouthGrin + w.mouthCat + w.mouthFrown + w.mouthPout;
+        float mouthExprSum = Math.max(w.mouthSmile, 0.5f * (w.mouthSmileL + w.mouthSmileR))
+                + w.mouthGrin + w.mouthCat + w.mouthFrown + w.mouthPout;
         if (mouthExprSum > 1.05f) {
             float inv = 1.05f / mouthExprSum;
             w.mouthSmile *= inv;
+            w.mouthSmileL *= inv;
+            w.mouthSmileR *= inv;
             w.mouthGrin *= inv;
             w.mouthCat *= inv;
             w.mouthFrown *= inv;
@@ -967,7 +1105,8 @@ public final class DigitalHumanFaceSolver {
             return;
         }
 
-        Set<Integer> writtenThisFrame = new HashSet<>();
+        Set<Integer> writtenThisFrame = writtenMorphs;
+        writtenThisFrame.clear();
 
         // 1. Vowels
         applySingle(port, modelHandle, m.vowelA(), output.vowelA, writtenThisFrame);
@@ -1130,6 +1269,6 @@ public final class DigitalHumanFaceSolver {
     }
 
     private static float clamp(float v, float min, float max) {
-        return Math.max(min, Math.min(max, v));
+        return Float.isFinite(v) ? Math.max(min, Math.min(max, v)) : Math.max(min, Math.min(max, 0.0f));
     }
 }
