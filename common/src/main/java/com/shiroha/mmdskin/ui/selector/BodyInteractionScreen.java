@@ -12,15 +12,18 @@ import com.shiroha.mmdskin.render.shader.ModelPartPicker;
 import com.shiroha.mmdskin.ui.CursorOnlyScreen;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.network.chat.Component;
-import net.minecraft.world.entity.Mob;
+import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.phys.EntityHitResult;
 import net.minecraft.world.phys.Vec3;
 import org.joml.Matrix4f;
 import org.joml.Vector2d;
 import org.joml.Vector3f;
 import java.util.UUID;
+import java.util.Map;
+import java.util.LinkedHashMap;
 import java.util.function.Consumer;
 
 public final class BodyInteractionScreen extends CursorOnlyScreen implements ModelGrabView {
@@ -29,9 +32,10 @@ public final class BodyInteractionScreen extends CursorOnlyScreen implements Mod
     private static Consumer<Sample> transport = sample -> {};
     public static void bindTransport(Consumer<Sample> send) { transport = send; }
 
-    private final Mob target;
-    private final ModelEntityTarget selection;
-    private final long handle;
+    private final Map<Long, ModelEntityTarget> nearby = new LinkedHashMap<>();
+    private long handle;
+    private ModelEntityTarget selection;
+    private final ClientLevel level;
     private final SkinEditorCamera camera;
     private final MorphDragGesture morph = new MorphDragGesture(this);
     private final float[] matrix = new float[16];
@@ -48,50 +52,61 @@ public final class BodyInteractionScreen extends CursorOnlyScreen implements Mod
 
     public record GrabHit(int bone, int material, Vec3 point, Vec3 local) {}
 
-    private BodyInteractionScreen(Mob target, ModelEntityTarget selection, long handle) {
+    private BodyInteractionScreen(Minecraft mc, ModelEntityTarget focus, Map<Long, ModelEntityTarget> nearby) {
         super(Component.translatable("key.mmdskin.body_interaction"));
-        this.target = target;
-        this.selection = selection;
-        this.handle = handle;
-        this.camera = new SkinEditorCamera(target.getUUID());
+        this.level = mc.level;
+        this.nearby.putAll(nearby);
+        this.camera = new SkinEditorCamera(focus.uuid());
     }
 
     public static void openFromHotkey(Minecraft mc) {
         if (!OPEN.consumeClick() || mc.screen != null || mc.player == null) return;
-        if (!(mc.hitResult instanceof EntityHitResult hit) || !open(hit.getEntity().getUUID())) {
+        UUID aimed = mc.hitResult instanceof EntityHitResult hit ? hit.getEntity().getUUID() : null;
+        if (!open(mc, aimed, true)) {
             mc.gui.setOverlayMessage(Component.translatable("gui.mmdskin.body.no_target"), false);
         }
     }
 
     public static boolean open(UUID id) {
         var mc = Minecraft.getInstance();
-        if (!mc.isSameThread() || mc.level == null || mc.player == null || mc.screen != null) return false;
-        for (var entry : NearbyMmdEntities.scan(false)) {
-            if (!entry.uuid().equals(id) || !(mc.level.getEntity(entry.entityId()) instanceof Mob mob)
-                    || !canReach(mc, mob)) continue;
-            var ctx = ModelSelectorServices.materialVisibility().createEntityContext(entry).orElse(null);
-            if (ctx == null || ctx.modelHandle() == 0 || !(ctx.model() instanceof BaseModelInstance base)
-                    || !base.supportsPmxInteraction()) return false;
-            mc.setScreen(new BodyInteractionScreen(mob, entry, ctx.modelHandle()));
-            return true;
-        }
-        return false;
+        return id != null && open(mc, id, false);
     }
-    private static boolean canReach(Minecraft mc, Mob mob) {
-        return mc.player != null && mc.level == mob.level() && !mc.player.isSpectator() && mc.player.isAlive()
-                && mob.isAlive() && !mob.isRemoved() && mc.player.distanceToSqr(mob) <= BodyInteractionApi.REACH * BodyInteractionApi.REACH
-                && mc.player.hasLineOfSight(mob);
+
+    private static boolean open(Minecraft mc, UUID id, boolean fallback) {
+        if (!mc.isSameThread() || mc.level == null || mc.player == null || mc.screen != null) return false;
+        Map<Long, ModelEntityTarget> actors = new LinkedHashMap<>();
+        collect(mc, actors);
+        ModelEntityTarget focus = actors.values().stream().filter(entry -> entry.uuid().equals(id)).findFirst()
+                .orElseGet(() -> fallback ? actors.values().stream().findFirst().orElse(null) : null);
+        if (focus == null) return false;
+        mc.setScreen(new BodyInteractionScreen(mc, focus, actors));
+        return true;
+    }
+
+    private static void collect(Minecraft mc, Map<Long, ModelEntityTarget> actors) {
+        actors.clear();
+        for (var entry : NearbyMmdEntities.scan(false, BodyInteractionApi.REACH)) {
+            if (!(mc.level.getEntity(entry.entityId()) instanceof LivingEntity living)
+                    || !BodyInteractionApi.canReach(mc.player, living)) continue;
+            var ctx = ModelSelectorServices.materialVisibility().createEntityContext(entry).orElse(null);
+            if (ctx != null && ctx.modelHandle() != 0 && ctx.model() instanceof BaseModelInstance base
+                    && base.supportsPmxInteraction()) actors.put(ctx.modelHandle(), entry);
+        }
     }
     @Override public void tick() {
         super.tick();
-        if (!canReach(minecraft, target) || !selection.modelName().equals(NearbyMmdEntities.resolveModelName(target, false))
-                || ModelSelectorServices.materialVisibility().createEntityContext(selection)
-                .filter(c -> c.modelHandle() == handle).isEmpty()) { onClose(); return; }
+        if (minecraft.level != level || minecraft.player == null || !minecraft.player.isAlive()
+                || minecraft.player.isSpectator()) { onClose(); return; }
+        collect(minecraft, nearby);
+        if (selection != null && !sameActor(nearby.get(handle), selection)) {
+            if (sliding()) leaveSurface();
+            else cancelGesture();
+        }
         if (!minecraft.isWindowActive() || (contact != null && minecraft.player.tickCount - lastDraw > 7)) cancelGesture();
         if (sliding() && !released) {
             double x = (1 + cursor.x) * width * 0.5;
             double y = (1 - cursor.y) * height * 0.5;
-            ModelPartPicker.requestMorphHover(this, handle, x, y, this::pickGrab);
+            ModelPartPicker.requestMorphHover(this, 0, x, y, this::pickGrab);
         }
     }
     @Override protected void init() { camera.open(minecraft); }
@@ -100,6 +115,25 @@ public final class BodyInteractionScreen extends CursorOnlyScreen implements Mod
     @Override public SkinEditorCamera editorCamera() { return camera; }
     @Override public boolean isClayMode() { return pulling; }
     @Override public boolean grabsModel(long model) { return model == handle && start != null; }
+    public boolean canPick(long model) { return nearby.containsKey(model); }
+
+    private static boolean sameActor(ModelEntityTarget a, ModelEntityTarget b) {
+        return a != null && b != null && a.uuid().equals(b.uuid()) && a.modelName().equals(b.modelName());
+    }
+
+    private boolean selectHit(ModelPartPicker.Hit hit) {
+        if (hit == null || hit.surface() == null) return false;
+        long picked = hit.surface().model();
+        ModelEntityTarget actor = nearby.get(picked);
+        if (actor == null) return false;
+        if (picked != handle || !sameActor(actor, selection)) {
+            if (selection != null) leaveSurface();
+            handle = picked;
+            selection = actor;
+            lastDraw = minecraft.player.tickCount;
+        }
+        return true;
+    }
     public boolean sliding() { return start != null && !pulling; }
     @Override public Vector2d grabMousePosition(boolean initial) { return initial && pulling ? start : cursor; }
     private Vector2d ndc(double x, double y) { return new Vector2d(2*x/width-1, 1-2*y/height); }
@@ -107,11 +141,11 @@ public final class BodyInteractionScreen extends CursorOnlyScreen implements Mod
     @Override public boolean mouseClicked(double x, double y, int button) {
         if (button != 0) return super.mouseClicked(x,y,button);
         cancelGesture();
-        if (hasAltDown()) morph.press(handle, selection.modelName(), x, y, null);
+        if (hasAltDown()) morph.press(0, null, x, y, null);
         else if (hasShiftDown() || hasControlDown()) {
             pulling = hasControlDown();
             start = cursor = ndc(x,y);
-            ModelPartPicker.requestMorph(this, handle, x, y, this::pickGrab);
+            ModelPartPicker.requestMorph(this, 0, x, y, this::pickGrab);
         }
         return true;
     }
@@ -138,7 +172,8 @@ public final class BodyInteractionScreen extends CursorOnlyScreen implements Mod
         if (released && !processedRelease) finishPhysicalGesture();
         processedRelease = false;
         if (cursorOnly()) return;
-        gui.drawString(font, selection.displayName(), 10, 10, 0xffffff);
+        if (selection != null) gui.drawString(font, selection.displayName(), 10, 10, 0xffffff);
+        else gui.drawString(font, Component.translatable("key.mmdskin.body_interaction"), 10, 10, 0xffffff);
         if (contact != null) gui.drawString(font, Component.literal(String.join("  ", material, bone, contact.morph()).strip()), 10, 22, 0xffffff);
         morph.draw(gui, font);
     }
@@ -149,7 +184,7 @@ public final class BodyInteractionScreen extends CursorOnlyScreen implements Mod
             grab = null;
             newStrokePoint = false;
         }
-        if (hit == null || hit.surface() == null) {
+        if (!selectHit(hit)) {
             if (sliding()) leaveSurface();
             return;
         }
@@ -190,6 +225,8 @@ public final class BodyInteractionScreen extends CursorOnlyScreen implements Mod
         surface = null;
         grab = null;
         newStrokePoint = false;
+        selection = null;
+        handle = 0;
     }
 
     public void lostGrab() {
@@ -229,8 +266,10 @@ public final class BodyInteractionScreen extends CursorOnlyScreen implements Mod
         bone = clean(index >= 0 ? nf.GetBoneName(handle,index) : "",128);
         return index;
     }
-    void morphSurface(ModelPartPicker.Hit hit) {
-        if (hit.surface().model() == handle) identify(hit);
+    String morphSurface(ModelPartPicker.Hit hit) {
+        if (!selectHit(hit)) return null;
+        identify(hit);
+        return selection.modelName();
     }
     void startMorph(String name, int index, float before) {
         morphIndex = index;
@@ -242,7 +281,7 @@ public final class BodyInteractionScreen extends CursorOnlyScreen implements Mod
         boolean first = contact == null;
         Point origin = first ? point : contact.from();
         Point latest = origin == null ? null : point != null ? point : contact.to();
-        contact = new Sample(target.getUUID(),gesture,first ? "begin" : "update",clean(selection.modelName(),240),
+        contact = new Sample(selection.uuid(),gesture,first ? "begin" : "update",clean(selection.modelName(),240),
                 material,bone,key,before,current,origin,latest);
         if (first) send("begin");
     }
@@ -290,6 +329,8 @@ public final class BodyInteractionScreen extends CursorOnlyScreen implements Mod
         pulling = released = false;
         waitForReleasePose = processedRelease = false;
         bone = material = "";
+        selection = null;
+        handle = 0;
     }
     @Override public void removed() { cancelGesture(); camera.close(minecraft); super.removed(); }
 }

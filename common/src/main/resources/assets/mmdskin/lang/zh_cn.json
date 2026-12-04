@@ -1,6 +1,6 @@
 {
-  "key.mmdskin.body_interaction": "NPC 身体互动",
-  "gui.mmdskin.body.no_target": "请靠近并对准使用 PMX 模型的 NPC",
+  "key.mmdskin.body_interaction": "附近模型互动",
+  "gui.mmdskin.body.no_target": "请使用 PMX 玩家模型，或靠近四格内可见的 PMX 实体",
   "gui.mmdskin.stage.pause": "暂停",
   "gui.mmdskin.stage.resume": "继续",
   "gui.mmdskin.stage.speed": "倍速 %s×",

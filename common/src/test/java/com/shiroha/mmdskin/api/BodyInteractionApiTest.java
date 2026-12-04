@@ -39,6 +39,33 @@ class BodyInteractionApiTest {
         assertThrows(UnsupportedOperationException.class, () -> event.put("bone", "Other"));
     }
 
+    @Test void crossingActorsEndsTheOldGestureBeforeStartingTheNextEvenInOneServerTick() {
+        var events = new java.util.ArrayList<java.util.Map<String, Object>>();
+        BodyInteractionApi.register("test:actor-switch", events::add);
+        try {
+            var self = new Sample(player, "stroke", "begin", "same-pmx", "cloth", "arm", "", 0, 0, hat, hat);
+            var other = new Sample(npc, "stroke", "begin", "same-pmx", "cloth", "arm", "", 0, 0, hat, hat);
+            var releaseSelf = new Sample(player, "stroke", "end", "same-pmx", "cloth", "arm", "", 0, 0, hat, hat);
+            BodyInteractionApi.receiveReachable(player, null, self, 50);
+            BodyInteractionApi.receiveReachable(player, null, releaseSelf, 50);
+            BodyInteractionApi.receiveReachable(player, null, other, 50);
+            BodyInteractionApi.receiveReachable(player, null, other, 50);
+            BodyInteractionApi.receiveReachable(player, null, releaseSelf, 51);
+            assertEquals(java.util.List.of("begin", "end", "begin"),
+                    events.stream().map(e -> e.get("phase")).toList());
+            assertEquals(java.util.List.of(player.toString(), player.toString(), npc.toString()),
+                    events.stream().map(e -> e.get("target")).toList());
+            assertTrue(events.stream().allMatch(e -> e.get("target").equals(e.get("npc"))));
+            assertEquals(events.get(0).get("gestureId"), events.get(1).get("gestureId"));
+            assertNotEquals(events.get(1).get("gestureId"), events.get(2).get("gestureId"));
+            assertEquals(1, BodyInteractionApi.contacts(npc.toString()).size());
+            assertTrue(BodyInteractionApi.contacts(player.toString()).isEmpty());
+        } finally {
+            BodyInteractionApi.unregister("test:actor-switch");
+            BodyInteractionApi.clear();
+        }
+    }
+
     @Test void absentOrStationaryPositionDoesNotAcquireAnEndpoint() {
         var absent = pull("end", null, null);
         assertTrue(absent.valid());
@@ -46,6 +73,16 @@ class BodyInteractionApiTest {
         assertEquals(hat, pull("end", hat, hat).to());
         assertFalse(pull("end", null, hat).valid());
         assertFalse(pull("update", hat, new Point(Float.NaN, 0, 0)).valid());
+    }
+
+    @Test void sameTickActorChangesCanBurstAndThenRefillAtOneStartPerTick() {
+        var window = new BodyInteractionApi.BeginWindow();
+        for (int i = 0; i < 4; i++) assertTrue(window.take(12));
+        assertFalse(window.take(12));
+        assertTrue(window.take(13));
+        assertFalse(window.take(13));
+        for (int i = 0; i < 4; i++) assertTrue(window.take(100));
+        assertFalse(window.take(100));
     }
 
     @Test void aStrokeCanCrossSurfacesInOneGestureAndSnapshotsDoNotConsumeTransitions() {

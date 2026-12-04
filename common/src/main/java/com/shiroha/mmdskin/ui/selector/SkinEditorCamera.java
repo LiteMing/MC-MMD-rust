@@ -43,6 +43,7 @@ public final class SkinEditorCamera {
                 if (candidate.getUUID().equals(editor.subjectId)) { editor.subject = candidate; break; }
             }
         }
+        if (editor.subject == null && screen instanceof BodyInteractionScreen) editor.subject = mc.player;
         if (editor.subject == null) return null;
         if (!editor.initialized) {
             editor.yaw = editor.subject.getViewYRot(partialTick) + 180;

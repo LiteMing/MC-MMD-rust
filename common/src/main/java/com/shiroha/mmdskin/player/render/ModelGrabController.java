@@ -13,6 +13,7 @@ import com.shiroha.mmdskin.render.backend.gpu.GpuSkinningModelInstance;
 import com.shiroha.mmdskin.render.bootstrap.ClientRenderRuntime;
 import com.shiroha.mmdskin.render.scene.RenderScene;
 import com.shiroha.mmdskin.render.shader.ShaderConstants;
+import com.shiroha.mmdskin.render.shader.ModelPartPicker;
 import com.shiroha.mmdskin.ui.selector.ClayHistoryPanel;
 import com.shiroha.mmdskin.ui.selector.ModelGrabView;
 import com.shiroha.mmdskin.ui.selector.BodyInteractionScreen;
@@ -31,6 +32,8 @@ import org.joml.Matrix4fc;
 import org.joml.Vector2d;
 import org.joml.Vector3d;
 import org.lwjgl.glfw.GLFW;
+import java.util.ArrayList;
+import java.util.List;
 
 /** Client-local model manipulation. The render pass supplies the same transform used to draw the mesh. */
 public final class ModelGrabController {
@@ -145,7 +148,7 @@ public final class ModelGrabController {
         }
         long now = System.nanoTime();
         boolean sliding = editor instanceof BodyInteractionScreen body && body.sliding();
-        if (!sliding && held == null && now < nextProbe) return null;
+        if (!(editor instanceof BodyInteractionScreen) && held == null && now < nextProbe) return null;
 
         Ray ray;
         Ray dragRay = null;
@@ -216,6 +219,8 @@ public final class ModelGrabController {
         private Matrix4d modelFromWorld;
         private final Vec3 camera;
         private final Matrix4d view;
+        private record BodyDraw(LivingEntity entity, BaseModelInstance model, Matrix4dc world, RenderScene scene) {}
+        private final List<BodyDraw> bodyDraws;
 
         Pass(Ray ray, Ray dragRay, double reach, ModelGrabView editor, StagePlaybackControlsScreen stage,
              Grab initial, Vec3 camera, Matrix4d view) {
@@ -226,10 +231,19 @@ public final class ModelGrabController {
             this.reach = reach;
             this.editor = editor;
             this.stage = stage;
+            bodyDraws = editor instanceof BodyInteractionScreen ? new ArrayList<>() : null;
             this.initial = initial;
         }
 
         void consider(LivingEntity entity, BaseModelInstance model, Matrix4dc worldFromModel, RenderScene scene) {
+            if (editor instanceof BodyInteractionScreen body) {
+                if (body.canPick(model.getModelHandle())) bodyDraws.add(new BodyDraw(entity, model, worldFromModel, scene));
+                return;
+            }
+            considerHit(entity, model, worldFromModel, scene);
+        }
+
+        private void considerHit(LivingEntity entity, BaseModelInstance model, Matrix4dc worldFromModel, RenderScene scene) {
             long handle = model.getModelHandle();
             if (handle == 0 || (editor != null && !editor.grabsModel(handle))) return;
             if (initial != null && (initial.entity() != entity || initial.model() != model || initial.handle() != handle)) return;
@@ -278,6 +292,11 @@ public final class ModelGrabController {
 
         void finish() {
             try {
+                if (editor instanceof BodyInteractionScreen body) {
+                    // Resolve the frontmost visible PMX only after all eligible actors have drawn.
+                    ModelPartPicker.finishFrame(body);
+                    for (var draw : bodyDraws) considerHit(draw.entity(), draw.model(), draw.world(), draw.scene());
+                }
                 applyInteraction();
                 if (editor instanceof BodyInteractionScreen body && candidate != null && held == candidate) {
                     body.confirmGrab();

@@ -57,7 +57,7 @@ public final class ModelPartPicker {
         });
     }
 
-    /** Model zero allows picking the foremost visible stage performer. */
+    /** Model zero picks the frontmost visible eligible actor under the cursor. */
     public static void requestMorph(Screen owner, long model, double x, double y, Consumer<Hit> callback) {
         closestMorph = null;
         pending = new Request(owner, model, x / owner.width, y / owner.height, false, true, callback);
@@ -76,8 +76,6 @@ public final class ModelPartPicker {
             pending = null;
             var hit = request.morph ? closestMorph : null;
             closestMorph = null;
-            // A body screen resolves its picks inside draw(). A culled frame has no new measurement.
-            if (request.owner instanceof com.shiroha.mmdskin.ui.selector.BodyInteractionScreen body && body.sliding()) return;
             request.callback.accept(hit);
         }
     }
@@ -101,7 +99,11 @@ public final class ModelPartPicker {
     public static boolean requested(long model, RenderScene scene) {
         if (scene == null || !scene.isWorldScene() || IrisCompat.isRenderingShadows()) return false;
         Screen screen = Minecraft.getInstance().screen;
-        boolean sample = screen instanceof com.shiroha.mmdskin.ui.selector.BodyInteractionScreen body && body.observeDraw(model);
+        boolean sample = false;
+        if (screen instanceof com.shiroha.mmdskin.ui.selector.BodyInteractionScreen body) {
+            if (!body.canPick(model)) return false;
+            sample = body.observeDraw(model);
+        }
         return sample || (pending != null && (pending.model == model || pending.model == 0) && pending.owner == screen)
                 || (selectionOwner != null && selectedModel == model && selectionOwner == screen);
     }
@@ -149,15 +151,14 @@ public final class ModelPartPicker {
             hit = sample(request, model, positions, uv, indices, indexSize, indexType,
                     materials, meshes, meshCount, alpha, view, projection);
         }
-        if (request != null && request.morph && request.model != 0
-                && request.owner instanceof com.shiroha.mmdskin.ui.selector.BodyInteractionScreen) {
-            // The physics pass for this entity follows the draw. Give it the actual visible surface.
-            pending = null;
-            request.callback.accept(hit);
-        } else if (request != null && request.morph) {
-            if (hit != null && hit.surface != null && (closestMorph == null
-                    || hit.surface.depth() < closestMorph.surface.depth())) closestMorph = hit;
+        if (request != null && request.morph) {
+            closestMorph = frontmost(closestMorph, hit);
         } else if (request != null) request.callback.accept(hit);
+    }
+
+    static Hit frontmost(Hit current, Hit hit) {
+        if (hit == null || hit.surface == null) return current;
+        return current == null || hit.surface.depth() < current.surface.depth() ? hit : current;
     }
 
     private static Hit sample(Request request, long model, int positions, int uv, int indices, int indexSize, int indexType,

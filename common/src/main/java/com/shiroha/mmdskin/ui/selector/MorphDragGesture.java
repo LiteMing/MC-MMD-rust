@@ -51,13 +51,14 @@ public final class MorphDragGesture {
         if (hit != null && hit.surface() != null) {
             var surface = hit.surface();
             handle = surface.model();
-            if (modelName == null) {
+            if (owner instanceof BodyInteractionScreen body) {
+                modelName = body.morphSurface(hit);
+            } else if (modelName == null) {
                 modelName = ClientRenderRuntime.get().modelDiagnostics().loadedModels().stream()
                         .filter(m -> m.modelInstance().getModelHandle() == handle)
                         .map(m -> m.modelName()).findFirst().orElse(null);
             }
             if (modelName != null) candidates.addAll(directions(hit));
-            if (owner instanceof BodyInteractionScreen body) body.morphSurface(hit);
         }
         feedback = Component.translatable(LANG + (candidates.isEmpty() ? "drag_empty" : "drag_direction"));
         move(x, y);

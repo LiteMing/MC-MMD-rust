@@ -5,7 +5,8 @@ import java.util.function.Consumer;
 import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
-import net.minecraft.world.entity.Mob;
+import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.player.Player;
 import org.apache.logging.log4j.LogManager;
 
 /** Server-thread contact observations. Geometry and names are measured on the rendering client. */
@@ -13,8 +14,24 @@ public final class BodyInteractionApi {
     public static final double REACH = 4;
     private static final Map<String, Consumer<Map<String,Object>>> listeners = new LinkedHashMap<>();
     private static final Map<UUID, Active> active = new HashMap<>();
-    private static final Map<UUID, Integer> lastBegin = new HashMap<>();
+    private static final Map<UUID, BeginWindow> starts = new HashMap<>();
     private BodyInteractionApi() {}
+
+    /** Allow a short burst when consecutive client ticks arrive in one server tick. */
+    static final class BeginWindow {
+        private int tick;
+        private int credit = 4;
+
+        boolean take(int now) {
+            if (now != tick) {
+                credit = (int) Math.min(4L, credit + Math.max(0L, (long) now - tick));
+                tick = now;
+            }
+            if (credit == 0) return false;
+            credit--;
+            return true;
+        }
+    }
 
     public record Point(float x, float y, float z) {
         boolean valid() { return Float.isFinite(x) && Float.isFinite(y) && Float.isFinite(z); }
@@ -48,12 +65,12 @@ public final class BodyInteractionApi {
     }
 
     static final class Active {
-        final Mob target;
+        final LivingEntity target;
         final UUID gestureId = UUID.randomUUID();
         Sample sample, published;
         int tick;
 
-        Active(Mob target, Sample begin, int tick) {
+        Active(LivingEntity target, Sample begin, int tick) {
             this.target = target;
             this.sample = this.published = begin;
             this.tick = tick;
@@ -96,19 +113,24 @@ public final class BodyInteractionApi {
         UUID id = player.getUUID();
         Active previous = active.get(id);
         int tick = player.serverLevel().getServer().getTickCount();
-        if (!(player.serverLevel().getEntity(sample.npc) instanceof Mob mob) || !canReach(player, mob)) {
-            if (previous != null) end(id);
+        if (!(player.serverLevel().getEntity(sample.npc) instanceof LivingEntity target) || !canReach(player, target)) {
+            if (previous != null && previous.sample.npc.equals(sample.npc)) end(id);
             return;
         }
+        receiveReachable(id, target, sample, tick);
+    }
+
+    static void receiveReachable(UUID id, LivingEntity target, Sample sample, int tick) {
+        Active previous = active.get(id);
         if ("begin".equals(sample.phase)) {
-            if (tick == lastBegin.getOrDefault(id, Integer.MIN_VALUE)) return;
+            if (previous != null && sameContact(previous.sample, sample)) return;
+            if (!starts.computeIfAbsent(id, unused -> new BeginWindow()).take(tick)) return;
             end(id);
-            lastBegin.put(id, tick);
-            var contact = new Active(mob, sample, tick);
+            var contact = new Active(target, sample, tick);
             active.put(id, contact);
             publish(contact.next(id, "begin", true));
         } else {
-            if (previous == null || previous.target != mob || !sameContact(previous.sample, sample)) return;
+            if (previous == null || previous.target != target || !sameContact(previous.sample, sample)) return;
             if ("end".equals(sample.phase)) {
                 active.remove(id);
                 previous.measure(sample, tick);
@@ -119,9 +141,10 @@ public final class BodyInteractionApi {
         }
     }
 
-    private static boolean canReach(ServerPlayer player, Mob mob) {
-        return player.isAlive() && !player.isSpectator() && mob.isAlive() && !mob.isRemoved()
-                && player.level() == mob.level() && player.distanceToSqr(mob) <= REACH * REACH && player.hasLineOfSight(mob);
+    public static boolean canReach(Player player, LivingEntity target) {
+        return player.isAlive() && !player.isSpectator() && target.isAlive() && !target.isRemoved()
+                && player.level() == target.level() && player.distanceToSqr(target) <= REACH * REACH
+                && (player == target || player.hasLineOfSight(target));
     }
 
     static boolean sameContact(Sample a, Sample b) {
@@ -138,11 +161,11 @@ public final class BodyInteractionApi {
             if (player == null || server.getTickCount() - contact.tick > 20 || !canReach(player, contact.target)) end(id);
             else publish(contact.next(id, "update", contact.sample != contact.published));
         }
-        lastBegin.entrySet().removeIf(e -> server.getTickCount() - e.getValue() > 20);
+        starts.entrySet().removeIf(e -> server.getTickCount() - e.getValue().tick > 20);
     }
     public static void clear() {
         for (UUID id : List.copyOf(active.keySet())) end(id);
-        lastBegin.clear();
+        starts.clear();
     }
     private static void end(UUID id) {
         Active old = active.remove(id);
@@ -151,6 +174,7 @@ public final class BodyInteractionApi {
     static Map<String,Object> event(UUID player, Sample s, String phase) {
         Map<String,Object> map = new LinkedHashMap<>();
         map.put("player",player.toString()); map.put("npc",s.npc.toString()); map.put("phase",phase);
+        map.put("target", s.npc.toString());
         map.put("gesture",s.gesture); map.put("model",s.model); map.put("bone",s.bone);
         map.put("material",s.material); map.put("morph",s.morph);
         map.put("fromWeight",s.fromWeight); map.put("weight",s.weight);

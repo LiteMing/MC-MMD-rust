@@ -1,14 +1,14 @@
 # PMX 身体互动 / PMX body interaction
 
-在客户端瞄准四格内可见、已经加载 PMX 的 NPC，按 F8 打开。Shift＋左键抚摸，Ctrl＋左键拉动，Alt＋左键按拖动方向调整形态键。松开后衣物交回物理，形态键保留在当前模型实例。按 Esc 关闭。客户端模组也可以在游戏线程调用 `BodyInteractionScreen.open(UUID)`，返回是否成功。
+按 F8 可以连续触摸自己、其他玩家、盔甲架及 NPC 已加载的 PMX 模型。目标须在玩家四格内可见。打开时优先聚焦准星目标，其次是自己或最近的模型。按住 Shift＋左键滑过多个实体，鼠标会选中最前面的可见表面。跨实体时，旧接触结束，新接触开始。Ctrl＋左键拉动衣物，Alt＋左键调整形态键，两者锁定首次命中的实体直到松手。松开后衣物交回物理，形态键保留在当前模型实例。Esc 关闭。客户端也可以在游戏线程调用 `BodyInteractionScreen.open(UUID)` 指定初始焦点，返回是否成功。
 
-Aim at a visible mob with a loaded PMX within four blocks and press F8. Shift + left mouse strokes, Ctrl + left mouse pulls, and Alt + left mouse pinches to adjust a morph. Releasing a pull hands the cloth back to physics. A morph adjustment stays with the current model instance.
+Press F8 to interact with visible PMX models within four blocks, including your own player, other players, armor stands and mobs. Aim to set the initial camera focus. Hold Shift and drag across actors to stroke the frontmost visible surface. Crossing to another actor ends the old contact and begins a new one. Ctrl-drag pulls cloth and Alt-drag adjusts a morph on the initially selected actor until release.
 
 ## 服务端事件 / Server events
 
 `com.shiroha.mmdskin.api.BodyInteractionApi.register(id, listener)` 接收不可修改的 Java Map。同一 ID 重载时替换监听器，`unregister(id)` 取消监听。`contacts(npcUuid)` 在服务端线程返回进行中的接触。事件在服务端线程同步分发。发起者按实际连接确定，服务端检查视线、目标和四格距离，部位和数值由互动玩家的渲染客户端测量。
 
-- `player`, `npc` are UUID strings. `model`, `material`, `bone` and `morph` are model-specific names. Unavailable names are empty.
+- `player` is the initiating player's UUID. `target` and the compatible `npc` field contain the touched entity's UUID, including the player's own UUID for self-touch. `model`, `material`, `bone` and `morph` are model-specific names. Unavailable names are empty.
 - In 0.6.1 a contact emits an immediate `begin`, one `update` at each server tick end while held, and one `end`. All share the same server-issued `gestureId`. Samples arriving within one tick are coalesced. Losing the target or timing out ends the gesture with the last observation.
 - `fresh` on an update means a new client sample arrived since the previous published event. A held sample retains its original `sampleTick` (server tick of receipt). Read `partChanged`, `previousMaterial` and `previousBone` for transitions. A snapshot read does not consume an update.
 - For Shift (`stroke`), the initial point and latest cursor hit describe a path across the visible mesh. For Ctrl (`pull`), the renderer tracks the original triangle and barycentric point. In both cases `fromX/Y/Z` and `toX/Y/Z` are optional PMX model-space coordinates. Animation can also move the surface.

@@ -18,6 +18,10 @@ public final class NearbyMmdEntities {
     }
 
     public static List<ModelEntityTarget> scan(boolean includeUnbound) {
+        return scan(includeUnbound, RANGE);
+    }
+
+    public static List<ModelEntityTarget> scan(boolean includeUnbound, double range) {
         Minecraft minecraft = Minecraft.getInstance();
         if (minecraft.level == null || minecraft.player == null) return List.of();
 
@@ -25,7 +29,7 @@ public final class NearbyMmdEntities {
         List<ModelEntityTarget> targets = new ArrayList<>();
         for (LivingEntity entity : minecraft.level.getEntitiesOfClass(
                 LivingEntity.class,
-                player.getBoundingBox().inflate(RANGE),
+                player.getBoundingBox().inflate(range),
                 LivingEntity::isAlive)) {
             boolean localPlayer = entity.getUUID().equals(player.getUUID());
             String modelName = resolveModelName(entity, localPlayer);
