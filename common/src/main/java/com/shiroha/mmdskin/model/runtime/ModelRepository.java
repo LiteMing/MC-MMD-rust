@@ -214,8 +214,7 @@ public final class ModelRepository implements ModelRepositoryPort, ModelDiagnost
 
             if (!result.modelInfo.isPMD() && !result.modelInfo.isVRM()
                     && modelInstance instanceof BaseModelInstance baseModel) {
-                baseModel.enablePmxInteraction(requestKey.subjectKind() == ModelSubjectKind.PLAYER
-                        ? requestKey.modelName() : null);
+                baseModel.enablePmxInteraction(requestKey.modelName());
             }
             ManagedModel managedModel = createManagedModel(requestKey, modelInstance, result);
             return managedModel;

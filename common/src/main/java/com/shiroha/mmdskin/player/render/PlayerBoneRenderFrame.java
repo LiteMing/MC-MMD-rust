@@ -4,7 +4,8 @@ import com.mojang.blaze3d.systems.RenderSystem;
 import com.shiroha.mmdskin.bridge.runtime.NativeRuntimeBridgeHolder;
 import com.shiroha.mmdskin.compat.iris.IrisCompat;
 import com.shiroha.mmdskin.model.runtime.ModelRequestKey;
-import com.shiroha.mmdskin.player.sync.PlayerModelSyncService;
+import com.shiroha.mmdskin.entity.NearbyMmdEntities;
+import com.shiroha.mmdskin.render.entity.MobReplacementService;
 import com.shiroha.mmdskin.render.backend.BaseModelInstance;
 import com.shiroha.mmdskin.render.bootstrap.ClientRenderRuntime;
 import java.util.ArrayDeque;
@@ -43,10 +44,8 @@ public final class PlayerBoneRenderFrame {
     public static void beginEntity(LivingEntity entity, Matrix4fc view, double cameraX, double cameraY, double cameraZ) {
         WorldPass pass = PASSES.peek();
         if (pass == null || pass.shadow || IrisCompat.isRenderingShadows()) return;
-        Matrix4d worldFromView = pass.grab != null || entity instanceof Player
-                ? worldFromView(view, cameraX, cameraY, cameraZ) : null;
-        pass.origins.push(new RenderOrigin(entity, worldFromView));
-        if (entity instanceof Player player) pass.draws.remove(player);
+        pass.origins.push(new RenderOrigin(entity, view, cameraX, cameraY, cameraZ));
+        pass.draws.remove(entity);
     }
 
     static Matrix4d worldFromView(Matrix4fc view, double cameraX, double cameraY, double cameraZ) {
@@ -63,35 +62,41 @@ public final class PlayerBoneRenderFrame {
         WorldPass pass = PASSES.peek();
         if (pass == null || pass.shadow || IrisCompat.isRenderingShadows()) return;
         RenderOrigin origin = pass.origins.peek();
-        if (origin == null || origin.entity() != entity || origin.worldFromView() == null || entity.level() != pass.level) return;
+        if (origin == null || origin.entity() != entity || entity.level() != pass.level) return;
 
         long revision = model.getNativeUpdateRevision();
         if (!model.hasEvaluatedPlayerBonePose()) return;
         Matrix4d worldFromModel = new Matrix4d(origin.worldFromView()).mul(viewFromModel);
         if (!worldFromModel.isFinite()) return;
         if (pass.grab != null) pass.grab.consider(entity, model, worldFromModel, scene);
-        if (entity instanceof Player player && playerModelId != null) {
-            pass.draws.put(player, new Draw(playerModelId, model,
+        if (playerModelId != null) {
+            pass.draws.put(entity, new Draw(playerModelId, model,
                     new RenderedPose(model.getModelHandle(), revision, worldFromModel)));
         }
     }
 
     public static Optional<Matrix4d> findWorldTransform(Player player, String modelId, String boneName) {
-        if (!RenderSystem.isOnRenderThread() || player == null || modelId == null || boneName == null
+        return findWorldTransform((LivingEntity) player, modelId, boneName);
+    }
+
+    public static Optional<Matrix4d> findWorldTransform(LivingEntity entity, String modelId, String boneName) {
+        if (!RenderSystem.isOnRenderThread() || entity == null || modelId == null || boneName == null
                 || boneName.isEmpty() || IrisCompat.isRenderingShadows()) return Optional.empty();
 
         WorldPass pass = PASSES.peek();
         Minecraft minecraft = Minecraft.getInstance();
         if (pass == null || pass.shadow || pass.level == null || pass.level != minecraft.level
-                || player.isRemoved() || player.level() != pass.level
-                || pass.level.getEntity(player.getId()) != player) return Optional.empty();
-        Draw draw = pass.draws.get(player);
+                || entity.isRemoved() || entity.level() != pass.level
+                || pass.level.getEntity(entity.getId()) != entity) return Optional.empty();
+        Draw draw = pass.draws.get(entity);
         if (draw == null || !draw.modelId().equals(modelId)) return Optional.empty();
 
-        boolean local = player == minecraft.player;
-        String selected = PlayerModelSyncService.getPlayerModel(player.getUUID(), player.getName().getString(), local);
+        String selected = NearbyMmdEntities.resolveModelName(entity, entity == minecraft.player);
         if (!modelId.equals(selected)) return Optional.empty();
-        var loaded = ClientRenderRuntime.get().modelRepository().findLoaded(ModelRequestKey.player(player, modelId));
+        var key = entity instanceof Player player ? ModelRequestKey.player(player, modelId)
+                : MobReplacementService.isMaidEntity(entity) ? ModelRequestKey.maid(entity.getUUID(), modelId)
+                : ModelRequestKey.mob(entity, modelId);
+        var loaded = ClientRenderRuntime.get().modelRepository().findLoaded(key);
         if (loaded == null || loaded.modelInstance() != draw.model() || !draw.model().isModelReady()
                 || !draw.model().hasEvaluatedPlayerBonePose()) {
             return Optional.empty();
@@ -105,7 +110,7 @@ public final class PlayerBoneRenderFrame {
         private final boolean shadow;
         private final ModelGrabController.Pass grab;
         private final Deque<RenderOrigin> origins = new ArrayDeque<>();
-        private final Map<Player, Draw> draws = new IdentityHashMap<>();
+        private final Map<LivingEntity, Draw> draws = new IdentityHashMap<>();
 
         private WorldPass(ClientLevel level, boolean shadow, ModelGrabController.Pass grab) {
             this.grab = grab;
@@ -114,7 +119,12 @@ public final class PlayerBoneRenderFrame {
         }
     }
 
-    private record RenderOrigin(LivingEntity entity, Matrix4dc worldFromView) {}
+    private record RenderOrigin(LivingEntity entity, Matrix4fc view, double x, double y, double z) {
+        private RenderOrigin {
+            view = new Matrix4f(view);
+        }
+        Matrix4d worldFromView() { return PlayerBoneRenderFrame.worldFromView(view, x, y, z); }
+    }
 
     private record Draw(String modelId, BaseModelInstance model, RenderedPose pose) {}
 

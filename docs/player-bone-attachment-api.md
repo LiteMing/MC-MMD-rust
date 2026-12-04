@@ -2,6 +2,8 @@
 
 ## 中文
 
+NPC、女仆及其他绑定 PMX 的生物可通过 `EntityBoneAttachmentApi.findWorldTransform(living, modelId, boneName)` 和 `findWorldPosition` 查询。传入实际选中的模型 ID 和该模型的骨名。下述渲染时机、坐标系和失效规则同样适用。
+
 Forge 和 Fabric 的客户端效果可以调用 `com.shiroha.mmdskin.api.PlayerBoneAttachmentApi`。传入客户端 `Player`、该玩家当前使用的完整模型 ID，以及效果配置中指定的 PMX 骨骼精确名称。主模型可用它的目录 ID，变体须传入其独立 ID。
 
 - `findWorldTransform(player, modelId, boneName)` 返回 `Optional<Matrix4d>`。矩阵将 MMDskin 运行时骨骼局部坐标映射到 Minecraft 绝对世界坐标，包含根节点的平移、身体朝向和各层缩放。返回矩阵归调用方持有。
@@ -12,6 +14,8 @@ Forge 和 Fabric 的客户端效果可以调用 `com.shiroha.mmdskin.api.PlayerB
 骨骼矩阵取自动画、IK 和已启用的骨骼物理求值后的姿态，世界变换含该 pass 的潜行和第一人称偏移。限频时使用该 pass 沿用的已求值姿态。首次求值前、模型未加载或更换、玩家已移除、骨骼缺失及姿态失效时均返回 `Optional.empty()`。GPU 布料处理移动的是网格顶点，挂点仍随骨骼移动。
 
 ## English
+
+Use `EntityBoneAttachmentApi.findWorldTransform(living, modelId, boneName)` or `findWorldPosition` for PMX-bound living entities, including NPCs and maids. Supply the selected model ID and its exact bone name. The same render window, coordinates and invalidation rules apply.
 
 Client effects on Forge and Fabric can call `com.shiroha.mmdskin.api.PlayerBoneAttachmentApi`. Pass the client `Player`, the full model ID currently selected for that player, and the exact PMX bone name from your effect configuration. Use the specific ID for a variant and the folder ID for its primary model.
 
