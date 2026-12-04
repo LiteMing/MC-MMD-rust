@@ -43,7 +43,7 @@ public final class LightingHelper {
 
         float nightVision = worldScene && mc.player != null && mc.player.hasEffect(MobEffects.NIGHT_VISION)
                 ? GameRenderer.getNightVisionScale(mc.player, mc.getFrameTime()) : 0.0f;
-        boolean glowing = worldScene && entity != null && entity.isCurrentlyGlowing();
+        boolean glowing = worldScene && entity != null && mc.shouldEntityAppearGlowing(entity);
         float statusLight = glowing ? 1.0f : nightVision * (1.0f - lightIntensity);
         float intensity = glowing ? 1.0f : Mth.lerp(nightVision, 0.1f + lightIntensity * 0.9f, 1.0f);
         return new LightData(blockLight, skyLight, skyDarken, intensity, statusLight, glowing);

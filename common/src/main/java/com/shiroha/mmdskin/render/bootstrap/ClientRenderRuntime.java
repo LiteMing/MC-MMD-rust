@@ -1,6 +1,7 @@
 package com.shiroha.mmdskin.render.bootstrap;
 
 import com.shiroha.mmdskin.render.shader.ModelPartPicker;
+import com.shiroha.mmdskin.render.shader.EntityOutlineMask;
 
 import com.shiroha.mmdskin.bridge.runtime.NativeAnimationBridgeHolder;
 import com.shiroha.mmdskin.bridge.runtime.NativeBoneOverridePort;
@@ -91,6 +92,7 @@ public final class ClientRenderRuntime {
         OpenGlModelInstance.clearToonShader();
         SurfaceRain.clearShaders();
         ModelPartPicker.clear();
+        EntityOutlineMask.clear();
         com.shiroha.mmdskin.render.shader.ToonGlowBloom.clear();
         IrisEntityMaterial.clear();
     }

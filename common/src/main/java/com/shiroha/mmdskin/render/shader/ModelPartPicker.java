@@ -76,6 +76,8 @@ public final class ModelPartPicker {
             pending = null;
             var hit = request.morph ? closestMorph : null;
             closestMorph = null;
+            // A body screen resolves its picks inside draw(). A culled frame has no new measurement.
+            if (request.owner instanceof com.shiroha.mmdskin.ui.selector.BodyInteractionScreen body && body.sliding()) return;
             request.callback.accept(hit);
         }
     }

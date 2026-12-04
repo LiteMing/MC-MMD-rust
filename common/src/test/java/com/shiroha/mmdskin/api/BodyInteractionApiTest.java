@@ -48,6 +48,36 @@ class BodyInteractionApiTest {
         assertFalse(pull("update", hat, new Point(Float.NaN, 0, 0)).valid());
     }
 
+    @Test void aStrokeCanCrossSurfacesInOneGestureAndSnapshotsDoNotConsumeTransitions() {
+        var begin = new Sample(npc, "stroke", "begin", "Sanae", "Sode", "Sleeve", "", 0, 0, hat, hat);
+        var hair = new Sample(npc, "stroke", "update", "Sanae", "Hair", "Bangs", "", 0, 0, hat, new Point(2, 19, 0));
+        assertTrue(BodyInteractionApi.sameContact(begin, hair));
+        var active = new BodyInteractionApi.Active(null, begin, 10);
+        var first = active.next(player, "begin", true);
+        active.measure(hair, 11);
+        assertEquals(true, active.describe(player, "update", false).get("partChanged"));
+        var moved = active.next(player, "update", true);
+        assertEquals(first.get("gestureId"), moved.get("gestureId"));
+        assertEquals("Sleeve", moved.get("previousBone"));
+        assertEquals("Hair", moved.get("material"));
+        assertEquals(true, moved.get("partChanged"));
+        var held = active.next(player, "update", false);
+        assertEquals(false, held.get("fresh"));
+        assertEquals(false, held.get("partChanged"));
+        assertEquals(11, held.get("sampleTick"));
+        assertEquals(first.get("gestureId"), active.next(player, "end", false).get("gestureId"));
+        assertNotEquals(active.gestureId, new BodyInteractionApi.Active(null, begin, 13).gestureId);
+    }
+
+    @Test void pullsAndMorphAdjustmentsStayOnTheirOriginalPart() {
+        var pull = pull("begin", hat, hat);
+        var other = new Sample(npc, "pull", "update", "Yuyuko", "Hair", "Bangs", "", 0, 0, hat, hat);
+        assertFalse(BodyInteractionApi.sameContact(pull, other));
+        var morph = new Sample(npc, "adjust", "begin", "M", "Hat", "", "Tilt", 0, 0, null, null);
+        var changed = new Sample(npc, "adjust", "update", "M", "Hat", "", "Scale", 0, 1, null, null);
+        assertFalse(BodyInteractionApi.sameContact(morph, changed));
+    }
+
     @Test void aMorphCarriesItsOwnMeasuredWeightAndCanNeverContinueAPull() {
         var adjust = new Sample(npc, "adjust", "update", "Yuyuko", "Hat", "Head", "Tilt", .2f, .8f, null, null);
         assertTrue(adjust.valid());

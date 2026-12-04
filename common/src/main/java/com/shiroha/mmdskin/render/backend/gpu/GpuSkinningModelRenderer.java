@@ -1,6 +1,7 @@
 package com.shiroha.mmdskin.render.backend.gpu;
 
 import com.shiroha.mmdskin.render.shader.ModelPartPicker;
+import com.shiroha.mmdskin.render.shader.EntityOutlineMask;
 
 import com.mojang.blaze3d.platform.GlStateManager;
 import com.mojang.blaze3d.systems.RenderSystem;
@@ -93,6 +94,13 @@ final class GpuSkinningModelRenderer {
         RenderSystem.getProjectionMatrix().get(target.projMatBuff);
 
         GL46C.glBindBuffer(GL46C.GL_ELEMENT_ARRAY_BUFFER, target.drawIndexBuffer(scene, target.indexBufferObject));
+        if (light.glowing() && EntityOutlineMask.available(entityIn, scene)) {
+            EntityOutlineMask.draw(entityIn, target.skinnedPositionsBuffer,
+                    target.skinnedUvBuffer > 0 ? target.skinnedUvBuffer : target.uv0BufferObject,
+                    target.drawIndexBuffer(scene, target.indexBufferObject), target.indexElementSize, target.indexType,
+                    target.mats, target.subMeshDataBuf, target.subMeshCount, target::effectiveMaterialAlpha,
+                    target.modelViewMatBuff, target.projMatBuff);
+        }
         if (ModelPartPicker.requested(modelHandle, scene)) {
             ModelPartPicker.draw(modelHandle, target.skinnedPositionsBuffer,
                     target.skinnedUvBuffer > 0 ? target.skinnedUvBuffer : target.uv0BufferObject,

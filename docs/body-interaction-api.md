@@ -9,11 +9,12 @@ Aim at a visible mob with a loaded PMX within four blocks and press F8. Shift + 
 `com.shiroha.mmdskin.api.BodyInteractionApi.register(id, listener)` 接收不可修改的 Java Map。同一 ID 重载时替换监听器，`unregister(id)` 取消监听。`contacts(npcUuid)` 在服务端线程返回进行中的接触。事件在服务端线程同步分发。发起者按实际连接确定，服务端检查视线、目标和四格距离，部位和数值由互动玩家的渲染客户端测量。
 
 - `player`, `npc` are UUID strings. `model`, `material`, `bone` and `morph` are model-specific names. Unavailable names are empty.
-- `gesture` is `stroke`, `pull` or `adjust`. One gesture produces `begin`, periodic `update` (normally every five client ticks), then `end`. Losing the target or timing out ends the gesture with the last observation.
-- For a surface contact, `fromX/Y/Z` and `toX/Y/Z` are PMX model-space coordinates. The renderer follows the same barycentric point of the same visible triangle on the skinned mesh. The endpoint is its last rendered sample, including animation and cloth movement. A coordinate change during contact alone does not identify its cause. Compare endpoints before describing movement. A contact can omit both endpoints.
+- In 0.6.1 a contact emits an immediate `begin`, one `update` at each server tick end while held, and one `end`. All share the same server-issued `gestureId`. Samples arriving within one tick are coalesced. Losing the target or timing out ends the gesture with the last observation.
+- `fresh` on an update means a new client sample arrived since the previous published event. A held sample retains its original `sampleTick` (server tick of receipt). Read `partChanged`, `previousMaterial` and `previousBone` for transitions. A snapshot read does not consume an update.
+- For Shift (`stroke`), the initial point and latest cursor hit describe a path across the visible mesh. For Ctrl (`pull`), the renderer tracks the original triangle and barycentric point. In both cases `fromX/Y/Z` and `toX/Y/Z` are optional PMX model-space coordinates. Animation can also move the surface.
 - For `adjust`, `fromWeight` and `weight` are the initial and latest evaluated morph weights. The endpoint is sampled from the model after evaluation. Other gestures carry zero weight placeholders.
 
-坐标属于点击的表面点，单位为 PMX 模型单位。NPC 在世界里走动或玩家转动相机不会直接改变这组坐标。动作和物理都可能让点移动。形态键的起止权重相等时，只能确认发生了接触或手势。
+Shift 每个客户端 tick 重新拾取鼠标下的表面。跨材质或骨骼沿用同一手势 ID，移出模型结束接触，再次命中会开始新手势。Ctrl 保持原抓点，Alt 保持原形态键。服务端在每个仍接触的 tick 发出 update，渲染较慢时可用 fresh 区分沿用样本。脚本可在 begin 时响应，end 时清理。
 
 ## KubeJS 示例 / Example
 
@@ -37,6 +38,6 @@ Body.register('example:pmx-contact', fact => {
 })
 ```
 
-ReSt's optional CreatureChat integration is a KubeJS server script, `cchat_pmx_touch_urge.js`. It subscribes to this API, projects material, bone, morph and measured changes through a CreatureChat perception observer, and records the completed gesture once. Edit the script and run `/reload` to change the wording or weights. A subscriber that needs the currently held contacts can call `Body.contacts(npcUuid)` on the server thread.
+ReSt's optional CreatureChat integration is a KubeJS server script, `cchat_pmx_touch_urge.js`. It projects current material, bone, morph and measured changes through a CreatureChat perception observer. The script applies urge at contact start. Edit it and run `/reload` to change the wording or weights. A subscriber can call `Body.contacts(npcUuid)` on the server thread to read active contacts.
 
-在归家之梦中，KubeJS 脚本负责将此接口接入 CreatureChat。脚本可以读取同一手势的材质、骨骼、形态键、表面点和权重。持续触摸期间只更新观测，松手才结算。修改脚本后执行 `/reload`，上一次未结束的手势会被丢弃。
+在归家之梦中，KubeJS 脚本负责将此接口接入 CreatureChat。脚本可以读取同一手势的材质、骨骼、形态键、表面点和权重。开始时结算一次，持续触摸和松手更新事实。修改脚本后执行 `/reload`，上一次未结束的手势会被丢弃。

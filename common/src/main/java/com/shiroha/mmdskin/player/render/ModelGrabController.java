@@ -144,7 +144,8 @@ public final class ModelGrabController {
             previousInput = input;
         }
         long now = System.nanoTime();
-        if (held == null && now < nextProbe) return null;
+        boolean sliding = editor instanceof BodyInteractionScreen body && body.sliding();
+        if (!sliding && held == null && now < nextProbe) return null;
 
         Ray ray;
         Ray dragRay = null;
@@ -176,7 +177,7 @@ public final class ModelGrabController {
         double maxDistance = block.getType() == HitResult.Type.MISS ? reach
                 : occlusionRay.origin().distanceTo(block.getLocation());
         if (held == null) nextProbe = now + RETRY_NS;
-        return new Pass(ray, dragRay == null ? ray : dragRay, maxDistance, editor, stage, held,
+        return new Pass(ray, dragRay == null ? ray : dragRay, maxDistance, editor, stage, sliding ? null : held,
                 camera.getPosition(), new Matrix4d(view));
     }
 
@@ -289,6 +290,10 @@ public final class ModelGrabController {
 
         private void applyInteraction() {
             if (candidate == null) {
+                if (editor instanceof BodyInteractionScreen body && body.sliding()) {
+                    body.rejectStrokeHit();
+                    return;
+                }
                 if (initial != null && (initial.entity().isRemoved()
                         || initial.model().getModelHandle() != initial.handle()
                         || (clayDrag == null || editor instanceof BodyInteractionScreen) && System.nanoTime() - lastSeen >= LOST_TARGET_NS)) {

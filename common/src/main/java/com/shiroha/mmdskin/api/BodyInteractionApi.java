@@ -47,7 +47,40 @@ public final class BodyInteractionApi {
         }
     }
 
-    private record Active(Mob target, Sample sample, int tick) {}
+    static final class Active {
+        final Mob target;
+        final UUID gestureId = UUID.randomUUID();
+        Sample sample, published;
+        int tick;
+
+        Active(Mob target, Sample begin, int tick) {
+            this.target = target;
+            this.sample = this.published = begin;
+            this.tick = tick;
+        }
+
+        void measure(Sample latest, int now) {
+            sample = latest;
+            tick = now;
+        }
+
+        Map<String,Object> next(UUID player, String phase, boolean fresh) {
+            var data = describe(player, phase, fresh);
+            published = sample;
+            return data;
+        }
+
+        Map<String,Object> describe(UUID player, String phase, boolean fresh) {
+            var data = new LinkedHashMap<>(event(player, sample, phase));
+            data.put("gestureId", gestureId.toString());
+            data.put("fresh", fresh);
+            data.put("sampleTick", tick);
+            data.put("previousMaterial", published.material);
+            data.put("previousBone", published.bone);
+            data.put("partChanged", !sample.material.equals(published.material) || !sample.bone.equals(published.bone));
+            return Collections.unmodifiableMap(data);
+        }
+    }
 
     public static synchronized void register(String id, Consumer<Map<String,Object>> listener) {
         listeners.put(Objects.requireNonNull(id), Objects.requireNonNull(listener));
@@ -55,7 +88,7 @@ public final class BodyInteractionApi {
     public static synchronized void unregister(String id) { listeners.remove(id); }
     public static List<Map<String,Object>> contacts(String npcUuid) {
         return active.entrySet().stream().filter(e -> e.getValue().sample.npc.toString().equals(npcUuid))
-                .map(e -> event(e.getKey(), e.getValue().sample, e.getValue().sample.phase)).toList();
+                .map(e -> e.getValue().describe(e.getKey(), e.getValue().sample.phase, false)).toList();
     }
 
     public static void receive(ServerPlayer player, Sample sample) {
@@ -68,20 +101,22 @@ public final class BodyInteractionApi {
             return;
         }
         if ("begin".equals(sample.phase)) {
-            if (tick - (long)lastBegin.getOrDefault(id, Integer.MIN_VALUE) < 2) return;
+            if (tick == lastBegin.getOrDefault(id, Integer.MIN_VALUE)) return;
             end(id);
             lastBegin.put(id, tick);
+            var contact = new Active(mob, sample, tick);
+            active.put(id, contact);
+            publish(contact.next(id, "begin", true));
         } else {
             if (previous == null || previous.target != mob || !sameContact(previous.sample, sample)) return;
             if ("end".equals(sample.phase)) {
                 active.remove(id);
-                publish(id, sample, "end");
+                previous.measure(sample, tick);
+                publish(previous.next(id, "end", false));
                 return;
             }
-            if (tick - previous.tick < 2) return;
+            previous.measure(sample, tick);
         }
-        active.put(id, new Active(mob, sample, tick));
-        publish(id, sample, sample.phase);
     }
 
     private static boolean canReach(ServerPlayer player, Mob mob) {
@@ -91,14 +126,17 @@ public final class BodyInteractionApi {
 
     static boolean sameContact(Sample a, Sample b) {
         return a.npc.equals(b.npc) && a.model.equals(b.model) && a.gesture.equals(b.gesture)
-                && a.material.equals(b.material) && a.bone.equals(b.bone) && a.morph.equals(b.morph)
+                && ("stroke".equals(a.gesture) || a.material.equals(b.material) && a.bone.equals(b.bone))
+                && a.morph.equals(b.morph)
                 && Objects.equals(a.from, b.from) && a.fromWeight == b.fromWeight;
     }
     public static void tick(MinecraftServer server) {
         for (UUID id : List.copyOf(active.keySet())) {
             var contact = active.get(id);
             var player = server.getPlayerList().getPlayer(id);
-            if (contact != null && (player == null || server.getTickCount() - contact.tick > 20 || !canReach(player, contact.target))) end(id);
+            if (contact == null) continue;
+            if (player == null || server.getTickCount() - contact.tick > 20 || !canReach(player, contact.target)) end(id);
+            else publish(contact.next(id, "update", contact.sample != contact.published));
         }
         lastBegin.entrySet().removeIf(e -> server.getTickCount() - e.getValue() > 20);
     }
@@ -108,7 +146,7 @@ public final class BodyInteractionApi {
     }
     private static void end(UUID id) {
         Active old = active.remove(id);
-        if (old != null) publish(id, old.sample, "end");
+        if (old != null) publish(old.next(id, "end", false));
     }
     static Map<String,Object> event(UUID player, Sample s, String phase) {
         Map<String,Object> map = new LinkedHashMap<>();
@@ -122,8 +160,7 @@ public final class BodyInteractionApi {
         }
         return Collections.unmodifiableMap(map);
     }
-    private static void publish(UUID id, Sample sample, String phase) {
-        var data = event(id, sample, phase);
+    private static void publish(Map<String,Object> data) {
         List<Consumer<Map<String,Object>>> snapshot;
         synchronized (BodyInteractionApi.class) { snapshot = List.copyOf(listeners.values()); }
         for (var listener : snapshot) {

@@ -1,6 +1,8 @@
 package com.shiroha.mmdskin.mixin.fabric;
 
 import com.shiroha.mmdskin.stage.client.StageActorPlacement;
+import com.shiroha.mmdskin.render.shader.EntityOutlineMask;
+import com.shiroha.mmdskin.render.shader.EntityOutlineComposite;
 
 import com.shiroha.mmdskin.compat.vr.VRArmHider;
 import com.shiroha.mmdskin.config.ConfigManager;
@@ -38,7 +40,12 @@ public abstract class LevelRendererMixin {
     private void mmdskin$placeStageActor(net.minecraft.client.renderer.entity.EntityRenderDispatcher dispatcher,
                                          Entity entity, double x, double y, double z, float yaw, float tick,
                                          PoseStack stack, MultiBufferSource buffers, int light) {
-        StageActorPlacement.renderWorldActor(dispatcher, entity, x, y, z, yaw, tick, stack, buffers, light);
+        Entity previous = EntityOutlineMask.enterEntity(entity, buffers);
+        try {
+            StageActorPlacement.renderWorldActor(dispatcher, entity, x, y, z, yaw, tick, stack, buffers, light);
+        } finally {
+            EntityOutlineMask.leaveEntity(previous);
+        }
     }
 
     @Inject(method = "renderLevel", at = @At("HEAD"))
@@ -46,6 +53,13 @@ public abstract class LevelRendererMixin {
                                              Camera camera, GameRenderer renderer, LightTexture light,
                                              Matrix4f projection, CallbackInfo ci) {
         PlayerBoneRenderFrame.beginWorldPass(level, camera, stack.last().pose(), projection);
+        if (!IrisCompat.isRenderingShadows()) EntityOutlineComposite.beginFrame();
+    }
+
+    @Inject(method = "doEntityOutline", at = @At(value = "INVOKE",
+            target = "Lcom/mojang/blaze3d/pipeline/RenderTarget;blitToScreen(IIZ)V", shift = At.Shift.AFTER))
+    private void mmdskin$compositeEntityOutline(CallbackInfo ci) {
+        EntityOutlineComposite.draw();
     }
 
     @Inject(method = "renderLevel", at = @At("RETURN"))

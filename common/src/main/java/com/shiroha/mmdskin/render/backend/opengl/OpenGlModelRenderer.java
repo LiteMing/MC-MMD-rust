@@ -1,6 +1,7 @@
 package com.shiroha.mmdskin.render.backend.opengl;
 
 import com.shiroha.mmdskin.render.shader.ModelPartPicker;
+import com.shiroha.mmdskin.render.shader.EntityOutlineMask;
 
 import com.mojang.blaze3d.platform.GlStateManager;
 import com.mojang.blaze3d.systems.RenderSystem;
@@ -87,7 +88,13 @@ final class OpenGlModelRenderer {
         }
     }
 
-    private static void pickIfRequested(OpenGlModelInstance target, RenderScene scene) {
+    private static void drawWorldMasks(OpenGlModelInstance target, RenderScene scene, Entity entity, boolean glowing) {
+        if (glowing && EntityOutlineMask.available(entity, scene)) {
+            EntityOutlineMask.draw(entity, target.vertexBufferObject, target.texcoordBufferObject,
+                    target.drawIndexBuffer(scene, target.indexBufferObject), target.indexElementSize, target.indexType,
+                    target.mats, target.subMeshDataBuf, target.subMeshCount, target::effectiveMaterialAlpha,
+                    target.modelViewMatBuff, target.projMatBuff);
+        }
         if (ModelPartPicker.requested(target.nativeModelHandle(), scene)) {
             ModelPartPicker.draw(target.nativeModelHandle(), target.vertexBufferObject, target.texcoordBufferObject,
                     target.drawIndexBuffer(scene, target.indexBufferObject), target.indexElementSize, target.indexType,
@@ -145,7 +152,7 @@ final class OpenGlModelRenderer {
         uploadDynamicBuffers(target, blockLight, light.skyLight(), light.skyDarken(), irisActive);
         uploadMatrixUniforms(target, deliverStack);
         bindStandardAttributes(target, scene);
-        pickIfRequested(target, scene);
+        drawWorldMasks(target, scene, entity, light.glowing());
         bindCustomShaderAttributes(target);
         bindIrisAttributes(target);
         try {
@@ -496,7 +503,7 @@ final class OpenGlModelRenderer {
         RenderSystem.getProjectionMatrix().get(target.projMatBuff);
         GL46C.glBindBuffer(GL46C.GL_ELEMENT_ARRAY_BUFFER, target.drawIndexBuffer(scene, target.indexBufferObject));
 
-        pickIfRequested(target, scene);
+        drawWorldMasks(target, scene, entity, light.glowing());
         ToonRenderHelper.resolveNeckFaceBlend(target, target.nativeBackendPort(), target.nativeModelHandle(),
                 target.vertexCount, target.mats, target.subMeshDataBuf, target.subMeshCount, target.surfaceRain);
         SurfaceRain water = updateRain(target, entity, scene, pitch, glideRotation);

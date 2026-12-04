@@ -39,6 +39,7 @@ public final class BodyInteractionScreen extends CursorOnlyScreen implements Mod
     private boolean pulling, released, waitForReleasePose, processedRelease;
     private Sample contact;
     private int lastSend, lastDraw;
+    private boolean newStrokePoint;
     private ModelPartPicker.Hit surface;
     private GrabHit grab;
     private int morphIndex = -1;
@@ -87,6 +88,11 @@ public final class BodyInteractionScreen extends CursorOnlyScreen implements Mod
                 || ModelSelectorServices.materialVisibility().createEntityContext(selection)
                 .filter(c -> c.modelHandle() == handle).isEmpty()) { onClose(); return; }
         if (!minecraft.isWindowActive() || (contact != null && minecraft.player.tickCount - lastDraw > 7)) cancelGesture();
+        if (sliding() && !released) {
+            double x = (1 + cursor.x) * width * 0.5;
+            double y = (1 - cursor.y) * height * 0.5;
+            ModelPartPicker.requestMorphHover(this, handle, x, y, this::pickGrab);
+        }
     }
     @Override protected void init() { camera.open(minecraft); }
     @Override protected void interfaceVisibilityChanged() { ModelPartPicker.clearSelection(this); }
@@ -94,7 +100,8 @@ public final class BodyInteractionScreen extends CursorOnlyScreen implements Mod
     @Override public SkinEditorCamera editorCamera() { return camera; }
     @Override public boolean isClayMode() { return pulling; }
     @Override public boolean grabsModel(long model) { return model == handle && start != null; }
-    @Override public Vector2d grabMousePosition(boolean initial) { return initial ? start : cursor; }
+    public boolean sliding() { return start != null && !pulling; }
+    @Override public Vector2d grabMousePosition(boolean initial) { return initial && pulling ? start : cursor; }
     private Vector2d ndc(double x, double y) { return new Vector2d(2*x/width-1, 1-2*y/height); }
 
     @Override public boolean mouseClicked(double x, double y, int button) {
@@ -137,22 +144,52 @@ public final class BodyInteractionScreen extends CursorOnlyScreen implements Mod
     }
 
     private void pickGrab(ModelPartPicker.Hit hit) {
-        if (start == null || hit == null || hit.surface() == null) return;
+        if (start == null) return;
+        if (sliding()) {
+            grab = null;
+            newStrokePoint = false;
+        }
+        if (hit == null || hit.surface() == null) {
+            if (sliding()) leaveSurface();
+            return;
+        }
         int index = identify(hit);
-        if (index < 0 || !NativeFunc.GetInst().GetBoneTransformByIndex(handle, index, matrix)) return;
+        if (index < 0 || !NativeFunc.GetInst().GetBoneTransformByIndex(handle, index, matrix)) {
+            if (sliding()) leaveSurface();
+            return;
+        }
         var point = hit.surface().modelPosition();
         var local = new Matrix4f().set(matrix).invert().transformPosition(new Vector3f(point));
-        if (!local.isFinite() || !point.isFinite()) return;
+        if (!local.isFinite() || !point.isFinite()) {
+            if (sliding()) leaveSurface();
+            return;
+        }
         surface = hit;
         grab = new GrabHit(index, hit.material(), new Vec3(point), new Vec3(local));
+        newStrokePoint = sliding();
     }
 
     public GrabHit grabHit() { return grab; }
 
+    public void rejectStrokeHit() {
+        if (sliding() && newStrokePoint) leaveSurface();
+    }
+
     public void confirmGrab() {
-        if (grab == null || contact != null) return;
+        if (grab == null || contact != null && !newStrokePoint) return;
+        boolean continuing = contact != null;
+        newStrokePoint = false;
         Vec3 p = grab.point();
         record(pulling ? "pull" : "stroke", "", 0, 0, new Point((float)p.x, (float)p.y, (float)p.z));
+        if (continuing && lastSend != minecraft.player.tickCount) send("update");
+    }
+
+    private void leaveSurface() {
+        ModelGrabController.clear();
+        endContact();
+        surface = null;
+        grab = null;
+        newStrokePoint = false;
     }
 
     public void lostGrab() {
@@ -168,7 +205,7 @@ public final class BodyInteractionScreen extends CursorOnlyScreen implements Mod
     public boolean observeDraw(long model) {
         if (model != handle || minecraft.player == null) return false;
         lastDraw = minecraft.player.tickCount;
-        return contact != null && (released || endMorphOnDraw || lastDraw - lastSend >= 5);
+        return contact != null && !sliding() && (released || endMorphOnDraw || lastDraw != lastSend);
     }
 
     public void sampleDraw(long model, int positions, int indexSize) {
@@ -181,7 +218,7 @@ public final class BodyInteractionScreen extends CursorOnlyScreen implements Mod
             var p = surface.surface().samplePosition(surface.firstIndex(), indexSize, positions);
             if (p.isFinite()) record(contact.gesture(), "", 0, 0, new Point(p.x, p.y, p.z));
         }
-        if (!released && lastDraw - lastSend >= 5) send("update");
+        if (!released && lastDraw != lastSend) send("update");
     }
 
     private int identify(ModelPartPicker.Hit hit) {
