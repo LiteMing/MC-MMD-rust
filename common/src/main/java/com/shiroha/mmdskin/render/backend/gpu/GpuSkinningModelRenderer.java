@@ -94,7 +94,7 @@ final class GpuSkinningModelRenderer {
 
         GL46C.glBindBuffer(GL46C.GL_ELEMENT_ARRAY_BUFFER, target.drawIndexBuffer(scene, target.indexBufferObject));
         if (ModelPartPicker.requested(modelHandle, scene)) {
-            ModelPartPicker.draw(target.skinnedPositionsBuffer,
+            ModelPartPicker.draw(modelHandle, target.skinnedPositionsBuffer,
                     target.skinnedUvBuffer > 0 ? target.skinnedUvBuffer : target.uv0BufferObject,
                     target.drawIndexBuffer(scene, target.indexBufferObject), target.indexElementSize, target.indexType,
                     target.mats, target.subMeshDataBuf, target.subMeshCount, target::effectiveMaterialAlpha,

@@ -3622,6 +3622,18 @@ pub extern "system" fn Java_com_shiroha_mmdskin_NativeFunc_GetTriangleMorphs(
 }
 
 #[no_mangle]
+pub extern "system" fn Java_com_shiroha_mmdskin_NativeFunc_GetTriangleMorphDragCandidates(
+    env: JNIEnv, _class: JClass, model: jlong, first: jint, material: jint, a: jfloat, b: jfloat, c: jfloat,
+) -> jni::sys::jfloatArray {
+    let Some(instance) = MODELS.read().unwrap().get(&model).cloned() else { return ptr::null_mut() };
+    let Ok(index) = usize::try_from(first) else { return ptr::null_mut() };
+    let candidates = instance.lock().unwrap().triangle_morph_drag(index, material, [a, b, c]);
+    let Ok(result) = env.new_float_array(candidates.len() as jint) else { return ptr::null_mut() };
+    if env.set_float_array_region(&result, 0, &candidates).is_err() { return ptr::null_mut(); }
+    result.into_raw()
+}
+
+#[no_mangle]
 pub extern "system" fn Java_com_shiroha_mmdskin_NativeFunc_GetMorphTriangleMask(
     env: JNIEnv, _class: JClass, model: jlong, index: jint,
 ) -> jni::sys::jintArray {

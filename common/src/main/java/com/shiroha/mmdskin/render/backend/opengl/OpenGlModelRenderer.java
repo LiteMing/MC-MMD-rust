@@ -89,7 +89,7 @@ final class OpenGlModelRenderer {
 
     private static void pickIfRequested(OpenGlModelInstance target, RenderScene scene) {
         if (ModelPartPicker.requested(target.nativeModelHandle(), scene)) {
-            ModelPartPicker.draw(target.vertexBufferObject, target.texcoordBufferObject,
+            ModelPartPicker.draw(target.nativeModelHandle(), target.vertexBufferObject, target.texcoordBufferObject,
                     target.drawIndexBuffer(scene, target.indexBufferObject), target.indexElementSize, target.indexType,
                     target.mats, target.subMeshDataBuf, target.subMeshCount, target::effectiveMaterialAlpha,
                     target.modelViewMatBuff, target.projMatBuff);

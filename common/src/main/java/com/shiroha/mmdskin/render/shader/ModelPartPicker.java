@@ -19,9 +19,10 @@ import static org.lwjgl.opengl.GL33C.*;
 
 /** A click requests one pixel from the target's next visible world draw. */
 public final class ModelPartPicker {
-    public record Hit(int material, int firstIndex, Vec3 position) {}
-    private record Request(Screen owner, long model, double x, double y, boolean withPosition, Consumer<Hit> callback) {}
+    public record Hit(int material, int firstIndex, Vec3 position, MorphSurface surface) {}
+    private record Request(Screen owner, long model, double x, double y, boolean withPosition, boolean morph, Consumer<Hit> callback) {}
     private static Request pending;
+    private static Hit closestMorph;
     private static int program;
     private static Screen selectionOwner;
     private static long selectedModel;
@@ -47,13 +48,19 @@ public final class ModelPartPicker {
     private static boolean unavailable;
 
     public static void request(Screen owner, long model, double x, double y, Consumer<Hit> callback) {
-        pending = new Request(owner, model, x / owner.width, y / owner.height, false, callback);
+        pending = new Request(owner, model, x / owner.width, y / owner.height, false, false, callback);
     }
 
     public static void requestFocus(Screen owner, long model, double x, double y, Consumer<Vec3> focus) {
-        pending = new Request(owner, model, x / owner.width, y / owner.height, true, hit -> {
+        pending = new Request(owner, model, x / owner.width, y / owner.height, true, false, hit -> {
             if (hit != null && hit.position() != null) focus.accept(hit.position());
         });
+    }
+
+    /** Model zero allows picking the foremost visible stage performer. */
+    public static void requestMorph(Screen owner, long model, double x, double y, Consumer<Hit> callback) {
+        closestMorph = null;
+        pending = new Request(owner, model, x / owner.width, y / owner.height, false, true, callback);
     }
 
     /** Called by the GUI after world rendering, also handles a culled/unloaded target. */
@@ -61,12 +68,14 @@ public final class ModelPartPicker {
         if (pending != null && pending.owner == owner) {
             var request = pending;
             pending = null;
-            request.callback.accept(null);
+            var hit = request.morph ? closestMorph : null;
+            closestMorph = null;
+            request.callback.accept(hit);
         }
     }
 
     public static void cancel(Screen owner) {
-        if (pending != null && pending.owner == owner) pending = null;
+        if (pending != null && pending.owner == owner) { pending = null; closestMorph = null; }
         if (selectionOwner == owner) {
             selectionOwner = null;
             selectedMaterial = selectedMorph = -1;
@@ -78,7 +87,7 @@ public final class ModelPartPicker {
 
     public static boolean requested(long model, RenderScene scene) {
         Screen screen = Minecraft.getInstance().screen;
-        return ((pending != null && pending.model == model && pending.owner == screen)
+        return ((pending != null && (pending.model == model || pending.model == 0) && pending.owner == screen)
                 || (selectionOwner != null && selectedModel == model && selectionOwner == screen))
                 && scene != null && scene.isWorldScene() && !IrisCompat.isRenderingShadows();
     }
@@ -108,24 +117,27 @@ public final class ModelPartPicker {
             }
             """;
 
-    public static void draw(int positions, int uv, int indices, int indexSize, int indexType,
+    public static void draw(long model, int positions, int uv, int indices, int indexSize, int indexType,
                             ModelMaterial[] materials, ByteBuffer meshes, int meshCount, AlphaResolver alpha,
                             FloatBuffer view, FloatBuffer projection) {
-        var request = pending;
-        pending = null;
+        var request = pending != null && (pending.model == model || pending.model == 0) ? pending : null;
+        if (request != null && !request.morph) pending = null;
         Hit hit = null;
         if (program == 0 && !unavailable) {
             program = ShaderCompiler.compileRenderProgram(VERTEX, FRAGMENT, "Model part picker");
             unavailable = program == 0;
         }
         if (program != 0) {
-            hit = sample(request, positions, uv, indices, indexSize, indexType,
+            hit = sample(request, model, positions, uv, indices, indexSize, indexType,
                     materials, meshes, meshCount, alpha, view, projection);
         }
-        if (request != null) request.callback.accept(hit);
+        if (request != null && request.morph) {
+            if (hit != null && hit.surface != null && (closestMorph == null
+                    || hit.surface.depth() < closestMorph.surface.depth())) closestMorph = hit;
+        } else if (request != null) request.callback.accept(hit);
     }
 
-    private static Hit sample(Request request, int positions, int uv, int indices, int indexSize, int indexType,
+    private static Hit sample(Request request, long model, int positions, int uv, int indices, int indexSize, int indexType,
                               ModelMaterial[] materials, ByteBuffer meshes, int meshCount, AlphaResolver alpha,
                               FloatBuffer view, FloatBuffer projection) {
         try (MemoryStack stack = MemoryStack.stackPush()) {
@@ -237,7 +249,12 @@ public final class ModelPartPicker {
                                 .subtract(new Vec3(camera.getLookVector()).scale(eye.z));
                     }
                 }
-                return new Hit(id.get(0), id.get(1), position);
+                MorphSurface surface = null;
+                if (request.morph) {
+                    surface = MorphSurface.read(model, id.get(1), indexSize, positions, projection, view,
+                            (px + 0.5f) * 2 / width - 1, (py + 0.5f) * 2 / height - 1, stack);
+                }
+                return new Hit(id.get(0), id.get(1), position, surface);
             } finally {
                 glBindFramebuffer(GL_DRAW_FRAMEBUFFER, draw);
                 glBindFramebuffer(GL_READ_FRAMEBUFFER, read);
@@ -414,6 +431,7 @@ public final class ModelPartPicker {
         captured = false;
         program = 0;
         pending = null;
+        closestMorph = null;
         unavailable = false;
     }
 

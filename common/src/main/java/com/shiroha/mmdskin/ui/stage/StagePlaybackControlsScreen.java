@@ -8,6 +8,8 @@ import com.shiroha.mmdskin.player.render.ModelGrabController;
 import com.shiroha.mmdskin.stage.client.camera.MMDCameraController;
 import com.shiroha.mmdskin.ui.chrome.TranslucentTrayChrome;
 import com.shiroha.mmdskin.ui.selector.ClayHistoryPanel;
+import com.shiroha.mmdskin.ui.selector.MorphDragGesture;
+import com.shiroha.mmdskin.render.shader.ModelPartPicker;
 import java.util.Locale;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.AbstractSliderButton;
@@ -32,6 +34,7 @@ public final class StagePlaybackControlsScreen extends Screen {
     private Vector2d dragPosition;
     private boolean arranging;
     private boolean released;
+    private final MorphDragGesture morphDrag = new MorphDragGesture(this);
 
     public StagePlaybackControlsScreen(MMDCameraController stage) {
         super(Component.translatable("gui.mmdskin.stage.controls"));
@@ -41,6 +44,7 @@ public final class StagePlaybackControlsScreen extends Screen {
     @Override
     protected void init() {
         cancelModelDrag();
+        morphDrag.cancel();
         panelWidth = Math.min(width - 16, 336);
         left = (width - panelWidth) / 2;
         top = height - 78;
@@ -69,6 +73,8 @@ public final class StagePlaybackControlsScreen extends Screen {
 
     @Override
     public void render(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {
+        ModelPartPicker.finishFrame(this);
+        if (morphDrag.active()) ModelPartPicker.drawOutline(this);
         if (arrangement != null) arrangement.render(graphics, font, mouseX, mouseY);
         TranslucentTrayChrome.drawPanel(graphics, left, top, panelWidth, 70);
         graphics.drawString(font, title, left + 10, top + 7, TranslucentTrayChrome.TITLE_TEXT, false);
@@ -76,6 +82,7 @@ public final class StagePlaybackControlsScreen extends Screen {
         speedButton.setMessage(speedLabel());
         speedButton.active = stage.canControlTimeline();
         super.render(graphics, mouseX, mouseY, partialTick);
+        morphDrag.draw(graphics, font);
         graphics.drawCenteredString(font, Component.translatable("gui.mmdskin.stage.model_interaction"),
                 width / 2, top - 12, TranslucentTrayChrome.BODY_TEXT);
         if (stage.isFreeCamera()) {
@@ -93,6 +100,12 @@ public final class StagePlaybackControlsScreen extends Screen {
         if (button == GLFW.GLFW_MOUSE_BUTTON_LEFT) {
             if (arrangement != null && arrangement.click(mouseX, mouseY)) return true;
             boolean overControls = mouseX >= left && mouseX < left + panelWidth && mouseY >= top;
+            if (!overControls && hasAltDown() && stage.hasPlaybackControls() && stage.isMouseReleased()
+                    && (arrangement == null || !arrangement.contains(mouseX, mouseY))) {
+                cancelModelDrag();
+                morphDrag.press(0, null, mouseX, mouseY, null);
+                return true;
+            }
             if (!overControls && stage.hasPlaybackControls() && stage.isMouseReleased()
                     && (hasControlDown() || hasShiftDown())) {
                 ModelGrabController.clear();
@@ -108,6 +121,7 @@ public final class StagePlaybackControlsScreen extends Screen {
 
     @Override
     public boolean mouseDragged(double x, double y, int button, double dx, double dy) {
+        if (button == 0 && morphDrag.active()) { morphDrag.move(x, y); return true; }
         if (button == GLFW.GLFW_MOUSE_BUTTON_LEFT) {
             if (pressPosition != null) {
                 dragPosition = toNdc(x, y);
@@ -120,6 +134,7 @@ public final class StagePlaybackControlsScreen extends Screen {
 
     @Override
     public boolean mouseReleased(double x, double y, int button) {
+        if (button == 0 && morphDrag.active()) { morphDrag.release(x, y); return true; }
         if (button == GLFW.GLFW_MOUSE_BUTTON_LEFT) {
             if (pressPosition != null) {
                 dragPosition = toNdc(x, y);
@@ -139,7 +154,8 @@ public final class StagePlaybackControlsScreen extends Screen {
 
     @Override
     public void tick() {
-        if (!minecraft.isWindowActive()) {
+        if (!minecraft.isWindowActive() || !stage.isMouseReleased()) {
+            morphDrag.cancel();
             cancelModelDrag();
             if (arrangement != null) arrangement.release();
         }
@@ -147,6 +163,8 @@ public final class StagePlaybackControlsScreen extends Screen {
 
     @Override
     public void removed() {
+        morphDrag.cancel();
+        ModelPartPicker.cancel(this);
         cancelModelDrag();
         super.removed();
     }

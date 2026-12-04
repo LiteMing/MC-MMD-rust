@@ -4627,7 +4627,7 @@ fn model_grab_triangle(origin: Vec3, ray: Vec3, a: Vec3, b: Vec3, c: Vec3, neare
         .then_some((distance, [1.0 - u - v, u, v]))
 }
 
-fn compute_vertex_skinning(
+pub(super) fn compute_vertex_skinning(
     position: Vec3,
     normal: Vec3,
     weight: &VertexWeight,

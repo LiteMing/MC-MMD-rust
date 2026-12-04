@@ -65,6 +65,13 @@ public class ModelConfigManager {
         saveAtomic(modelName, config);
     }
 
+    public static void saveMorphWeight(String modelName, String key, float value) throws IOException {
+        ModelConfigData config = getConfig(modelName);
+        if (value > 0) config.morphWeights.put(key, value);
+        else config.morphWeights.remove(key);
+        saveAtomic(modelName, config);
+    }
+
     public static void saveClayStrokes(String modelName, List<ModelConfigData.ClayStroke> strokes) throws IOException {
         ModelConfigData config = getConfig(modelName);
         config.clayStrokes = new ArrayList<>(strokes);

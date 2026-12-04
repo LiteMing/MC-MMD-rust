@@ -128,6 +128,8 @@ public class MaterialVisibilityScreen extends Screen {
     private ModelPartPicker.Hit picked;
     private ModelMorphPanel morphPanel;
     private boolean morphOpen;
+    private boolean dragMorphMode, restoreSelection;
+    private final MorphDragGesture morphDrag = new MorphDragGesture(this);
     private ButtonTarget hoveredButton = ButtonTarget.NONE;
     private Layout layout = Layout.empty();
 
@@ -185,6 +187,7 @@ public class MaterialVisibilityScreen extends Screen {
     @Override
     public void tick() {
         if (!minecraft.isWindowActive()) {
+            morphDrag.cancel();
             if (grabbingModel) {
                 releasePending = grabbingModel = arranging = false;
                 ModelGrabController.clear();
@@ -201,7 +204,8 @@ public class MaterialVisibilityScreen extends Screen {
     private void refreshContext() {
         var current = liveContext.get().orElse(null);
         modelLoading = current == null || current.modelHandle() == 0;
-        if (modelLoading || current.modelHandle() != context.modelHandle()) {
+        if (modelLoading || current.modelHandle() != context.modelHandle() || current.model() != context.model()) {
+            morphDrag.cancel();
             if (grabbingModel) {
                 releasePending = grabbingModel = arranging = false;
                 ModelGrabController.clear();
@@ -238,6 +242,7 @@ public class MaterialVisibilityScreen extends Screen {
     @Override
     protected void init() {
         super.init();
+        morphDrag.cancel();
         camera.open(minecraft);
         updateSelection();
         updateLayout();
@@ -255,6 +260,10 @@ public class MaterialVisibilityScreen extends Screen {
             updateHoverState(mouseX, mouseY);
             updateScrollAnimation();
             ModelPartPicker.finishFrame(this);
+            if (restoreSelection && !morphDrag.active()) {
+                restoreSelection = false;
+                updateSelection();
+            }
             if (modelLoading) {
                 TranslucentTrayChrome.drawPanel(guiGraphics, layout.panel.x, layout.panel.y, layout.panel.w, layout.panel.h);
                 guiGraphics.drawString(font, Component.translatable("gui.mmdskin.material_visibility.loading"),
@@ -273,6 +282,7 @@ public class MaterialVisibilityScreen extends Screen {
             }
             renderLeftTabs(guiGraphics, mouseX, mouseY);
             super.render(guiGraphics, mouseX, mouseY, partialTick);
+            morphDrag.draw(guiGraphics, font);
             if (layout.header.contains(mouseX, mouseY)) {
                 guiGraphics.renderComponentTooltip(font, List.of(Component.translatable("gui.mmdskin.skin.orbit"),
                         Component.translatable("gui.mmdskin.skin.pan"), Component.translatable("gui.mmdskin.skin.zoom"),
@@ -288,6 +298,11 @@ public class MaterialVisibilityScreen extends Screen {
     @Override
     public boolean mouseClicked(double mouseX, double mouseY, int button) {
         if (!modelLoading && button == 0) {
+            if (layout.dragMorphButton.contains(mouseX, mouseY) && supportsPmxInteraction()) {
+                dragMorphMode = !dragMorphMode;
+                if (dragMorphMode) openMorphPanel();
+                return true;
+            }
             if (layout.morphButton.contains(mouseX, mouseY) && context.model() != null) {
                 clayPanel = null;
                 if (morphOpen) closeMorphPanel();
@@ -295,6 +310,7 @@ public class MaterialVisibilityScreen extends Screen {
                 return true;
             }
             if (layout.clayButton.contains(mouseX, mouseY) && supportsPmxInteraction()) {
+                dragMorphMode = false;
                 toggleClayMode();
                 return true;
             }
@@ -319,6 +335,17 @@ public class MaterialVisibilityScreen extends Screen {
         }
         if (button != 0) {
             return super.mouseClicked(mouseX, mouseY, button);
+        }
+        if (supportsPmxInteraction() && inViewport(mouseX, mouseY)
+                && (hasAltDown() || dragMorphMode && !hasControlDown() && !hasShiftDown())) {
+            ModelGrabController.clear();
+            setFocused(null);
+            if (morphPanel != null) morphPanel.save();
+            restoreSelection = true;
+            morphDrag.press(context.modelHandle(), context.configModelName(), mouseX, mouseY, (key, value) -> {
+                if (morphPanel != null) morphPanel.acceptDrag(key, value, morphOpen);
+            });
+            return true;
         }
         if ((hasControlDown() || hasShiftDown()) && supportsPmxInteraction() && inViewport(mouseX, mouseY)) {
             ModelGrabController.clear();
@@ -381,12 +408,13 @@ public class MaterialVisibilityScreen extends Screen {
     }
 
     private boolean inViewport(double x, double y) {
-        return !layout.panel.contains(x, y) && !layout.clayButton.contains(x, y) && !layout.morphButton.contains(x, y)
+        return !layout.panel.contains(x, y) && !(supportsPmxInteraction() && layout.dragMorphButton.contains(x, y)) && !layout.clayButton.contains(x, y) && !layout.morphButton.contains(x, y)
                 && (clayPanel != null ? !clayPanel.contains(x, y) : morphOpen ? !morphPanel.contains(x, y) : !entityPanel.contains(x, y));
     }
 
     @Override
     public boolean mouseDragged(double x, double y, int button, double dx, double dy) {
+        if (button == 0 && morphDrag.active()) { morphDrag.move(x, y); return true; }
         if (button == 0 && grabbingModel) {
             grabEnd = toNdc(x, y);
             return true;
@@ -406,6 +434,7 @@ public class MaterialVisibilityScreen extends Screen {
 
     @Override
     public boolean mouseReleased(double x, double y, int button) {
+        if (button == 0 && morphDrag.active()) { morphDrag.release(x, y); return true; }
         if (button == 0 && clayPanel != null && clayPanel.release()) return true;
         if (button == 0 && grabbingModel) {
             grabEnd = toNdc(x, y);
@@ -455,6 +484,7 @@ public class MaterialVisibilityScreen extends Screen {
 
     @Override
     public void removed() {
+        morphDrag.cancel();
         if (grabbingModel) {
             grabbingModel = false;
             ModelGrabController.clear();
@@ -509,6 +539,7 @@ public class MaterialVisibilityScreen extends Screen {
 
     private void closeMorphPanel() {
         if (!morphOpen) return;
+        dragMorphMode = false;
         morphOpen = false;
         selectedMorph = -1;
         updateSelection();
@@ -556,11 +587,14 @@ public class MaterialVisibilityScreen extends Screen {
         int half = (panelWidth - BUTTON_GAP) / 2;
         UiRect morphButton = new UiRect(WINDOW_MARGIN, WINDOW_MARGIN, supportsPmxInteraction() ? half : panelWidth, BUTTON_HEIGHT);
         UiRect clayButton = new UiRect(WINDOW_MARGIN + half + BUTTON_GAP, WINDOW_MARGIN, panelWidth - half - BUTTON_GAP, BUTTON_HEIGHT);
+        int dragX = WINDOW_MARGIN + panelWidth + BUTTON_GAP;
+        int dragWidth = Math.min(font.width(Component.translatable("gui.mmdskin.model_morph.drag")) + 12, panelX - dragX - BUTTON_GAP);
+        UiRect dragMorphButton = new UiRect(dragX, WINDOW_MARGIN, Math.max(0, dragWidth), BUTTON_HEIGHT);
         int listBottom = rowY - 4;
         int listHeight = Math.max(48, listBottom - listY);
         UiRect listBox = new UiRect(header.x, listY, header.w, listHeight);
         layout = new Layout(panel, header, listBox,
-                showAllButton, hideAllButton, invertButton, doneButton, morphButton, clayButton);
+                showAllButton, hideAllButton, invertButton, doneButton, morphButton, clayButton, dragMorphButton);
         if (searchField != null) {
             searchField.setX(header.x);
             searchField.setWidth(header.w);
@@ -682,11 +716,12 @@ public class MaterialVisibilityScreen extends Screen {
 
     private void renderLeftTabs(GuiGraphics graphics, int mouseX, int mouseY) {
         if (context.model() != null) drawTab(graphics, layout.morphButton, "gui.mmdskin.model_morph.title", morphOpen, mouseX, mouseY);
+        if (supportsPmxInteraction()) drawTab(graphics, layout.dragMorphButton, "gui.mmdskin.model_morph.drag", dragMorphMode, mouseX, mouseY);
         if (supportsPmxInteraction()) drawTab(graphics, layout.clayButton, "gui.mmdskin.clay.button", clayPanel != null, mouseX, mouseY);
     }
 
     private void drawTab(GuiGraphics graphics, UiRect rect, String key, boolean selected, int mouseX, int mouseY) {
-        drawFallbackButton(graphics, rect, Component.translatable(key).getString(), rect.contains(mouseX, mouseY));
+        drawFallbackButton(graphics, rect, font.plainSubstrByWidth(Component.translatable(key).getString(), Math.max(0, rect.w - 4)), rect.contains(mouseX, mouseY));
         if (selected) graphics.fill(rect.x, rect.y + rect.h - 2, rect.x + rect.w, rect.y + rect.h, TranslucentTrayChrome.ACCENT);
     }
 
@@ -780,11 +815,12 @@ public class MaterialVisibilityScreen extends Screen {
             UiRect invertButton,
             UiRect doneButton,
             UiRect morphButton,
-            UiRect clayButton
+            UiRect clayButton,
+            UiRect dragMorphButton
     ) {
         static Layout empty() {
             UiRect empty = UiRect.empty();
-            return new Layout(empty, empty, empty, empty, empty, empty, empty, empty, empty);
+            return new Layout(empty, empty, empty, empty, empty, empty, empty, empty, empty, empty);
         }
     }
 }

@@ -40,7 +40,7 @@ final class ModelMorphPanel {
     private int page, capacity, width, height;
     private static final int LEFT = 14, TOP = 34;
     private Button previous, next;
-    private boolean changed;
+    private boolean changed, nonDefaultOnly, refreshFilter;
 
     ModelMorphPanel(MaterialScreenContext context, Font font, Consumer<AbstractWidget> add, Consumer<AbstractWidget> remove,
                     java.util.function.IntConsumer selectMorph) {
@@ -56,13 +56,19 @@ final class ModelMorphPanel {
     void layout(int panelWidth, int screenHeight) {
         width = panelWidth - 8;
         height = screenHeight;
-        capacity = Math.max(1, (height - 124) / 22);
+        capacity = Math.max(1, (height - 145) / 22);
         sliders.clear();
         var search = new EditBox(font, LEFT, TOP + 27, width, 17, Component.translatable(LANG + "search"));
         search.setHint(Component.translatable(LANG + "search"));
         search.setValue(query);
         search.setResponder(value -> { query = value; page = 0; filter(); });
         add.accept(search);
+        add.accept(Button.builder(filterLabel(), button -> {
+            nonDefaultOnly = !nonDefaultOnly;
+            page = 0;
+            button.setMessage(filterLabel());
+            filter();
+        }).bounds(LEFT, TOP + 47, width, 17).build());
         int bottom = height - 33;
         previous = Button.builder(Component.literal("<"), b -> { page--; rebuildRows(); }).bounds(LEFT, bottom, 21, 17).build();
         next = Button.builder(Component.literal(">"), b -> { page++; rebuildRows(); }).bounds(LEFT + 24, bottom, 21, 17).build();
@@ -96,11 +102,28 @@ final class ModelMorphPanel {
         filter();
     }
 
+    private Component filterLabel() {
+        return Component.translatable(LANG + (nonDefaultOnly ? "non_default_on" : "non_default"));
+    }
+
+    void acceptDrag(String key, float value, boolean visible) {
+        if (value > 0) weights.put(key, value);
+        else weights.remove(key);
+        if (visible) filter();
+    }
+
     private void filter() {
+        refreshFilter = false;
         String find = query.strip().toLowerCase(Locale.ROOT);
-        filtered = all.stream().filter(e -> partMorphs == null || partMorphs.contains(e.index()))
-                .filter(e -> e.originalName().toLowerCase(Locale.ROOT).contains(find)).toList();
+        filtered = matching(all, partMorphs, weights, nonDefaultOnly, find);
         rebuildRows();
+    }
+
+    static List<MorphEntry> matching(List<MorphEntry> entries, Set<Integer> part, Map<String, Float> weights,
+                                     boolean nonDefault, String find) {
+        return entries.stream().filter(e -> part == null || part.contains(e.index()))
+                .filter(e -> !nonDefault || weights.getOrDefault(e.originalName(), 0f) > 0f)
+                .filter(e -> e.originalName().toLowerCase(Locale.ROOT).contains(find)).toList();
     }
 
     private void rebuildRows() {
@@ -112,7 +135,7 @@ final class ModelMorphPanel {
         next.active = page + 1 < pages;
         for (int i = 0; i < capacity && page * capacity + i < filtered.size(); i++) {
             var morph = filtered.get(page * capacity + i);
-            var slider = new AbstractSliderButton(LEFT, TOP + 49 + i * 22, width, 20,
+            var slider = new AbstractSliderButton(LEFT, TOP + 68 + i * 22, width, 20,
                     Component.empty(), weights.getOrDefault(morph.originalName(), 0f)) {
                 { updateMessage(); }
                 @Override public void onClick(double x, double y) {
@@ -140,21 +163,26 @@ final class ModelMorphPanel {
             NativeFunc.GetInst().SetModelMorphOverride(context.modelHandle(), morph.index(), weight);
         }
         changed = true;
+        if (nonDefaultOnly && weight == 0) refreshFilter = true;
     }
 
     private void resetWeights() {
         for (var morph : filtered) if (weights.containsKey(morph.originalName())) setWeight(morph, 0f);
-        rebuildRows();
+        filter();
     }
 
     void draw(GuiGraphics graphics) {
+        // Keep the grabbed slider alive until the mouse releases it.
+        if (refreshFilter && org.lwjgl.glfw.GLFW.glfwGetMouseButton(
+                net.minecraft.client.Minecraft.getInstance().getWindow().getWindow(),
+                org.lwjgl.glfw.GLFW.GLFW_MOUSE_BUTTON_LEFT) == org.lwjgl.glfw.GLFW.GLFW_RELEASE) filter();
         TranslucentTrayChrome.drawPanel(graphics, LEFT - 4, TOP - 4, width + 8, height - TOP - 6);
         graphics.drawString(font, Component.translatable(LANG + "title"), LEFT, TOP, TranslucentTrayChrome.TITLE_TEXT);
         String scope = partMorphs == null ? Component.translatable(LANG + "all").getString() : partName;
         graphics.drawString(font, font.plainSubstrByWidth(scope + " · " + filtered.size(), width),
                 LEFT, TOP + 13, TranslucentTrayChrome.SUBTITLE_TEXT);
         if (filtered.isEmpty()) graphics.drawCenteredString(font, Component.translatable(LANG + "empty"),
-                LEFT + width / 2, TOP + 52, TranslucentTrayChrome.DETAIL_TEXT);
+                LEFT + width / 2, TOP + 72, TranslucentTrayChrome.DETAIL_TEXT);
     }
 
     void save() {

@@ -326,6 +326,10 @@ public class NativeFunc {
     public native float GetMorphWeight(long model, int index);
 
     public native int[] GetMorphTriangleMask(long model, int morph);
+    /** Per geometric key: index, evaluated weight, posed model-space tangent XYZ, footprint size. */
+    public native float[] GetTriangleMorphDragCandidates(long model, int firstIndex, int material,
+                                                          float baryA, float baryB, float baryC);
+
     public native int[] GetTriangleMorphs(long model, int firstIndex, int material);
 
     public native void SetModelMorphOverride(long model, int index, float weight);
