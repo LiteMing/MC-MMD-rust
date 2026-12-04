@@ -2891,7 +2891,7 @@ impl MmdModel {
               probe.direction.x, probe.direction.y, probe.direction.z, 0.0])
     }
 
-    pub(crate) fn raycast_model_grab(&self, origin: Vec3, end: Vec3, hide_head: bool) -> Option<(usize, Vec3, f32)> {
+    pub(crate) fn raycast_model_grab(&self, origin: Vec3, end: Vec3, hide_head: bool) -> Option<(usize, Vec3, f32, u32)> {
         let ray = end - origin;
         if self.is_vrm || !origin.is_finite() || !ray.is_finite() || ray.length_squared() < 1e-10 {
             return None;
@@ -2902,7 +2902,8 @@ impl MmdModel {
             .collect();
         let mut nearest = 1.0;
         let mut hit = None;
-        for mesh in &self.submeshes {
+        for (mesh_index, mesh) in self.submeshes.iter().enumerate() {
+            if hide_head && self.head_submesh_flags.get(mesh_index) == Some(&true) { continue; }
             if !self.is_material_visible(mesh.material_id as usize) {
                 continue;
             }
@@ -2919,13 +2920,20 @@ impl MmdModel {
                 ] else { continue };
                 if let Some((distance, barycentric)) = model_grab_triangle(origin, ray, a, b, c, nearest) {
                     nearest = distance;
-                    hit = Some(([triangle[0], triangle[1], triangle[2]], barycentric));
+                    hit = Some((first + index * 3, barycentric, mesh.material_id as u32));
                 }
             }
         }
-        let (triangle, barycentric) = hit?;
+        let (first, barycentric, material) = hit?;
+        let bone = self.triangle_contact_bone(first, barycentric)?;
+        let contact = self.bone_manager.get_global_transform(bone).inverse().transform_point3(origin + ray * nearest);
+        contact.is_finite().then_some((bone, contact, nearest, material))
+    }
+
+    pub(crate) fn triangle_contact_bone(&self, first: usize, barycentric: [f32; 3]) -> Option<usize> {
+        let triangle = self.indices.get(first..first.checked_add(3)?)?;
         let mut influences = HashMap::<usize, f32>::new();
-        for (vertex, factor) in triangle.into_iter().zip(barycentric) {
+        for (&vertex, factor) in triangle.iter().zip(barycentric) {
             let mut add = |bone: i32, weight: f32| {
                 if weight > 0.0 && self.bone_manager.get_bone(bone as usize).is_some() {
                     *influences.entry(bone as usize).or_default() += weight * factor;
@@ -2944,9 +2952,7 @@ impl MmdModel {
                 }
             }
         }
-        let (bone, _) = influences.into_iter().max_by(|(a, x), (b, y)| x.total_cmp(y).then_with(|| b.cmp(a)))?;
-        let contact = self.bone_manager.get_global_transform(bone).inverse().transform_point3(origin + ray * nearest);
-        contact.is_finite().then_some((bone, contact, nearest))
+        influences.into_iter().max_by(|(a, x), (b, y)| x.total_cmp(y).then_with(|| b.cmp(a))).map(|(bone, _)| bone)
     }
 
     pub fn foot_ik_position(&self, side: usize) -> Option<[f32; 3]> {

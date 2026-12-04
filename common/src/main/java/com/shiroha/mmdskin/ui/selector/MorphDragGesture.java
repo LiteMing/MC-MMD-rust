@@ -57,6 +57,7 @@ public final class MorphDragGesture {
                         .map(m -> m.modelName()).findFirst().orElse(null);
             }
             if (modelName != null) candidates.addAll(directions(hit));
+            if (owner instanceof BodyInteractionScreen body) body.morphSurface(hit);
         }
         feedback = Component.translatable(LANG + (candidates.isEmpty() ? "drag_empty" : "drag_direction"));
         move(x, y);
@@ -181,7 +182,9 @@ public final class MorphDragGesture {
             if (!com.shiroha.mmdskin.ui.CursorOnlyScreen.active(owner)) {
                 ModelPartPicker.select(owner, handle, -1, selected.index);
             }
-            previousOverride = ModelConfigManager.getConfig(modelName).morphWeights.getOrDefault(key, 0f);
+            previousOverride = owner instanceof BodyInteractionScreen ? selected.start()
+                    : ModelConfigManager.getConfig(modelName).morphWeights.getOrDefault(key, 0f);
+            if (owner instanceof BodyInteractionScreen body) body.startMorph(key, selected.index(), selected.start());
         }
         value = selected.weight(dx, dy);
         NativeFunc.GetInst().SetModelMorphOverride(handle, selected.index, value);
@@ -195,6 +198,7 @@ public final class MorphDragGesture {
     }
 
     private void finish() {
+        if (owner instanceof BodyInteractionScreen) { reset(); return; }
         if (selected != null) {
             if (ClientRenderRuntime.get().modelDiagnostics().loadedModels().stream()
                     .noneMatch(m -> m.modelInstance().getModelHandle() == handle)) {
@@ -218,11 +222,13 @@ public final class MorphDragGesture {
 
     public void cancel() {
         clearHover();
-        if (active && selected != null) NativeFunc.GetInst().SetModelMorphOverride(handle, selected.index, previousOverride);
+        if (active && selected != null && !(owner instanceof BodyInteractionScreen))
+            NativeFunc.GetInst().SetModelMorphOverride(handle, selected.index, previousOverride);
         reset();
     }
 
     private void reset() {
+        if (active && owner instanceof BodyInteractionScreen body) body.releaseMorph();
         if (active) ModelPartPicker.cancel(owner);
         candidates.clear();
         active = pending = released = false;

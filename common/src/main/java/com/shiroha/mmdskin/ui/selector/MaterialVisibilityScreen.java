@@ -30,7 +30,7 @@ import java.util.Set;
 import java.util.UUID;
 
 /** 文件职责：提供材质可见性原生界面。 */
-public class MaterialVisibilityScreen extends CursorOnlyScreen {
+public class MaterialVisibilityScreen extends CursorOnlyScreen implements ModelGrabView {
     private static final Logger LOGGER = LogManager.getLogger();
     private static final MaterialVisibilityApplicationService SERVICE = ModelSelectorServices.materialVisibility();
 

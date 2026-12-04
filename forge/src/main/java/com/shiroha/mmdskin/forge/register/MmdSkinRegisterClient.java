@@ -98,6 +98,7 @@ public class MmdSkinRegisterClient {
         event.register(keyActionWheel);
         event.register(keyMaterialVisibility);
         event.register(ModelGrabController.MOUSE);
+        event.register(com.shiroha.mmdskin.ui.selector.BodyInteractionScreen.OPEN);
         event.register(ModelGrabController.VR_MAIN);
         event.register(ModelGrabController.VR_OFF);
         for (KeyMapping keyQuickModel : keyQuickModels) {

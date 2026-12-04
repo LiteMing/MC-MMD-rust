@@ -14,7 +14,8 @@ import com.shiroha.mmdskin.render.bootstrap.ClientRenderRuntime;
 import com.shiroha.mmdskin.render.scene.RenderScene;
 import com.shiroha.mmdskin.render.shader.ShaderConstants;
 import com.shiroha.mmdskin.ui.selector.ClayHistoryPanel;
-import com.shiroha.mmdskin.ui.selector.MaterialVisibilityScreen;
+import com.shiroha.mmdskin.ui.selector.ModelGrabView;
+import com.shiroha.mmdskin.ui.selector.BodyInteractionScreen;
 import com.shiroha.mmdskin.ui.stage.StagePlaybackControlsScreen;
 import net.minecraft.client.Camera;
 import net.minecraft.client.KeyMapping;
@@ -48,7 +49,7 @@ public final class ModelGrabController {
     private static final long RETRY_NS = 150_000_000L;
     private static final long LOST_TARGET_NS = 350_000_000L;
     private static final float[] RAY_BUFFER = new float[6];
-    private static final float[] HIT_BUFFER = new float[4];
+    private static final float[] HIT_BUFFER = new float[5];
     private static Grab held;
     private static ClayDrag clayDrag;
 
@@ -104,7 +105,7 @@ public final class ModelGrabController {
         }
     }
 
-    private record Grab(LivingEntity entity, BaseModelInstance model, long handle, int bone,
+    private record Grab(LivingEntity entity, BaseModelInstance model, long handle, int bone, int material,
                         Vec3 contact, double distance) {}
 
     static Pass begin(Camera camera, Matrix4fc view, Matrix4fc projection) {
@@ -115,7 +116,7 @@ public final class ModelGrabController {
         }
 
         boolean vr = FirstPersonManager.vrRuntime().isLocalPlayerInVr();
-        var editor = mc.screen instanceof MaterialVisibilityScreen materialScreen ? materialScreen : null;
+        var editor = mc.screen instanceof ModelGrabView viewScreen ? viewScreen : null;
         var stage = mc.screen instanceof StagePlaybackControlsScreen controls ? controls : null;
         if (mc.screen != null && editor == null && stage == null) {
             clear();
@@ -207,7 +208,7 @@ public final class ModelGrabController {
         private final Ray ray;
         private final Ray dragRay;
         private final double reach;
-        private final MaterialVisibilityScreen editor;
+        private final ModelGrabView editor;
         private final StagePlaybackControlsScreen stage;
         private final Grab initial;
         private Grab candidate;
@@ -215,7 +216,7 @@ public final class ModelGrabController {
         private final Vec3 camera;
         private final Matrix4d view;
 
-        Pass(Ray ray, Ray dragRay, double reach, MaterialVisibilityScreen editor, StagePlaybackControlsScreen stage,
+        Pass(Ray ray, Ray dragRay, double reach, ModelGrabView editor, StagePlaybackControlsScreen stage,
              Grab initial, Vec3 camera, Matrix4d view) {
             this.camera = camera;
             this.view = view;
@@ -233,7 +234,7 @@ public final class ModelGrabController {
             if (initial != null && (initial.entity() != entity || initial.model() != model || initial.handle() != handle)) return;
 
             double nearest = candidate == null ? reach : candidate.distance();
-            if (initial == null && stage == null) {
+            if (initial == null && stage == null && !(editor instanceof BodyInteractionScreen)) {
                 var bounds = entity.getBoundingBox().inflate(0.85);
                 if (!bounds.contains(ray.origin()) && bounds.clip(ray.origin(), ray.at(nearest)).isEmpty()) return;
             }
@@ -241,7 +242,18 @@ public final class ModelGrabController {
             Matrix4d inverse = new Matrix4d(worldFromModel).invert();
             if (!inverse.isFinite()) return;
             if (initial != null) {
+                if (editor instanceof BodyInteractionScreen && reach < initial.distance() - 0.02) return;
                 candidate = initial;
+                modelFromWorld = inverse;
+                return;
+            }
+            if (editor instanceof BodyInteractionScreen body) {
+                var hit = body.grabHit();
+                if (hit == null) return;
+                var world = worldFromModel.transformPosition(new Vector3d(hit.point().x, hit.point().y, hit.point().z));
+                double distance = ray.origin.distanceTo(new Vec3(world.x, world.y, world.z));
+                if (distance > nearest || !Double.isFinite(distance)) return;
+                candidate = new Grab(entity, model, handle, hit.bone(), hit.material(), hit.local(), distance);
                 modelFromWorld = inverse;
                 return;
             }
@@ -254,9 +266,10 @@ public final class ModelGrabController {
             RAY_BUFFER[3] = (float) end.x;
             RAY_BUFFER[4] = (float) end.y;
             RAY_BUFFER[5] = (float) end.z;
+            HIT_BUFFER[4] = -1;
             int bone = NativeFunc.GetInst().RaycastModelGrab(handle, RAY_BUFFER, scene.isFirstPerson(), HIT_BUFFER);
             if (bone >= 0) {
-                candidate = new Grab(entity, model, handle, bone, new Vec3(HIT_BUFFER[0], HIT_BUFFER[1], HIT_BUFFER[2]),
+                candidate = new Grab(entity, model, handle, bone, (int)HIT_BUFFER[4], new Vec3(HIT_BUFFER[0], HIT_BUFFER[1], HIT_BUFFER[2]),
                         nearest * HIT_BUFFER[3]);
                 modelFromWorld = inverse;
             }
@@ -265,6 +278,9 @@ public final class ModelGrabController {
         void finish() {
             try {
                 applyInteraction();
+                if (editor instanceof BodyInteractionScreen body && candidate != null && held == candidate) {
+                    body.confirmGrab();
+                }
             } finally {
                 if (stage != null) stage.finishModelDrag();
                 else if (editor != null) editor.finishModelDrag();
@@ -275,8 +291,9 @@ public final class ModelGrabController {
             if (candidate == null) {
                 if (initial != null && (initial.entity().isRemoved()
                         || initial.model().getModelHandle() != initial.handle()
-                        || clayDrag == null && System.nanoTime() - lastSeen >= LOST_TARGET_NS)) {
+                        || (clayDrag == null || editor instanceof BodyInteractionScreen) && System.nanoTime() - lastSeen >= LOST_TARGET_NS)) {
                     clear();
+                    if (editor instanceof BodyInteractionScreen body) body.lostGrab();
                 }
                 return;
             }
@@ -322,7 +339,7 @@ public final class ModelGrabController {
             NativeFunc nativeFunc = NativeFunc.GetInst();
             if (clayDrag == null) {
                 String bone = nativeFunc.GetBoneName(candidate.handle(), candidate.bone());
-                if (bone == null || bone.isBlank() || !nativeFunc.GetBoneTransform(candidate.handle(), bone, BONE_BUFFER)) return;
+                if (!nativeFunc.GetBoneTransformByIndex(candidate.handle(), candidate.bone(), BONE_BUFFER)) return;
                 Matrix4d boneFromWorld = new Matrix4d(new org.joml.Matrix4f().set(BONE_BUFFER))
                         .invert().mul(modelFromWorld);
                 if (!boneFromWorld.isFinite()) return;

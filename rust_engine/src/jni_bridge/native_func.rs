@@ -4146,9 +4146,32 @@ pub extern "system" fn Java_com_shiroha_mmdskin_NativeFunc_RaycastModelGrab(
     let model = slot.lock().unwrap();
     let origin = Vec3::new(points[0], points[1], points[2]);
     let end = Vec3::new(points[3], points[4], points[5]);
-    let Some((bone, contact, fraction)) = model.raycast_model_grab(origin, end, hide_head != 0) else { return -1 };
+    let Some((bone, contact, fraction, material)) = model.raycast_model_grab(origin, end, hide_head != 0) else { return -1 };
     if env.set_float_array_region(&output, 0, &[contact.x, contact.y, contact.z, fraction]).is_err() { return -1; }
+    if env.get_array_length(&output).unwrap_or(0) >= 5 {
+        if env.set_float_array_region(&output, 4, &[material as f32]).is_err() { return -1; }
+    }
     bone as jint
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_shiroha_mmdskin_NativeFunc_GetTriangleContactBone(
+    _env: JNIEnv, _class: JClass, model: jlong, first: jint, a: jfloat, b: jfloat, c: jfloat,
+) -> jint {
+    let models = MODELS.read().unwrap();
+    models.get(&model).and_then(|slot| slot.lock().unwrap().triangle_contact_bone(first as usize, [a,b,c]))
+        .map_or(-1, |bone| bone as jint)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_shiroha_mmdskin_NativeFunc_GetBoneTransformByIndex(
+    env: JNIEnv, _class: JClass, model: jlong, index: jint, matrix: JFloatArray,
+) -> jboolean {
+    let models = MODELS.read().unwrap();
+    let Some(slot) = models.get(&model) else { return 0 };
+    let model = slot.lock().unwrap();
+    let Some(bone) = model.bone_manager.get_bone(index as usize) else { return 0 };
+    env.set_float_array_region(&matrix, 0, &bone.local_to_world.to_cols_array()).is_ok() as jboolean
 }
 
 #[no_mangle]

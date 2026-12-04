@@ -31,6 +31,8 @@
 
 [玩家 PMX 骨骼挂点 / Player PMX bone attachments](docs/player-bone-attachment-api.md)
 
+[NPC 身体互动与服务端触觉事件 / NPC body interaction and server events](docs/body-interaction-api.md)
+
 ## 使用教程
 
 ### 安装

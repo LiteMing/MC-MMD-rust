@@ -331,6 +331,8 @@ public class NativeFunc {
                                                           float baryA, float baryB, float baryC);
 
     public native int[] GetTriangleMorphs(long model, int firstIndex, int material);
+    public native int GetTriangleContactBone(long model, int firstIndex, float baryA, float baryB, float baryC);
+    public native boolean GetBoneTransformByIndex(long model, int index, float[] matrix);
 
     public native void SetModelMorphOverride(long model, int index, float weight);
 

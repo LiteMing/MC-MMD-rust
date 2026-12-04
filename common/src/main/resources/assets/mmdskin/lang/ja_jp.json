@@ -1,4 +1,6 @@
 {
+  "key.mmdskin.body_interaction": "NPCのモデルに触れる",
+  "gui.mmdskin.body.no_target": "近くのPMXモデルのNPCに照準を合わせてください",
   "gui.mmdskin.stage.pause": "一時停止",
   "gui.mmdskin.stage.resume": "再開",
   "gui.mmdskin.stage.speed": "速度 %s×",

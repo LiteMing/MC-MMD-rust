@@ -97,10 +97,11 @@ public final class ModelPartPicker {
     }
 
     public static boolean requested(long model, RenderScene scene) {
+        if (scene == null || !scene.isWorldScene() || IrisCompat.isRenderingShadows()) return false;
         Screen screen = Minecraft.getInstance().screen;
-        return ((pending != null && (pending.model == model || pending.model == 0) && pending.owner == screen)
-                || (selectionOwner != null && selectedModel == model && selectionOwner == screen))
-                && scene != null && scene.isWorldScene() && !IrisCompat.isRenderingShadows();
+        boolean sample = screen instanceof com.shiroha.mmdskin.ui.selector.BodyInteractionScreen body && body.observeDraw(model);
+        return sample || (pending != null && (pending.model == model || pending.model == 0) && pending.owner == screen)
+                || (selectionOwner != null && selectedModel == model && selectionOwner == screen);
     }
 
     private static final String VERTEX = """
@@ -132,6 +133,10 @@ public final class ModelPartPicker {
                             ModelMaterial[] materials, ByteBuffer meshes, int meshCount, AlphaResolver alpha,
                             FloatBuffer view, FloatBuffer projection) {
         var request = pending != null && (pending.model == model || pending.model == 0) ? pending : null;
+        if (Minecraft.getInstance().screen instanceof com.shiroha.mmdskin.ui.selector.BodyInteractionScreen body) {
+            body.sampleDraw(model, positions, indexSize);
+            if (request == null && selectionOwner == null) return;
+        }
         if (request != null && !request.morph) pending = null;
         Hit hit = null;
         if (program == 0 && !unavailable) {
@@ -142,7 +147,12 @@ public final class ModelPartPicker {
             hit = sample(request, model, positions, uv, indices, indexSize, indexType,
                     materials, meshes, meshCount, alpha, view, projection);
         }
-        if (request != null && request.morph) {
+        if (request != null && request.morph && request.model != 0
+                && request.owner instanceof com.shiroha.mmdskin.ui.selector.BodyInteractionScreen) {
+            // The physics pass for this entity follows the draw. Give it the actual visible surface.
+            pending = null;
+            request.callback.accept(hit);
+        } else if (request != null && request.morph) {
             if (hit != null && hit.surface != null && (closestMorph == null
                     || hit.surface.depth() < closestMorph.surface.depth())) closestMorph = hit;
         } else if (request != null) request.callback.accept(hit);

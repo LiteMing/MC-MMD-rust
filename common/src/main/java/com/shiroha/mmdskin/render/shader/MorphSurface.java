@@ -12,11 +12,17 @@ import static org.lwjgl.opengl.GL33C.*;
 public record MorphSurface(long model, float depth, Vector3f barycentric, Matrix4f clipFromModel, Vector4f clipPoint) {
     static MorphSurface read(long model, int first, int indexSize, int positions, FloatBuffer projection,
                              FloatBuffer view, float x, float y, MemoryStack stack) {
+        Matrix4f clip = new Matrix4f().set(0, projection).mul(new Matrix4f().set(0, view));
+        var corners = corners(first, indexSize, positions, stack);
+        for (var corner : corners) clip.transform(corner);
+        return intersect(model, clip, corners, x, y);
+    }
+
+    private static Vector4f[] corners(int first, int indexSize, int positions, MemoryStack stack) {
         var indices = stack.malloc(indexSize * 3);
         glGetBufferSubData(GL_ELEMENT_ARRAY_BUFFER, (long) first * indexSize, indices);
         glBindBuffer(GL_ARRAY_BUFFER, positions);
-        Matrix4f clip = new Matrix4f().set(0, projection).mul(new Matrix4f().set(0, view));
-        Vector4f[] corners = new Vector4f[3];
+        var corners = new Vector4f[3];
         var xyz = stack.mallocFloat(3);
         for (int i = 0; i < 3; i++) {
             long vertex = switch (indexSize) {
@@ -26,9 +32,30 @@ public record MorphSurface(long model, float depth, Vector3f barycentric, Matrix
                 default -> throw new IllegalArgumentException("Unsupported mesh index size " + indexSize);
             };
             glGetBufferSubData(GL_ARRAY_BUFFER, vertex * 12L, xyz);
-            corners[i] = clip.transform(new Vector4f(xyz.get(0), xyz.get(1), xyz.get(2), 1));
+            corners[i] = new Vector4f(xyz.get(0), xyz.get(1), xyz.get(2), 1);
         }
-        return intersect(model, clip, corners, x, y);
+        return corners;
+    }
+
+    /** Same triangle and barycentric weights on a later draw. The renderer has bound its draw index buffer. */
+    public Vector3f samplePosition(int first, int indexSize, int positions) {
+        int previous = glGetInteger(GL_ARRAY_BUFFER_BINDING);
+        try (MemoryStack stack = MemoryStack.stackPush()) {
+            var vertices = corners(first, indexSize, positions, stack);
+            var point = interpolate(vertices, barycentric);
+            return new Vector3f(point.x, point.y, point.z);
+        } finally {
+            glBindBuffer(GL_ARRAY_BUFFER, previous);
+        }
+    }
+
+    public Vector3f modelPosition() {
+        var point = new Matrix4f(clipFromModel).invert().transform(new Vector4f(clipPoint));
+        return new Vector3f(point.x, point.y, point.z).div(point.w);
+    }
+
+    static Vector4f interpolate(Vector4f[] vertices, Vector3f weights) {
+        return new Vector4f(vertices[0]).mul(weights.x).fma(weights.y, vertices[1]).fma(weights.z, vertices[2]);
     }
 
     static MorphSurface intersect(long model, Matrix4f clip, Vector4f[] corners, float x, float y) {
@@ -43,7 +70,7 @@ public record MorphSurface(long model, float depth, Vector3f barycentric, Matrix
         if (Math.abs(total) < 1e-14f) return null;
         bary.div(total).max(new Vector3f());
         bary.div(bary.x + bary.y + bary.z);
-        Vector4f point = new Vector4f(corners[0]).mul(bary.x).fma(bary.y, corners[1]).fma(bary.z, corners[2]);
+        Vector4f point = interpolate(corners, bary);
         if (!point.isFinite() || point.w <= 1e-6f) return null;
         return new MorphSurface(model, point.w, bary, clip, point);
     }

@@ -15,6 +15,7 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerPlayer;
 
 public final class PresentationNetwork {
+    public static final ResourceLocation BODY = new ResourceLocation(MmdSkin.MOD_ID, "body_interaction");
     public static final ResourceLocation CONTROL = new ResourceLocation(MmdSkin.MOD_ID, "presentation");
     public static final ResourceLocation ASSETS = new ResourceLocation(MmdSkin.MOD_ID, "presentation_assets");
     public static final ResourceLocation SCENE = new ResourceLocation(MmdSkin.MOD_ID, "scene_layout");
@@ -22,6 +23,12 @@ public final class PresentationNetwork {
     private PresentationNetwork() {}
 
     public static void register() {
+        ServerPlayNetworking.registerGlobalReceiver(BODY, (server, player, handler, in, response) -> {
+            var sample = com.shiroha.mmdskin.api.BodyInteractionApi.Sample.read(in);
+            server.execute(() -> com.shiroha.mmdskin.api.BodyInteractionApi.receive(player, sample));
+        });
+        ServerTickEvents.END_SERVER_TICK.register(com.shiroha.mmdskin.api.BodyInteractionApi::tick);
+        ServerLifecycleEvents.SERVER_STOPPED.register(server -> com.shiroha.mmdskin.api.BodyInteractionApi.clear());
         ServerPlayNetworking.registerGlobalReceiver(SCENE, (server, player, handler, in, response) -> {
             var model = in.readUtf(240);
             server.execute(() -> com.shiroha.mmdskin.scene.ServerSceneLayout.update(player, model, PresentationNetwork::sendScene));

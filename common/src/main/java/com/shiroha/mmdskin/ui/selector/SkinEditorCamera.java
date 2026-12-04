@@ -33,7 +33,7 @@ public final class SkinEditorCamera {
 
     public static SkinEditorCamera active(net.minecraft.client.Camera camera, float partialTick) {
         var mc = Minecraft.getInstance();
-        if (!(mc.screen instanceof MaterialVisibilityScreen screen) || mc.level == null
+        if (!(mc.screen instanceof ModelGrabView screen) || mc.level == null
                 || camera != mc.gameRenderer.getMainCamera()) return null;
         var editor = screen.editorCamera();
         if (editor.subjectId == null) editor.subject = mc.player;

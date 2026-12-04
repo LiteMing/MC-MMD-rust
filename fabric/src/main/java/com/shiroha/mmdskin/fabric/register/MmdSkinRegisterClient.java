@@ -71,6 +71,7 @@ public class MmdSkinRegisterClient {
         KeyBindingHelper.registerKeyBinding(keyActionWheel);
         KeyBindingHelper.registerKeyBinding(keyMaterialVisibility);
         KeyBindingHelper.registerKeyBinding(ModelGrabController.MOUSE);
+        KeyBindingHelper.registerKeyBinding(com.shiroha.mmdskin.ui.selector.BodyInteractionScreen.OPEN);
         KeyBindingHelper.registerKeyBinding(ModelGrabController.VR_MAIN);
         KeyBindingHelper.registerKeyBinding(ModelGrabController.VR_OFF);
         if (MaidCompatMixinPlugin.isMaidModLoaded()) {
@@ -114,6 +115,13 @@ public class MmdSkinRegisterClient {
             ClientPlayNetworking.send(assets, out);
         });
         NETWORK_BINDINGS.register(MCinstance);
+        com.shiroha.mmdskin.ui.selector.BodyInteractionScreen.bindTransport(sample -> {
+            var channel = com.shiroha.mmdskin.fabric.network.PresentationNetwork.BODY;
+            if (!ClientPlayNetworking.canSend(channel)) return;
+            var out = net.fabricmc.fabric.api.networking.v1.PacketByteBufs.create();
+            sample.write(out);
+            ClientPlayNetworking.send(channel, out);
+        });
         RUNTIME_HOOKS.register(MCinstance);
 
         File[] modelDirs = new File(MCinstance.gameDirectory, "3d-skin").listFiles();

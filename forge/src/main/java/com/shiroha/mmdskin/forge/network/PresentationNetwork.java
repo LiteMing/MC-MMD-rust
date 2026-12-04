@@ -20,6 +20,7 @@ import net.minecraftforge.network.PacketDistributor;
 import net.minecraftforge.network.simple.SimpleChannel;
 
 public final class PresentationNetwork {
+    private static final SimpleChannel BODY = channel("body_interaction");
     private static final SimpleChannel CONTROL = channel("presentation");
     private static final SimpleChannel ASSETS = channel("presentation_assets");
     private static final SimpleChannel SCENE = channel("scene_layout");
@@ -35,6 +36,13 @@ public final class PresentationNetwork {
     }
 
     public static void register() {
+        BODY.registerMessage(0, com.shiroha.mmdskin.api.BodyInteractionApi.Sample.class,
+                com.shiroha.mmdskin.api.BodyInteractionApi.Sample::write, com.shiroha.mmdskin.api.BodyInteractionApi.Sample::read,
+                (sample, supplier) -> {
+                    var ctx = supplier.get();
+                    ctx.enqueueWork(() -> com.shiroha.mmdskin.api.BodyInteractionApi.receive(ctx.getSender(), sample));
+                    ctx.setPacketHandled(true);
+                }, Optional.of(NetworkDirection.PLAY_TO_SERVER));
         SCENE.registerMessage(0, SceneEdit.class, (edit, out) -> out.writeUtf(edit.model(), 240),
                 in -> new SceneEdit(in.readUtf(240)), (edit, supplier) -> {
                     var ctx = supplier.get();
@@ -75,6 +83,10 @@ public final class PresentationNetwork {
                 }, Optional.of(NetworkDirection.PLAY_TO_CLIENT));
 
         var bus = MinecraftForge.EVENT_BUS;
+        bus.addListener((TickEvent.ServerTickEvent event) -> {
+            if (event.phase == TickEvent.Phase.END) com.shiroha.mmdskin.api.BodyInteractionApi.tick(event.getServer());
+        });
+        bus.addListener((ServerStoppedEvent event) -> com.shiroha.mmdskin.api.BodyInteractionApi.clear());
         bus.addListener((ServerStartedEvent event) -> PresentationAssetServer.start(event.getServer(), PresentationNetwork::sendAsset));
         bus.addListener((ServerStoppedEvent event) -> ServerModelRegistry.clear());
         bus.addListener((PlayerEvent.PlayerLoggedInEvent event) -> {
@@ -105,6 +117,10 @@ public final class PresentationNetwork {
     }
 
     public static void bindClient() {
+        com.shiroha.mmdskin.ui.selector.BodyInteractionScreen.bindTransport(sample -> {
+            var connection = net.minecraft.client.Minecraft.getInstance().getConnection();
+            if (connection != null && BODY.isRemotePresent(connection.getConnection())) BODY.sendToServer(sample);
+        });
         PresentationClient.bind(CONTROL::sendToServer, ASSETS::sendToServer);
         com.shiroha.mmdskin.scene.client.SceneModelManager.bindNetwork(model -> {
             var connection = net.minecraft.client.Minecraft.getInstance().getConnection();

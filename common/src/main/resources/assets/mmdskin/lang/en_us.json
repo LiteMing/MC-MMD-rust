@@ -1,4 +1,6 @@
 {
+  "key.mmdskin.body_interaction": "Interact with NPC model",
+  "gui.mmdskin.body.no_target": "Aim at a nearby NPC with a PMX model",
   "gui.mmdskin.stage.pause": "Pause",
   "gui.mmdskin.stage.resume": "Resume",
   "gui.mmdskin.stage.speed": "Speed %s×",

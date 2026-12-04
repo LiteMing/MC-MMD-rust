@@ -75,6 +75,7 @@ final class ForgeClientRuntimeHooks {
 
         ActionWheelScreen.openFromHotkey(minecraft, keyActionWheel);
         MaterialVisibilityScreen.openFromHotkey(minecraft, MmdSkinRegisterClient.keyMaterialVisibility);
+        com.shiroha.mmdskin.ui.selector.BodyInteractionScreen.openFromHotkey(minecraft);
 
         if (minecraft.screen == null) {
             for (int i = 0; i < keyQuickModels.length; i++) {
