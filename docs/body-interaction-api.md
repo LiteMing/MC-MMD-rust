@@ -37,4 +37,6 @@ Body.register('example:pmx-contact', fact => {
 })
 ```
 
-With CreatureChat installed and tactile perception enabled for the NPC, its prompt can include the observed gesture, part and change. Its server scripting API `com.owlmaddie.api.TactilePerceptionApi.modelContactsJson(npcUuid)` returns recent observations. Reading it does not request an AI reply.
+ReSt's optional CreatureChat integration is a KubeJS server script, `cchat_pmx_touch_urge.js`. It subscribes to this API, projects material, bone, morph and measured changes through a CreatureChat perception observer, and records the completed gesture once. Edit the script and run `/reload` to change the wording or weights. A subscriber that needs the currently held contacts can call `Body.contacts(npcUuid)` on the server thread.
+
+在归家之梦中，KubeJS 脚本负责将此接口接入 CreatureChat。脚本可以读取同一手势的材质、骨骼、形态键、表面点和权重。持续触摸期间只更新观测，松手才结算。修改脚本后执行 `/reload`，上一次未结束的手势会被丢弃。
