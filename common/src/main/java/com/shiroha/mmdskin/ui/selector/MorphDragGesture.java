@@ -17,6 +17,10 @@ import net.minecraft.util.Mth;
 public final class MorphDragGesture {
     private static final String LANG = "gui.mmdskin.model_morph.";
     private final Screen owner;
+    public final MorphEditHistory history = new MorphEditHistory();
+    private long nextHover, hoverGeneration;
+    private double sampledX, sampledY;
+    private List<Component> hoverNames = List.of();
     private final List<Direction> candidates = new ArrayList<>();
     private boolean active, pending, released;
     private double startX, startY, x, y;
@@ -52,20 +56,85 @@ public final class MorphDragGesture {
                         .filter(m -> m.modelInstance().getModelHandle() == handle)
                         .map(m -> m.modelName()).findFirst().orElse(null);
             }
-            var b = surface.barycentric();
-            var rows = NativeFunc.GetInst().GetTriangleMorphDragCandidates(handle, hit.firstIndex(), hit.material(), b.x, b.y, b.z);
-            if (modelName != null && rows != null) {
-                for (int i = 0; i + 5 < rows.length; i += 6) {
-                    var d = surface.screenTangent(rows[i+2], rows[i+3], rows[i+4], owner.width, owner.height);
-                    if (d.isFinite() && d.length() >= 0.5f) {
-                        candidates.add(new Direction((int)rows[i], rows[i+1], d.x, d.y, rows[i+5]));
-                    }
-                }
-            }
+            if (modelName != null) candidates.addAll(directions(hit));
         }
         feedback = Component.translatable(LANG + (candidates.isEmpty() ? "drag_empty" : "drag_direction"));
         move(x, y);
         if (released) finish();
+    }
+
+    private List<Direction> directions(ModelPartPicker.Hit hit) {
+        var surface = hit.surface();
+        var b = surface.barycentric();
+        float[] rows = NativeFunc.GetInst().GetTriangleMorphDragCandidates(surface.model(), hit.firstIndex(),
+                hit.material(), b.x, b.y, b.z);
+        var result = new ArrayList<Direction>();
+        if (rows != null) {
+            for (int i = 0; i + 5 < rows.length; i += 6) {
+                var d = surface.screenTangent(rows[i+2], rows[i+3], rows[i+4], owner.width, owner.height);
+                if (d.isFinite() && d.length() >= 0.5f)
+                    result.add(new Direction((int)rows[i], rows[i+1], d.x, d.y, rows[i+5]));
+            }
+        }
+        return result;
+    }
+
+    public void hover(GuiGraphics graphics, Font font, boolean enabled, long model, int x, int y) {
+        if (!enabled || active) {
+            clearHover();
+            return;
+        }
+        long now = System.nanoTime();
+        if (now >= nextHover) {
+            long generation = hoverGeneration;
+            if (ModelPartPicker.requestMorphHover(owner, model, x, y, hit -> {
+                if (generation != hoverGeneration || active) return;
+                sampledX = x;
+                sampledY = y;
+                if (hit == null || hit.surface() == null) { hoverNames = List.of(); return; }
+                var options = directions(hit);
+                options.sort(java.util.Comparator.comparingDouble(Direction::extent));
+                var labels = new ArrayList<Component>();
+                for (var option : options) {
+                    if (labels.size() == 4) break;
+                    String name = NativeFunc.GetInst().GetMorphName(hit.surface().model(), option.index());
+                    if (name != null && !name.isBlank()) labels.add(Component.literal(name));
+                }
+                if (options.size() > 4) labels.add(Component.literal("+" + (options.size() - 4)));
+                hoverNames = labels;
+            })) nextHover = now + 125_000_000L;
+        }
+        if (!hoverNames.isEmpty() && Math.abs(x - sampledX) <= 5 && Math.abs(y - sampledY) <= 5)
+            graphics.renderComponentTooltip(font, hoverNames, x, y);
+    }
+
+    private void clearHover() {
+        if (nextHover != 0) hoverGeneration++;
+        nextHover = 0;
+        hoverNames = List.of();
+    }
+
+    public boolean historyShortcut(int keyCode, int modifiers, String currentModel, long currentHandle,
+                                   Runnable finishPanelEdit, Runnable refreshPanel) {
+        if ((modifiers & org.lwjgl.glfw.GLFW.GLFW_MOD_CONTROL) == 0 || (modifiers &
+                (org.lwjgl.glfw.GLFW.GLFW_MOD_ALT | org.lwjgl.glfw.GLFW.GLFW_MOD_SHIFT)) != 0) return false;
+        boolean forward = keyCode == org.lwjgl.glfw.GLFW.GLFW_KEY_Y;
+        if (!forward && keyCode != org.lwjgl.glfw.GLFW.GLFW_KEY_Z) return false;
+        if (active) { cancel(); return true; }
+        if (finishPanelEdit != null) finishPanelEdit.run();
+        try {
+            var edit = history.replay(forward, (entry, values) -> MorphEditHistory.restore(entry, values, currentModel, currentHandle));
+            if (edit != null) {
+                if (refreshPanel != null) refreshPanel.run();
+                String name = edit.after().size() == 1 ? edit.after().keySet().iterator().next() : edit.model();
+                net.minecraft.client.Minecraft.getInstance().gui.setOverlayMessage(
+                        Component.translatable(LANG + (forward ? "redone" : "undone"), name), false);
+            }
+        } catch (java.io.IOException error) {
+            org.apache.logging.log4j.LogManager.getLogger().warn("Could not restore shape key edit", error);
+            net.minecraft.client.Minecraft.getInstance().gui.setOverlayMessage(Component.translatable(LANG + "save_failed"), false);
+        }
+        return true;
     }
 
     record Direction(int index, float start, float dx, float dy, float extent) {
@@ -139,12 +208,14 @@ public final class MorphDragGesture {
                 cancel();
                 return;
             }
+            history.record(modelName, handle, java.util.Map.of(key, previousOverride), java.util.Map.of(key, value));
             if (onCommit != null) onCommit.accept(key, value);
         }
         reset();
     }
 
     public void cancel() {
+        clearHover();
         if (active && selected != null) NativeFunc.GetInst().SetModelMorphOverride(handle, selected.index, previousOverride);
         reset();
     }

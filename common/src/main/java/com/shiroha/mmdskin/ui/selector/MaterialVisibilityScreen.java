@@ -217,6 +217,7 @@ public class MaterialVisibilityScreen extends Screen {
         if (!sameAsset) clayPanel = null;
         int previousMorph = selectedMorph;
         if (morphPanel != null) morphPanel.save();
+        if (!sameAsset) morphDrag.history.clear();
         closeMorphPanel();
         ModelPartPicker.cancel(this);
         morphPanel = null;
@@ -283,6 +284,9 @@ public class MaterialVisibilityScreen extends Screen {
             renderLeftTabs(guiGraphics, mouseX, mouseY);
             super.render(guiGraphics, mouseX, mouseY, partialTick);
             morphDrag.draw(guiGraphics, font);
+            morphDrag.hover(guiGraphics, font, minecraft.isWindowActive() && (hasAltDown() || dragMorphMode)
+                    && supportsPmxInteraction() && cameraButton < 0 && !grabbingModel && inViewport(mouseX, mouseY),
+                    context.modelHandle(), mouseX, mouseY);
             if (layout.header.contains(mouseX, mouseY)) {
                 guiGraphics.renderComponentTooltip(font, List.of(Component.translatable("gui.mmdskin.skin.orbit"),
                         Component.translatable("gui.mmdskin.skin.pan"), Component.translatable("gui.mmdskin.skin.zoom"),
@@ -441,7 +445,11 @@ public class MaterialVisibilityScreen extends Screen {
             releasePending = true;
             return true;
         }
-        if (button != cameraButton) return super.mouseReleased(x, y, button);
+        if (button != cameraButton) {
+            boolean handled = super.mouseReleased(x, y, button);
+            if (button == 0 && morphPanel != null) morphPanel.save();
+            return handled;
+        }
         cameraButton = -1;
         if (!cameraDragged && net.minecraft.Util.getMillis() - pressTime < 350 && inViewport(x, y)) {
             if (button == 1) selectPart(null);
@@ -470,6 +478,10 @@ public class MaterialVisibilityScreen extends Screen {
 
     @Override
     public boolean keyPressed(int keyCode, int scanCode, int modifiers) {
+        if (!modelLoading && !isDragging() && !grabbingModel && !(getFocused() instanceof net.minecraft.client.gui.components.EditBox)
+                && morphDrag.historyShortcut(keyCode, modifiers, context.configModelName(), context.modelHandle(),
+                () -> { if (morphPanel != null) morphPanel.save(); },
+                () -> { if (morphPanel != null) morphPanel.reload(morphOpen); })) return true;
         if (keyCode == 256) {
             this.onClose();
             return true;
@@ -526,7 +538,7 @@ public class MaterialVisibilityScreen extends Screen {
         if (context.model() == null) return;
         clayPanel = null;
         if (morphPanel == null) morphPanel = new ModelMorphPanel(context, font, this::addRenderableWidget,
-                this::removeWidget, index -> { selectedMorph = index; updateSelection(); });
+                this::removeWidget, index -> { selectedMorph = index; updateSelection(); }, morphDrag.history);
         if (!morphOpen) {
             morphOpen = true;
             updateLayout();
@@ -539,6 +551,7 @@ public class MaterialVisibilityScreen extends Screen {
 
     private void closeMorphPanel() {
         if (!morphOpen) return;
+        morphPanel.save();
         dragMorphMode = false;
         morphOpen = false;
         selectedMorph = -1;

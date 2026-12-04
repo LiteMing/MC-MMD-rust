@@ -63,6 +63,12 @@ public final class ModelPartPicker {
         pending = new Request(owner, model, x / owner.width, y / owner.height, false, true, callback);
     }
 
+    public static boolean requestMorphHover(Screen owner, long model, double x, double y, Consumer<Hit> callback) {
+        if (pending != null) return false;
+        requestMorph(owner, model, x, y, callback);
+        return true;
+    }
+
     /** Called by the GUI after world rendering, also handles a culled/unloaded target. */
     public static void finishFrame(Screen owner) {
         if (pending != null && pending.owner == owner) {

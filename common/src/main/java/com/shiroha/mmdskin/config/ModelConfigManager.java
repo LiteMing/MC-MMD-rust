@@ -66,9 +66,15 @@ public class ModelConfigManager {
     }
 
     public static void saveMorphWeight(String modelName, String key, float value) throws IOException {
+        saveMorphWeights(modelName, java.util.Map.of(key, value));
+    }
+
+    public static void saveMorphWeights(String modelName, java.util.Map<String, Float> changes) throws IOException {
         ModelConfigData config = getConfig(modelName);
-        if (value > 0) config.morphWeights.put(key, value);
-        else config.morphWeights.remove(key);
+        changes.forEach((key, weight) -> {
+            if (weight > 0) config.morphWeights.put(key, weight);
+            else config.morphWeights.remove(key);
+        });
         saveAtomic(modelName, config);
     }
 

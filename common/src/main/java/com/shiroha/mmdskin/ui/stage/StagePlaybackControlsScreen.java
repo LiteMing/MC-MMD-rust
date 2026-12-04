@@ -83,6 +83,10 @@ public final class StagePlaybackControlsScreen extends Screen {
         speedButton.active = stage.canControlTimeline();
         super.render(graphics, mouseX, mouseY, partialTick);
         morphDrag.draw(graphics, font);
+        boolean overControls = mouseX >= left && mouseX < left + panelWidth && mouseY >= top;
+        morphDrag.hover(graphics, font, minecraft.isWindowActive() && hasAltDown() && stage.hasPlaybackControls()
+                && stage.isMouseReleased() && !isDragging() && pressPosition == null && !overControls
+                && (arrangement == null || !arrangement.contains(mouseX, mouseY)), 0, mouseX, mouseY);
         graphics.drawCenteredString(font, Component.translatable("gui.mmdskin.stage.model_interaction"),
                 width / 2, top - 12, TranslucentTrayChrome.BODY_TEXT);
         if (stage.isFreeCamera()) {
@@ -150,6 +154,13 @@ public final class StagePlaybackControlsScreen extends Screen {
     public boolean mouseScrolled(double mouseX, double mouseY, double delta) {
         return (arrangement != null && arrangement.scroll(mouseX, mouseY, delta))
                 || super.mouseScrolled(mouseX, mouseY, delta);
+    }
+
+    @Override
+    public boolean keyPressed(int keyCode, int scanCode, int modifiers) {
+        if (stage.isMouseReleased() && stage.hasPlaybackControls() && pressPosition == null && !isDragging()
+                && morphDrag.historyShortcut(keyCode, modifiers, null, 0, null, null)) return true;
+        return super.keyPressed(keyCode, scanCode, modifiers);
     }
 
     @Override

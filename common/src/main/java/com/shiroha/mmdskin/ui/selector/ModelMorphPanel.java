@@ -40,10 +40,13 @@ final class ModelMorphPanel {
     private int page, capacity, width, height;
     private static final int LEFT = 14, TOP = 34;
     private Button previous, next;
-    private boolean changed, nonDefaultOnly, refreshFilter;
+    private final MorphEditHistory history;
+    private final Map<String, Float> originals = new HashMap<>();
+    private boolean nonDefaultOnly, refreshFilter;
 
     ModelMorphPanel(MaterialScreenContext context, Font font, Consumer<AbstractWidget> add, Consumer<AbstractWidget> remove,
-                    java.util.function.IntConsumer selectMorph) {
+                    java.util.function.IntConsumer selectMorph, MorphEditHistory history) {
+        this.history = history;
         this.selectMorph = selectMorph;
         this.context = context;
         this.font = font;
@@ -142,6 +145,11 @@ final class ModelMorphPanel {
                     selectMorph.accept(morph.index());
                     super.onClick(x, y);
                 }
+                @Override public boolean keyPressed(int key, int scan, int modifiers) {
+                    boolean handled = super.keyPressed(key, scan, modifiers);
+                    if (handled) save();
+                    return handled;
+                }
                 @Override protected void updateMessage() {
                     String suffix = "  " + Math.round(value * 100) + "%";
                     setMessage(Component.literal(font.plainSubstrByWidth(morph.originalName(),
@@ -157,17 +165,18 @@ final class ModelMorphPanel {
     }
 
     private void setWeight(MorphEntry morph, float weight) {
+        originals.putIfAbsent(morph.originalName(), weights.getOrDefault(morph.originalName(), 0f));
         if (weight == 0f) weights.remove(morph.originalName());
         else weights.put(morph.originalName(), weight);
         if (context.model() != null && context.model().getModelHandle() == context.modelHandle()) {
             NativeFunc.GetInst().SetModelMorphOverride(context.modelHandle(), morph.index(), weight);
         }
-        changed = true;
         if (nonDefaultOnly && weight == 0) refreshFilter = true;
     }
 
     private void resetWeights() {
         for (var morph : filtered) if (weights.containsKey(morph.originalName())) setWeight(morph, 0f);
+        save();
         filter();
     }
 
@@ -185,12 +194,29 @@ final class ModelMorphPanel {
                 LEFT + width / 2, TOP + 72, TranslucentTrayChrome.DETAIL_TEXT);
     }
 
+    void reload(boolean visible) {
+        weights.clear();
+        weights.putAll(ModelConfigManager.getConfig(context.configModelName()).morphWeights);
+        if (visible) filter();
+    }
+
     void save() {
-        if (changed) {
-            var config = ModelConfigManager.getConfig(context.configModelName());
-            config.morphWeights = new HashMap<>(weights);
-            ModelConfigManager.saveConfig(context.configModelName(), config);
-            changed = false;
+        if (originals.isEmpty()) return;
+        var changes = new HashMap<String, Float>();
+        originals.forEach((key, old) -> {
+            float value = weights.getOrDefault(key, 0f);
+            if (old != value) changes.put(key, value);
+        });
+        if (!changes.isEmpty()) {
+            try {
+                ModelConfigManager.saveMorphWeights(context.configModelName(), changes);
+                history.record(context.configModelName(), context.modelHandle(), originals, weights);
+            } catch (java.io.IOException error) {
+                org.apache.logging.log4j.LogManager.getLogger().warn("Could not save shape key edits", error);
+                net.minecraft.client.Minecraft.getInstance().gui.setOverlayMessage(Component.translatable(LANG + "save_failed"), false);
+                return;
+            }
         }
+        originals.clear();
     }
 }
