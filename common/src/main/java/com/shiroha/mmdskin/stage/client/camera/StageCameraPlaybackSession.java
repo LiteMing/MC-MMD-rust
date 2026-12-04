@@ -9,6 +9,7 @@ final class StageCameraPlaybackSession {
     private float currentFrame = 0.0f;
     private float maxFrame = 0.0f;
     private float playbackSpeed = 1.0f;
+    private float resumeSpeed = 1.0f;
     private float cameraHeightOffset = 0.0f;
 
     private long cameraAnimHandle = 0L;
@@ -112,6 +113,7 @@ final class StageCameraPlaybackSession {
         this.modelName = null;
         this.currentFrame = 0.0f;
         this.playbackSpeed = 1f;
+        this.resumeSpeed = 1f;
         this.maxFrame = 0.0f;
         this.frameSyncCounter = 0;
         this.targetSyncFrame = UNSET_SYNC_FRAME;
@@ -140,8 +142,12 @@ final class StageCameraPlaybackSession {
     }
 
     void setPlaybackSpeed(float playbackSpeed) {
-        if (Float.isFinite(playbackSpeed)) this.playbackSpeed = Math.max(0.25f, Math.min(2f, playbackSpeed));
+        if (!Float.isFinite(playbackSpeed)) return;
+        this.playbackSpeed = Math.max(0f, Math.min(MMDCameraController.MAX_PLAYBACK_SPEED, playbackSpeed));
+        if (this.playbackSpeed > 0f) resumeSpeed = this.playbackSpeed;
     }
+
+    float resumeSpeed() { return resumeSpeed; }
 
     float cameraHeightOffset() {
         return cameraHeightOffset;

@@ -14,16 +14,16 @@ import java.util.Locale;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.AbstractSliderButton;
 import net.minecraft.client.gui.components.Button;
-import net.minecraft.client.gui.screens.Screen;
+import com.shiroha.mmdskin.ui.CursorOnlyScreen;
 import net.minecraft.network.chat.Component;
 import org.joml.Vector2d;
 import org.lwjgl.glfw.GLFW;
 
-public final class StagePlaybackControlsScreen extends Screen {
-    private static final float[] SPEEDS = {0.25f, 0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f};
+public final class StagePlaybackControlsScreen extends CursorOnlyScreen {
     private final MMDCameraController stage;
     private TimelineSlider timeline;
-    private Button speedButton;
+    private SpeedSlider speedSlider;
+    private Button pauseButton;
     private int left;
     private int top;
     private int panelWidth;
@@ -47,40 +47,40 @@ public final class StagePlaybackControlsScreen extends Screen {
         morphDrag.cancel();
         panelWidth = Math.min(width - 16, 336);
         left = (width - panelWidth) / 2;
-        top = height - 78;
+        top = height - 100;
         layoutArrangement();
         timeline = addRenderableWidget(new TimelineSlider());
+        speedSlider = addRenderableWidget(new SpeedSlider());
         int buttonWidth = (panelWidth - 30) / 3;
-        speedButton = addRenderableWidget(Button.builder(speedLabel(), button -> {
-            float speed = SPEEDS[0];
-            for (float candidate : SPEEDS) {
-                if (candidate > stage.getPlaybackSpeed() + 0.001f) {
-                    speed = candidate;
-                    break;
-                }
-            }
-            stage.setPlaybackSpeed(speed);
-            button.setMessage(speedLabel());
-        }).bounds(left + 10, top + 48, buttonWidth, 18).build());
-        speedButton.active = stage.canControlTimeline();
+        pauseButton = addRenderableWidget(Button.builder(pauseLabel(), button -> {
+            stage.togglePlaybackPause();
+            button.setMessage(pauseLabel());
+            speedSlider.refresh();
+        }).bounds(left + 10, top + 68, buttonWidth, 18).build());
+        pauseButton.active = stage.canControlTimeline();
         addRenderableWidget(Button.builder(cameraLabel(), button -> {
             stage.toggleFreeCamera();
             button.setMessage(cameraLabel());
-        }).bounds(left + 15 + buttonWidth, top + 48, buttonWidth, 18).build());
+        }).bounds(left + 15 + buttonWidth, top + 68, buttonWidth, 18).build());
         addRenderableWidget(Button.builder(Component.translatable("gui.done"), button -> onClose())
-                .bounds(left + 20 + 2 * buttonWidth, top + 48, buttonWidth, 18).build());
+                .bounds(left + 20 + 2 * buttonWidth, top + 68, buttonWidth, 18).build());
     }
 
     @Override
     public void render(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {
         ModelPartPicker.finishFrame(this);
+        if (cursorOnly()) return;
         if (morphDrag.active()) ModelPartPicker.drawOutline(this);
         if (arrangement != null) arrangement.render(graphics, font, mouseX, mouseY);
-        TranslucentTrayChrome.drawPanel(graphics, left, top, panelWidth, 70);
+        TranslucentTrayChrome.drawPanel(graphics, left, top, panelWidth, 92);
         graphics.drawString(font, title, left + 10, top + 7, TranslucentTrayChrome.TITLE_TEXT, false);
+        Component hideHint = Component.translatable("gui.mmdskin.stage.hide_interface");
+        graphics.drawString(font, hideHint, left + panelWidth - 10 - font.width(hideHint), top + 7,
+                TranslucentTrayChrome.SUBTITLE_TEXT, false);
         timeline.refresh();
-        speedButton.setMessage(speedLabel());
-        speedButton.active = stage.canControlTimeline();
+        speedSlider.refresh();
+        pauseButton.setMessage(pauseLabel());
+        pauseButton.active = stage.canControlTimeline();
         super.render(graphics, mouseX, mouseY, partialTick);
         morphDrag.draw(graphics, font);
         boolean overControls = mouseX >= left && mouseX < left + panelWidth && mouseY >= top;
@@ -102,16 +102,16 @@ public final class StagePlaybackControlsScreen extends Screen {
             return true;
         }
         if (button == GLFW.GLFW_MOUSE_BUTTON_LEFT) {
-            if (arrangement != null && arrangement.click(mouseX, mouseY)) return true;
-            boolean overControls = mouseX >= left && mouseX < left + panelWidth && mouseY >= top;
+            if (!cursorOnly() && arrangement != null && arrangement.click(mouseX, mouseY)) return true;
+            boolean overControls = !cursorOnly() && mouseX >= left && mouseX < left + panelWidth && mouseY >= top;
             if (!overControls && hasAltDown() && stage.hasPlaybackControls() && stage.isMouseReleased()
-                    && (arrangement == null || !arrangement.contains(mouseX, mouseY))) {
+                    && (cursorOnly() || arrangement == null || !arrangement.contains(mouseX, mouseY))) {
                 cancelModelDrag();
                 morphDrag.press(0, null, mouseX, mouseY, null);
                 return true;
             }
             if (!overControls && stage.hasPlaybackControls() && stage.isMouseReleased()
-                    && (hasControlDown() || hasShiftDown())) {
+                    && (cursorOnly() || hasControlDown() || hasShiftDown())) {
                 ModelGrabController.clear();
                 pressPosition = toNdc(mouseX, mouseY);
                 dragPosition = pressPosition;
@@ -120,7 +120,7 @@ public final class StagePlaybackControlsScreen extends Screen {
                 return true;
             }
         }
-        return super.mouseClicked(mouseX, mouseY, button);
+        return cursorOnly() || super.mouseClicked(mouseX, mouseY, button);
     }
 
     @Override
@@ -131,13 +131,18 @@ public final class StagePlaybackControlsScreen extends Screen {
                 dragPosition = toNdc(x, y);
                 return true;
             }
-            if (arrangement != null && arrangement.drag(x, y)) return true;
+            if (!cursorOnly() && arrangement != null && arrangement.drag(x, y)) return true;
         }
-        return super.mouseDragged(x, y, button, dx, dy);
+        return cursorOnly() || super.mouseDragged(x, y, button, dx, dy);
     }
 
     @Override
     public boolean mouseReleased(double x, double y, int button) {
+        if (button == GLFW.GLFW_MOUSE_BUTTON_LEFT && getFocused() instanceof PlaybackSlider slider && slider.dragging) {
+            setDragging(false);
+            slider.onRelease(x, y);
+            return true;
+        }
         if (button == 0 && morphDrag.active()) { morphDrag.release(x, y); return true; }
         if (button == GLFW.GLFW_MOUSE_BUTTON_LEFT) {
             if (pressPosition != null) {
@@ -145,14 +150,14 @@ public final class StagePlaybackControlsScreen extends Screen {
                 released = true;
                 return true;
             }
-            if (arrangement != null && arrangement.release()) return true;
+            if (!cursorOnly() && arrangement != null && arrangement.release()) return true;
         }
-        return super.mouseReleased(x, y, button);
+        return cursorOnly() || super.mouseReleased(x, y, button);
     }
 
     @Override
     public boolean mouseScrolled(double mouseX, double mouseY, double delta) {
-        return (arrangement != null && arrangement.scroll(mouseX, mouseY, delta))
+        return cursorOnly() || (arrangement != null && arrangement.scroll(mouseX, mouseY, delta))
                 || super.mouseScrolled(mouseX, mouseY, delta);
     }
 
@@ -165,11 +170,21 @@ public final class StagePlaybackControlsScreen extends Screen {
 
     @Override
     public void tick() {
+        super.tick();
         if (!minecraft.isWindowActive() || !stage.isMouseReleased()) {
             morphDrag.cancel();
             cancelModelDrag();
             if (arrangement != null) arrangement.release();
         }
+    }
+
+    @Override
+    protected void interfaceVisibilityChanged() {
+        if (timeline != null) timeline.dragging = false;
+        if (speedSlider != null) speedSlider.dragging = false;
+        if (arrangement != null) arrangement.release();
+        if (morphDrag.active()) ModelPartPicker.clearSelection(this);
+        else ModelPartPicker.cancel(this);
     }
 
     @Override
@@ -251,8 +266,9 @@ public final class StagePlaybackControlsScreen extends Screen {
         stage.closePlaybackControls();
     }
 
-    private Component speedLabel() {
-        return Component.literal(String.format(Locale.ROOT, "%.2f×", stage.getPlaybackSpeed()));
+    private Component pauseLabel() {
+        return Component.translatable(stage.getPlaybackSpeed() == 0f
+                ? "gui.mmdskin.stage.resume" : "gui.mmdskin.stage.pause");
     }
 
     private Component cameraLabel() {
@@ -265,18 +281,11 @@ public final class StagePlaybackControlsScreen extends Screen {
         return String.format(Locale.ROOT, "%d:%02d", seconds / 60, seconds % 60);
     }
 
-    private final class TimelineSlider extends AbstractSliderButton {
-        private boolean dragging;
+    private abstract class PlaybackSlider extends AbstractSliderButton {
+        boolean dragging;
 
-        private TimelineSlider() {
-            super(left + 10, top + 21, panelWidth - 20, 20, Component.empty(), 0);
-            active = stage.canControlTimeline() && stage.getMaxFrame() > 0;
-            refresh();
-        }
-
-        private void refresh() {
-            if (!dragging && stage.getMaxFrame() > 0) value = stage.getCurrentFrame() / stage.getMaxFrame();
-            updateMessage();
+        PlaybackSlider(int y) {
+            super(left + 10, y, panelWidth - 20, 20, Component.empty(), 0);
         }
 
         @Override
@@ -287,9 +296,63 @@ public final class StagePlaybackControlsScreen extends Screen {
 
         @Override
         public void onRelease(double mouseX, double mouseY) {
+            if (!dragging) return;
             dragging = false;
             applyValue();
             super.onRelease(mouseX, mouseY);
+        }
+    }
+
+    private final class SpeedSlider extends PlaybackSlider {
+        private static final int STEPS_PER_MULTIPLIER = 20;
+
+        SpeedSlider() {
+            super(top + 44);
+            refresh();
+        }
+
+        void refresh() {
+            active = stage.canControlTimeline();
+            if (!dragging) value = stage.getPlaybackSpeed() / MMDCameraController.MAX_PLAYBACK_SPEED;
+            updateMessage();
+        }
+
+        private float selectedSpeed() {
+            return (float) Math.round(value * MMDCameraController.MAX_PLAYBACK_SPEED * STEPS_PER_MULTIPLIER)
+                    / STEPS_PER_MULTIPLIER;
+        }
+
+        @Override
+        protected void updateMessage() {
+            setMessage(Component.translatable("gui.mmdskin.stage.speed", String.format(Locale.ROOT, "%.2f", selectedSpeed())));
+        }
+
+        @Override
+        protected void applyValue() {
+            if (!dragging) stage.setPlaybackSpeed(selectedSpeed());
+        }
+
+        @Override
+        public boolean keyPressed(int key, int scanCode, int modifiers) {
+            if (active && (key == GLFW.GLFW_KEY_LEFT || key == GLFW.GLFW_KEY_RIGHT)) {
+                stage.setPlaybackSpeed(selectedSpeed() + (key == GLFW.GLFW_KEY_LEFT ? -1f : 1f) / STEPS_PER_MULTIPLIER);
+                refresh();
+                return true;
+            }
+            return super.keyPressed(key, scanCode, modifiers);
+        }
+    }
+
+    private final class TimelineSlider extends PlaybackSlider {
+        private TimelineSlider() {
+            super(top + 21);
+            refresh();
+        }
+
+        private void refresh() {
+            active = stage.canControlTimeline() && stage.getMaxFrame() > 0;
+            if (!dragging && stage.getMaxFrame() > 0) value = stage.getCurrentFrame() / stage.getMaxFrame();
+            updateMessage();
         }
 
         @Override

@@ -69,6 +69,24 @@ class MMDCameraControllerPortTest {
         assertEquals(96.0f, controller.getMaxFrame());
     }
 
+    @Test
+    void spectatorFreezesAtHostFrameAndCanReceivePausedSeeks() throws Exception {
+        FakePlayerSyncPort player = new FakePlayerSyncPort();
+        MMDCameraController controller = createController(player, NoopPlayerStageAnimationPort.INSTANCE, NoopAnimationPort.INSTANCE);
+        controller.setStateForTesting(StageCameraSessionStateMachine.StageState.WATCHING);
+        setPlaybackSessionField(controller, "maxFrame", 300f);
+        setPlaybackSessionField(controller, "currentFrame", 50f);
+        controller.onFrameSync(43f, 0f, false);
+        assertEquals(43f, player.lastFrame);
+        controller.togglePlaybackPause();
+        assertEquals(0f, controller.getPlaybackSpeed());
+        controller.onFrameSync(100f, 0f, true);
+        assertEquals(100f, controller.getCurrentFrame());
+        controller.onFrameSync(101f, 2f, false);
+        assertEquals(2f, controller.getPlaybackSpeed());
+        assertEquals(101f, player.lastFrame);
+    }
+
     private MMDCameraController createController(StagePlayerSyncPort playerSyncPort,
                                                  PlayerStageAnimationPort playerStageAnimationPort,
                                                  NativeAnimationPort animationPort) {

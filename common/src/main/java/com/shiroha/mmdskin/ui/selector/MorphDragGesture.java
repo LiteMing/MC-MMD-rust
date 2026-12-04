@@ -178,7 +178,9 @@ public final class MorphDragGesture {
             if (selected == null) return;
             key = NativeFunc.GetInst().GetMorphName(handle, selected.index);
             if (key == null || key.isBlank()) { cancel(); return; }
-            ModelPartPicker.select(owner, handle, -1, selected.index);
+            if (!com.shiroha.mmdskin.ui.CursorOnlyScreen.active(owner)) {
+                ModelPartPicker.select(owner, handle, -1, selected.index);
+            }
             previousOverride = ModelConfigManager.getConfig(modelName).morphWeights.getOrDefault(key, 0f);
         }
         value = selected.weight(dx, dy);

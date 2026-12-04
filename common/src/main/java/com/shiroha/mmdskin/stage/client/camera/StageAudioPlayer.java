@@ -26,6 +26,7 @@ public class StageAudioPlayer {
     private int alBuffer = 0;
     private int alSource = 0;
     private boolean initialized = false;
+    private boolean paused;
 
     private String audioPath = null;
     private float durationSeconds = 0.0f;
@@ -148,9 +149,17 @@ public class StageAudioPlayer {
     }
     
     public void setPlaybackSpeed(float speed) {
-        if (initialized && Math.abs(AL10.alGetSourcef(alSource, AL10.AL_PITCH) - speed) > 0.001f) {
+        if (!initialized) return;
+        if (speed == 0f) {
+            if (!paused) pause();
+            paused = true;
+            return;
+        }
+        if (Math.abs(AL10.alGetSourcef(alSource, AL10.AL_PITCH) - speed) > 0.001f) {
             AL10.alSourcef(alSource, AL10.AL_PITCH, speed);
         }
+        if (paused) resume();
+        paused = false;
     }
 
     public void setPlaybackPosition(float seconds) {
@@ -161,7 +170,10 @@ public class StageAudioPlayer {
         }
         int state = AL10.alGetSourcei(alSource, AL10.AL_SOURCE_STATE);
         AL10.alSourcef(alSource, AL11.AL_SEC_OFFSET, Math.max(0, seconds));
-        if (state == AL10.AL_STOPPED || state == AL10.AL_INITIAL) AL10.alSourcePlay(alSource);
+        if (state == AL10.AL_STOPPED || state == AL10.AL_INITIAL) {
+            AL10.alSourcePlay(alSource);
+            if (paused) pause();
+        }
     }
     
     public void setVolume(float vol) {
@@ -198,6 +210,7 @@ public class StageAudioPlayer {
             alBuffer = 0;
         }
         initialized = false;
+        paused = false;
         audioPath = null;
         durationSeconds = 0.0f;
     }

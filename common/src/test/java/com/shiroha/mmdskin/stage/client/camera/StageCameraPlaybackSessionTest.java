@@ -92,6 +92,26 @@ class StageCameraPlaybackSessionTest {
         assertEquals(210f, session.currentFrame());
     }
 
+    @Test
+    void pausedTimelineCanScrubToTheEndAndBackWithoutFinishing() {
+        StageCameraPlaybackSession session = new StageCameraPlaybackSession();
+        session.extendMaxFrame(100f);
+        session.setPlaybackSpeed(4f);
+        assertEquals(3f, session.playbackSpeed());
+        session.setPlaybackSpeed(0f);
+        session.seek(100f);
+        session.setTargetSyncFrame(80f);
+        StagePlaybackAdvance frozen = session.advance(1f, 30f, 1.15f, 0.85f, 2f);
+        assertEquals(100f, frozen.frame());
+        assertFalse(frozen.completed());
+        session.seek(5f);
+        session.setPlaybackSpeed(session.resumeSpeed());
+        assertEquals(95f, session.advance(1f, 30f, 1.15f, 0.85f, 2f).frame());
+        session.clearAllState();
+        assertEquals(1f, session.resumeSpeed());
+        assertEquals(1f, session.playbackSpeed());
+    }
+
     private static final class FakeAnimationPort implements NativeAnimationPort {
         private final boolean motionHasCamera;
         private final boolean cameraHasCamera;

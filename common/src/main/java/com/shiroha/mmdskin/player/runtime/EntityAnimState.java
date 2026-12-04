@@ -59,6 +59,7 @@ public class EntityAnimState {
     public final float[] equipmentStow = {-1, -1};
     public final long[] equipmentStowTime = new long[2];
     public boolean playStageAnim;
+    boolean stageTimelineDriven;
     public ModelStateApi.State scriptedModelState;
     public boolean scriptedAnimationPlaying;
     public long rightHandMat;

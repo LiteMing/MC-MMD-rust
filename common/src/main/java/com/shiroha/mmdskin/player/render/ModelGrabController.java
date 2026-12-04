@@ -311,7 +311,9 @@ public final class ModelGrabController {
             RAY_BUFFER[5] = (float) inward.z;
             NativeFunc.GetInst().SetModelTouch(candidate.handle(), candidate.bone(), CONTACT_BUFFER, RAY_BUFFER, radius);
             held = candidate;
-            drawProbe(center.subtract(camera), probeRadius);
+            if (!(editor != null && editor.cursorOnly() || stage != null && stage.cursorOnly())) {
+                drawProbe(center.subtract(camera), probeRadius);
+            }
         }
 
         private void previewClay() {

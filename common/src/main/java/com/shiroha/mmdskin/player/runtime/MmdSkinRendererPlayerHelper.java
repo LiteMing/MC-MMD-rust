@@ -108,6 +108,7 @@ public final class MmdSkinRendererPlayerHelper {
         if (modelData == null || modelData.modelInstance() == null || modelData.entityState() == null || animHandle == 0) return;
 
         ModelInstance model = modelData.modelInstance();
+        setStageTimelineDriven(modelData, false);
         modelData.entityState().gesture = null;
         clearOverlayLayers(model);
         modelData.entityState().invalidateStateLayers();
@@ -116,6 +117,15 @@ public final class MmdSkinRendererPlayerHelper {
         model.transitionAnim(animHandle, 0, STAGE_TRANSITION_TIME);
         modelData.entityState().playCustomAnim = true;
         modelData.entityState().playStageAnim = true;
+    }
+
+    /** A stage that seeks each frame owns layer zero's clock. Physics still uses real time. */
+    public static void setStageTimelineDriven(ManagedModel model, boolean driven) {
+        var state = model.entityState();
+        if (state.stageTimelineDriven == driven) return;
+        long handle = model.modelInstance().getModelHandle();
+        if (handle != 0L) com.shiroha.mmdskin.NativeFunc.GetInst().SetLayerSpeed(handle, 0, driven ? 0f : 1f);
+        state.stageTimelineDriven = driven;
     }
 
     public static void resetModelAnimationState(ManagedModel modelData) {
@@ -127,6 +137,7 @@ public final class MmdSkinRendererPlayerHelper {
 
         ModelInstance model = modelData.modelInstance();
         boolean wasOnStage = modelData.entityState().playStageAnim;
+        setStageTimelineDriven(modelData, false);
         if (wasOnStage) model.suspendPhysicsForStageExit();
         modelData.entityState().gesture = null;
         modelData.entityState().playCustomAnim = false;
@@ -147,6 +158,7 @@ public final class MmdSkinRendererPlayerHelper {
         if (modelData == null || modelData.modelInstance() == null || modelData.entityState() == null) return;
 
         ModelInstance model = modelData.modelInstance();
+        setStageTimelineDriven(modelData, false);
         modelData.entityState().gesture = null;
         modelData.entityState().playCustomAnim = false;
         modelData.entityState().playStageAnim = false;

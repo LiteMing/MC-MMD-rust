@@ -82,6 +82,11 @@ public final class ModelPartPicker {
 
     public static void cancel(Screen owner) {
         if (pending != null && pending.owner == owner) { pending = null; closestMorph = null; }
+        clearSelection(owner);
+    }
+
+    /** Stop drawing the highlight while keeping an in-flight surface pick. */
+    public static void clearSelection(Screen owner) {
         if (selectionOwner == owner) {
             selectionOwner = null;
             selectedMaterial = selectedMorph = -1;

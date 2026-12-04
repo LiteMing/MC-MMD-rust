@@ -154,6 +154,11 @@ public class MmdSkinRegisterClient {
             RUNTIME_HOOKS.onPlayerDeath(event);
         }
 
+        @SubscribeEvent(priority = net.minecraftforge.eventbus.api.EventPriority.HIGHEST)
+        public static void onRenderGuiPre(RenderGuiEvent.Pre event) {
+            if (com.shiroha.mmdskin.ui.CursorOnlyScreen.active(Minecraft.getInstance().screen)) event.setCanceled(true);
+        }
+
         @SubscribeEvent
         public static void onRenderGui(RenderGuiEvent.Post event) {
             RUNTIME_HOOKS.onRenderGui(event);

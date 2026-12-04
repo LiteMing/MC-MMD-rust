@@ -134,6 +134,11 @@ public final class StageAnimSyncHelper {
     public void tickPending() {
         synchronizeSession(StageClientRuntime.get().sessionService().getSessionId());
         updateStageEntityPerformers(stageEntityFrame);
+        if (!remoteStageModels.isEmpty() && !frameQueryPort.isStagePresentationActive()) {
+            for (RemoteStageBinding binding : remoteStageModels.values()) {
+                MmdSkinRendererPlayerHelper.setStageTimelineDriven(binding.model(), false);
+            }
+        }
         if (pendingAnims.isEmpty()) {
             return;
         }
@@ -186,10 +191,7 @@ public final class StageAnimSyncHelper {
             return;
         }
         for (RemoteStageBinding binding : remoteStageModels.values()) {
-            long modelHandle = binding.model().modelInstance().getModelHandle();
-            if (modelHandle != 0L) {
-                animationPort.seekLayer(modelHandle, 0, frame);
-            }
+            seekTimelineFrame(binding.model(), frame);
         }
     }
 
@@ -198,15 +200,20 @@ public final class StageAnimSyncHelper {
         if (minecraft.player != null) {
             PlayerModelResolver.Result resolved = PlayerModelResolver.resolve(minecraft.player);
             if (resolved != null && resolved.model().entityState().playStageAnim) {
-                long modelHandle = resolved.model().modelInstance().getModelHandle();
-                if (modelHandle != 0L) animationPort.seekLayer(modelHandle, 0, frame);
+                seekTimelineFrame(resolved.model(), frame);
             }
         }
         stageEntityFrame = Math.max(0f, frame);
         for (ManagedModel model : stageEntityModels.values()) {
-            long modelHandle = model.modelInstance().getModelHandle();
-            if (modelHandle != 0L) animationPort.seekLayer(modelHandle, 0, stageEntityFrame);
+            seekTimelineFrame(model, stageEntityFrame);
         }
+    }
+
+    private void seekTimelineFrame(ManagedModel model, float frame) {
+        long handle = model.modelInstance().getModelHandle();
+        if (handle == 0L) return;
+        MmdSkinRendererPlayerHelper.setStageTimelineDriven(model, true);
+        animationPort.seekLayer(handle, 0, frame);
     }
 
     public synchronized List<UUID> startEntityPerformers(StageDescriptor descriptor, List<UUID> entityIds, float startFrame) {
@@ -293,8 +300,7 @@ public final class StageAnimSyncHelper {
             } else if (!model.entityState().playStageAnim) {
                 MmdSkinRendererPlayerHelper.startStageAnimation(model, motionHandle);
             }
-            long modelHandle = model.modelInstance().getModelHandle();
-            if (modelHandle != 0L) animationPort.seekLayer(modelHandle, 0, frame);
+            seekTimelineFrame(model, frame);
         }
     }
 
@@ -332,7 +338,7 @@ public final class StageAnimSyncHelper {
         remoteStageModels.put(playerUUID, new RemoteStageBinding(modelData, mergedAnim));
 
         if (frameQueryPort.isStagePresentationActive()) {
-            animationPort.seekLayer(modelHandle, 0, frameQueryPort.getCurrentFrame());
+            seekTimelineFrame(modelData, frameQueryPort.getCurrentFrame());
         } else if (startTime != null && Minecraft.getInstance().level != null) {
             float frame = Math.max(0, Minecraft.getInstance().level.getGameTime() - startTime) * 1.5f;
             float end = animationPort.getAnimationMaxFrame(mergedAnim);

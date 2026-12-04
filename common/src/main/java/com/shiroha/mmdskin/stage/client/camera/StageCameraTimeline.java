@@ -41,6 +41,7 @@ final class StageCameraTimeline {
                                              float catchupSpeedMax,
                                              float catchupSpeedMin,
                                              float syncTolerance) {
+        if (playbackSpeed == 0f) return new StagePlaybackAdvance(currentFrame, -1f, 0f, false);
         float effectiveSpeed = playbackSpeed;
         float nextTargetSyncFrame = targetSyncFrame;
         if (targetSyncFrame >= 0) {

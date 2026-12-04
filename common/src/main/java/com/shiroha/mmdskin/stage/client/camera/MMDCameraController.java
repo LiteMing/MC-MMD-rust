@@ -27,6 +27,7 @@ public final class MMDCameraController {
     private static final float MMD_TO_MC_SCALE = 0.09f;
     private static final float VMD_FPS = 30.0f;
     private static final long DOUBLE_ESC_WINDOW_NS = 600_000_000L;
+    public static final float MAX_PLAYBACK_SPEED = 3f;
     private static final int SYNC_INTERVAL_FRAMES = 60;
     private static final float CATCHUP_SPEED_MAX = 1.15f;
     private static final float CATCHUP_SPEED_MIN = 0.85f;
@@ -413,11 +414,20 @@ public final class MMDCameraController {
         return cameraFov;
     }
 
+    public synchronized void togglePlaybackPause() {
+        setPlaybackSpeed(getPlaybackSpeed() == 0f ? playbackSession.resumeSpeed() : 0f);
+    }
+
     public synchronized void setPlaybackSpeed(float speed) {
         if (!canControlTimeline()) return;
+        float previous = getPlaybackSpeed();
         playbackSession.setPlaybackSpeed(speed);
-        audioPlayer.setPlaybackSpeed(playbackSession.playbackSpeed());
-        broadcastTimeline(false);
+        float current = getPlaybackSpeed();
+        if (previous == current) return;
+        boolean pauseChanged = previous == 0f || current == 0f;
+        if (pauseChanged) seekTimeline(playbackSession.currentFrame());
+        audioPlayer.setPlaybackSpeed(current);
+        broadcastTimeline(pauseChanged);
     }
 
     public synchronized void seekPlayback(float frame) {
@@ -529,13 +539,15 @@ public final class MMDCameraController {
         if (audioPlayer.load(audioPath)) {
             playbackSession.extendMaxFrame(audioPlayer.getDuration() * VMD_FPS);
             audioPlayer.play();
+            audioPlayer.setPlaybackSpeed(playbackSession.playbackSpeed());
+            audioPlayer.setPlaybackPosition(playbackSession.currentFrame() / VMD_FPS);
         } else {
             LOGGER.warn("[WATCHING] 音频加载失败: {}", audioPath);
         }
     }
 
     public synchronized void syncAudioPosition(float seconds) {
-        if (!audioPlayer.isLoaded()) {
+        if (!audioPlayer.isLoaded() || playbackSession.playbackSpeed() == 0f) {
             return;
         }
         if (seconds >= audioPlayer.getDuration()) return;
@@ -612,12 +624,14 @@ public final class MMDCameraController {
 
     public synchronized void onFrameSync(float hostFrame, Float speed, boolean seek) {
         if (!hasPlaybackControls() || !Float.isFinite(hostFrame)) return;
+        boolean wasPaused = getPlaybackSpeed() == 0f;
         if (speed != null) {
             playbackSession.setPlaybackSpeed(speed);
-            audioPlayer.setPlaybackSpeed(playbackSession.playbackSpeed());
         }
-        if (seek) seekTimeline(hostFrame);
+        boolean paused = getPlaybackSpeed() == 0f;
+        if (seek || wasPaused != paused || paused && playbackSession.currentFrame() != hostFrame) seekTimeline(hostFrame);
         else onFrameSync(hostFrame);
+        if (speed != null) audioPlayer.setPlaybackSpeed(getPlaybackSpeed());
     }
 
     public boolean isWatching() {
