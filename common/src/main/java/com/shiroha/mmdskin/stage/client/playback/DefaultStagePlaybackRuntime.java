@@ -14,6 +14,7 @@ import com.shiroha.mmdskin.stage.client.sync.StageAnimSyncHelper;
 import com.shiroha.mmdskin.stage.client.playback.port.StageLocalModelBindingPort;
 import com.shiroha.mmdskin.stage.client.playback.port.StagePlaybackRuntimePort;
 import com.shiroha.mmdskin.stage.domain.model.StageDescriptor;
+import com.shiroha.mmdskin.stage.domain.model.StageOrigin;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
@@ -104,7 +105,7 @@ public final class DefaultStagePlaybackRuntime implements StagePlaybackRuntimePo
             return;
         }
         var binding = localModelBindingPort.rebindLocalModel(
-                cameraController.getMotionAnimationHandle(), cameraController.getCurrentFrame());
+                cameraController.getMotionAnimationHandle(), cameraController.getCurrentFrame(), cameraController.playbackOrigin());
         if (binding.isEmpty()) return;
         cameraController.updateLocalStageModelBinding(
                 binding.get().modelHandle(), binding.get().modelName());
@@ -121,7 +122,8 @@ public final class DefaultStagePlaybackRuntime implements StagePlaybackRuntimePo
     public HostStartResult startHostPlayback(StagePack pack, boolean cinematicMode,
                                              float cameraHeightOffset, String selectedMotionFileName,
                                              boolean localPlayerPerforms) {
-        if (pack == null || !pack.hasMotionVmd()) {
+        var host = StageClientContext.minecraft().player;
+        if (pack == null || !pack.hasMotionVmd() || host == null) {
             return HostStartResult.failed();
         }
 
@@ -156,6 +158,8 @@ public final class DefaultStagePlaybackRuntime implements StagePlaybackRuntimePo
         }
 
         StageDescriptor sessionDescriptor = buildSessionDescriptor(pack, motionFiles, cameraFile);
+        StageOrigin origin = new StageOrigin(host.getX(), host.getY(), host.getZ());
+        sessionDescriptor.setOrigin(origin);
         List<UUID> entityPerformers = selectedStageEntityPerformers();
         assignEntityClips(sessionDescriptor, pack, motionFiles.get(0).name, entityPerformers);
         if (!sessionDescriptor.isValid()) {
@@ -165,7 +169,7 @@ public final class DefaultStagePlaybackRuntime implements StagePlaybackRuntimePo
         }
 
         StageLocalModelBindingPort.StageLocalModelBinding localModelBinding = localPlayerPerforms
-                ? localModelBindingPort.bindLocalModel(mergedAnim)
+                ? localModelBindingPort.bindLocalModel(mergedAnim, origin)
                 : StageLocalModelBindingPort.StageLocalModelBinding.empty();
         boolean started = cameraController.startStage(
                 mergedAnim,
@@ -174,7 +178,7 @@ public final class DefaultStagePlaybackRuntime implements StagePlaybackRuntimePo
                 localModelBinding.modelHandle(),
                 localModelBinding.modelName(),
                 sessionDescriptor.resolveAudioPath(new File(pack.getFolderPath())),
-                cameraHeightOffset
+                cameraHeightOffset, origin
         );
         if (!started) {
             if (localModelBinding.modelHandle() != 0L) localModelBindingPort.restoreLocalModelState();
@@ -197,6 +201,14 @@ public final class DefaultStagePlaybackRuntime implements StagePlaybackRuntimePo
         }
 
         StageDescriptor effectiveDescriptor = request.descriptor().copy();
+        StageOrigin origin = effectiveDescriptor.getOrigin();
+        if (origin == null) {
+            var level = StageClientContext.minecraft().level;
+            var host = level == null ? null : level.getPlayerByUUID(hostUUID);
+            if (host == null) return GuestStartResult.failed();
+            origin = new StageOrigin(host.getX(), host.getY(), host.getZ());
+            effectiveDescriptor.setOrigin(origin);
+        }
         File hostStageDir = new File(PathConstants.getStageAnimDir(), effectiveDescriptor.getPackName());
         if (!hostStageDir.exists() || !hostStageDir.isDirectory()) {
             LOGGER.warn("[多人舞台] 本地缺少舞台包 {}", effectiveDescriptor.getPackName());
@@ -232,7 +244,7 @@ public final class DefaultStagePlaybackRuntime implements StagePlaybackRuntimePo
             float effectiveHeight = useHostCamera ? hostHeightOffset : StageConfig.getInstance().cameraHeightOffset;
 
             if (useHostCamera) {
-                cameraController.enterWatchMode(hostUUID);
+                cameraController.enterWatchMode(hostUUID, origin);
                 if (!cameraController.isWatching()) {
                     cleanupHandles(mergedAnim, cameraAnim);
                     LOGGER.warn("[多人舞台] 进入观演模式失败");
@@ -242,7 +254,7 @@ public final class DefaultStagePlaybackRuntime implements StagePlaybackRuntimePo
                     cameraController.setWatchCamera(cameraAnim, effectiveHeight);
                 }
                 if (mergedAnim != 0L) {
-                    localModelBinding = localModelBindingPort.bindLocalModel(mergedAnim);
+                    localModelBinding = localModelBindingPort.bindLocalModel(mergedAnim, origin);
                 }
                 cameraController.setWatchMotion(mergedAnim, localModelBinding.modelHandle(), localModelBinding.modelName());
                 startGuestEntityPerformers(request, effectiveDescriptor);
@@ -256,7 +268,7 @@ public final class DefaultStagePlaybackRuntime implements StagePlaybackRuntimePo
             }
 
             if (mergedAnim != 0L) {
-                localModelBinding = localModelBindingPort.bindLocalModel(mergedAnim);
+                localModelBinding = localModelBindingPort.bindLocalModel(mergedAnim, origin);
             }
             boolean started = cameraController.startStage(
                     mergedAnim != 0 ? mergedAnim : cameraAnim,
@@ -265,7 +277,7 @@ public final class DefaultStagePlaybackRuntime implements StagePlaybackRuntimePo
                     localModelBinding.modelHandle(),
                     localModelBinding.modelName(),
                     audioPath,
-                    effectiveHeight
+                    effectiveHeight, origin
             );
             if (!started) {
                 if (localModelBinding.modelHandle() != 0L) localModelBindingPort.restoreLocalModelState();

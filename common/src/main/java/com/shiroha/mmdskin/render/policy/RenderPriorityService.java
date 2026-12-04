@@ -1,5 +1,7 @@
 package com.shiroha.mmdskin.render.policy;
 
+import com.shiroha.mmdskin.stage.client.StageActorPlacement;
+
 import com.shiroha.mmdskin.config.UIConstants;
 import com.shiroha.mmdskin.config.ConfigManager;
 import com.shiroha.mmdskin.player.sync.PlayerModelSyncService;
@@ -138,6 +140,10 @@ public final class RenderPriorityService {
 
         Minecraft minecraft = Minecraft.getInstance();
         Entity cameraEntity = minecraft.getCameraEntity();
+        var origin = StageActorPlacement.origin(entity);
+        if (origin != null) {
+            return minecraft.gameRenderer.getMainCamera().getPosition().distanceToSqr(origin.x(), origin.y(), origin.z());
+        }
         if (cameraEntity == null) {
             return 0.0d;
         }

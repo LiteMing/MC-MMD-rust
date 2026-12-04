@@ -1,5 +1,9 @@
 package com.shiroha.mmdskin.render.entity;
 
+import com.shiroha.mmdskin.stage.domain.model.StageOrigin;
+
+import com.shiroha.mmdskin.stage.client.StageActorPlacement;
+
 import com.shiroha.mmdskin.compat.cchat.NpcSpeechPresentationController;
 import com.shiroha.mmdskin.model.runtime.ManagedModel;
 import com.shiroha.mmdskin.model.runtime.ScriptedModelStateClient;
@@ -29,7 +33,12 @@ public final class EntityAnimationResolver {
         params.bodyPitch = 0.0f;
         params.translation.zero();
 
-        if (model.entityState().playStageAnim && entity.isAlive()) return;
+        if (model.entityState().playStageAnim && entity.isAlive()) {
+            if (StageActorPlacement.origin(entity) != null) {
+                params.bodyYaw = StageOrigin.YAW;
+            }
+            return;
+        }
 
         if (entity instanceof LivingEntity living) {
             if (ScriptedModelStateClient.updateAnimation(living, model, !living.isSleeping())) {

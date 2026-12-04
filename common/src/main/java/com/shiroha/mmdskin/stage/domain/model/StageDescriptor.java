@@ -11,6 +11,10 @@ public final class StageDescriptor {
     private List<String> motionFiles = new ArrayList<>();
     private String cameraFile;
     private String audioFile;
+    private StageOrigin origin;
+
+    public StageOrigin getOrigin() { return origin; }
+    public void setOrigin(StageOrigin origin) { this.origin = origin; }
     private Map<String, String> entityMotions = Map.of();
     private Map<String, String> entityExpressions = Map.of();
 
@@ -62,6 +66,7 @@ public final class StageDescriptor {
 
     public StageDescriptor copy() {
         var descriptor = new StageDescriptor(packName, motionFiles, cameraFile, audioFile);
+        descriptor.setOrigin(origin);
         descriptor.setEntityMotions(getEntityMotions());
         descriptor.setEntityExpressions(getEntityExpressions());
         return descriptor;

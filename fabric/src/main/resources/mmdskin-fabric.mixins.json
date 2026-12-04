@@ -18,6 +18,7 @@
     "CursorOnlyHudMixin",
     "KeyMappingAccessor",
     "LevelRendererMixin",
+    "StageActorCullingMixin",
     "ItemInHandRendererMixin",
     "MinecraftMixin",
     "MouseHandlerMixin",

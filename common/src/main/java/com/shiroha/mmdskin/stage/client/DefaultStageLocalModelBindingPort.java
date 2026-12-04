@@ -1,6 +1,8 @@
 /* 文件职责：把本地玩家当前选择的模型绑定到舞台播放会话。 */
 package com.shiroha.mmdskin.stage.client;
 
+import com.shiroha.mmdskin.stage.domain.model.StageOrigin;
+
 import com.shiroha.mmdskin.bridge.runtime.NativeScenePort;
 import com.shiroha.mmdskin.bridge.runtime.NativeAnimationPort;
 import com.shiroha.mmdskin.model.runtime.ManagedModel;
@@ -26,7 +28,7 @@ public final class DefaultStageLocalModelBindingPort implements StageLocalModelB
     }
 
     @Override
-    public StageLocalModelBinding bindLocalModel(long mergedAnim) {
+    public StageLocalModelBinding bindLocalModel(long mergedAnim, StageOrigin origin) {
         var minecraft = StageClientContext.minecraft();
         if (minecraft.player == null) {
             return StageLocalModelBinding.empty();
@@ -45,12 +47,13 @@ public final class DefaultStageLocalModelBindingPort implements StageLocalModelB
 
         long modelHandle = modelData.modelInstance().getModelHandle();
         MmdSkinRendererPlayerHelper.startStageAnimation(modelData, mergedAnim);
+        StageActorPlacement.bind(minecraft.player.getUUID(), modelData, origin);
         boundModel = modelData;
         return new StageLocalModelBinding(modelHandle, modelName);
     }
 
     @Override
-    public Optional<StageLocalModelBinding> rebindLocalModel(long mergedAnim, float currentFrame) {
+    public Optional<StageLocalModelBinding> rebindLocalModel(long mergedAnim, float currentFrame, StageOrigin origin) {
         var minecraft = StageClientContext.minecraft();
         if (minecraft.player == null) return Optional.of(StageLocalModelBinding.empty());
 
@@ -71,6 +74,7 @@ public final class DefaultStageLocalModelBindingPort implements StageLocalModelB
 
         restoreLocalModelState();
         MmdSkinRendererPlayerHelper.startStageAnimation(nextModel, mergedAnim);
+        StageActorPlacement.bind(minecraft.player.getUUID(), nextModel, origin);
         long modelHandle = nextModel.modelInstance().getModelHandle();
         if (modelHandle != 0L) animationPort.seekLayer(modelHandle, 0, currentFrame);
         boundModel = nextModel;

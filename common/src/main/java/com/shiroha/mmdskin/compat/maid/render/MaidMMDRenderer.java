@@ -1,6 +1,10 @@
 /** 文件职责：负责女仆实体的 MMD 渲染与基础动画切换。 */
 package com.shiroha.mmdskin.compat.maid.render;
 
+import com.shiroha.mmdskin.stage.domain.model.StageOrigin;
+
+import com.shiroha.mmdskin.stage.client.StageActorPlacement;
+
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.shiroha.mmdskin.compat.cchat.NpcSpeechPresentationController;
@@ -35,8 +39,13 @@ public class MaidMMDRenderer {
         }
 
         try {
-            updateAnimationState(entity, modelData);
-            NpcSpeechPresentationController.update(entity, modelData);
+            boolean onStage = modelData.entityState().playStageAnim && entity.isAlive();
+            if (!onStage) {
+                updateAnimationState(entity, modelData);
+                NpcSpeechPresentationController.update(entity, modelData);
+            } else if (StageActorPlacement.origin(entity) != null) {
+                entityYaw = StageOrigin.YAW;
+            }
             Vector3f entityTrans = getEntityTranslation(modelData);
             float modelSize = modelData.renderProperties().modelScale();
             poseStack.scale(modelSize, modelSize, modelSize);

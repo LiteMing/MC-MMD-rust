@@ -170,7 +170,7 @@ public class ItemRenderHelper {
             var renderer = Minecraft.getInstance().getItemRenderer();
             var itemModel = renderer.getModel(itemStack, player.level(), player, 0);
             if (hasGrip) {
-                boolean using = player.isUsingItem() && player.getUsedItemHand() == hand;
+                boolean using = !model.entityState().playStageAnim && player.isUsingItem() && player.getUsedItemHand() == hand;
                 float lookYaw = player.getViewYRot(tickDelta) - player.yBodyRot;
                 float lookPitch = Mth.lerp(tickDelta, player.xRotO, player.getXRot());
                 HeldItemTransform.apply(matrixStack, itemStack, itemModel, displayCtx, left, using, avatar, grip,

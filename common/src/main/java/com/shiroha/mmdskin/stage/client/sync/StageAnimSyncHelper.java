@@ -1,5 +1,9 @@
 package com.shiroha.mmdskin.stage.client.sync;
 
+import com.shiroha.mmdskin.stage.domain.model.StageOrigin;
+
+import com.shiroha.mmdskin.stage.client.StageActorPlacement;
+
 import com.shiroha.mmdskin.bridge.runtime.NativeAnimationPort;
 import com.shiroha.mmdskin.stage.client.playback.StageMotionLoader;
 import com.shiroha.mmdskin.compat.maid.runtime.MaidMMDModelManager;
@@ -45,6 +49,7 @@ public final class StageAnimSyncHelper {
     private final NativeAnimationPort animationPort;
     private UUID remoteSessionId;
     private float stageEntityFrame;
+    private StageOrigin entityOrigin;
 
     private record RemoteStageBinding(ManagedModel model, long motionHandle) {}
 
@@ -218,6 +223,7 @@ public final class StageAnimSyncHelper {
 
     public synchronized List<UUID> startEntityPerformers(StageDescriptor descriptor, List<UUID> entityIds, float startFrame) {
         stopStageEntityPerformers();
+        entityOrigin = descriptor.getOrigin();
         if (entityIds.isEmpty()) return List.of();
         File stageDir = new File(PathConstants.getStageAnimDir(), descriptor.getPackName());
         for (UUID entityId : entityIds) {
@@ -243,6 +249,7 @@ public final class StageAnimSyncHelper {
     }
 
     public synchronized void stopStageEntityPerformers() {
+        entityOrigin = null;
         for (ManagedModel model : stageEntityModels.values()) {
             MmdSkinRendererPlayerHelper.resetModelAnimationState(model);
         }
@@ -256,6 +263,7 @@ public final class StageAnimSyncHelper {
     }
 
     public void disconnect() {
+        StageActorPlacement.clear();
         remoteSessionId = null;
         pendingAnims.clear();
         stopStageEntityPerformers();
@@ -297,8 +305,10 @@ public final class StageAnimSyncHelper {
                 resetStageEntityModel(entityId);
                 MmdSkinRendererPlayerHelper.startStageAnimation(model, motionHandle);
                 stageEntityModels.put(entityId, model);
+                StageActorPlacement.bind(entityId, model, entityOrigin);
             } else if (!model.entityState().playStageAnim) {
                 MmdSkinRendererPlayerHelper.startStageAnimation(model, motionHandle);
+                StageActorPlacement.bind(entityId, model, entityOrigin);
             }
             seekTimelineFrame(model, frame);
         }
@@ -334,6 +344,7 @@ public final class StageAnimSyncHelper {
         ManagedModel modelData = resolved.model();
         long modelHandle = modelData.modelInstance().getModelHandle();
         MmdSkinRendererPlayerHelper.startStageAnimation(modelData, mergedAnim);
+        StageActorPlacement.bind(playerUUID, modelData, descriptor.getOrigin());
 
         remoteStageModels.put(playerUUID, new RemoteStageBinding(modelData, mergedAnim));
 
@@ -349,6 +360,7 @@ public final class StageAnimSyncHelper {
     private void cleanupRemoteStageAnim(UUID playerUUID, Player player) {
         RemoteStageBinding binding = remoteStageModels.remove(playerUUID);
         if (binding == null) return;
+        StageActorPlacement.release(binding.model());
         try {
             if (binding.model().modelInstance().getModelHandle() != 0L) {
                 MmdSkinRendererPlayerHelper.resetModelAnimationState(player, binding.model());

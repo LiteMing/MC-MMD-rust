@@ -15,6 +15,7 @@
     "CameraMixin",
     "GameRendererMixin",
     "LevelRendererMixin",
+    "StageActorCullingMixin",
     "ItemInHandRendererMixin",
     "MinecraftMixin",
     "MouseHandlerMixin",

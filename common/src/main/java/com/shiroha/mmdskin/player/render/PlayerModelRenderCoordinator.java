@@ -1,6 +1,8 @@
 /* 文件职责：协调玩家模型在普通视角、第一人称与 VR 场景中的渲染切换。 */
 package com.shiroha.mmdskin.player.render;
 
+import com.shiroha.mmdskin.stage.client.StageActorPlacement;
+
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.shiroha.mmdskin.config.ModelConfigManager;
@@ -47,7 +49,8 @@ public final class PlayerModelRenderCoordinator {
         VrRuntimePort vrRuntime = FirstPersonManager.vrRuntime();
 
         float[] size = PlayerRenderHelper.getModelSize(modelData);
-        boolean isVr = selection.isLocalPlayer() && vrRuntime.isLocalPlayerInVr();
+        boolean staged = modelData.entityState().playStageAnim;
+        boolean isVr = !staged && selection.isLocalPlayer() && vrRuntime.isLocalPlayerInVr();
         syncVrState(modelData, player, tickDelta, isVr, vrRuntime);
 
         ModelConfigData modelConfig = ModelConfigManager.getConfig(selection.selectedModel());
@@ -56,7 +59,7 @@ public final class PlayerModelRenderCoordinator {
         if (selection.isLocalPlayer()) {
             FirstPersonManager.preRender(modelHandle, combinedScale, true);
         }
-        boolean isFirstPerson = !isVr && selection.isLocalPlayer() && FirstPersonManager.isActive();
+        boolean isFirstPerson = !staged && !isVr && selection.isLocalPlayer() && FirstPersonManager.isActive();
         var state = modelData.entityState();
         long currentFrame = RenderPriorityService.get().currentFrameIndex();
         boolean alreadyPrepared = state != null && state.lastBatchPreparedFrame == currentFrame;
@@ -98,7 +101,8 @@ public final class PlayerModelRenderCoordinator {
 
         matrixStack.pushPose();
         try {
-            if (!isVr) matrixStack.translate(0.0, PlayerRenderHelper.crouchOriginCorrection(player), 0.0);
+            if (!isVr && StageActorPlacement.origin(player) == null)
+                matrixStack.translate(0.0, PlayerRenderHelper.crouchOriginCorrection(player), 0.0);
             if (isFirstPerson && FirstPersonManager.shouldUseModelShiftAlignment(player)) {
                 FirstPersonManager.refreshEyeBonePosition(modelHandle);
                 Vec3 modelShift = FirstPersonManager.computeFirstPersonModelShift(
@@ -188,7 +192,7 @@ public final class PlayerModelRenderCoordinator {
         if (abstractModel.isVrActive()) {
             vrRuntime.setModelVrEnabled(model.getModelHandle(), false);
             abstractModel.setVrActive(false);
-            MmdSkinRendererPlayerHelper.resetModelAnimationState(player, modelData);
+            if (!modelData.entityState().playStageAnim) MmdSkinRendererPlayerHelper.resetModelAnimationState(player, modelData);
         }
     }
 
@@ -203,7 +207,8 @@ public final class PlayerModelRenderCoordinator {
         ModelInstance model = modelData.modelInstance();
         VrRuntimePort vrRuntime = FirstPersonManager.vrRuntime();
         float[] size = PlayerRenderHelper.getModelSize(modelData);
-        boolean isVr = isLocalPlayer && vrRuntime.isLocalPlayerInVr();
+        boolean staged = modelData.entityState().playStageAnim;
+        boolean isVr = !staged && isLocalPlayer && vrRuntime.isLocalPlayerInVr();
         syncVrState(modelData, player, tickDelta, isVr, vrRuntime);
 
         ModelConfigData modelConfig = ModelConfigManager.getConfig(selectedModel);
@@ -211,7 +216,7 @@ public final class PlayerModelRenderCoordinator {
         if (isLocalPlayer) {
             FirstPersonManager.preRender(model.getModelHandle(), combinedScale, true);
         }
-        boolean isFirstPerson = !isVr && isLocalPlayer && FirstPersonManager.isActive();
+        boolean isFirstPerson = !staged && !isVr && isLocalPlayer && FirstPersonManager.isActive();
 
         boolean scripted = ScriptedModelStateClient.updateAnimation(player, modelData, !isVr && !player.isSleeping());
         if (!isLocalPlayer && !scripted) {

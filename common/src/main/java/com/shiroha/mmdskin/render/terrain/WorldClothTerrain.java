@@ -1,5 +1,7 @@
 package com.shiroha.mmdskin.render.terrain;
 
+import com.shiroha.mmdskin.stage.client.StageActorPlacement;
+
 import com.shiroha.mmdskin.config.ConfigManager;
 import com.shiroha.mmdskin.model.runtime.ModelInstance;
 import com.shiroha.mmdskin.player.render.PlayerRenderHelper;
@@ -98,7 +100,12 @@ public final class WorldClothTerrain {
         double y = Mth.lerp(tickDelta, player.yo, player.getY());
         double z = Mth.lerp(tickDelta, player.zo, player.getZ());
         var renderer = Minecraft.getInstance().getEntityRenderDispatcher().getRenderer(player);
-        if (renderer != null) {
+        var stageOrigin = StageActorPlacement.origin(player);
+        if (stageOrigin != null) {
+            x = stageOrigin.x();
+            y = stageOrigin.y();
+            z = stageOrigin.z();
+        } else if (renderer != null) {
             Vec3 renderOffset = renderer.getRenderOffset(player, tickDelta);
             x += renderOffset.x;
             y += renderOffset.y + PlayerRenderHelper.crouchOriginCorrection(player);

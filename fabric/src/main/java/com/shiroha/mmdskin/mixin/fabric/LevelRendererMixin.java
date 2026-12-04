@@ -1,5 +1,7 @@
 package com.shiroha.mmdskin.mixin.fabric;
 
+import com.shiroha.mmdskin.stage.client.StageActorPlacement;
+
 import com.shiroha.mmdskin.compat.vr.VRArmHider;
 import com.shiroha.mmdskin.config.ConfigManager;
 import com.shiroha.mmdskin.fabric.YsmCompat;
@@ -30,6 +32,14 @@ import org.joml.Matrix4f;
 @Mixin(LevelRenderer.class)
 public abstract class LevelRendererMixin {
     @Shadow private ClientLevel level;
+
+    @Redirect(method = "renderEntity", at = @At(value = "INVOKE", target =
+            "Lnet/minecraft/client/renderer/entity/EntityRenderDispatcher;render(Lnet/minecraft/world/entity/Entity;DDDFFLcom/mojang/blaze3d/vertex/PoseStack;Lnet/minecraft/client/renderer/MultiBufferSource;I)V"))
+    private void mmdskin$placeStageActor(net.minecraft.client.renderer.entity.EntityRenderDispatcher dispatcher,
+                                         Entity entity, double x, double y, double z, float yaw, float tick,
+                                         PoseStack stack, MultiBufferSource buffers, int light) {
+        StageActorPlacement.renderWorldActor(dispatcher, entity, x, y, z, yaw, tick, stack, buffers, light);
+    }
 
     @Inject(method = "renderLevel", at = @At("HEAD"))
     private void mmdskin$beginBoneRenderPass(PoseStack stack, float tick, long finish, boolean outline,

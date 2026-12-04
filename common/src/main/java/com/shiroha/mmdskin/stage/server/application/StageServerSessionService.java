@@ -194,11 +194,13 @@ public final class StageServerSessionService {
             StageServerSessionMember member = session.getMembers().get(targetUUID);
             if (member == null || !member.getState().isAcceptedState()) return;
             if (platform.findPlayer(targetUUID) != null) {
+                session.setOrigin(packet.descriptor.getOrigin());
                 platform.sendPacket(targetUUID, sender.getUuid(), resolveMemberPlaybackPacket(packet, member));
             }
             return;
         }
 
+        session.setOrigin(packet.descriptor.getOrigin());
         for (StageServerSessionMember member : session.getMembers().values()) {
             if (member.getUuid().equals(session.getHostId()) || !member.getState().isAcceptedState()) continue;
             if (platform.findPlayer(member.getUuid()) != null) {
@@ -259,6 +261,8 @@ public final class StageServerSessionService {
     private void handleRemoteStageStart(StageServerPlatformPort platform, StageServerPlayer sender, StagePacket packet) {
         StageServerSession session = guard.requireActiveSessionParticipant(sender.getUuid(), guard.parseUUID(packet.sessionId));
         if (session == null || packet.descriptor == null || !packet.descriptor.isValid()) return;
+        if (session.getHostId().equals(sender.getUuid())) session.setOrigin(packet.descriptor.getOrigin());
+        else packet.descriptor.setOrigin(session.getOrigin());
         packet.playbackServerGameTime = platform.worldTime(sender.getUuid());
         remotePlayback.put(sender.getUuid(), copyPacket(packet));
         broadcastRemotePacket(platform, sender.getUuid(), packet);

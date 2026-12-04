@@ -1,5 +1,9 @@
 package com.shiroha.mmdskin.player.render;
 
+import com.shiroha.mmdskin.stage.domain.model.StageOrigin;
+
+import com.shiroha.mmdskin.stage.client.StageActorPlacement;
+
 import com.shiroha.mmdskin.model.runtime.ManagedModel;
 import com.shiroha.mmdskin.compat.BarrelRollCompat;
 import com.shiroha.mmdskin.model.runtime.ModelRenderProperties;
@@ -31,6 +35,11 @@ public final class PlayerRenderHelper {
     static MutableRenderPose calculateMutableRenderPose(AbstractClientPlayer player, ManagedModel modelData,
                                                         float tickDelta, boolean allowFlightLean) {
         MutableRenderPose params = new MutableRenderPose();
+        if (modelData.entityState().playStageAnim && StageActorPlacement.origin(player) != null) {
+            params.bodyYaw = StageOrigin.YAW;
+            modelData.entityState().flightLean.reset();
+            return params;
+        }
         ModelRenderProperties renderProperties = modelData.renderProperties();
         float vrBodyYaw = FirstPersonManager.vrRuntime().getBodyYawDegrees(player, tickDelta);
         params.bodyYaw = Float.isFinite(vrBodyYaw) ? vrBodyYaw : Mth.rotLerp(tickDelta, player.yBodyRotO, player.yBodyRot);

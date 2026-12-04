@@ -1,5 +1,7 @@
 package com.shiroha.mmdskin.player.runtime;
 
+import com.shiroha.mmdskin.stage.client.StageActorPlacement;
+
 import com.shiroha.mmdskin.config.UIConstants;
 import com.shiroha.mmdskin.player.animation.AnimationStateManager;
 import com.shiroha.mmdskin.player.animation.GesturePlayback;
@@ -137,6 +139,7 @@ public final class MmdSkinRendererPlayerHelper {
 
         ModelInstance model = modelData.modelInstance();
         boolean wasOnStage = modelData.entityState().playStageAnim;
+        if (wasOnStage) StageActorPlacement.release(modelData);
         setStageTimelineDriven(modelData, false);
         if (wasOnStage) model.suspendPhysicsForStageExit();
         modelData.entityState().gesture = null;
@@ -158,6 +161,7 @@ public final class MmdSkinRendererPlayerHelper {
         if (modelData == null || modelData.modelInstance() == null || modelData.entityState() == null) return;
 
         ModelInstance model = modelData.modelInstance();
+        if (modelData.entityState().playStageAnim) StageActorPlacement.release(modelData);
         setStageTimelineDriven(modelData, false);
         modelData.entityState().gesture = null;
         modelData.entityState().playCustomAnim = false;

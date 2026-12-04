@@ -1,5 +1,7 @@
 package com.shiroha.mmdskin.render.pipeline;
 
+import com.shiroha.mmdskin.stage.client.StageActorPlacement;
+
 import com.shiroha.mmdskin.bridge.runtime.NativeScenePort;
 import com.shiroha.mmdskin.player.runtime.FirstPersonManager;
 import com.shiroha.mmdskin.render.scene.RenderScene;
@@ -57,6 +59,14 @@ public final class LivingEntityModelStateHelper {
                                       boolean stagePlaying,
                                       boolean vrActive,
                                       Quaternionfc bodyRotation) {
+        var stageOrigin = context != null && context.isWorldScene() ? StageActorPlacement.origin(entity) : null;
+        if (stageOrigin != null) {
+            scenePort.setHeadAngle(modelHandle, 0f, 0f, 0f, true);
+            scenePort.setEyeAngle(modelHandle, 0f, 0f);
+            scenePort.setModelPositionAndYaw(modelHandle, (float) (stageOrigin.x() * MODEL_SCALE),
+                    (float) (stageOrigin.y() * MODEL_SCALE), (float) (stageOrigin.z() * MODEL_SCALE), 0f);
+            return;
+        }
         if (stagePlaying) {
             scenePort.setHeadAngle(modelHandle, 0.0f, 0.0f, 0.0f, context.isWorldScene());
         } else if (!vrActive) {

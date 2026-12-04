@@ -14,6 +14,23 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class StageDescriptorTest {
 
     @Test
+    void actorTrackOverridesAndNetworkRoundTripPreserveTheCommonOrigin() {
+        StageOrigin origin = new StageOrigin(-2048.125, 62.5, 400.25);
+        var host = new StageDescriptor("stage", List.of("lead.vmd"), null, null);
+        host.setOrigin(origin);
+        var partner = host.copy();
+        partner.setMotionFiles(List.of("partner.vmd"));
+        var packet = new com.shiroha.mmdskin.stage.protocol.StagePacket(
+                com.shiroha.mmdskin.stage.protocol.StagePacketType.PLAYBACK_START);
+        packet.descriptor = partner;
+        var decoded = com.shiroha.mmdskin.stage.protocol.StagePacketCodec.decode(
+                com.shiroha.mmdskin.stage.protocol.StagePacketCodec.encode(packet));
+        assertEquals(origin, decoded.descriptor.getOrigin());
+        assertEquals(origin, host.getOrigin());
+        assertEquals(List.of("partner.vmd"), decoded.descriptor.getMotionFiles());
+    }
+
+    @Test
     void shouldCopyDescriptor() {
         StageDescriptor descriptor = new StageDescriptor(
                 "demo_pack",

@@ -4,6 +4,7 @@ package com.shiroha.mmdskin.stage.client.camera;
 import com.shiroha.mmdskin.bridge.runtime.NativeAnimationPort;
 import com.shiroha.mmdskin.config.StageConfig;
 import com.shiroha.mmdskin.stage.client.StageClientRuntime;
+import com.shiroha.mmdskin.stage.domain.model.StageOrigin;
 import com.shiroha.mmdskin.stage.client.camera.port.StageCameraBroadcastPort;
 import com.shiroha.mmdskin.stage.client.camera.port.StageCameraSessionPort;
 import com.shiroha.mmdskin.stage.client.camera.port.StageCameraUiPort;
@@ -55,6 +56,9 @@ public final class MMDCameraController {
     private double anchorY;
     private double anchorZ;
     private float anchorYaw;
+    private StageOrigin playbackOrigin;
+
+    public StageOrigin playbackOrigin() { return playbackOrigin; }
 
     private double cameraX;
     private double cameraY;
@@ -130,11 +134,12 @@ public final class MMDCameraController {
     }
 
     public synchronized boolean startStage(long motionAnim, long cameraAnim, boolean cinematic,
-                              long modelHandle, String modelName, String audioPath, float heightOffset) {
+                              long modelHandle, String modelName, String audioPath, float heightOffset, StageOrigin origin) {
         if (!stateMachine.canStartStage()) {
             return false;
         }
 
+        playbackOrigin = origin;
         boolean hasCameraData = playbackSession.configureStagePlayback(
                 motionAnim,
                 cameraAnim,
@@ -148,6 +153,7 @@ public final class MMDCameraController {
         } else {
             cameraData.setAnimHandle(playbackSession.cameraAnimHandle());
         }
+        applyPose(playbackStandbyPose());
 
         cinematicMode = cinematic;
         if (cinematic) {
@@ -302,7 +308,7 @@ public final class MMDCameraController {
         cameraRoll = 0f;
         if (!freeCamera && playbackSession.cameraAnimHandle() == 0L
                 && playbackSession.watchCameraAnimHandle() == 0L) {
-            applyPose(StageCameraTimeline.standbyPose(anchorX, anchorY, anchorZ, anchorYaw));
+            applyPose(playbackStandbyPose());
         }
     }
 
@@ -353,7 +359,7 @@ public final class MMDCameraController {
     }
 
     public float getAnchorYaw() {
-        return anchorYaw;
+        return hasPlaybackControls() ? StageOrigin.YAW : anchorYaw;
     }
 
     public boolean isCinematicMode() {
@@ -470,7 +476,7 @@ public final class MMDCameraController {
         return watchingHostUUID;
     }
 
-    public synchronized void enterWatchMode(UUID hostUUID) {
+    public synchronized void enterWatchMode(UUID hostUUID, StageOrigin origin) {
         if (stateMachine.isWatching()) {
             return;
         }
@@ -483,17 +489,9 @@ public final class MMDCameraController {
             return;
         }
 
-        var host = minecraft.level.getPlayerByUUID(hostUUID);
-        if (host == null) {
-            return;
-        }
-
         environmentController.enterStageCameraMode(minecraft);
-
-        anchorX = host.getX();
-        anchorY = host.getY();
-        anchorZ = host.getZ();
-        anchorYaw = host.getYRot();
+        playbackOrigin = origin;
+        applyPose(playbackStandbyPose());
         watchingHostUUID = hostUUID;
 
         cinematicMode = StageConfig.getInstance().cinematicMode;
@@ -723,10 +721,7 @@ public final class MMDCameraController {
             cameraData.update(playbackSession.currentFrame());
             applyPose(StageCameraTimeline.playbackPose(
                     cameraData,
-                    anchorX,
-                    anchorY,
-                    anchorZ,
-                    anchorYaw,
+                    playbackOrigin.x(), playbackOrigin.y(), playbackOrigin.z(), StageOrigin.YAW,
                     playbackSession.cameraHeightOffset(),
                     MMD_TO_MC_SCALE
             ));
@@ -746,18 +741,11 @@ public final class MMDCameraController {
         }
     }
 
-    private void updateWatching() {
-        Minecraft minecraft = Minecraft.getInstance();
-        if (minecraft.level != null && watchingHostUUID != null) {
-            var host = minecraft.level.getPlayerByUUID(watchingHostUUID);
-            if (host != null) {
-                anchorX = host.getX();
-                anchorY = host.getY();
-                anchorZ = host.getZ();
-                anchorYaw = host.getYRot();
-            }
-        }
+    private StageCameraPose playbackStandbyPose() {
+        return StageCameraTimeline.standbyPose(playbackOrigin.x(), playbackOrigin.y(), playbackOrigin.z(), StageOrigin.YAW);
+    }
 
+    private void updateWatching() {
         long now = System.nanoTime();
         float deltaTime = StageCameraTimeline.cappedDeltaSeconds(now, lastTickTimeNs);
         lastTickTimeNs = now;
@@ -781,17 +769,14 @@ public final class MMDCameraController {
             return;
         }
         if (playbackSession.watchCameraAnimHandle() == 0L) {
-            applyPose(StageCameraTimeline.standbyPose(anchorX, anchorY, anchorZ, anchorYaw));
+            applyPose(playbackStandbyPose());
             return;
         }
 
         cameraData.update(playbackSession.currentFrame());
         applyPose(StageCameraTimeline.playbackPose(
                 cameraData,
-                anchorX,
-                anchorY,
-                anchorZ,
-                anchorYaw,
+                playbackOrigin.x(), playbackOrigin.y(), playbackOrigin.z(), StageOrigin.YAW,
                 playbackSession.cameraHeightOffset(),
                 MMD_TO_MC_SCALE
         ));

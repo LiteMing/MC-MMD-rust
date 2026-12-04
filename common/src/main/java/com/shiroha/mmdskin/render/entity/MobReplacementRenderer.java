@@ -1,5 +1,7 @@
 package com.shiroha.mmdskin.render.entity;
 
+import com.shiroha.mmdskin.stage.client.StageActorPlacement;
+
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.shiroha.mmdskin.model.runtime.ManagedModel;
@@ -46,7 +48,8 @@ public final class MobReplacementRenderer {
 
             poseStack.pushPose();
             try {
-                poseStack.translate(0.0D, 0.01D, 0.0D);
+                if (StageActorPlacement.origin(entity) == null)
+                    poseStack.translate(0.0D, 0.01D, 0.0D);
 
                 if (entity.isBaby()) {
                     poseStack.scale(0.5f, 0.5f, 0.5f);
