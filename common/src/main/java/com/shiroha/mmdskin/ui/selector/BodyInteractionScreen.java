@@ -38,6 +38,7 @@ public final class BodyInteractionScreen extends CursorOnlyScreen implements Mod
     private final ClientLevel level;
     private final SkinEditorCamera camera;
     private final MorphDragGesture morph = new MorphDragGesture(this);
+    private final ContactAttempt attempt = new ContactAttempt();
     private final float[] matrix = new float[16];
     private Vector2d start, cursor;
     private boolean pulling, released, waitForReleasePose, processedRelease;
@@ -166,6 +167,33 @@ public final class BodyInteractionScreen extends CursorOnlyScreen implements Mod
     @Override public SkinEditorCamera editorCamera() { return camera; }
     /** The interaction subject that this screen was opened for, including hotkey fallback selection. */
     public UUID focusEntityId() { return camera.subjectId(); }
+
+    /** Client-thread identifier for the current contact attempt, or zero before the first gesture. */
+    public long contactAttempt() { return attempt.id; }
+
+    static final class ContactAttempt {
+        private static long sequence;
+        private long id;
+        private UUID target;
+        private boolean leftSurface;
+
+        void begin() {
+            id = ++sequence;
+            target = null;
+            leftSurface = false;
+        }
+
+        void leaveSurface() {
+            leftSurface = target != null;
+        }
+
+        long hit(UUID actualTarget) {
+            if (target != null && (leftSurface || !target.equals(actualTarget))) id = ++sequence;
+            target = actualTarget;
+            leftSurface = false;
+            return id;
+        }
+    }
     @Override public boolean isClayMode() { return pulling; }
     @Override public boolean grabsModel(long model) { return model == handle && start != null; }
     public boolean canPick(long model) { return nearby.containsKey(model); }
@@ -181,7 +209,7 @@ public final class BodyInteractionScreen extends CursorOnlyScreen implements Mod
         if (actor == null || !(level.getEntity(actor.entityId()) instanceof LivingEntity entity)
                 || !entity.getUUID().equals(actor.uuid()) || !BodyInteractionApi.canReach(minecraft.player, entity)) return false;
         if (picked != handle || !sameActor(actor, selection)) {
-            if (selection != null) leaveSurface();
+            if (selection != null) clearSurface();
             handle = picked;
             selection = actor;
             lastDraw = minecraft.player.tickCount;
@@ -193,10 +221,12 @@ public final class BodyInteractionScreen extends CursorOnlyScreen implements Mod
     public boolean allowsDeformation(UUID target) {
         if (minecraft.screen != this || minecraft.player == null || selection == null
                 || !selection.uuid().equals(target)) return false;
+        long currentAttempt = attempt.hit(target);
         int tick = minecraft.player.tickCount;
         if (tick != checkedTick || !target.equals(checkedTarget)) {
             boolean allowed = BodyInteractionApi.allowsClientContact(target);
-            if (minecraft.screen != this || selection == null || !selection.uuid().equals(target)) return false;
+            if (minecraft.screen != this || selection == null || !selection.uuid().equals(target)
+                    || contactAttempt() != currentAttempt) return false;
             checkedTarget = target;
             checkedTick = tick;
             targetAllowed = allowed;
@@ -220,8 +250,11 @@ public final class BodyInteractionScreen extends CursorOnlyScreen implements Mod
     @Override public boolean mouseClicked(double x, double y, int button) {
         if (button != 0) return super.mouseClicked(x,y,button);
         cancelGesture();
-        if (hasAltDown()) morph.press(0, null, x, y, null);
-        else if (hasShiftDown() || hasControlDown()) {
+        if (hasAltDown()) {
+            attempt.begin();
+            morph.press(0, null, x, y, null);
+        } else if (hasShiftDown() || hasControlDown()) {
+            attempt.begin();
             pulling = hasControlDown();
             start = cursor = ndc(x,y);
             ModelPartPicker.requestMorph(this, 0, x, y, this::pickGrab);
@@ -303,6 +336,11 @@ public final class BodyInteractionScreen extends CursorOnlyScreen implements Mod
     }
 
     private void leaveSurface() {
+        attempt.leaveSurface();
+        clearSurface();
+    }
+
+    private void clearSurface() {
         ModelGrabController.clear();
         endContact();
         surface = null;
