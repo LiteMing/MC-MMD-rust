@@ -128,10 +128,11 @@ dependencies {
 }
 
 processResources {
-	inputs.property "version", project.version
+	def modVersion = "${project.version}.${rootProject.forkVersion}"
+	inputs.property "version", modVersion
 
 	filesMatching("fabric.mod.json") {
-		expand "version": project.version
+		expand "version": modVersion
 	}
 }
 

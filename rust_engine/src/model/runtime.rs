@@ -2883,6 +2883,12 @@ impl MmdModel {
         Self::arrangement_anchor_from_pose(transform, parent)
     }
 
+    pub(crate) fn set_external_capsule(&mut self, owner: i64, a: Vec3, b: Vec3, radius: f32) {
+        if let Some(physics) = &mut self.physics {
+            physics.set_external_capsule(owner, a, b, radius);
+        }
+    }
+
     pub(crate) fn set_model_touch(&mut self, probe: Option<crate::physics::touch_probe::TouchProbe>) {
         self.model_touch = probe.filter(|probe| !self.is_vrm
             && self.bone_manager.get_bone(probe.bone).is_some()

@@ -408,6 +408,8 @@ public class NativeFunc {
 
     public native int RaycastModelGrab(long model, float[] ray, boolean hideHead, float[] output);
     public native void SetModelTouch(long model, int bone, float[] contact, float[] probe, float radius);
+    public native void SetExternalCapsule(long model, long owner, float ax, float ay, float az,
+                                          float bx, float by, float bz, float radius);
     public native String GetBoneName(long model, int bone);
     public native void SetModelArrangements(long model, String[] bones, float[] values, int[] flags);
     public native void SetModelArrangementPreview(long model, int bone, float x, float y, float z, int flags,

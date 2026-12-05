@@ -3,7 +3,7 @@
 //! 移植自 babylon-mmd，使用 Bullet3 引擎。
 //! 实现 commitBodyStates / syncBodies / stepSimulation / syncBones 全套流程。
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use glam::{DVec3, Mat4, Quat, Vec3};
 
@@ -19,6 +19,14 @@ use super::mmd_rigid_body::{MmdRigidBodyData, PhysicsMode};
 const GLIDE_GRAVITY_SCALE: f32 = 0.15;
 const GLIDE_DRAG_COEFFICIENT: f32 = 12.0;
 const MAX_GLIDE_DRAG_ACCELERATION: f32 = 24.0;
+const EXTERNAL_FILTER_BIT: i32 = 1 << 17;
+
+struct ExternalCapsule {
+    body: bullet_ffi::BulletRigidBody,
+    _shape: bullet_ffi::BulletShape,
+    radius: f32,
+    length: f32,
+}
 
 fn median_dynamic_mass(bodies: &[PmxRigidBody]) -> f32 {
     let mut masses: Vec<f32> = bodies.iter()
@@ -182,6 +190,7 @@ pub struct MMDPhysics {
     /// Bullet3 物理世界
     world: BulletWorld,
     cloth_terrain: Option<ClothTerrain>,
+    external_capsules: HashMap<i64, ExternalCapsule>,
     touch_probe: Option<super::touch_probe::TouchProbe>,
     touch_bodies: Vec<usize>,
     /// 物理 FPS
@@ -258,6 +267,7 @@ impl MMDPhysics {
             rigid_bodies: Vec::new(),
             world,
             cloth_terrain: None,
+            external_capsules: HashMap::new(),
             touch_probe: None,
             touch_bodies: Vec::new(),
             inertia_multiplier: 1.0,
@@ -354,12 +364,12 @@ impl MMDPhysics {
         for rb_data in &self.rigid_bodies {
             if let Some(ref body) = rb_data.bullet_body {
                 let group = 1i32 << (rb_data.group.min(15) as i32);
-                let terrain = if rb_data.physics_mode != PhysicsMode::FollowBone && rb_data.mass > 0.0 {
-                    TERRAIN_FILTER_BIT
+                let external_groups = if rb_data.physics_mode != PhysicsMode::FollowBone && rb_data.mass > 0.0 {
+                    TERRAIN_FILTER_BIT | EXTERNAL_FILTER_BIT
                 } else {
                     0
                 };
-                let mask = rb_data.group_mask as i32 | terrain;
+                let mask = rb_data.group_mask as i32 | external_groups;
                 self.world.add_rigid_body(body, group, mask);
             }
         }
@@ -657,6 +667,48 @@ impl MMDPhysics {
 
     pub fn set_gliding(&mut self, is_gliding: bool) {
         self.is_gliding = is_gliding;
+    }
+
+    pub(crate) fn set_external_capsule(&mut self, owner: i64, a: Vec3, b: Vec3, radius: f32) {
+        let a = to_bullet_space(a);
+        let b = to_bullet_space(b);
+        let length = a.distance(b);
+        let valid = a.is_finite() && b.is_finite() && length.is_finite() && radius.is_finite() && radius > 0.0;
+        if valid {
+            let rotation = if length > 1e-5 {
+                Quat::from_rotation_arc(Vec3::Y, (b - a) / length)
+            } else {
+                Quat::IDENTITY
+            };
+            let transform = Mat4::from_rotation_translation(rotation, (a + b) * 0.5);
+            if let Some(slot) = self.external_capsules.get(&owner) {
+                if (radius - slot.radius).abs() <= radius * 1e-4
+                    && (length - slot.length).abs() <= length.max(radius) * 1e-4 {
+                    slot.body.set_kinematic_transform(transform);
+                    return;
+                }
+            }
+            self.remove_external_capsule(owner);
+            let shape = if length > 1e-5 { bullet_ffi::BulletShape::capsule(radius, length) }
+                else { bullet_ffi::BulletShape::sphere(radius) };
+            let Some(shape) = shape else { return };
+            let info = bullet_ffi::RigidBodyInfo {
+                mass: 0.0, linear_damping: 0.0, angular_damping: 0.0, friction: 0.35,
+                restitution: 0.0, additional_damping: false, is_kinematic: true,
+                disable_deactivation: true, no_contact_response: false, initial_transform: transform,
+            };
+            let Some(body) = bullet_ffi::BulletRigidBody::new(&info, &shape) else { return };
+            self.world.add_rigid_body(&body, EXTERNAL_FILTER_BIT, 0xffff);
+            self.external_capsules.insert(owner, ExternalCapsule { body, _shape: shape, radius, length });
+        } else {
+            self.remove_external_capsule(owner);
+        }
+    }
+
+    fn remove_external_capsule(&mut self, owner: i64) {
+        if let Some(slot) = self.external_capsules.remove(&owner) {
+            self.world.remove_rigid_body(&slot.body);
+        }
     }
 
     pub(crate) fn set_cloth_terrain(&mut self, frame: RenderFrame, anchor: DVec3, boxes: Option<&[f32]>) {
@@ -1649,6 +1701,9 @@ impl MMDPhysics {
 impl Drop for MMDPhysics {
     fn drop(&mut self) {
         self.clear_cloth_terrain();
+        for (_, slot) in self.external_capsules.drain() {
+            self.world.remove_rigid_body(&slot.body);
+        }
         // Bullet3 要求：必须在 destroy 对象前先从世界中移除。
         // Rust 默认按声明顺序 drop 字段（joints → rigid_bodies → world），
         // 如果不先移除，bw_world_destroy 会访问已释放的指针导致崩溃。
@@ -1863,6 +1918,28 @@ mod tests {
             assert!(body.get_linear_velocity().is_finite());
             assert!(body.get_angular_velocity().is_finite());
         }
+    }
+
+    #[test]
+    fn external_capsule_turns_bone_position_cloth_and_releases_only_its_owner() {
+        let mut physics = MMDPhysics::new().unwrap();
+        let mut cloth = sphere(RigidBodyMode::DynamicWithBonePosition, 0.0, 0, u16::MAX);
+        cloth.bone_index = 0;
+        cloth.shape = RigidBodyShape::Box;
+        cloth.size = [0.30, 1.0, 0.60];
+        let bones = [Mat4::IDENTITY];
+        physics.build_physics(&[cloth], &[], &bones);
+        physics.advance(&bones, 0.0, Mat4::IDENTITY);
+        physics.set_external_capsule(2, Vec3::splat(20.0), Vec3::splat(20.0), 0.2);
+        for i in 0..30 {
+            let a = Vec3::new(1.0 - i as f32 * 0.03, 0.7, -0.5);
+            physics.set_external_capsule(1, a, a + Vec3::Z, 0.16);
+            physics.advance(&bones, 1.0 / 60.0, Mat4::IDENTITY);
+        }
+        let rb = physics.rigid_bodies[0].bullet_body.as_ref().unwrap();
+        assert!(rb.get_rotation().angle_between(Quat::IDENTITY) > 0.05);
+        physics.set_external_capsule(1, Vec3::ZERO, Vec3::ZERO, 0.0);
+        assert_eq!(physics.external_capsules.keys().copied().collect::<Vec<_>>(), [2]);
     }
 
     #[test]

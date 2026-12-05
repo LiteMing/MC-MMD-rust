@@ -83,26 +83,42 @@ public final class PlayerBoneRenderFrame {
         if (!RenderSystem.isOnRenderThread() || entity == null || modelId == null || boneName == null
                 || boneName.isEmpty() || IrisCompat.isRenderingShadows()) return Optional.empty();
 
+        Draw draw = currentDraw(entity, modelId);
+        if (draw == null) return Optional.empty();
+        return draw.pose().worldTransform(draw.model().getModelHandle(), draw.model().getNativeUpdateRevision(),
+                boneName, NativeRuntimeBridgeHolder.get()::getBoneTransform, BONE_MATRIX);
+    }
+
+    /** Copy the inverse of this entity's actual model draw. The handle is valid for this pass. */
+    public static long copyModelFromWorld(LivingEntity entity, String modelId, Matrix4d inverse) {
+        Draw draw = currentDraw(entity, modelId);
+        if (draw == null || draw.pose().handle() != draw.model().getModelHandle()
+                || draw.pose().revision() != draw.model().getNativeUpdateRevision()) return 0;
+        inverse.set(draw.pose().worldFromModel()).invert();
+        return inverse.isFinite() ? draw.pose().handle() : 0;
+    }
+
+    private static Draw currentDraw(LivingEntity entity, String modelId) {
+        if (!RenderSystem.isOnRenderThread() || entity == null || modelId == null || IrisCompat.isRenderingShadows()) return null;
         WorldPass pass = PASSES.peek();
         Minecraft minecraft = Minecraft.getInstance();
         if (pass == null || pass.shadow || pass.level == null || pass.level != minecraft.level
                 || entity.isRemoved() || entity.level() != pass.level
-                || pass.level.getEntity(entity.getId()) != entity) return Optional.empty();
+                || pass.level.getEntity(entity.getId()) != entity) return null;
         Draw draw = pass.draws.get(entity);
-        if (draw == null || !draw.modelId().equals(modelId)) return Optional.empty();
+        if (draw == null || !draw.modelId().equals(modelId)) return null;
 
         String selected = NearbyMmdEntities.resolveModelName(entity, entity == minecraft.player);
-        if (!modelId.equals(selected)) return Optional.empty();
+        if (!modelId.equals(selected)) return null;
         var key = entity instanceof Player player ? ModelRequestKey.player(player, modelId)
                 : MobReplacementService.isMaidEntity(entity) ? ModelRequestKey.maid(entity.getUUID(), modelId)
                 : ModelRequestKey.mob(entity, modelId);
         var loaded = ClientRenderRuntime.get().modelRepository().findLoaded(key);
         if (loaded == null || loaded.modelInstance() != draw.model() || !draw.model().isModelReady()
                 || !draw.model().hasEvaluatedPlayerBonePose()) {
-            return Optional.empty();
+            return null;
         }
-        return draw.pose().worldTransform(draw.model().getModelHandle(), draw.model().getNativeUpdateRevision(),
-                boneName, NativeRuntimeBridgeHolder.get()::getBoneTransform, BONE_MATRIX);
+        return draw;
     }
 
     private static final class WorldPass {

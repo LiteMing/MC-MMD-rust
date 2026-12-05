@@ -100,7 +100,7 @@ tasks.named('processResources', ProcessResources).configure {
         loader_version_range: '[47,)',
         mod_id: 'mmdskin',
         mod_name: '3D Skin Layers',
-        mod_version: project.version,
+        mod_version: "${project.version}.${rootProject.forkVersion}",
         mod_authors: 'shiroha233, kjkjkAIStudio(原作者), asuka-mio, Gengorou-C',
         mod_description: 'A mod that replaces Minecraft entity rendering with MMD models'
     ]

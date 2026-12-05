@@ -4205,6 +4205,17 @@ pub extern "system" fn Java_com_shiroha_mmdskin_NativeFunc_GetBoneTransformByInd
 }
 
 #[no_mangle]
+pub extern "system" fn Java_com_shiroha_mmdskin_NativeFunc_SetExternalCapsule(
+    _env: JNIEnv, _class: JClass, model: jlong, owner: jlong, ax: jfloat, ay: jfloat, az: jfloat,
+    bx: jfloat, by: jfloat, bz: jfloat, radius: jfloat,
+) {
+    let models = MODELS.read().unwrap();
+    if let Some(slot) = models.get(&model) {
+        slot.lock().unwrap().set_external_capsule(owner, Vec3::new(ax, ay, az), Vec3::new(bx, by, bz), radius);
+    }
+}
+
+#[no_mangle]
 pub extern "system" fn Java_com_shiroha_mmdskin_NativeFunc_SetModelTouch(
     env: JNIEnv,
     _class: JClass,
