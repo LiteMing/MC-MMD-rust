@@ -565,6 +565,11 @@ public final class NativeRuntimeBridge implements
     }
 
     @Override
+    public void setModelMorphPreview(long modelHandle, String[] names, float[] weights) {
+        nativeFunc().SetModelMorphPreview(modelHandle, names, weights);
+    }
+
+    @Override
     public void syncGpuMorphWeights(long modelHandle) {
         nativeFunc().SyncGpuMorphWeights(modelHandle);
     }

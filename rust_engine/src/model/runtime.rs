@@ -178,6 +178,7 @@ pub struct MmdModel {
     /// 轻量级程序化乳摇物理（针对未绑定 PMX 胸部刚体的模型）
     breast_physics: Option<BreastPhysics>,
     model_morph_overrides: Vec<(usize, f32)>,
+    model_morph_preview: Vec<(usize, f32)>,
     /// 离线构建的防穿模代理胶囊与顶点掩码数据
     anti_clipping: Option<AntiClippingData>,
     /// 离线构建的动态布料网格拓扑（用于 GPU XPBD 布料解算）
@@ -361,6 +362,7 @@ impl MmdModel {
             physics_bone_transforms_buf: Vec::new(),
             breast_physics: None,
             model_morph_overrides: Vec::new(),
+            model_morph_preview: Vec::new(),
             anti_clipping: None,
             cloth_mesh: None,
             mesh_cloth_excluded_bones: std::collections::HashSet::new(),
@@ -2233,6 +2235,8 @@ impl MmdModel {
 
     /// 同步 GPU Morph 权重（公共接口，供 JNI 调用）
     pub fn sync_gpu_morph_weights(&mut self) {
+        // The Java facial solver can publish its base weights after the batch pose is ready.
+        self.apply_model_morph_preview();
         self.compute_and_cache_effective_weights();
         self.sync_gpu_morph_weights_from_cache();
         self.sync_gpu_uv_morph_weights_from_cache();
@@ -2692,6 +2696,16 @@ impl MmdModel {
         }
     }
 
+    pub(crate) fn set_model_morph_preview(&mut self, weights: Vec<(usize, f32)>) {
+        self.model_morph_preview = weights;
+    }
+
+    fn apply_model_morph_preview(&mut self) {
+        for &(index, weight) in &self.model_morph_preview {
+            self.morph_manager.set_animation_weight(index, weight);
+        }
+    }
+
     fn tick_animation_internal(&mut self, elapsed: f32, cpu_skinning: bool, physics_fps_cap: f32) {
         self.with_vrm_runtime_state(|model, runtime_state| {
             runtime_state.apply_inputs(model);
@@ -2720,6 +2734,7 @@ impl MmdModel {
         for &(index, weight) in &self.model_morph_overrides {
             self.morph_manager.set_animation_weight(index, weight);
         }
+        self.apply_model_morph_preview();
         if cpu_skinning {
             self.update_morph_animation();
         } else {
@@ -4026,6 +4041,49 @@ fn normalized_material_visibility(source: &[bool], material_count: usize) -> Vec
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn model_morph_preview_takes_precedence_over_vmd_and_restores_model_override() {
+        use super::MmdModel;
+        use crate::animation::{MorphKeyframe, Motion, VmdAnimation};
+        use crate::morph::{Morph, MorphType};
+        use std::sync::Arc;
+
+        for cpu_skinning in [false, true] {
+            let mut model = MmdModel::new();
+            model.morph_manager.add_morph(Morph::new("mouth".into(), MorphType::Vertex));
+            let mut motion = Motion::new();
+            motion.insert_morph_keyframe("mouth", MorphKeyframe::new(0, 0.25));
+            let base = model.animation_layer_manager.get_layer_mut(0).unwrap();
+            base.set_animation(Some(Arc::new(VmdAnimation::from_motion(motion))));
+            base.play();
+
+            model.tick_animation_internal(0.0, cpu_skinning, 0.0);
+            assert_eq!(model.morph_manager.get_morph_weight(0), 0.25);
+
+            model.set_model_morph_override(0, 0.60);
+            model.set_model_morph_preview(vec![(0, 0.8)]);
+            model.tick_animation_internal(0.0, cpu_skinning, 0.0);
+            assert_eq!(model.morph_manager.get_morph_weight(0), 0.8);
+
+            model.morph_manager.set_morph_weight(0, 0.4);
+            model.sync_gpu_morph_weights();
+            assert_eq!(model.morph_manager.get_morph_weight(0), 0.8);
+            assert_eq!(model.effective_weights_buf[0], 0.8);
+
+            model.set_model_morph_preview(vec![(0, 0.0)]);
+            model.tick_animation_internal(0.0, cpu_skinning, 0.0);
+            assert_eq!(model.morph_manager.get_morph_weight(0), 0.0);
+
+            model.set_model_morph_preview(Vec::new());
+            model.tick_animation_internal(0.0, cpu_skinning, 0.0);
+            assert_eq!(model.morph_manager.get_morph_weight(0), 0.60);
+
+            model.set_model_morph_override(0, 0.0);
+            model.tick_animation_internal(0.0, cpu_skinning, 0.0);
+            assert_eq!(model.morph_manager.get_morph_weight(0), 0.25);
+        }
+    }
+
     #[test]
     fn bounds_combined_sparse_gpu_morph_buffers() {
         // High-poly model (e.g. 108k verts, 800k non-zero vertex morph entries => ~13.2 MB) easily fits

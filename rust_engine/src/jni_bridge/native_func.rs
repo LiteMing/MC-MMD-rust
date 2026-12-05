@@ -2532,6 +2532,36 @@ pub extern "system" fn Java_com_shiroha_mmdskin_NativeFunc_SetModelMorphOverride
 }
 
 #[no_mangle]
+pub extern "system" fn Java_com_shiroha_mmdskin_NativeFunc_SetModelMorphPreview(
+    mut env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    names: JObjectArray,
+    weights: JFloatArray,
+) {
+    let Ok(count) = env.get_array_length(&names) else { return };
+    if env.get_array_length(&weights).ok() != Some(count) { return; }
+    let mut values = vec![0.0; count as usize];
+    if env.get_float_array_region(&weights, 0, &mut values).is_err() { return; }
+    let models = MODELS.read().unwrap();
+    let Some(model) = models.get(&handle) else { return };
+    let mut model = model.lock().unwrap();
+    let mut preview = Vec::with_capacity(values.len());
+    for (index, weight) in values.into_iter().enumerate() {
+        let Ok(object) = env.get_object_array_element(&names, index as jint) else { return };
+        let name = JString::from(object);
+        if !name.is_null() && weight.is_finite() {
+            let Ok(decoded) = env.get_string(&name) else { return };
+            if let Some(morph) = model.morph_manager.find_morph_by_name(&decoded.to_string_lossy()) {
+                preview.push((morph, weight.clamp(0.0, 1.0)));
+            }
+        }
+        let _ = env.delete_local_ref(name);
+    }
+    model.set_model_morph_preview(preview);
+}
+
+#[no_mangle]
 pub extern "system" fn Java_com_shiroha_mmdskin_NativeFunc_CopySdefData(
     env: JNIEnv, _class: JClass, handle: jlong, buffer: JByteBuffer,
 ) -> jint {

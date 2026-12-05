@@ -22,6 +22,8 @@ public interface NativeRenderBackendPort extends NativeModelPort, NativeModelLoa
 
     void updateAnimationOnly(long modelHandle, float deltaTime);
 
+    void setModelMorphPreview(long modelHandle, String[] names, float[] weights);
+
     default void batchUpdateAnimationOnly(long[] modelHandles, float[] deltaTimes, float[] physicsFpsCaps, int count) {
         for (int i = 0; i < count; i++) {
             updateAnimationOnly(modelHandles[i], deltaTimes[i]);

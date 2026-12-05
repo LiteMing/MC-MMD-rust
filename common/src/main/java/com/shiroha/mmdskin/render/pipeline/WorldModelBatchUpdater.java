@@ -132,6 +132,7 @@ public final class WorldModelBatchUpdater {
 
                 boolean stagePlaying = MMDCameraController.getInstance().isStagePlayingModel(modelHandle);
                 long syncTimer = RenderPerformanceProfiler.get().startTimer();
+                base.syncModelMorphPreview(living);
                 LivingEntityModelStateHelper.syncModelState(
                         modelHandle,
                         living,

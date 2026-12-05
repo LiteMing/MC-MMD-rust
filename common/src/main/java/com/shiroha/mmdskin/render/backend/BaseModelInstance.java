@@ -5,6 +5,7 @@ import com.shiroha.mmdskin.config.RuntimeConfigPortHolder;
 import com.shiroha.mmdskin.model.runtime.ModelInstance;
 import com.shiroha.mmdskin.render.scene.RenderScene;
 import com.shiroha.mmdskin.render.pipeline.LivingEntityModelStateHelper;
+import com.shiroha.mmdskin.render.pipeline.ModelMorphPreview;
 import com.shiroha.mmdskin.render.pipeline.RenderPerformanceProfiler;
 import com.shiroha.mmdskin.render.policy.WorldRenderPolicy;
 import com.shiroha.mmdskin.render.policy.RenderPriorityService;
@@ -75,6 +76,7 @@ public abstract class BaseModelInstance implements ModelInstance {
     private String playerPmxModelId;
     private boolean interactivePmx;
     private boolean playerBonePoseNeedsUpdate;
+    private ModelMorphPreview.Frame appliedMorphPreview = ModelMorphPreview.EMPTY;
 
     protected long lastUpdateTime = -1;
     private long lastUpdateFrame = Long.MIN_VALUE;
@@ -356,6 +358,7 @@ public abstract class BaseModelInstance implements ModelInstance {
 
             if (worldDecision.shouldUpdate()) {
                 long syncTimer = RenderPerformanceProfiler.get().startTimer();
+                syncModelMorphPreview(entityIn);
                 LivingEntityModelStateHelper.syncModelState(
                         model,
                         entityIn,
@@ -375,6 +378,13 @@ public abstract class BaseModelInstance implements ModelInstance {
         if (interactivePmx && context != null && context.isWorldScene()) {
             PlayerBoneRenderFrame.recordDraw(entityIn, playerPmxModelId, this, mat.last().pose(), context);
         }
+    }
+
+    public final void syncModelMorphPreview(LivingEntity entity) {
+        ModelMorphPreview.Frame preview = ModelMorphPreview.frame(entity);
+        if (appliedMorphPreview == preview) return;
+        backendPort().setModelMorphPreview(model, preview.names(), preview.weights());
+        appliedMorphPreview = preview;
     }
 
     private static boolean shouldDedupFrame(RenderScene context) {
