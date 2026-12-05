@@ -69,6 +69,14 @@ public final class ModelPartPicker {
         return true;
     }
 
+    /** The visible triangle and its world position must come from the same pixel. */
+    public static boolean requestSurface(Screen owner, double x, double y, Consumer<Hit> callback) {
+        if (pending != null) return false;
+        closestMorph = null;
+        pending = new Request(owner, 0, x / owner.width, y / owner.height, true, true, callback);
+        return true;
+    }
+
     /** Called by the GUI after world rendering, also handles a culled/unloaded target. */
     public static void finishFrame(Screen owner) {
         if (pending != null && pending.owner == owner) {

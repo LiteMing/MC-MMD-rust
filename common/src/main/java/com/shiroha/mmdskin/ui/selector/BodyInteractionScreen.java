@@ -52,6 +52,29 @@ public final class BodyInteractionScreen extends CursorOnlyScreen implements Mod
 
     public record GrabHit(int bone, int material, Vec3 point, Vec3 local) {}
 
+    public record SurfacePoint(LivingEntity entity, String modelId, String modelFolder, Vec3 local, Vec3 world) {}
+
+    /** Asynchronous visible pixel, relative to an evaluated bone, and in Minecraft world coordinates. */
+    public boolean pickSurface(String boneName, double x, double y, Consumer<SurfacePoint> callback) {
+        if (minecraft.screen != this || cursorOnly() || start != null || morph.active()) return false;
+        return ModelPartPicker.requestSurface(this, x, y, hit -> {
+            SurfacePoint point = null;
+            if (minecraft.screen == this && hit != null && hit.surface() != null && hit.position() != null) {
+                long model = hit.surface().model();
+                var actor = nearby.get(model);
+                if (actor != null && level.getEntity(actor.entityId()) instanceof LivingEntity entity
+                        && entity.getUUID().equals(actor.uuid())
+                        && NativeFunc.GetInst().GetBoneTransform(model, boneName, matrix)) {
+                    var local = new Matrix4f().set(matrix).invert().transformPosition(hit.surface().modelPosition());
+                    if (local.isFinite()) point = new SurfacePoint(entity, actor.modelName(),
+                            com.shiroha.mmdskin.asset.catalog.ModelCatalogEntry.folderNameForId(actor.modelName()),
+                            new Vec3(local), hit.position());
+                }
+            }
+            callback.accept(point);
+        });
+    }
+
     private BodyInteractionScreen(Minecraft mc, ModelEntityTarget focus, Map<Long, ModelEntityTarget> nearby) {
         super(Component.translatable("key.mmdskin.body_interaction"));
         this.level = mc.level;
