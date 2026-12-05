@@ -4,9 +4,28 @@ import java.util.UUID;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class BodyInteractionContactAttemptTest {
+    @Test
+    void deniedTargetCannotReenterDuringTheSamePressButCanBeTriedAfterRepress() {
+        var attempt = new BodyInteractionScreen.ContactAttempt();
+        UUID first = UUID.randomUUID();
+        UUID second = UUID.randomUUID();
+        attempt.begin();
+        attempt.hit(first);
+        attempt.block(first);
+        attempt.leaveSurface();
+        attempt.hit(second);
+        assertFalse(attempt.blocked(second));
+        assertTrue(attempt.blocked(first));
+        attempt.begin();
+        attempt.hit(first);
+        assertFalse(attempt.blocked(first));
+    }
+
     @Test
     void waitingForPermissionAndRepeatedMissesKeepTheAttemptUntilSurfaceReentry() {
         var attempt = new BodyInteractionScreen.ContactAttempt();

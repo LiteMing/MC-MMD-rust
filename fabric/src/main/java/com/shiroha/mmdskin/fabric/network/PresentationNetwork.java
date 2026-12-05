@@ -1,6 +1,8 @@
 package com.shiroha.mmdskin.fabric.network;
 
 import com.shiroha.mmdskin.MmdSkin;
+import com.shiroha.mmdskin.api.BodyContactWatch;
+import com.shiroha.mmdskin.api.BodyInteractionApi;
 import com.shiroha.mmdskin.player.sync.PresentationAssetPacket;
 import com.shiroha.mmdskin.player.sync.PresentationAssetServer;
 import com.shiroha.mmdskin.player.sync.PresentationPacket;
@@ -16,6 +18,7 @@ import net.minecraft.server.level.ServerPlayer;
 
 public final class PresentationNetwork {
     public static final ResourceLocation BODY = new ResourceLocation(MmdSkin.MOD_ID, "body_interaction");
+    public static final ResourceLocation BODY_WATCH = new ResourceLocation(MmdSkin.MOD_ID, "body_contact_watch");
     public static final ResourceLocation CONTROL = new ResourceLocation(MmdSkin.MOD_ID, "presentation");
     public static final ResourceLocation ASSETS = new ResourceLocation(MmdSkin.MOD_ID, "presentation_assets");
     public static final ResourceLocation SCENE = new ResourceLocation(MmdSkin.MOD_ID, "scene_layout");
@@ -23,6 +26,16 @@ public final class PresentationNetwork {
     private PresentationNetwork() {}
 
     public static void register() {
+        ServerPlayNetworking.registerGlobalReceiver(BODY_WATCH, (server, player, handler, in, response) -> {
+            var request = BodyContactWatch.Request.read(in);
+            if (ServerPlayNetworking.canSend(player, BODY_WATCH)) {
+                server.execute(() -> BodyInteractionApi.watch(player, request, decision -> {
+                    var out = PacketByteBufs.create();
+                    decision.write(out);
+                    ServerPlayNetworking.send(player, BODY_WATCH, out);
+                }));
+            }
+        });
         ServerPlayNetworking.registerGlobalReceiver(BODY, (server, player, handler, in, response) -> {
             var sample = com.shiroha.mmdskin.api.BodyInteractionApi.Sample.read(in);
             server.execute(() -> com.shiroha.mmdskin.api.BodyInteractionApi.receive(player, sample));

@@ -1,9 +1,11 @@
 package com.shiroha.mmdskin.api;
 
+import com.shiroha.mmdskin.entity.BodyContactMovement;
 import java.util.*;
 import java.util.function.BiPredicate;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
+import java.util.function.ToDoubleFunction;
 import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
@@ -13,13 +15,48 @@ import org.apache.logging.log4j.LogManager;
 
 /** Contact admission and server-thread observations. Geometry and names are measured on the rendering client. */
 public final class BodyInteractionApi {
-    public static final double REACH = 4;
     private static final Map<String, Consumer<Map<String,Object>>> listeners = new LinkedHashMap<>();
     private static final Map<String, BiPredicate<UUID, UUID>> serverGuards = new LinkedHashMap<>();
     private static final Map<String, Predicate<UUID>> clientGuards = new LinkedHashMap<>();
     private static final Map<UUID, Active> active = new HashMap<>();
     private static final Map<UUID, BeginWindow> starts = new HashMap<>();
+    private static final Map<UUID, EligibilityWatch> watches = new HashMap<>();
+    private static ToDoubleFunction<Player> reachProvider = player -> player.isCreative() ? 6.0 : 3.0;
     private BodyInteractionApi() {}
+
+    private record EligibilityWatch(long attempt, LivingEntity target, Consumer<BodyContactWatch.Decision> send) {
+        void reply(boolean allowed) {
+            send.accept(new BodyContactWatch.Decision(attempt, target.getUUID(), allowed));
+        }
+    }
+
+    public static void configureEntityReach(ToDoubleFunction<Player> reach) {
+        reachProvider = Objects.requireNonNull(reach);
+    }
+
+    public static double entityReach(Player player) {
+        double reach = reachProvider.applyAsDouble(player);
+        return Double.isFinite(reach) && reach > 0.0 ? reach : 0.0;
+    }
+
+    public static void watch(ServerPlayer player, BodyContactWatch.Request request,
+                             Consumer<BodyContactWatch.Decision> send) {
+        if (player == null || request.attempt() <= 0) return;
+        UUID id = player.getUUID();
+        if (request.target() == null) {
+            watches.computeIfPresent(id, (ignored, old) -> old.attempt == request.attempt() ? null : old);
+            return;
+        }
+        if (!(player.serverLevel().getEntity(request.target()) instanceof LivingEntity target)
+                || !canTouch(player, target)) {
+            watches.remove(id);
+            send.accept(new BodyContactWatch.Decision(request.attempt(), request.target(), false));
+            return;
+        }
+        var watch = new EligibilityWatch(request.attempt(), target, send);
+        watches.put(id, watch);
+        watch.reply(true);
+    }
 
     /** Allow a short burst when consecutive client ticks arrive in one server tick. */
     static final class BeginWindow {
@@ -164,7 +201,12 @@ public final class BodyInteractionApi {
         UUID id = player.getUUID();
         Active previous = active.get(id);
         int tick = player.serverLevel().getServer().getTickCount();
-        if (!(player.serverLevel().getEntity(sample.npc) instanceof LivingEntity target) || !canReach(player, target)) {
+        if (!(player.serverLevel().getEntity(sample.npc) instanceof LivingEntity target) || !canTouch(player, target)) {
+            var watch = watches.get(id);
+            if (watch != null && watch.target.getUUID().equals(sample.npc)) {
+                watches.remove(id);
+                watch.reply(false);
+            }
             if (previous != null && previous.sample.npc.equals(sample.npc)) end(id);
             return;
         }
@@ -203,9 +245,16 @@ public final class BodyInteractionApi {
     }
 
     public static boolean canReach(Player player, LivingEntity target) {
-        return player.isAlive() && !player.isSpectator() && target.isAlive() && !target.isRemoved()
-                && player.level() == target.level() && player.distanceToSqr(target) <= REACH * REACH
+        double reach = entityReach(player);
+        return reach > 0 && player.isAlive() && !player.isSpectator() && target.isAlive() && !target.isRemoved()
+                && player.level() == target.level()
+                && target.getBoundingBox().inflate(target.getPickRadius()).distanceToSqr(player.getEyePosition()) < reach * reach
                 && (player == target || player.hasLineOfSight(target));
+    }
+
+    /** Checks physical eligibility for the actual target independently of script consent. */
+    public static boolean canTouch(Player player, LivingEntity target) {
+        return canReach(player, target) && !BodyContactMovement.activelyWalking(target);
     }
 
     static boolean sameContact(Sample a, Sample b) {
@@ -215,11 +264,20 @@ public final class BodyInteractionApi {
                 && Objects.equals(a.from, b.from) && a.fromWeight == b.fromWeight;
     }
     public static void tick(MinecraftServer server) {
+        for (UUID id : List.copyOf(watches.keySet())) {
+            var watch = watches.get(id);
+            if (watch == null) continue;
+            var player = server.getPlayerList().getPlayer(id);
+            if (player == null || !canTouch(player, watch.target)) {
+                watches.remove(id);
+                if (player != null) watch.reply(false);
+            }
+        }
         for (UUID id : List.copyOf(active.keySet())) {
             var contact = active.get(id);
             if (contact == null) continue;
             var player = server.getPlayerList().getPlayer(id);
-            maintain(id, server.getTickCount(), player != null && canReach(player, contact.target));
+            maintain(id, server.getTickCount(), player != null && canTouch(player, contact.target));
         }
         starts.entrySet().removeIf(e -> server.getTickCount() - e.getValue().tick > 20);
     }
@@ -233,6 +291,7 @@ public final class BodyInteractionApi {
     public static void clear() {
         for (UUID id : List.copyOf(active.keySet())) end(id);
         starts.clear();
+        watches.clear();
     }
     private static void end(UUID id) {
         Active old = active.remove(id);

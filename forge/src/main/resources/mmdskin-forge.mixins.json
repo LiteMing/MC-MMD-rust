@@ -5,7 +5,8 @@
   "compatibilityLevel": "JAVA_17",
   "refmap": "mmdskin-forge-refmap.json",
   "mixins": [
-    "EntityModelStateMixin"
+    "EntityModelStateMixin",
+    "PlayerContactMovementMixin"
   ],
   "client": [
     "ForgePlayerRendererMixin",

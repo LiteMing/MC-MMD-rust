@@ -125,6 +125,45 @@ class BodyInteractionApiTest {
         assertTrue(BodyInteractionApi.allowsClientContact(npc));
     }
 
+    @Test void physicalIneligibilityEndsTheContactBeforeAClientReleaseArrives() {
+        String id = "test:physical-ineligibility";
+        var events = new java.util.ArrayList<java.util.Map<String, Object>>();
+        BodyInteractionApi.register(id, events::add);
+        try {
+            var begin = pull("begin", hat, hat);
+            BodyInteractionApi.receiveReachable(player, null, npc, begin, 10);
+            BodyInteractionApi.maintain(player, 11, false);
+            BodyInteractionApi.receiveReachable(player, null, npc, pull("end", hat, hat), 12);
+            BodyInteractionApi.maintain(player, 12, true);
+            assertEquals(java.util.List.of("begin", "end"), events.stream().map(e -> e.get("phase")).toList());
+            assertEquals(events.get(0).get("gestureId"), events.get(1).get("gestureId"));
+        } finally {
+            BodyInteractionApi.unregister(id);
+            BodyInteractionApi.clear();
+        }
+    }
+
+    @Test void contactDecisionsAreBoundToTheAttemptAndActualTarget() {
+        var request = new BodyContactWatch.Request(321L, npc);
+        var granted = new BodyContactWatch.Decision(321L, npc, true);
+        var denied = new BodyContactWatch.Decision(321L, npc, false);
+        var buffer = new FriendlyByteBuf(Unpooled.buffer());
+        try {
+            request.write(buffer);
+            denied.write(buffer);
+            assertEquals(request, BodyContactWatch.Request.read(buffer));
+            assertEquals(denied, BodyContactWatch.Decision.read(buffer));
+            assertFalse(buffer.isReadable());
+        } finally {
+            buffer.release();
+        }
+        assertTrue(request.matches(granted));
+        assertTrue(request.matches(denied));
+        assertFalse(request.matches(new BodyContactWatch.Decision(320L, npc, true)));
+        assertFalse(request.matches(new BodyContactWatch.Decision(321L, player, true)));
+        assertFalse(new BodyContactWatch.Request(321L, null).matches(granted));
+    }
+
     @Test void absentOrStationaryPositionDoesNotAcquireAnEndpoint() {
         var absent = pull("end", null, null);
         assertTrue(absent.valid());

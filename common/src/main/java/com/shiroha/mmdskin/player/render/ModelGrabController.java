@@ -173,6 +173,11 @@ public final class ModelGrabController {
 
         double reach = stage != null ? Math.max(REACH, mc.options.getEffectiveRenderDistance() * 16.0 * Math.sqrt(2.0))
                 : editor != null ? 32.0 : vr ? VR_REACH : REACH;
+        if (editor instanceof BodyInteractionScreen) {
+            // The editor camera can orbit away from the player's eye.
+            reach = Math.max(reach, camera.getPosition().distanceTo(mc.player.getEyePosition())
+                    + com.shiroha.mmdskin.api.BodyInteractionApi.entityReach(mc.player));
+        }
         Ray occlusionRay = held != null && dragRay != null ? dragRay : ray;
         if (held != null && stage != null) reach = Math.min(reach, held.distance() + stage.sphereRadius());
         var block = mc.level.clip(new ClipContext(occlusionRay.origin(), occlusionRay.at(reach),

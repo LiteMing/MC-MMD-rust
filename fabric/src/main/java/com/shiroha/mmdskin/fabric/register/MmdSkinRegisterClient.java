@@ -115,6 +115,18 @@ public class MmdSkinRegisterClient {
             ClientPlayNetworking.send(assets, out);
         });
         NETWORK_BINDINGS.register(MCinstance);
+        var watchChannel = com.shiroha.mmdskin.fabric.network.PresentationNetwork.BODY_WATCH;
+        ClientPlayNetworking.registerGlobalReceiver(watchChannel, (client, handler, in, response) -> {
+            var decision = com.shiroha.mmdskin.api.BodyContactWatch.Decision.read(in);
+            client.execute(() -> com.shiroha.mmdskin.ui.selector.BodyInteractionScreen.receiveContactWatch(decision));
+        });
+        com.shiroha.mmdskin.ui.selector.BodyInteractionScreen.bindContactWatch(request -> {
+            if (!ClientPlayNetworking.canSend(watchChannel)) return false;
+            var out = net.fabricmc.fabric.api.networking.v1.PacketByteBufs.create();
+            request.write(out);
+            ClientPlayNetworking.send(watchChannel, out);
+            return true;
+        });
         com.shiroha.mmdskin.ui.selector.BodyInteractionScreen.bindTransport(sample -> {
             var channel = com.shiroha.mmdskin.fabric.network.PresentationNetwork.BODY;
             if (!ClientPlayNetworking.canSend(channel)) return;

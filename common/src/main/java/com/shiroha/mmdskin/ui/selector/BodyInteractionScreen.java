@@ -1,6 +1,7 @@
 package com.shiroha.mmdskin.ui.selector;
 
 import com.shiroha.mmdskin.NativeFunc;
+import com.shiroha.mmdskin.api.BodyContactWatch;
 import com.shiroha.mmdskin.api.BodyInteractionApi;
 import com.shiroha.mmdskin.api.BodyInteractionApi.Point;
 import com.shiroha.mmdskin.api.BodyInteractionApi.Sample;
@@ -22,15 +23,25 @@ import org.joml.Matrix4f;
 import org.joml.Vector2d;
 import org.joml.Vector3f;
 import java.util.UUID;
+import java.util.HashSet;
+import java.util.Set;
 import java.util.Map;
 import java.util.LinkedHashMap;
 import java.util.function.Consumer;
+import java.util.function.Predicate;
 
 public final class BodyInteractionScreen extends CursorOnlyScreen implements ModelGrabView {
+    private static final double BROWSE_RANGE = 4.0;
     public static final KeyMapping OPEN = new KeyMapping("key.mmdskin.body_interaction",
             org.lwjgl.glfw.GLFW.GLFW_KEY_F8, "key.categories.mmdskin");
     private static Consumer<Sample> transport = sample -> {};
     public static void bindTransport(Consumer<Sample> send) { transport = send; }
+    private static Predicate<BodyContactWatch.Request> watchTransport = request -> false;
+    public static void bindContactWatch(Predicate<BodyContactWatch.Request> send) { watchTransport = send; }
+
+    public static void receiveContactWatch(BodyContactWatch.Decision decision) {
+        if (Minecraft.getInstance().screen instanceof BodyInteractionScreen body) body.onContactWatch(decision);
+    }
 
     private final Map<Long, ModelEntityTarget> nearby = new LinkedHashMap<>();
     private long handle;
@@ -54,6 +65,8 @@ public final class BodyInteractionScreen extends CursorOnlyScreen implements Mod
     private UUID checkedTarget;
     private int checkedTick;
     private boolean targetAllowed;
+    private BodyContactWatch.Request watch;
+    private boolean watchAllowed;
 
     public record GrabHit(int bone, int material, Vec3 point, Vec3 local) {}
 
@@ -135,9 +148,12 @@ public final class BodyInteractionScreen extends CursorOnlyScreen implements Mod
 
     private static void collect(Minecraft mc, Map<Long, ModelEntityTarget> actors) {
         actors.clear();
-        for (var entry : NearbyMmdEntities.scan(false, BodyInteractionApi.REACH)) {
-            if (!(mc.level.getEntity(entry.entityId()) instanceof LivingEntity living)
-                    || !BodyInteractionApi.canReach(mc.player, living)) continue;
+        double browseRange = Math.max(BROWSE_RANGE, BodyInteractionApi.entityReach(mc.player));
+        for (var entry : NearbyMmdEntities.scan(false, browseRange)) {
+            if (!(mc.level.getEntity(entry.entityId()) instanceof LivingEntity living)) continue;
+            boolean browseNearby = mc.player.distanceToSqr(living) <= BROWSE_RANGE * BROWSE_RANGE
+                    && (mc.player == living || mc.player.hasLineOfSight(living));
+            if (!browseNearby && !BodyInteractionApi.canReach(mc.player, living)) continue;
             var ctx = ModelSelectorServices.materialVisibility().createEntityContext(entry).orElse(null);
             if (ctx != null && ctx.modelHandle() != 0 && ctx.model() instanceof BaseModelInstance base
                     && base.supportsPmxInteraction()) actors.put(ctx.modelHandle(), entry);
@@ -149,7 +165,8 @@ public final class BodyInteractionScreen extends CursorOnlyScreen implements Mod
                 || minecraft.player.isSpectator()) { onClose(); return; }
         collect(minecraft, nearby);
         if (selection != null && !sameActor(nearby.get(handle), selection)) {
-            if (sliding()) leaveSurface();
+            if (watch != null || contact != null) denyTarget(selection.uuid());
+            else if (sliding()) leaveSurface();
             else cancelGesture();
         }
         if (!minecraft.isWindowActive() || (contact != null && minecraft.player.tickCount - lastDraw > 7)) cancelGesture();
@@ -173,6 +190,7 @@ public final class BodyInteractionScreen extends CursorOnlyScreen implements Mod
 
     static final class ContactAttempt {
         private static long sequence;
+        private final Set<UUID> blockedTargets = new HashSet<>();
         private long id;
         private UUID target;
         private boolean leftSurface;
@@ -181,6 +199,15 @@ public final class BodyInteractionScreen extends CursorOnlyScreen implements Mod
             id = ++sequence;
             target = null;
             leftSurface = false;
+            blockedTargets.clear();
+        }
+
+        boolean blocked(UUID target) {
+            return blockedTargets.contains(target);
+        }
+
+        void block(UUID target) {
+            blockedTargets.add(target);
         }
 
         void leaveSurface() {
@@ -207,7 +234,7 @@ public final class BodyInteractionScreen extends CursorOnlyScreen implements Mod
         long picked = hit.surface().model();
         ModelEntityTarget actor = nearby.get(picked);
         if (actor == null || !(level.getEntity(actor.entityId()) instanceof LivingEntity entity)
-                || !entity.getUUID().equals(actor.uuid()) || !BodyInteractionApi.canReach(minecraft.player, entity)) return false;
+                || !entity.getUUID().equals(actor.uuid())) return false;
         if (picked != handle || !sameActor(actor, selection)) {
             if (selection != null) clearSurface();
             handle = picked;
@@ -221,7 +248,18 @@ public final class BodyInteractionScreen extends CursorOnlyScreen implements Mod
     public boolean allowsDeformation(UUID target) {
         if (minecraft.screen != this || minecraft.player == null || selection == null
                 || !selection.uuid().equals(target)) return false;
+        if (attempt.blocked(target)) return false;
+        if (!(level.getEntity(selection.entityId()) instanceof LivingEntity entity)
+                || !entity.getUUID().equals(target) || !BodyInteractionApi.canTouch(minecraft.player, entity)) {
+            denyTarget(target);
+            return false;
+        }
         long currentAttempt = attempt.hit(target);
+        if (watch == null || watch.attempt() != currentAttempt) {
+            watch = new BodyContactWatch.Request(currentAttempt, target);
+            watchAllowed = !watchTransport.test(watch);
+        }
+        if (!watchAllowed) return false;
         int tick = minecraft.player.tickCount;
         if (tick != checkedTick || !target.equals(checkedTarget)) {
             boolean allowed = BodyInteractionApi.allowsClientContact(target);
@@ -232,12 +270,31 @@ public final class BodyInteractionScreen extends CursorOnlyScreen implements Mod
             targetAllowed = allowed;
         }
         if (!targetAllowed && contact != null) {
-            if (morphIndex >= 0) {
-                NativeFunc.GetInst().SetModelMorphOverride(handle, morphIndex, previousMorphOverride);
-            }
-            cancelGesture();
+            denyTarget(target);
         }
         return targetAllowed;
+    }
+
+    private void onContactWatch(BodyContactWatch.Decision decision) {
+        if (watch == null || !watch.matches(decision)) return;
+        if (decision.allowed()) watchAllowed = true;
+        else denyTarget(decision.target());
+    }
+
+    private void denyTarget(UUID target) {
+        attempt.block(target);
+        if (morphIndex >= 0) {
+            NativeFunc.GetInst().SetModelMorphOverride(handle, morphIndex, previousMorphOverride);
+        }
+        if (sliding()) leaveSurface();
+        else cancelGesture();
+    }
+
+    private void stopWatching() {
+        if (watch != null) {
+            watchTransport.test(new BodyContactWatch.Request(watch.attempt(), null));
+            watch = null;
+        }
     }
 
     boolean allowsSelectedDeformation() {
@@ -271,7 +328,8 @@ public final class BodyInteractionScreen extends CursorOnlyScreen implements Mod
     @Override public boolean mouseReleased(double x, double y, int button) {
         if (button == 0 && morph.active()) morph.release(x,y);
         else if (button == 0 && start != null) {
-            if (contact == null && selection != null && selection.uuid().equals(checkedTarget) && !targetAllowed) {
+            if (contact == null && selection != null && (!watchAllowed
+                    || selection.uuid().equals(checkedTarget) && !targetAllowed)) {
                 cancelGesture();
                 return true;
             }
@@ -341,6 +399,7 @@ public final class BodyInteractionScreen extends CursorOnlyScreen implements Mod
     }
 
     private void clearSurface() {
+        stopWatching();
         ModelGrabController.clear();
         endContact();
         surface = null;
@@ -353,6 +412,7 @@ public final class BodyInteractionScreen extends CursorOnlyScreen implements Mod
 
     public void lostGrab() {
         if (start == null) return;
+        stopWatching();
         endContact();
         start = cursor = null;
         surface = null;
@@ -399,7 +459,10 @@ public final class BodyInteractionScreen extends CursorOnlyScreen implements Mod
         record("adjust",clean(name,128),before,before,null);
     }
 
-    void releaseMorph() { endMorphOnDraw = morphIndex >= 0; }
+    void releaseMorph() {
+        endMorphOnDraw = morphIndex >= 0;
+        if (!endMorphOnDraw) stopWatching();
+    }
     private void record(String gesture, String key, float before, float current, Point point) {
         boolean first = contact == null;
         Point origin = first ? point : contact.from();
@@ -424,6 +487,7 @@ public final class BodyInteractionScreen extends CursorOnlyScreen implements Mod
         contact = null;
         morphIndex = -1;
         endMorphOnDraw = false;
+        stopWatching();
     }
     @Override public void finishModelDrag() {
         if (!released) return;
