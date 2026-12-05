@@ -1,6 +1,7 @@
 package com.shiroha.mmdskin.ui.selector;
 
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -78,6 +79,20 @@ class BodyInteractionContactAttemptTest {
         assertFalse(hotkey.poll(true, true));
         assertFalse(hotkey.poll(true, false));
         assertTrue(hotkey.poll(true, true));
+    }
+
+    @Test
+    void sharedMouseClickCanArriveOnEitherMappingAndDrainsBothBeforeTheNextTick() {
+        var hotkey = new BodyInteractionScreen.HotkeyPress();
+        for (int[] queued : new int[][]{{1, 0}, {0, 1}, {2, 2}}) {
+            var touch = new AtomicInteger(queued[0]);
+            var pick = new AtomicInteger(queued[1]);
+            assertTrue(hotkey.pollShared(() -> touch.getAndDecrement() > 0, () -> pick.getAndDecrement() > 0, true));
+            assertTrue(touch.get() <= 0);
+            assertTrue(pick.get() <= 0);
+            assertFalse(hotkey.press());
+            assertFalse(hotkey.pollShared(() -> touch.getAndDecrement() > 0, () -> pick.getAndDecrement() > 0, false));
+        }
     }
 
     @Test

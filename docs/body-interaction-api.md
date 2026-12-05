@@ -1,12 +1,12 @@
 # PMX 身体互动 / PMX body interaction
 
-按 F8 可以连续触摸自己、其他玩家、盔甲架及 NPC 已加载的 PMX 模型。目标须在玩家四格内可见。打开时优先聚焦准星目标，其次是自己或最近的模型。按住 Shift＋左键滑过多个实体，鼠标会选中最前面的可见表面。跨实体时，旧接触结束，新接触开始。Ctrl＋左键拉动衣物，Alt＋左键调整形态键，两者锁定首次命中的实体直到松手。松开后衣物交回物理，形态键保留在当前模型实例。Esc 关闭。客户端也可以在游戏线程调用 `BodyInteractionScreen.open(UUID)` 指定初始焦点，返回是否成功。
+默认按鼠标中键可以连续触摸自己、其他玩家、盔甲架及 NPC 已加载的 PMX 模型。目标须在玩家四格内可见。与原版选取方块共用中键时，瞄准可达的 PMX 实体会打开互动，瞄准方块或普通实体会执行选取；准星落空时仍可打开附近模型。再次按中键可退出，界面内用 Shift＋右键拖动平移镜头。按住 Shift＋左键滑过多个实体，鼠标会选中最前面的可见表面。跨实体时，旧接触结束，新接触开始。Ctrl＋左键拉动衣物，Alt＋左键调整形态键，两者锁定首次命中的实体直到松手。松开后衣物交回物理，形态键保留在当前模型实例。Esc 关闭。客户端也可以在游戏线程调用 `BodyInteractionScreen.open(UUID)` 指定初始焦点，返回是否成功。
 
-Press F8 to interact with visible PMX models within four blocks, including your own player, other players, armor stands and mobs. Aim to set the initial camera focus. Hold Shift and drag across actors to stroke the frontmost visible surface. Crossing to another actor ends the old contact and begins a new one. Ctrl-drag pulls cloth and Alt-drag adjusts a morph on the initially selected actor until release.
+Press the middle mouse button (rebindable) to interact with visible PMX models within four blocks, including your own player, other players, armor stands and mobs. With the default bindings, aiming at a block or a non-PMX entity keeps vanilla pick. Press the same button to exit. Shift-right-drag pans the camera with the default binding. Hold Shift and drag across actors to stroke the frontmost visible surface. Crossing to another actor ends the old contact and begins a new one. Ctrl-drag pulls cloth and Alt-drag adjusts a morph on the initially selected actor until release.
 
 ## 服务端事件 / Server events
 
-客户端 F8 扩展可调用当前 `BodyInteractionScreen.pickSurface(boneName, x, y, callback)` 请求可见表面。坐标为 GUI 像素。返回 `true` 表示已排队，回调收到命中实体、模型 ID、模型目录、指定骨骼局部点和世界点；没有命中或骨骼不可用时收到 `null`。已有拾取请求或正在进行内置手势时返回 `false`，调用方可在下一帧重试。
+客户端互动界面扩展可调用当前 `BodyInteractionScreen.pickSurface(boneName, x, y, callback)` 请求可见表面。坐标为 GUI 像素。返回 `true` 表示已排队，回调收到命中实体、模型 ID、模型目录、指定骨骼局部点和世界点；没有命中或骨骼不可用时收到 `null`。已有拾取请求或正在进行内置手势时返回 `false`，调用方可在下一帧重试。
 
 `com.shiroha.mmdskin.api.BodyInteractionApi.register(id, listener)` 接收不可修改的 Java Map。同一 ID 重载时替换监听器，`unregister(id)` 取消监听。`contacts(npcUuid)` 在服务端线程返回进行中的接触。事件在服务端线程同步分发。发起者按实际连接确定，服务端检查视线、目标和四格距离，部位和数值由互动玩家的渲染客户端测量。
 

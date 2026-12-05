@@ -1,5 +1,6 @@
 package com.shiroha.mmdskin.ui.selector;
 
+import com.mojang.blaze3d.platform.InputConstants;
 import com.shiroha.mmdskin.NativeFunc;
 import com.shiroha.mmdskin.api.BodyContactWatch;
 import com.shiroha.mmdskin.api.BodyInteractionApi;
@@ -23,6 +24,7 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.phys.EntityHitResult;
+import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 import org.joml.Matrix4f;
 import org.joml.Vector2d;
@@ -32,13 +34,14 @@ import java.util.HashSet;
 import java.util.Set;
 import java.util.Map;
 import java.util.LinkedHashMap;
+import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
 
 public final class BodyInteractionScreen extends CursorOnlyScreen implements ModelGrabView {
     private static final double BROWSE_RANGE = 4.0;
     public static final KeyMapping OPEN = new KeyMapping("key.mmdskin.body_interaction",
-            org.lwjgl.glfw.GLFW.GLFW_KEY_F8, "key.categories.mmdskin");
+            InputConstants.Type.MOUSE, org.lwjgl.glfw.GLFW.GLFW_MOUSE_BUTTON_MIDDLE, "key.categories.mmdskin");
     private static final HotkeyPress HOTKEY = new HotkeyPress();
     private static Consumer<Sample> transport = sample -> {};
     public static void bindTransport(Consumer<Sample> send) { transport = send; }
@@ -135,15 +138,29 @@ public final class BodyInteractionScreen extends CursorOnlyScreen implements Mod
     }
 
     public static void openFromHotkey(Minecraft mc) {
-        boolean clicked = OPEN.consumeClick();
-        while (OPEN.consumeClick()) {
-            // Flush repeats accumulated while the same press was held.
-        }
+        if (sharesPickButton(mc)) return;
+        boolean clicked = HotkeyPress.drainClicks(OPEN::consumeClick);
         if (!HOTKEY.poll(clicked, hotkeyDown(mc)) || mc.screen != null || mc.player == null) return;
         UUID aimed = mc.hitResult instanceof EntityHitResult hit ? hit.getEntity().getUUID() : null;
         if (!open(mc, aimed, true)) {
             mc.gui.setOverlayMessage(Component.translatable("gui.mmdskin.body.no_target"), false);
         }
+    }
+
+    private static boolean sharesPickButton(Minecraft mc) {
+        var key = KeyMappingUtil.getBoundKey(OPEN);
+        return key.getType() == InputConstants.Type.MOUSE && mc.options.keyPickItem.matchesMouse(key.getValue());
+    }
+
+    /** Both mappings can receive the same click on Forge, while vanilla can queue just one. */
+    public static void handleSharedPick(Minecraft mc, Runnable vanillaPick) {
+        if (!sharesPickButton(mc) || mc.screen != null || mc.player == null) return;
+        if (!HOTKEY.pollShared(OPEN::consumeClick, mc.options.keyPickItem::consumeClick, hotkeyDown(mc))
+                || mc.player.isUsingItem()) return;
+        HitResult hit = mc.hitResult;
+        if (hit instanceof EntityHitResult entity && open(mc, entity.getEntity().getUUID(), false)) return;
+        if ((hit == null || hit.getType() == HitResult.Type.MISS) && open(mc, null, true)) return;
+        vanillaPick.run();
     }
 
     public static boolean open(UUID id) {
@@ -293,6 +310,20 @@ public final class BodyInteractionScreen extends CursorOnlyScreen implements Mod
     static final class HotkeyPress {
         private boolean held;
 
+        static boolean drainClicks(BooleanSupplier consume) {
+            if (!consume.getAsBoolean()) return false;
+            while (consume.getAsBoolean()) {
+                // Repeats queued in the same tick represent one interaction request.
+            }
+            return true;
+        }
+
+        boolean pollShared(BooleanSupplier touch, BooleanSupplier pick, boolean down) {
+            boolean touchClicked = drainClicks(touch);
+            boolean pickClicked = drainClicks(pick);
+            return poll(touchClicked || pickClicked, down);
+        }
+
         // The world queues key presses, including repeats. Screens receive the edges directly.
         boolean poll(boolean clicked, boolean physicallyDown) {
             boolean fresh = clicked && !held;
@@ -432,8 +463,9 @@ public final class BodyInteractionScreen extends CursorOnlyScreen implements Mod
         return true;
     }
     @Override public boolean mouseDragged(double x, double y, int button, double dx, double dy) {
-        if (button == 1) camera.orbit(dx,dy);
-        else if (button == 2) camera.pan(dx,dy,height);
+        if (button == 1 && OPEN.matchesMouse(2) && hasShiftDown()) camera.pan(dx,dy,height);
+        else if (button == 1) camera.orbit(dx,dy);
+        else if (button == 2 && !OPEN.matchesMouse(2)) camera.pan(dx,dy,height);
         else if (button == 0 && morph.active()) morph.move(x,y);
         else if (button == 0 && start != null) cursor = ndc(x,y);
         return true;
