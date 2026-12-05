@@ -143,6 +143,27 @@ class BodyInteractionApiTest {
         }
     }
 
+    @Test void interruptOnlyEndsTheMatchingPlayersTargetOnce() {
+        var events = new java.util.ArrayList<java.util.Map<String,Object>>();
+        String listener = "test:interrupt";
+        UUID other = UUID.randomUUID();
+        BodyInteractionApi.register(listener, events::add);
+        try {
+            var sample = pull("begin", hat, hat);
+            BodyInteractionApi.receiveReachable(player, null, npc, sample, 10);
+            BodyInteractionApi.receiveReachable(other, null, npc, sample, 10);
+            BodyInteractionApi.interrupt(player, other);
+            assertEquals(2, BodyInteractionApi.contacts(npc.toString()).size());
+            BodyInteractionApi.interrupt(player, npc);
+            BodyInteractionApi.interrupt(player, npc);
+            assertEquals(java.util.List.of("begin", "begin", "end"), events.stream().map(e -> e.get("phase")).toList());
+            assertEquals(other.toString(), BodyInteractionApi.contacts(npc.toString()).get(0).get("player"));
+        } finally {
+            BodyInteractionApi.unregister(listener);
+            BodyInteractionApi.clear();
+        }
+    }
+
     @Test void contactDecisionsAreBoundToTheAttemptAndActualTarget() {
         var request = new BodyContactWatch.Request(321L, npc);
         var granted = new BodyContactWatch.Decision(321L, npc, true);

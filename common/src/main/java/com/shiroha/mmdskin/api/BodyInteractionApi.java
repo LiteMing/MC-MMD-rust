@@ -1,6 +1,5 @@
 package com.shiroha.mmdskin.api;
 
-import com.shiroha.mmdskin.entity.BodyContactMovement;
 import java.util.*;
 import java.util.function.BiPredicate;
 import java.util.function.Consumer;
@@ -48,7 +47,7 @@ public final class BodyInteractionApi {
             return;
         }
         if (!(player.serverLevel().getEntity(request.target()) instanceof LivingEntity target)
-                || !canTouch(player, target)) {
+                || !canReach(player, target)) {
             watches.remove(id);
             send.accept(new BodyContactWatch.Decision(request.attempt(), request.target(), false));
             return;
@@ -56,6 +55,17 @@ public final class BodyInteractionApi {
         var watch = new EligibilityWatch(request.attempt(), target, send);
         watches.put(id, watch);
         watch.reply(true);
+    }
+
+    /** Server thread. Close this player's watch on the target and end its active gesture. */
+    public static void interrupt(UUID player, UUID target) {
+        var watch = watches.get(player);
+        if (watch != null && watch.target.getUUID().equals(target)) {
+            watches.remove(player);
+            watch.reply(false);
+        }
+        var contact = active.get(player);
+        if (contact != null && contact.targetId.equals(target)) end(player);
     }
 
     /** Allow a short burst when consecutive client ticks arrive in one server tick. */
@@ -199,15 +209,9 @@ public final class BodyInteractionApi {
     public static void receive(ServerPlayer player, Sample sample) {
         if (player == null || !sample.valid()) return;
         UUID id = player.getUUID();
-        Active previous = active.get(id);
         int tick = player.serverLevel().getServer().getTickCount();
-        if (!(player.serverLevel().getEntity(sample.npc) instanceof LivingEntity target) || !canTouch(player, target)) {
-            var watch = watches.get(id);
-            if (watch != null && watch.target.getUUID().equals(sample.npc)) {
-                watches.remove(id);
-                watch.reply(false);
-            }
-            if (previous != null && previous.sample.npc.equals(sample.npc)) end(id);
+        if (!(player.serverLevel().getEntity(sample.npc) instanceof LivingEntity target) || !canReach(player, target)) {
+            interrupt(id, sample.npc);
             return;
         }
         receiveReachable(id, target, target.getUUID(), sample, tick);
@@ -252,9 +256,10 @@ public final class BodyInteractionApi {
                 && (player == target || player.hasLineOfSight(target));
     }
 
-    /** Checks physical eligibility for the actual target independently of script consent. */
+    /** @deprecated Use {@link #canReach} for physical eligibility. Scripts decide contact policy. */
+    @Deprecated
     public static boolean canTouch(Player player, LivingEntity target) {
-        return canReach(player, target) && !BodyContactMovement.activelyWalking(target);
+        return canReach(player, target);
     }
 
     static boolean sameContact(Sample a, Sample b) {
@@ -268,7 +273,7 @@ public final class BodyInteractionApi {
             var watch = watches.get(id);
             if (watch == null) continue;
             var player = server.getPlayerList().getPlayer(id);
-            if (player == null || !canTouch(player, watch.target)) {
+            if (player == null || !canReach(player, watch.target)) {
                 watches.remove(id);
                 if (player != null) watch.reply(false);
             }
@@ -277,7 +282,7 @@ public final class BodyInteractionApi {
             var contact = active.get(id);
             if (contact == null) continue;
             var player = server.getPlayerList().getPlayer(id);
-            maintain(id, server.getTickCount(), player != null && canTouch(player, contact.target));
+            maintain(id, server.getTickCount(), player != null && canReach(player, contact.target));
         }
         starts.entrySet().removeIf(e -> server.getTickCount() - e.getValue().tick > 20);
     }
