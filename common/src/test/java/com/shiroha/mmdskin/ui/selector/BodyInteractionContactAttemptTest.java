@@ -65,4 +65,25 @@ class BodyInteractionContactAttemptTest {
         nextScreen.begin();
         assertNotEquals(nextGesture, nextScreen.hit(firstTarget));
     }
+
+    @Test
+    void heldKeyCannotCloseAfterOpeningOrReopenAfterClosing() {
+        var hotkey = new BodyInteractionScreen.HotkeyPress();
+        assertTrue(hotkey.poll(true, true));
+        assertFalse(hotkey.press());
+        hotkey.release();
+
+        assertTrue(hotkey.press());
+        assertFalse(hotkey.press());
+        assertFalse(hotkey.poll(true, true));
+        assertFalse(hotkey.poll(true, false));
+        assertTrue(hotkey.poll(true, true));
+    }
+
+    @Test
+    void quickOpeningTapLeavesTheNextScreenPressAvailable() {
+        var hotkey = new BodyInteractionScreen.HotkeyPress();
+        assertTrue(hotkey.poll(true, false));
+        assertTrue(hotkey.press());
+    }
 }

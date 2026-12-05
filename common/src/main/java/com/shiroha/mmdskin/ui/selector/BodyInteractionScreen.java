@@ -11,6 +11,7 @@ import com.shiroha.mmdskin.player.render.ModelGrabController;
 import com.shiroha.mmdskin.render.backend.BaseModelInstance;
 import com.shiroha.mmdskin.render.shader.ModelPartPicker;
 import com.shiroha.mmdskin.ui.CursorOnlyScreen;
+import com.shiroha.mmdskin.util.KeyMappingUtil;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
@@ -34,6 +35,7 @@ public final class BodyInteractionScreen extends CursorOnlyScreen implements Mod
     private static final double BROWSE_RANGE = 4.0;
     public static final KeyMapping OPEN = new KeyMapping("key.mmdskin.body_interaction",
             org.lwjgl.glfw.GLFW.GLFW_KEY_F8, "key.categories.mmdskin");
+    private static final HotkeyPress HOTKEY = new HotkeyPress();
     private static Consumer<Sample> transport = sample -> {};
     public static void bindTransport(Consumer<Sample> send) { transport = send; }
     private static Predicate<BodyContactWatch.Request> watchTransport = request -> false;
@@ -46,6 +48,7 @@ public final class BodyInteractionScreen extends CursorOnlyScreen implements Mod
     private final Map<Long, ModelEntityTarget> nearby = new LinkedHashMap<>();
     private long handle;
     private ModelEntityTarget selection;
+    private ModelEntityTarget interactionTarget;
     private final ClientLevel level;
     private final SkinEditorCamera camera;
     private final MorphDragGesture morph = new MorphDragGesture(this);
@@ -103,10 +106,12 @@ public final class BodyInteractionScreen extends CursorOnlyScreen implements Mod
     private boolean requestSurface(double x, double y, SurfaceCallback callback) {
         if (minecraft.screen != this || cursorOnly() || start != null || morph.active()) return false;
         return ModelPartPicker.requestSurface(this, x, y, hit -> {
-            if (minecraft.screen == this && hit != null && hit.surface() != null && hit.position() != null) {
+            if (minecraft.screen == this && minecraft.player != null && minecraft.level == level
+                    && hit != null && hit.surface() != null && hit.position() != null) {
                 var actor = nearby.get(hit.surface().model());
                 if (actor != null && level.getEntity(actor.entityId()) instanceof LivingEntity entity
-                        && entity.getUUID().equals(actor.uuid())) {
+                        && entity.getUUID().equals(actor.uuid()) && BodyInteractionApi.canReach(minecraft.player, entity)) {
+                    watchTarget(actor);
                     callback.accept(entity, actor, hit);
                     return;
                 }
@@ -120,10 +125,15 @@ public final class BodyInteractionScreen extends CursorOnlyScreen implements Mod
         this.level = mc.level;
         this.nearby.putAll(nearby);
         this.camera = new SkinEditorCamera(focus.uuid());
+        this.interactionTarget = focus;
     }
 
     public static void openFromHotkey(Minecraft mc) {
-        if (!OPEN.consumeClick() || mc.screen != null || mc.player == null) return;
+        boolean clicked = OPEN.consumeClick();
+        while (OPEN.consumeClick()) {
+            // Flush repeats accumulated while the same press was held.
+        }
+        if (!HOTKEY.poll(clicked, hotkeyDown(mc)) || mc.screen != null || mc.player == null) return;
         UUID aimed = mc.hitResult instanceof EntityHitResult hit ? hit.getEntity().getUUID() : null;
         if (!open(mc, aimed, true)) {
             mc.gui.setOverlayMessage(Component.translatable("gui.mmdskin.body.no_target"), false);
@@ -135,15 +145,26 @@ public final class BodyInteractionScreen extends CursorOnlyScreen implements Mod
         return id != null && open(mc, id, false);
     }
 
+    private static boolean hotkeyDown(Minecraft mc) {
+        return KeyMappingUtil.isPhysicallyDown(OPEN, mc.getWindow().getWindow());
+    }
+
     private static boolean open(Minecraft mc, UUID id, boolean fallback) {
         if (!mc.isSameThread() || mc.level == null || mc.player == null || mc.screen != null) return false;
         Map<Long, ModelEntityTarget> actors = new LinkedHashMap<>();
         collect(mc, actors);
-        ModelEntityTarget focus = actors.values().stream().filter(entry -> entry.uuid().equals(id)).findFirst()
-                .orElseGet(() -> fallback ? actors.values().stream().findFirst().orElse(null) : null);
+        var eligible = actors.values().stream().filter(actor -> canReach(mc, actor)).toList();
+        ModelEntityTarget focus = eligible.stream().filter(entry -> entry.uuid().equals(id)).findFirst()
+                .orElseGet(() -> fallback && !eligible.isEmpty() ? eligible.get(0) : null);
         if (focus == null) return false;
+        HOTKEY.held = hotkeyDown(mc);
         mc.setScreen(new BodyInteractionScreen(mc, focus, actors));
         return true;
+    }
+
+    private static boolean canReach(Minecraft mc, ModelEntityTarget actor) {
+        return mc.player != null && mc.level.getEntity(actor.entityId()) instanceof LivingEntity entity
+                && actor.uuid().equals(entity.getUUID()) && BodyInteractionApi.canReach(mc.player, entity);
     }
 
     private static void collect(Minecraft mc, Map<Long, ModelEntityTarget> actors) {
@@ -161,11 +182,14 @@ public final class BodyInteractionScreen extends CursorOnlyScreen implements Mod
     }
     @Override public void tick() {
         super.tick();
-        if (minecraft.level != level || minecraft.player == null || !minecraft.player.isAlive()
-                || minecraft.player.isSpectator()) { onClose(); return; }
+        if (minecraft.level != level || !canReach(minecraft, interactionTarget)) {
+            onClose();
+            return;
+        }
+        watchTarget(interactionTarget);
         collect(minecraft, nearby);
         if (selection != null && !sameActor(nearby.get(handle), selection)) {
-            if (watch != null || contact != null) denyTarget(selection.uuid());
+            if (contact != null) denyTarget(selection.uuid());
             else if (sliding()) leaveSurface();
             else cancelGesture();
         }
@@ -195,8 +219,10 @@ public final class BodyInteractionScreen extends CursorOnlyScreen implements Mod
         private UUID target;
         private boolean leftSurface;
 
+        static long nextId() { return ++sequence; }
+
         void begin() {
-            id = ++sequence;
+            id = nextId();
             target = null;
             leftSurface = false;
             blockedTargets.clear();
@@ -215,10 +241,31 @@ public final class BodyInteractionScreen extends CursorOnlyScreen implements Mod
         }
 
         long hit(UUID actualTarget) {
-            if (target != null && (leftSurface || !target.equals(actualTarget))) id = ++sequence;
+            if (target != null && (leftSurface || !target.equals(actualTarget))) id = nextId();
             target = actualTarget;
             leftSurface = false;
             return id;
+        }
+    }
+
+    static final class HotkeyPress {
+        private boolean held;
+
+        // The world queues key presses, including repeats. Screens receive the edges directly.
+        boolean poll(boolean clicked, boolean physicallyDown) {
+            boolean fresh = clicked && !held;
+            held = physicallyDown && (held || fresh);
+            return fresh;
+        }
+
+        boolean press() {
+            if (held) return false;
+            held = true;
+            return true;
+        }
+
+        void release() {
+            held = false;
         }
     }
     @Override public boolean isClayMode() { return pulling; }
@@ -230,17 +277,19 @@ public final class BodyInteractionScreen extends CursorOnlyScreen implements Mod
     }
 
     private boolean selectHit(ModelPartPicker.Hit hit) {
-        if (hit == null || hit.surface() == null) return false;
+        if (hit == null || hit.surface() == null || minecraft.player == null || minecraft.level != level) return false;
         long picked = hit.surface().model();
         ModelEntityTarget actor = nearby.get(picked);
         if (actor == null || !(level.getEntity(actor.entityId()) instanceof LivingEntity entity)
                 || !entity.getUUID().equals(actor.uuid())) return false;
+        if (!BodyInteractionApi.canReach(minecraft.player, entity)) return false;
         if (picked != handle || !sameActor(actor, selection)) {
             if (selection != null) clearSurface();
             handle = picked;
             selection = actor;
             lastDraw = minecraft.player.tickCount;
         }
+        watchTarget(actor);
         return true;
     }
 
@@ -249,16 +298,12 @@ public final class BodyInteractionScreen extends CursorOnlyScreen implements Mod
         if (minecraft.screen != this || minecraft.player == null || selection == null
                 || !selection.uuid().equals(target)) return false;
         if (attempt.blocked(target)) return false;
-        if (!(level.getEntity(selection.entityId()) instanceof LivingEntity entity)
-                || !entity.getUUID().equals(target) || !BodyInteractionApi.canTouch(minecraft.player, entity)) {
+        if (!canReach(minecraft, selection)) {
             denyTarget(target);
             return false;
         }
         long currentAttempt = attempt.hit(target);
-        if (watch == null || watch.attempt() != currentAttempt) {
-            watch = new BodyContactWatch.Request(currentAttempt, target);
-            watchAllowed = !watchTransport.test(watch);
-        }
+        watchTarget(selection);
         if (!watchAllowed) return false;
         int tick = minecraft.player.tickCount;
         if (tick != checkedTick || !target.equals(checkedTarget)) {
@@ -278,14 +323,19 @@ public final class BodyInteractionScreen extends CursorOnlyScreen implements Mod
     private void onContactWatch(BodyContactWatch.Decision decision) {
         if (watch == null || !watch.matches(decision)) return;
         if (decision.allowed()) watchAllowed = true;
-        else denyTarget(decision.target());
+        else onClose();
+    }
+
+    private void watchTarget(ModelEntityTarget target) {
+        interactionTarget = target;
+        if (watch != null && target.uuid().equals(watch.target())) return;
+        stopWatching();
+        watch = new BodyContactWatch.Request(ContactAttempt.nextId(), target.uuid());
+        watchAllowed = !watchTransport.test(watch);
     }
 
     private void denyTarget(UUID target) {
         attempt.block(target);
-        if (morphIndex >= 0) {
-            NativeFunc.GetInst().SetModelMorphOverride(handle, morphIndex, previousMorphOverride);
-        }
         if (sliding()) leaveSurface();
         else cancelGesture();
     }
@@ -304,7 +354,27 @@ public final class BodyInteractionScreen extends CursorOnlyScreen implements Mod
     @Override public Vector2d grabMousePosition(boolean initial) { return initial && pulling ? start : cursor; }
     private Vector2d ndc(double x, double y) { return new Vector2d(2*x/width-1, 1-2*y/height); }
 
+    private void closeFromHotkey() {
+        if (HOTKEY.press()) onClose();
+    }
+
+    @Override public boolean keyPressed(int keyCode, int scanCode, int modifiers) {
+        if (!OPEN.matches(keyCode, scanCode)) return super.keyPressed(keyCode, scanCode, modifiers);
+        closeFromHotkey();
+        return true;
+    }
+
+    @Override public boolean keyReleased(int keyCode, int scanCode, int modifiers) {
+        if (!OPEN.matches(keyCode, scanCode)) return super.keyReleased(keyCode, scanCode, modifiers);
+        HOTKEY.release();
+        return true;
+    }
+
     @Override public boolean mouseClicked(double x, double y, int button) {
+        if (OPEN.matchesMouse(button)) {
+            closeFromHotkey();
+            return true;
+        }
         if (button != 0) return super.mouseClicked(x,y,button);
         cancelGesture();
         if (hasAltDown()) {
@@ -326,6 +396,10 @@ public final class BodyInteractionScreen extends CursorOnlyScreen implements Mod
         return true;
     }
     @Override public boolean mouseReleased(double x, double y, int button) {
+        if (OPEN.matchesMouse(button)) {
+            HOTKEY.release();
+            return true;
+        }
         if (button == 0 && morph.active()) morph.release(x,y);
         else if (button == 0 && start != null) {
             if (contact == null && selection != null && (!watchAllowed
@@ -399,7 +473,6 @@ public final class BodyInteractionScreen extends CursorOnlyScreen implements Mod
     }
 
     private void clearSurface() {
-        stopWatching();
         ModelGrabController.clear();
         endContact();
         surface = null;
@@ -412,7 +485,6 @@ public final class BodyInteractionScreen extends CursorOnlyScreen implements Mod
 
     public void lostGrab() {
         if (start == null) return;
-        stopWatching();
         endContact();
         start = cursor = null;
         surface = null;
@@ -461,7 +533,6 @@ public final class BodyInteractionScreen extends CursorOnlyScreen implements Mod
 
     void releaseMorph() {
         endMorphOnDraw = morphIndex >= 0;
-        if (!endMorphOnDraw) stopWatching();
     }
     private void record(String gesture, String key, float before, float current, Point point) {
         boolean first = contact == null;
@@ -487,7 +558,6 @@ public final class BodyInteractionScreen extends CursorOnlyScreen implements Mod
         contact = null;
         morphIndex = -1;
         endMorphOnDraw = false;
-        stopWatching();
     }
     @Override public void finishModelDrag() {
         if (!released) return;
@@ -506,6 +576,7 @@ public final class BodyInteractionScreen extends CursorOnlyScreen implements Mod
         lostGrab();
     }
     private void cancelGesture() {
+        restoreActiveMorph();
         morph.cancel();
         ModelPartPicker.cancel(this);
         ModelGrabController.clear();
@@ -520,5 +591,18 @@ public final class BodyInteractionScreen extends CursorOnlyScreen implements Mod
         handle = 0;
         checkedTarget = null;
     }
-    @Override public void removed() { cancelGesture(); camera.close(minecraft); super.removed(); }
+
+    private void restoreActiveMorph() {
+        if (morphIndex >= 0 && !endMorphOnDraw) {
+            NativeFunc.GetInst().SetModelMorphOverride(handle, morphIndex, previousMorphOverride);
+        }
+    }
+
+    @Override public void removed() {
+        if (hotkeyDown(minecraft)) HOTKEY.press();
+        cancelGesture();
+        stopWatching();
+        camera.close(minecraft);
+        super.removed();
+    }
 }

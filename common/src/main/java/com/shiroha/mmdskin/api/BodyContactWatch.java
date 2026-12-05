@@ -3,7 +3,7 @@ package com.shiroha.mmdskin.api;
 import java.util.UUID;
 import net.minecraft.network.FriendlyByteBuf;
 
-/** A contact attempt and its authoritative physical eligibility. */
+/** Tracks authoritative physical eligibility for a body interaction target. */
 public final class BodyContactWatch {
     private BodyContactWatch() {}
 

@@ -1,6 +1,6 @@
 {
   "key.mmdskin.body_interaction": "近くのPMXモデルに触れる",
-  "gui.mmdskin.body.no_target": "PMXモデルを装備するか、見えるPMXエンティティの4ブロック以内に近づいてください",
+  "gui.mmdskin.body.no_target": "PMXモデルを装備するか、見えるPMXエンティティに手が届く距離まで近づいてください",
   "gui.mmdskin.stage.pause": "一時停止",
   "gui.mmdskin.stage.resume": "再開",
   "gui.mmdskin.stage.speed": "速度 %s×",
