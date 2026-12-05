@@ -55,11 +55,12 @@ public class MmdSkinForgeClient {
         MmdSkinConfig.init();
         MmdSkinClient.initClient();
         MinecraftForge.EVENT_BUS.addListener((RegisterClientCommandsEvent commands) ->
-                commands.getDispatcher().register(Commands.literal("mmdreload").executes(context -> {
-                    var message = MmdSkinClient.reloadLocalModels();
-                    context.getSource().sendSuccess(() -> message, false);
-                    return 1;
-                })));
+                commands.getDispatcher().register(Commands.literal("mmd")
+                        .then(Commands.literal("reload").executes(context -> {
+                            var message = MmdSkinClient.reloadLocalModels();
+                            context.getSource().sendSuccess(() -> message, false);
+                            return 1;
+                        }))));
         MmdSkinRegisterClient.Register();
         MinecraftForge.EVENT_BUS.register(new MobReplacementRenderEventHandler());
         MinecraftForge.EVENT_BUS.register(new MaidRenderEventHandler());

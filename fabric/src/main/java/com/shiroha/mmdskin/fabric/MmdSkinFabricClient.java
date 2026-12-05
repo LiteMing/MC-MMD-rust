@@ -23,10 +23,11 @@ public class MmdSkinFabricClient implements ClientModInitializer {
     @Override
     public void onInitializeClient() {
         ClientCommandRegistrationCallback.EVENT.register((dispatcher, registry) ->
-                dispatcher.register(ClientCommandManager.literal("mmdreload").executes(context -> {
-                    context.getSource().sendFeedback(MmdSkinClient.reloadLocalModels());
-                    return 1;
-                })));
+                dispatcher.register(ClientCommandManager.literal("mmd")
+                        .then(ClientCommandManager.literal("reload").executes(context -> {
+                            context.getSource().sendFeedback(MmdSkinClient.reloadLocalModels());
+                            return 1;
+                        }))));
         ResourceManagerHelper.get(PackType.CLIENT_RESOURCES).registerReloadListener(new SimpleSynchronousResourceReloadListener() {
             @Override public ResourceLocation getFabricId() { return new ResourceLocation("mmdskin", "visual_terrain"); }
             @Override public void onResourceManagerReload(ResourceManager manager) {
