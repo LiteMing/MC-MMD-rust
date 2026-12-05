@@ -11,6 +11,8 @@ import com.shiroha.mmdskin.model.runtime.ScriptedModelStateClient;
 import com.shiroha.mmdskin.render.bootstrap.ClientRenderRuntime;
 import com.shiroha.mmdskin.render.pipeline.EyeTrackingHelper;
 import net.minecraftforge.client.event.ClientPlayerNetworkEvent;
+import net.minecraftforge.client.event.RegisterClientCommandsEvent;
+import net.minecraft.commands.Commands;
 
 import net.minecraftforge.api.distmarker.Dist;
 import net.minecraftforge.client.event.EntityRenderersEvent;
@@ -52,6 +54,12 @@ public class MmdSkinForgeClient {
                 model.getQuads(state, side, random, ModelData.EMPTY, null));
         MmdSkinConfig.init();
         MmdSkinClient.initClient();
+        MinecraftForge.EVENT_BUS.addListener((RegisterClientCommandsEvent commands) ->
+                commands.getDispatcher().register(Commands.literal("mmdreload").executes(context -> {
+                    var message = MmdSkinClient.reloadLocalModels();
+                    context.getSource().sendSuccess(() -> message, false);
+                    return 1;
+                })));
         MmdSkinRegisterClient.Register();
         MinecraftForge.EVENT_BUS.register(new MobReplacementRenderEventHandler());
         MinecraftForge.EVENT_BUS.register(new MaidRenderEventHandler());

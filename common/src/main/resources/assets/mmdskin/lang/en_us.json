@@ -1,4 +1,5 @@
 {
+  "commands.mmdskin.reload_local": "Reloaded local MmdSkin models and animations.",
   "key.mmdskin.body_interaction": "Interact with nearby PMX models",
   "gui.mmdskin.body.no_target": "Equip a PMX model or move within reach of a visible PMX entity",
   "gui.mmdskin.stage.pause": "Pause",
