@@ -158,6 +158,8 @@ public final class BodyInteractionScreen extends CursorOnlyScreen implements Mod
     @Override protected void interfaceVisibilityChanged() { ModelPartPicker.clearSelection(this); }
     @Override public boolean isPauseScreen() { return false; }
     @Override public SkinEditorCamera editorCamera() { return camera; }
+    /** The interaction subject that this screen was opened for, including hotkey fallback selection. */
+    public UUID focusEntityId() { return camera.subjectId(); }
     @Override public boolean isClayMode() { return pulling; }
     @Override public boolean grabsModel(long model) { return model == handle && start != null; }
     public boolean canPick(long model) { return nearby.containsKey(model); }

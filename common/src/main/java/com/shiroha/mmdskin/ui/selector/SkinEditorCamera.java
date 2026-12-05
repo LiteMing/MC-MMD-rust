@@ -18,6 +18,7 @@ public final class SkinEditorCamera {
     private boolean initialized;
 
     SkinEditorCamera(UUID subjectId) { this.subjectId = subjectId; }
+    UUID subjectId() { return subjectId; }
 
     void open(Minecraft mc) {
         if (previousView == null && mc.options.getCameraType().isFirstPerson()) {
