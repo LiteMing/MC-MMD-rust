@@ -36,6 +36,10 @@ public class ConfigManager {
         return provider == null || provider.isOwnPlayerMmdRenderingEnabled();
     }
 
+    public static boolean hideOwnModelWhenTouchingOthers() {
+        return provider == null || provider.hideOwnModelWhenTouchingOthers();
+    }
+
     public static boolean isOtherPlayersMmdRenderingEnabled() {
         return provider == null || provider.isOtherPlayersMmdRenderingEnabled();
     }
@@ -299,6 +303,7 @@ public class ConfigManager {
 
     public interface IConfigProvider extends IRenderConfig, IToonConfig, IPhysicsConfig, IVRConfig {
         default boolean isOwnPlayerMmdRenderingEnabled() { return true; }
+        default boolean hideOwnModelWhenTouchingOthers() { return true; }
         default boolean isOtherPlayersMmdRenderingEnabled() { return true; }
         String getMobModelReplacement(String entityTypeId);
     }

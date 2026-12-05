@@ -51,6 +51,13 @@ public class ModConfigScreen {
             .build());
 
         renderCategory.addEntry(entryBuilder
+            .startBooleanToggle(Component.translatable("gui.mmdskin.mod_settings.hide_own_model_when_touching_others"),
+                data.hideOwnModelWhenTouchingOthers)
+            .setDefaultValue(true)
+            .setSaveConsumer(value -> data.hideOwnModelWhenTouchingOthers = value)
+            .build());
+
+        renderCategory.addEntry(entryBuilder
             .startBooleanToggle(
                 Component.translatable("gui.mmdskin.mod_settings.render_other_players_mmd"),
                 data.renderOtherPlayersMmdEnabled)

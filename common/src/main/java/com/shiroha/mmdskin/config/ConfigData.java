@@ -25,6 +25,7 @@ public class ConfigData {
     public int modelPoolMaxCount = 20;
     public boolean mmdShaderEnabled = false;
     public boolean renderOwnPlayerMmdEnabled = true;
+    public boolean hideOwnModelWhenTouchingOthers = true;
     public boolean renderOtherPlayersMmdEnabled = true;
 
     public boolean gpuSkinningEnabled = false;

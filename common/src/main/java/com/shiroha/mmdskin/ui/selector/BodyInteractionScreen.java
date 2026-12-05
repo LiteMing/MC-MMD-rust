@@ -3,21 +3,25 @@ package com.shiroha.mmdskin.ui.selector;
 import com.shiroha.mmdskin.NativeFunc;
 import com.shiroha.mmdskin.api.BodyContactWatch;
 import com.shiroha.mmdskin.api.BodyInteractionApi;
+import com.shiroha.mmdskin.config.ConfigManager;
 import com.shiroha.mmdskin.api.BodyInteractionApi.Point;
 import com.shiroha.mmdskin.api.BodyInteractionApi.Sample;
 import com.shiroha.mmdskin.entity.ModelEntityTarget;
 import com.shiroha.mmdskin.entity.NearbyMmdEntities;
 import com.shiroha.mmdskin.player.render.ModelGrabController;
 import com.shiroha.mmdskin.render.backend.BaseModelInstance;
+import com.shiroha.mmdskin.render.scene.RenderScene;
 import com.shiroha.mmdskin.render.shader.ModelPartPicker;
 import com.shiroha.mmdskin.ui.CursorOnlyScreen;
 import com.shiroha.mmdskin.util.KeyMappingUtil;
 import net.minecraft.client.KeyMapping;
+import net.minecraft.Util;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.world.phys.EntityHitResult;
 import net.minecraft.world.phys.Vec3;
 import org.joml.Matrix4f;
@@ -49,6 +53,7 @@ public final class BodyInteractionScreen extends CursorOnlyScreen implements Mod
     private long handle;
     private ModelEntityTarget selection;
     private ModelEntityTarget interactionTarget;
+    private final LocalModelFade localModelFade = new LocalModelFade();
     private final ClientLevel level;
     private final SkinEditorCamera camera;
     private final MorphDragGesture morph = new MorphDragGesture(this);
@@ -126,6 +131,7 @@ public final class BodyInteractionScreen extends CursorOnlyScreen implements Mod
         this.nearby.putAll(nearby);
         this.camera = new SkinEditorCamera(focus.uuid());
         this.interactionTarget = focus;
+        localModelFade.select(focus.uuid(), mc.player.getUUID(), Util.getMillis());
     }
 
     public static void openFromHotkey(Minecraft mc) {
@@ -208,6 +214,31 @@ public final class BodyInteractionScreen extends CursorOnlyScreen implements Mod
     @Override public SkinEditorCamera editorCamera() { return camera; }
     /** The interaction subject that this screen was opened for, including hotkey fallback selection. */
     public UUID focusEntityId() { return camera.subjectId(); }
+
+    public static float localModelOpacity(Entity entity, RenderScene scene) {
+        var mc = Minecraft.getInstance();
+        if (!(mc.screen instanceof BodyInteractionScreen body) || entity != mc.player
+                || scene == null || !scene.isWorldScene() || !ConfigManager.hideOwnModelWhenTouchingOthers()) {
+            return 1.0f;
+        }
+        return body.localModelFade.opacity(Util.getMillis());
+    }
+
+    static final class LocalModelFade {
+        private static final float DURATION_MS = 500.0f;
+        private boolean hiding;
+        private long start;
+
+        void select(UUID target, UUID player, long now) {
+            boolean hide = !player.equals(target);
+            if (hide && !hiding) start = now;
+            hiding = hide;
+        }
+
+        float opacity(long now) {
+            return hiding ? 1.0f - net.minecraft.util.Mth.clamp((now - start) / DURATION_MS, 0.0f, 1.0f) : 1.0f;
+        }
+    }
 
     /** Client-thread identifier for the current contact attempt, or zero before the first gesture. */
     public long contactAttempt() { return attempt.id; }
@@ -328,6 +359,7 @@ public final class BodyInteractionScreen extends CursorOnlyScreen implements Mod
 
     private void watchTarget(ModelEntityTarget target) {
         interactionTarget = target;
+        localModelFade.select(target.uuid(), minecraft.player.getUUID(), Util.getMillis());
         if (watch != null && target.uuid().equals(watch.target())) return;
         stopWatching();
         watch = new BodyContactWatch.Request(ContactAttempt.nextId(), target.uuid());

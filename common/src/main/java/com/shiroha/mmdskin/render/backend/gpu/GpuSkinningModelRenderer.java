@@ -1,6 +1,7 @@
 package com.shiroha.mmdskin.render.backend.gpu;
 
 import com.shiroha.mmdskin.render.shader.ModelPartPicker;
+import com.shiroha.mmdskin.ui.selector.BodyInteractionScreen;
 import com.shiroha.mmdskin.render.shader.EntityOutlineMask;
 
 import com.mojang.blaze3d.platform.GlStateManager;
@@ -291,7 +292,8 @@ final class GpuSkinningModelRenderer {
         target.shaderProgram = shader.getId();
 
         float colorFactor = irisActive ? 1.0f : light.intensity();
-        RenderSystem.setShaderColor(colorFactor, colorFactor, colorFactor, 1.0f);
+        float alpha = irisMaterial == null ? BodyInteractionScreen.localModelOpacity(entity, scene) : 1.0f;
+        RenderSystem.setShaderColor(colorFactor, colorFactor, colorFactor, alpha);
 
         target.setUniforms(shader, target.currentDeliverStack);
         shader.apply();

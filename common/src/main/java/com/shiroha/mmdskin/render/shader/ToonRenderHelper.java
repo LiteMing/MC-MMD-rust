@@ -16,6 +16,7 @@ import org.apache.logging.log4j.Logger;
 import com.shiroha.mmdskin.render.material.ModelMaterial;
 import com.shiroha.mmdskin.render.backend.BaseModelInstance;
 import com.shiroha.mmdskin.render.scene.RenderScene;
+import com.shiroha.mmdskin.ui.selector.BodyInteractionScreen;
 import net.minecraft.world.entity.Entity;
 import org.joml.Matrix3f;
 import org.joml.Matrix4f;
@@ -62,6 +63,14 @@ public class ToonRenderHelper {
 
     public static CameraFadeParams cameraFadeParams(BaseModelInstance model, Entity entity, RenderScene scene,
                                                     java.nio.FloatBuffer modelView, int gpuBones, int gpuMorphs) {
+        CameraFadeParams camera = proximityFade(model, entity, scene, modelView, gpuBones, gpuMorphs);
+        float touchAlpha = BodyInteractionScreen.localModelOpacity(entity, scene);
+        return touchAlpha < camera.entityAlpha()
+                ? new CameraFadeParams(camera.nearStart(), camera.nearEnd(), touchAlpha) : camera;
+    }
+
+    private static CameraFadeParams proximityFade(BaseModelInstance model, Entity entity, RenderScene scene,
+                                                 java.nio.FloatBuffer modelView, int gpuBones, int gpuMorphs) {
         if (!ConfigManager.isCameraProximityFadeEnabled() || scene == null || !scene.isWorldScene()
                 || entity == null || model.isVrActive()) {
             return CameraFadeParams.DISABLED;

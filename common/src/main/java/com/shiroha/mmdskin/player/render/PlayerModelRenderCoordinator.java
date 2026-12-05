@@ -4,6 +4,7 @@ package com.shiroha.mmdskin.player.render;
 import com.shiroha.mmdskin.stage.client.StageActorPlacement;
 
 import com.mojang.blaze3d.systems.RenderSystem;
+import com.shiroha.mmdskin.ui.selector.BodyInteractionScreen;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.shiroha.mmdskin.config.ModelConfigManager;
 import com.shiroha.mmdskin.config.ConfigManager;
@@ -45,6 +46,9 @@ public final class PlayerModelRenderCoordinator {
         ModelInstance model = modelData.modelInstance();
         if (InventoryRenderHelper.isRenderingPreview()) {
             return renderInventory(player, tickDelta, matrixStack, vertexConsumers, packedLight, modelData);
+        }
+        if (BodyInteractionScreen.localModelOpacity(player, RenderScene.WORLD) == 0.0f) {
+            return PlayerRenderAction.CANCEL;
         }
         VrRuntimePort vrRuntime = FirstPersonManager.vrRuntime();
 

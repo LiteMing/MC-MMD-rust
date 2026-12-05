@@ -1,6 +1,7 @@
 package com.shiroha.mmdskin.render.backend.opengl;
 
 import com.shiroha.mmdskin.render.shader.ModelPartPicker;
+import com.shiroha.mmdskin.ui.selector.BodyInteractionScreen;
 import com.shiroha.mmdskin.render.shader.EntityOutlineMask;
 
 import com.mojang.blaze3d.platform.GlStateManager;
@@ -129,7 +130,12 @@ final class OpenGlModelRenderer {
                                        RenderScene scene, float pitch, org.joml.Quaternionfc glideRotation) {
         boolean irisActive = IrisCompat.isIrisShaderActive();
         float colorFactor = irisActive ? 1.0f : light.intensity();
-        RenderSystem.setShaderColor(colorFactor, colorFactor, colorFactor, 1.0f);
+        ShaderInstance shader = RenderSystem.getShader();
+        IrisEntityMaterial irisMaterial = irisActive && !IrisCompat.isRenderingShadows() && shader != null
+                && ClientRenderRuntime.get().renderBackendRegistry().shaderPipelineMode() == 0
+                ? IrisEntityMaterial.forShader(shader) : null;
+        float alpha = irisMaterial == null ? BodyInteractionScreen.localModelOpacity(entity, scene) : 1.0f;
+        RenderSystem.setShaderColor(colorFactor, colorFactor, colorFactor, alpha);
 
         if (!bindActiveShader(target, deliverStack)) {
             RenderSystem.setShaderColor(1.0f, 1.0f, 1.0f, 1.0f);
@@ -145,9 +151,6 @@ final class OpenGlModelRenderer {
         RenderSystem.blendEquation(GL46C.GL_FUNC_ADD);
         RenderSystem.blendFunc(GlStateManager.SourceFactor.SRC_ALPHA, GlStateManager.DestFactor.ONE_MINUS_SRC_ALPHA);
 
-        ShaderInstance shader = RenderSystem.getShader();
-        IrisEntityMaterial irisMaterial = irisActive && !IrisCompat.isRenderingShadows()
-                && shader != null && shader.getId() == target.shaderProgram ? IrisEntityMaterial.forShader(shader) : null;
         int blockLight = irisMaterial == null ? light.fallbackBlockLight() : light.blockLight();
         uploadDynamicBuffers(target, blockLight, light.skyLight(), light.skyDarken(), irisActive);
         uploadMatrixUniforms(target, deliverStack);
