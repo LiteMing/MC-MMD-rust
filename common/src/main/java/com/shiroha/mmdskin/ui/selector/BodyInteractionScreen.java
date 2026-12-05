@@ -54,24 +54,46 @@ public final class BodyInteractionScreen extends CursorOnlyScreen implements Mod
 
     public record SurfacePoint(LivingEntity entity, String modelId, String modelFolder, Vec3 local, Vec3 world) {}
 
+    /** Position on the deformed mesh in model units, and the same pixel in world coordinates. */
+    public record ModelSurface(LivingEntity entity, String modelId, Vec3 modelPosition, Vec3 world, int material) {}
+
+    public boolean pickSurface(double x, double y, Consumer<ModelSurface> callback) {
+        return requestSurface(x, y, (entity, actor, hit) -> callback.accept(hit == null ? null :
+                new ModelSurface(entity, actor.modelName(), new Vec3(hit.surface().modelPosition()),
+                        hit.position(), hit.material())));
+    }
+
     /** Asynchronous visible pixel, relative to an evaluated bone, and in Minecraft world coordinates. */
     public boolean pickSurface(String boneName, double x, double y, Consumer<SurfacePoint> callback) {
-        if (minecraft.screen != this || cursorOnly() || start != null || morph.active()) return false;
-        return ModelPartPicker.requestSurface(this, x, y, hit -> {
+        return requestSurface(x, y, (entity, actor, hit) -> {
             SurfacePoint point = null;
-            if (minecraft.screen == this && hit != null && hit.surface() != null && hit.position() != null) {
-                long model = hit.surface().model();
-                var actor = nearby.get(model);
-                if (actor != null && level.getEntity(actor.entityId()) instanceof LivingEntity entity
-                        && entity.getUUID().equals(actor.uuid())
-                        && NativeFunc.GetInst().GetBoneTransform(model, boneName, matrix)) {
-                    var local = new Matrix4f().set(matrix).invert().transformPosition(hit.surface().modelPosition());
-                    if (local.isFinite()) point = new SurfacePoint(entity, actor.modelName(),
-                            com.shiroha.mmdskin.asset.catalog.ModelCatalogEntry.folderNameForId(actor.modelName()),
-                            new Vec3(local), hit.position());
-                }
+            if (hit != null && NativeFunc.GetInst().GetBoneTransform(hit.surface().model(), boneName, matrix)) {
+                var local = new Matrix4f().set(matrix).invert().transformPosition(hit.surface().modelPosition());
+                if (local.isFinite()) point = new SurfacePoint(entity, actor.modelName(),
+                        com.shiroha.mmdskin.asset.catalog.ModelCatalogEntry.folderNameForId(actor.modelName()),
+                        new Vec3(local), hit.position());
             }
             callback.accept(point);
+        });
+    }
+
+    @FunctionalInterface
+    private interface SurfaceCallback {
+        void accept(LivingEntity entity, ModelEntityTarget actor, ModelPartPicker.Hit hit);
+    }
+
+    private boolean requestSurface(double x, double y, SurfaceCallback callback) {
+        if (minecraft.screen != this || cursorOnly() || start != null || morph.active()) return false;
+        return ModelPartPicker.requestSurface(this, x, y, hit -> {
+            if (minecraft.screen == this && hit != null && hit.surface() != null && hit.position() != null) {
+                var actor = nearby.get(hit.surface().model());
+                if (actor != null && level.getEntity(actor.entityId()) instanceof LivingEntity entity
+                        && entity.getUUID().equals(actor.uuid())) {
+                    callback.accept(entity, actor, hit);
+                    return;
+                }
+            }
+            callback.accept(null, null, null);
         });
     }
 
