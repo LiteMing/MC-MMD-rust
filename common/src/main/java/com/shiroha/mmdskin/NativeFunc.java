@@ -335,6 +335,7 @@ public class NativeFunc {
     public native boolean GetBoneTransformByIndex(long model, int index, float[] matrix);
 
     public native void SetModelMorphOverride(long model, int index, float weight);
+    public native float GetModelMorphOverride(long model, int index);
     public native void SetModelMorphPreview(long model, String[] names, float[] weights);
 
     public native void SetMorphWeight(long model, int index, float weight);

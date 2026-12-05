@@ -1,7 +1,9 @@
 package com.shiroha.mmdskin.api;
 
 import java.util.*;
+import java.util.function.BiPredicate;
 import java.util.function.Consumer;
+import java.util.function.Predicate;
 import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
@@ -9,10 +11,12 @@ import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Player;
 import org.apache.logging.log4j.LogManager;
 
-/** Server-thread contact observations. Geometry and names are measured on the rendering client. */
+/** Contact admission and server-thread observations. Geometry and names are measured on the rendering client. */
 public final class BodyInteractionApi {
     public static final double REACH = 4;
     private static final Map<String, Consumer<Map<String,Object>>> listeners = new LinkedHashMap<>();
+    private static final Map<String, BiPredicate<UUID, UUID>> serverGuards = new LinkedHashMap<>();
+    private static final Map<String, Predicate<UUID>> clientGuards = new LinkedHashMap<>();
     private static final Map<UUID, Active> active = new HashMap<>();
     private static final Map<UUID, BeginWindow> starts = new HashMap<>();
     private BodyInteractionApi() {}
@@ -66,12 +70,14 @@ public final class BodyInteractionApi {
 
     static final class Active {
         final LivingEntity target;
+        final UUID targetId;
         final UUID gestureId = UUID.randomUUID();
         Sample sample, published;
         int tick;
 
-        Active(LivingEntity target, Sample begin, int tick) {
+        Active(LivingEntity target, UUID targetId, Sample begin, int tick) {
             this.target = target;
+            this.targetId = targetId;
             this.sample = this.published = begin;
             this.tick = tick;
         }
@@ -103,6 +109,51 @@ public final class BodyInteractionApi {
         listeners.put(Objects.requireNonNull(id), Objects.requireNonNull(listener));
     }
     public static synchronized void unregister(String id) { listeners.remove(id); }
+
+    /** Runs on the server thread with the initiating player and resolved target entity UUIDs. */
+    public static synchronized void registerServerContactGuard(String id, BiPredicate<UUID, UUID> guard) {
+        serverGuards.put(Objects.requireNonNull(id), Objects.requireNonNull(guard));
+    }
+
+    public static synchronized void unregisterServerContactGuard(String id) { serverGuards.remove(id); }
+
+    /**
+     * Runs on the client thread with the target UUID from the visible mesh hit.
+     * Return false while waiting for any external authorization. The client retries a held gesture;
+     * a false result during an active gesture ends it. All registered guards must allow contact.
+     */
+    public static synchronized void registerClientContactGuard(String id, Predicate<UUID> guard) {
+        clientGuards.put(Objects.requireNonNull(id), Objects.requireNonNull(guard));
+    }
+
+    public static synchronized void unregisterClientContactGuard(String id) { clientGuards.remove(id); }
+
+    /** Called by the gesture controller before deformation and while maintaining contact. */
+    public static boolean allowsClientContact(UUID target) {
+        List<Predicate<UUID>> guards;
+        synchronized (BodyInteractionApi.class) { guards = List.copyOf(clientGuards.values()); }
+        return allAllow(guards, guard -> guard.test(target));
+    }
+
+    private static boolean allowsServerContact(UUID player, UUID target) {
+        List<BiPredicate<UUID, UUID>> guards;
+        synchronized (BodyInteractionApi.class) { guards = List.copyOf(serverGuards.values()); }
+        return allAllow(guards, guard -> guard.test(player, target));
+    }
+
+    private static <T> boolean allAllow(List<T> guards, Predicate<T> test) {
+        boolean allowed = true;
+        for (T guard : guards) {
+            try {
+                allowed &= test.test(guard);
+            } catch (RuntimeException error) {
+                LogManager.getLogger().warn("Body interaction contact guard failed", error);
+                allowed = false;
+            }
+        }
+        return allowed;
+    }
+
     public static List<Map<String,Object>> contacts(String npcUuid) {
         return active.entrySet().stream().filter(e -> e.getValue().sample.npc.toString().equals(npcUuid))
                 .map(e -> e.getValue().describe(e.getKey(), e.getValue().sample.phase, false)).toList();
@@ -117,20 +168,30 @@ public final class BodyInteractionApi {
             if (previous != null && previous.sample.npc.equals(sample.npc)) end(id);
             return;
         }
-        receiveReachable(id, target, sample, tick);
+        receiveReachable(id, target, target.getUUID(), sample, tick);
     }
 
-    static void receiveReachable(UUID id, LivingEntity target, Sample sample, int tick) {
+    static void receiveReachable(UUID id, LivingEntity target, UUID targetId, Sample sample, int tick) {
         Active previous = active.get(id);
         if ("begin".equals(sample.phase)) {
-            if (previous != null && sameContact(previous.sample, sample)) return;
+            if (previous != null && previous.target == target && previous.targetId.equals(targetId)
+                    && sameContact(previous.sample, sample)) {
+                if (!allowsServerContact(id, targetId)) end(id);
+                return;
+            }
             if (!starts.computeIfAbsent(id, unused -> new BeginWindow()).take(tick)) return;
+            if (!allowsServerContact(id, targetId)) return;
             end(id);
-            var contact = new Active(target, sample, tick);
+            var contact = new Active(target, targetId, sample, tick);
             active.put(id, contact);
             publish(contact.next(id, "begin", true));
         } else {
-            if (previous == null || previous.target != target || !sameContact(previous.sample, sample)) return;
+            if (previous == null || previous.target != target || !previous.targetId.equals(targetId)
+                    || !sameContact(previous.sample, sample)) return;
+            if (!allowsServerContact(id, targetId)) {
+                end(id);
+                return;
+            }
             if ("end".equals(sample.phase)) {
                 active.remove(id);
                 previous.measure(sample, tick);
@@ -156,12 +217,18 @@ public final class BodyInteractionApi {
     public static void tick(MinecraftServer server) {
         for (UUID id : List.copyOf(active.keySet())) {
             var contact = active.get(id);
-            var player = server.getPlayerList().getPlayer(id);
             if (contact == null) continue;
-            if (player == null || server.getTickCount() - contact.tick > 20 || !canReach(player, contact.target)) end(id);
-            else publish(contact.next(id, "update", contact.sample != contact.published));
+            var player = server.getPlayerList().getPlayer(id);
+            maintain(id, server.getTickCount(), player != null && canReach(player, contact.target));
         }
         starts.entrySet().removeIf(e -> server.getTickCount() - e.getValue().tick > 20);
+    }
+
+    static void maintain(UUID id, int tick, boolean reachable) {
+        var contact = active.get(id);
+        if (contact == null) return;
+        if (!reachable || tick - contact.tick > 20 || !allowsServerContact(id, contact.targetId)) end(id);
+        else publish(contact.next(id, "update", contact.sample != contact.published));
     }
     public static void clear() {
         for (UUID id : List.copyOf(active.keySet())) end(id);

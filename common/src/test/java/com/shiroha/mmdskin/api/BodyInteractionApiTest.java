@@ -46,11 +46,11 @@ class BodyInteractionApiTest {
             var self = new Sample(player, "stroke", "begin", "same-pmx", "cloth", "arm", "", 0, 0, hat, hat);
             var other = new Sample(npc, "stroke", "begin", "same-pmx", "cloth", "arm", "", 0, 0, hat, hat);
             var releaseSelf = new Sample(player, "stroke", "end", "same-pmx", "cloth", "arm", "", 0, 0, hat, hat);
-            BodyInteractionApi.receiveReachable(player, null, self, 50);
-            BodyInteractionApi.receiveReachable(player, null, releaseSelf, 50);
-            BodyInteractionApi.receiveReachable(player, null, other, 50);
-            BodyInteractionApi.receiveReachable(player, null, other, 50);
-            BodyInteractionApi.receiveReachable(player, null, releaseSelf, 51);
+            BodyInteractionApi.receiveReachable(player, null, player, self, 50);
+            BodyInteractionApi.receiveReachable(player, null, player, releaseSelf, 50);
+            BodyInteractionApi.receiveReachable(player, null, npc, other, 50);
+            BodyInteractionApi.receiveReachable(player, null, npc, other, 50);
+            BodyInteractionApi.receiveReachable(player, null, player, releaseSelf, 51);
             assertEquals(java.util.List.of("begin", "end", "begin"),
                     events.stream().map(e -> e.get("phase")).toList());
             assertEquals(java.util.List.of(player.toString(), player.toString(), npc.toString()),
@@ -64,6 +64,65 @@ class BodyInteractionApiTest {
             BodyInteractionApi.unregister("test:actor-switch");
             BodyInteractionApi.clear();
         }
+    }
+
+    @Test void deniedServerContactNeverBeginsAndRevocationEndsAnAcceptedContactOnce() {
+        String id = "test:server-contact";
+        var events = new java.util.ArrayList<java.util.Map<String, Object>>();
+        var authorized = new java.util.HashSet<UUID>();
+        var checked = new java.util.ArrayList<UUID>();
+        BodyInteractionApi.register(id, events::add);
+        BodyInteractionApi.registerServerContactGuard(id, (actor, target) -> {
+            assertEquals(player, actor);
+            checked.add(target);
+            return authorized.contains(target);
+        });
+        try {
+            var first = pull("begin", hat, hat);
+            var second = new Sample(player, first.gesture(), "begin", first.model(), first.material(),
+                    first.bone(), first.morph(), 0, 0, hat, hat);
+            BodyInteractionApi.receiveReachable(player, null, npc, first, 10);
+            assertTrue(events.isEmpty());
+            authorized.add(npc);
+            BodyInteractionApi.receiveReachable(player, null, npc, first, 11);
+            BodyInteractionApi.receiveReachable(player, null, player, second, 11);
+            assertEquals(java.util.List.of(npc, npc, player), checked);
+            assertEquals(1, events.size());
+            authorized.remove(npc);
+            BodyInteractionApi.maintain(player, 12, true);
+            BodyInteractionApi.receiveReachable(player, null, npc, pull("update", hat, hat), 13);
+            BodyInteractionApi.receiveReachable(player, null, npc, pull("end", hat, hat), 13);
+            BodyInteractionApi.maintain(player, 13, true);
+            assertEquals(java.util.List.of("begin", "end"), events.stream().map(e -> e.get("phase")).toList());
+            assertEquals(events.get(0).get("gestureId"), events.get(1).get("gestureId"));
+            assertTrue(BodyInteractionApi.contacts(npc.toString()).isEmpty());
+        } finally {
+            BodyInteractionApi.unregister(id);
+            BodyInteractionApi.unregisterServerContactGuard(id);
+            BodyInteractionApi.clear();
+        }
+    }
+
+    @Test void clientGuardsCanDenyWhileAwaitingApprovalAndMustCheckTheNewTarget() {
+        String id = "test:client-contact";
+        var authorized = new java.util.HashSet<UUID>();
+        var checked = new java.util.ArrayList<UUID>();
+        BodyInteractionApi.registerClientContactGuard(id, target -> {
+            checked.add(target);
+            return authorized.contains(target);
+        });
+        try {
+            assertFalse(BodyInteractionApi.allowsClientContact(npc));
+            authorized.add(npc);
+            assertTrue(BodyInteractionApi.allowsClientContact(npc));
+            assertFalse(BodyInteractionApi.allowsClientContact(player));
+            authorized.remove(npc);
+            assertFalse(BodyInteractionApi.allowsClientContact(npc));
+            assertEquals(java.util.List.of(npc, npc, player, npc), checked);
+        } finally {
+            BodyInteractionApi.unregisterClientContactGuard(id);
+        }
+        assertTrue(BodyInteractionApi.allowsClientContact(npc));
     }
 
     @Test void absentOrStationaryPositionDoesNotAcquireAnEndpoint() {
@@ -89,7 +148,7 @@ class BodyInteractionApiTest {
         var begin = new Sample(npc, "stroke", "begin", "Sanae", "Sode", "Sleeve", "", 0, 0, hat, hat);
         var hair = new Sample(npc, "stroke", "update", "Sanae", "Hair", "Bangs", "", 0, 0, hat, new Point(2, 19, 0));
         assertTrue(BodyInteractionApi.sameContact(begin, hair));
-        var active = new BodyInteractionApi.Active(null, begin, 10);
+        var active = new BodyInteractionApi.Active(null, npc, begin, 10);
         var first = active.next(player, "begin", true);
         active.measure(hair, 11);
         assertEquals(true, active.describe(player, "update", false).get("partChanged"));
@@ -103,7 +162,7 @@ class BodyInteractionApiTest {
         assertEquals(false, held.get("partChanged"));
         assertEquals(11, held.get("sampleTick"));
         assertEquals(first.get("gestureId"), active.next(player, "end", false).get("gestureId"));
-        assertNotEquals(active.gestureId, new BodyInteractionApi.Active(null, begin, 13).gestureId);
+        assertNotEquals(active.gestureId, new BodyInteractionApi.Active(null, npc, begin, 13).gestureId);
     }
 
     @Test void pullsAndMorphAdjustmentsStayOnTheirOriginalPart() {

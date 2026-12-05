@@ -22,7 +22,7 @@ public final class MorphDragGesture {
     private double sampledX, sampledY;
     private List<Component> hoverNames = List.of();
     private final List<Direction> candidates = new ArrayList<>();
-    private boolean active, pending, released;
+    private boolean active, pending, released, awaitingPermission;
     private double startX, startY, x, y;
     private long handle;
     private String modelName, key;
@@ -175,9 +175,15 @@ public final class MorphDragGesture {
         this.y = y;
         if (!active || pending) return;
         double dx = x - startX, dy = y - startY;
+        Direction direction = selected == null ? choose(candidates, dx, dy) : selected;
+        if (direction == null) return;
+        if (owner instanceof BodyInteractionScreen body && !body.allowsSelectedDeformation()) {
+            awaitingPermission = active && !released && selected == null;
+            return;
+        }
+        awaitingPermission = false;
         if (selected == null) {
-            selected = choose(candidates, dx, dy);
-            if (selected == null) return;
+            selected = direction;
             key = NativeFunc.GetInst().GetMorphName(handle, selected.index);
             if (key == null || key.isBlank()) { cancel(); return; }
             if (!com.shiroha.mmdskin.ui.CursorOnlyScreen.active(owner)) {
@@ -190,6 +196,10 @@ public final class MorphDragGesture {
         value = selected.weight(dx, dy);
         NativeFunc.GetInst().SetModelMorphOverride(handle, selected.index, value);
         feedback = Component.literal(key + "  " + Math.round(value * 100) + "%");
+    }
+
+    void retryPermission() {
+        if (awaitingPermission) move(x, y);
     }
 
     public void release(double x, double y) {
@@ -232,7 +242,7 @@ public final class MorphDragGesture {
         if (active && owner instanceof BodyInteractionScreen body) body.releaseMorph();
         if (active) ModelPartPicker.cancel(owner);
         candidates.clear();
-        active = pending = released = false;
+        active = pending = released = awaitingPermission = false;
         selected = null;
         feedback = null;
         onCommit = null;

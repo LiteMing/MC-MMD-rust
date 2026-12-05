@@ -47,8 +47,12 @@ public final class BodyInteractionScreen extends CursorOnlyScreen implements Mod
     private ModelPartPicker.Hit surface;
     private GrabHit grab;
     private int morphIndex = -1;
+    private float previousMorphOverride;
     private boolean endMorphOnDraw;
     private String material = "", bone = "";
+    private UUID checkedTarget;
+    private int checkedTick;
+    private boolean targetAllowed;
 
     public record GrabHit(int bone, int material, Vec3 point, Vec3 local) {}
 
@@ -148,6 +152,8 @@ public final class BodyInteractionScreen extends CursorOnlyScreen implements Mod
             else cancelGesture();
         }
         if (!minecraft.isWindowActive() || (contact != null && minecraft.player.tickCount - lastDraw > 7)) cancelGesture();
+        if (contact != null) allowsDeformation(contact.npc());
+        morph.retryPermission();
         if (sliding() && !released) {
             double x = (1 + cursor.x) * width * 0.5;
             double y = (1 - cursor.y) * height * 0.5;
@@ -172,7 +178,8 @@ public final class BodyInteractionScreen extends CursorOnlyScreen implements Mod
         if (hit == null || hit.surface() == null) return false;
         long picked = hit.surface().model();
         ModelEntityTarget actor = nearby.get(picked);
-        if (actor == null) return false;
+        if (actor == null || !(level.getEntity(actor.entityId()) instanceof LivingEntity entity)
+                || !entity.getUUID().equals(actor.uuid()) || !BodyInteractionApi.canReach(minecraft.player, entity)) return false;
         if (picked != handle || !sameActor(actor, selection)) {
             if (selection != null) leaveSurface();
             handle = picked;
@@ -180,6 +187,31 @@ public final class BodyInteractionScreen extends CursorOnlyScreen implements Mod
             lastDraw = minecraft.player.tickCount;
         }
         return true;
+    }
+
+    /** Called for the resolved entity before writing any deformation. */
+    public boolean allowsDeformation(UUID target) {
+        if (minecraft.screen != this || minecraft.player == null || selection == null
+                || !selection.uuid().equals(target)) return false;
+        int tick = minecraft.player.tickCount;
+        if (tick != checkedTick || !target.equals(checkedTarget)) {
+            boolean allowed = BodyInteractionApi.allowsClientContact(target);
+            if (minecraft.screen != this || selection == null || !selection.uuid().equals(target)) return false;
+            checkedTarget = target;
+            checkedTick = tick;
+            targetAllowed = allowed;
+        }
+        if (!targetAllowed && contact != null) {
+            if (morphIndex >= 0) {
+                NativeFunc.GetInst().SetModelMorphOverride(handle, morphIndex, previousMorphOverride);
+            }
+            cancelGesture();
+        }
+        return targetAllowed;
+    }
+
+    boolean allowsSelectedDeformation() {
+        return selection != null && allowsDeformation(selection.uuid());
     }
     public boolean sliding() { return start != null && !pulling; }
     @Override public Vector2d grabMousePosition(boolean initial) { return initial && pulling ? start : cursor; }
@@ -206,6 +238,10 @@ public final class BodyInteractionScreen extends CursorOnlyScreen implements Mod
     @Override public boolean mouseReleased(double x, double y, int button) {
         if (button == 0 && morph.active()) morph.release(x,y);
         else if (button == 0 && start != null) {
+            if (contact == null && selection != null && selection.uuid().equals(checkedTarget) && !targetAllowed) {
+                cancelGesture();
+                return true;
+            }
             cursor = ndc(x,y);
             released = true;
             waitForReleasePose = pulling;
@@ -274,6 +310,7 @@ public final class BodyInteractionScreen extends CursorOnlyScreen implements Mod
         newStrokePoint = false;
         selection = null;
         handle = 0;
+        checkedTarget = null;
     }
 
     public void lostGrab() {
@@ -320,6 +357,7 @@ public final class BodyInteractionScreen extends CursorOnlyScreen implements Mod
     }
     void startMorph(String name, int index, float before) {
         morphIndex = index;
+        previousMorphOverride = NativeFunc.GetInst().GetModelMorphOverride(handle, index);
         record("adjust",clean(name,128),before,before,null);
     }
 
@@ -378,6 +416,7 @@ public final class BodyInteractionScreen extends CursorOnlyScreen implements Mod
         bone = material = "";
         selection = null;
         handle = 0;
+        checkedTarget = null;
     }
     @Override public void removed() { cancelGesture(); camera.close(minecraft); super.removed(); }
 }

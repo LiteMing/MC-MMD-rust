@@ -2684,6 +2684,13 @@ impl MmdModel {
         self.tick_animation_internal(elapsed, false, physics_fps_cap);
     }
 
+    pub fn model_morph_override(&self, index: usize) -> f32 {
+        self.model_morph_overrides
+            .iter()
+            .find_map(|&(morph, weight)| (morph == index).then_some(weight))
+            .unwrap_or(0.0)
+    }
+
     pub fn set_model_morph_override(&mut self, index: usize, weight: f32) {
         if index >= self.morph_manager.morph_count() { return; }
         let existing = self.model_morph_overrides.iter().position(|(i, _)| *i == index);
@@ -4065,11 +4072,13 @@ mod tests {
 
             model.tick_animation_internal(0.0, cpu_skinning, 0.0);
             assert_eq!(model.morph_manager.get_morph_weight(0), 0.25);
+            assert_eq!(model.model_morph_override(0), 0.0);
 
             model.set_model_morph_override(0, 0.60);
             model.set_model_morph_preview(vec![(0, 0.8)]);
             model.tick_animation_internal(0.0, cpu_skinning, 0.0);
             assert_eq!(model.morph_manager.get_morph_weight(0), 0.8);
+            assert_eq!(model.model_morph_override(0), 0.60);
 
             model.morph_manager.set_morph_weight(0, 0.4);
             model.sync_gpu_morph_weights();
@@ -4087,6 +4096,7 @@ mod tests {
             model.set_model_morph_override(0, 0.0);
             model.tick_animation_internal(0.0, cpu_skinning, 0.0);
             assert_eq!(model.morph_manager.get_morph_weight(0), 0.25);
+            assert_eq!(model.model_morph_override(0), 0.0);
         }
     }
 

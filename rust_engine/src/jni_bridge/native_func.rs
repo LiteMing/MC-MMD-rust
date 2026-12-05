@@ -2523,6 +2523,14 @@ pub extern "system" fn Java_com_shiroha_mmdskin_NativeFunc_CopyBoneWeightsToBuff
 }
 
 #[no_mangle]
+pub extern "system" fn Java_com_shiroha_mmdskin_NativeFunc_GetModelMorphOverride(
+    _env: JNIEnv, _class: JClass, handle: jlong, index: jint,
+) -> jfloat {
+    MODELS.read().unwrap().get(&handle)
+        .map_or(0.0, |model| model.lock().unwrap().model_morph_override(index as usize))
+}
+
+#[no_mangle]
 pub extern "system" fn Java_com_shiroha_mmdskin_NativeFunc_SetModelMorphOverride(
     _env: JNIEnv, _class: JClass, handle: jlong, index: jint, weight: jfloat,
 ) {

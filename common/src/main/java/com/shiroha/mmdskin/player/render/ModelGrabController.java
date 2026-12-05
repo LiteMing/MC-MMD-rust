@@ -321,6 +321,8 @@ public final class ModelGrabController {
                 }
                 return;
             }
+            if (editor instanceof BodyInteractionScreen body
+                    && !body.allowsDeformation(candidate.entity().getUUID())) return;
             lastSeen = System.nanoTime();
             if ((stage != null && stage.isArranging()) || (editor != null && editor.isClayMode())) {
                 previewClay();
