@@ -215,13 +215,20 @@ public final class BodyInteractionScreen extends CursorOnlyScreen implements Mod
     /** The interaction subject that this screen was opened for, including hotkey fallback selection. */
     public UUID focusEntityId() { return camera.subjectId(); }
 
-    public static float localModelOpacity(Entity entity, RenderScene scene) {
+    private static LocalModelFade activeLocalModelFade(Entity entity) {
         var mc = Minecraft.getInstance();
-        if (!(mc.screen instanceof BodyInteractionScreen body) || entity != mc.player
-                || scene == null || !scene.isWorldScene() || !ConfigManager.hideOwnModelWhenTouchingOthers()) {
-            return 1.0f;
-        }
-        return body.localModelFade.opacity(Util.getMillis());
+        return mc.screen instanceof BodyInteractionScreen body && entity == mc.player
+                && ConfigManager.hideOwnModelWhenTouchingOthers() ? body.localModelFade : null;
+    }
+
+    public static boolean hidesVanillaPlayer(Entity entity) {
+        var fade = activeLocalModelFade(entity);
+        return fade != null && fade.hidesVanillaPlayer();
+    }
+
+    public static float localModelOpacity(Entity entity, RenderScene scene) {
+        var fade = scene != null && scene.isWorldScene() ? activeLocalModelFade(entity) : null;
+        return fade == null ? 1.0f : fade.opacity(Util.getMillis());
     }
 
     static final class LocalModelFade {
@@ -237,6 +244,10 @@ public final class BodyInteractionScreen extends CursorOnlyScreen implements Mod
 
         float opacity(long now) {
             return hiding ? 1.0f - net.minecraft.util.Mth.clamp((now - start) / DURATION_MS, 0.0f, 1.0f) : 1.0f;
+        }
+
+        boolean hidesVanillaPlayer() {
+            return hiding;
         }
     }
 

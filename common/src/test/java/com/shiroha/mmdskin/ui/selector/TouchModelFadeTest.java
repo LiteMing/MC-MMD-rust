@@ -29,4 +29,15 @@ class TouchModelFadeTest {
         assertTrue(gson.fromJson("{}", ConfigData.class).hideOwnModelWhenTouchingOthers);
         assertFalse(gson.fromJson("{\"hideOwnModelWhenTouchingOthers\":false}", ConfigData.class).hideOwnModelWhenTouchingOthers);
     }
+
+    @Test void vanillaHidesImmediatelyAndReturnsAsSoonAsSelfIsSelected() {
+        var fade = new BodyInteractionScreen.LocalModelFade();
+        var self = UUID.randomUUID();
+        assertFalse(fade.hidesVanillaPlayer());
+        fade.select(UUID.randomUUID(), self, 100);
+        assertTrue(fade.hidesVanillaPlayer());
+        assertEquals(1f, fade.opacity(100));
+        fade.select(self, self, 101);
+        assertFalse(fade.hidesVanillaPlayer());
+    }
 }
