@@ -1,5 +1,7 @@
 package com.shiroha.mmdskin.render.shader;
 
+import com.shiroha.mmdskin.api.SurfaceOverlayApi;
+import net.minecraft.world.entity.Entity;
 import com.shiroha.mmdskin.config.ConfigManager;
 import com.shiroha.mmdskin.config.ToonStyle;
 import com.shiroha.mmdskin.render.material.ModelMaterial;
@@ -78,6 +80,7 @@ public final class IrisEntityMaterial {
         hasAtlas = location("HasRainAtlas");
         hasReference = location("HasRainReference");
         hasMesh = location("HasRainMesh");
+        overlays = new SurfaceOverlayUniforms(program);
         noRain = location("MaterialNoRain");
         wetness = location("RainWetness");
         droplets = location("RainDroplets");
@@ -242,7 +245,14 @@ public final class IrisEntityMaterial {
         return true;
     }
 
+    private SurfaceOverlayUniforms overlays;
+
+    public void selectSurfaceOverlays(Entity entity, String model) {
+        overlays.select(SurfaceOverlayApi.forDraw(entity), model, entity == null ? 0 : entity.level().getGameTime());
+    }
+
     public void bindMaterial(ModelMaterial material, float opacity) {
+        overlays.bind(material.name);
         glUniform1i(shading, material.faceShading());
         glUniform1i(noRain, material.noRain ? 1 : 0);
         glUniform1i(hasDiffuse, material.tex != 0 ? 1 : 0);

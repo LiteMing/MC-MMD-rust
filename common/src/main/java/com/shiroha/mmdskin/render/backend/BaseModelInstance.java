@@ -428,6 +428,9 @@ public abstract class BaseModelInstance implements ModelInstance {
         playerPmxModelId = playerModelId;
     }
 
+    /** Effective PMX selection, including variants; matches BodyInteractionScreen.ModelSurface.modelId. */
+    public final String surfaceModelId() { return playerPmxModelId; }
+
     public final boolean supportsPmxInteraction() {
         return interactivePmx;
     }

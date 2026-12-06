@@ -29,3 +29,11 @@ Height tiers are `short`, `normal`, and `tall`. The pack can supply a PMX substi
 `private` is the default sharing policy for the model. `relay_allowed` permits a private server to relay the model to a tracking peer when the peer requests it. `public_manifest` is reserved for a future manifest provider. The lightweight Sidecar and active custom VMD use independent asset hashes and size limits.
 
 Set `enablePrivateModelRelay=true` in `<world>/serverconfig/mmdskin-relay.properties` and restart the server to enable PMX relay. `maxModelUploadMiB` defaults to 12 and `perPlayerKiBPerSecond` caps each player’s upload and download bandwidth in increments of 480 KiB/s. The relay normalizes referenced textures to PNG with a 1024-pixel long-edge limit. Downloaded assets live under `3d-skin/net-cache/<sha256>/`, separate from installed models and global animations.
+
+## Local surface color
+
+Client scripts can call `SurfaceOverlayApi.put(entity, model, key, material, priority, x, y, z, rx, ry, rz, rgb, opacity, grain, seed, holdTicks, fadeTicks)`. Use the effective model ID and the PMX material name from the pick. The center comes from `ModelSurface.restPosition()` and radii use undeformed PMX units. Rest positions can be absent when reference geometry is unavailable.
+
+Each patch multiplies the sampled texture color inside a soft ellipsoid before lighting and weather shading. Opacity and grain range from 0 to 1. The seed fixes the grain pattern to the skin. A zero fade duration keeps the patch until cleared. Reusing the same key on the same entity and model updates it. `clear(entity, model, key)` removes one patch. The limit is 16 live patches per entity, ordered by ascending priority and then key. The call returns false when a new patch exceeds this limit or the input is invalid.
+
+The Toon and patched Iris material passes draw overlays. Scripts own persistence and synchronization with other clients.

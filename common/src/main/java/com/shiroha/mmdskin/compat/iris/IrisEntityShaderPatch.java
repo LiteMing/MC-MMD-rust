@@ -78,8 +78,9 @@ public final class IrisEntityShaderPatch {
             String rain = AssetsUtil.getAssetsAsString("shader/rain_surface.glsl");
             String clearcoat = AssetsUtil.getAssetsAsString("shader/rain_clearcoat.glsl");
             String toonRamp = AssetsUtil.getAssetsAsString("shader/toon_ramp.glsl");
+            String overlays = AssetsUtil.getAssetsAsString("shader/surface_overlay.glsl");
             String pbr = AssetsUtil.getAssetsAsString("shader/material_pbr.glsl");
-            if (material == null || rain == null || clearcoat == null || toonRamp == null || pbr == null) {
+            if (material == null || rain == null || clearcoat == null || toonRamp == null || overlays == null || pbr == null) {
                 LOGGER.warn("MMD Iris material shader resources are missing");
                 return null;
             }
@@ -88,7 +89,7 @@ public final class IrisEntityShaderPatch {
             String patchedVertex = patchVertex(vertex, hasUv ? uv.group(1) + ".xy" : "vec2(0.0)");
             String materialSource = material.replace("/* MMD_RAIN_SURFACE */", rain)
                     .replace("/* MMD_RAIN_CLEARCOAT */", clearcoat).replace("/* MMD_TOON_RAMP */", toonRamp)
-                    .replace("/* MMD_PBR */", pbr);
+                    .replace("/* MMD_SURFACE_OVERLAY */", overlays).replace("/* MMD_PBR */", pbr);
             if (!hasUv) materialSource = materialSource.replace("uniform ivec2 mmdPbrMaps;",
                     "const ivec2 mmdPbrMaps = ivec2(0);").replace("texture(mmdEmissionMap, uv)", "vec4(0.0)");
             FragmentHooks hooks = adaptFragment(fragment);

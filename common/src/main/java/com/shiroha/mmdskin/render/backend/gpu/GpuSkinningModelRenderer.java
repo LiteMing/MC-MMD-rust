@@ -1,5 +1,6 @@
 package com.shiroha.mmdskin.render.backend.gpu;
 
+import com.shiroha.mmdskin.api.SurfaceOverlayApi;
 import com.shiroha.mmdskin.render.shader.ModelPartPicker;
 import com.shiroha.mmdskin.ui.selector.BodyInteractionScreen;
 import com.shiroha.mmdskin.render.shader.EntityOutlineMask;
@@ -104,6 +105,7 @@ final class GpuSkinningModelRenderer {
         }
         if (ModelPartPicker.requested(modelHandle, scene)) {
             ModelPartPicker.draw(modelHandle, target.skinnedPositionsBuffer,
+                    target.positionBufferObject,
                     target.skinnedUvBuffer > 0 ? target.skinnedUvBuffer : target.uv0BufferObject,
                     target.drawIndexBuffer(scene, target.indexBufferObject), target.indexElementSize, target.indexType,
                     target.mats, target.subMeshDataBuf, target.subMeshCount, target::effectiveMaterialAlpha,
@@ -366,6 +368,7 @@ final class GpuSkinningModelRenderer {
             if (irisMaterial != null) {
                 var cameraFade = ToonRenderHelper.cameraFadeParams(target, entity, scene, target.modelViewMatBuff,
                         ShaderConstants.MAX_BONES, Math.min(128, target.cachedDispatchParams.morphCount()));
+                irisMaterial.selectSurfaceOverlays(entity, target.surfaceModelId());
                 irisMaterial.begin(target.modelViewMatBuff, target.projMatBuff, target.light0Direction,
                         target.positionBufferObject, water, cameraFade, target.nativeModelHandle(), target.nativeUpdateRevisionValue(), light.statusLight(), light.glowing());
             }
@@ -396,6 +399,10 @@ final class GpuSkinningModelRenderer {
 
     private static void renderToon(GpuSkinningModelInstance target, LightingHelper.LightData light, SurfaceRain water,
                                     RenderScene scene, Entity entity) {
+        if (!SurfaceOverlayApi.forDraw(entity).isEmpty())
+            target.surfaceRain.ensureReferenceBuffer(target.nativeBackendPort(), target.nativeModelHandle(),
+                    target.vertexCount, target.positionBufferObject);
+        GpuSkinningModelInstance.toonShaderCpu.selectSurfaceOverlays(entity, target.surfaceModelId());
         boolean outline = !light.glowing() && GpuSkinningModelInstance.toonConfig.isOutlineEnabled();
         var mainTarget = Minecraft.getInstance().getMainRenderTarget();
         boolean multisampled = ToonMultisampleTarget.begin(mainTarget, outline, target, ShaderConstants.MAX_BONES,

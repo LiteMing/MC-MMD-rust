@@ -19,7 +19,11 @@ import static org.lwjgl.opengl.GL33C.*;
 
 /** A click requests one pixel from the target's next visible world draw. */
 public final class ModelPartPicker {
-    public record Hit(int material, int firstIndex, Vec3 position, MorphSurface surface) {}
+    public record Hit(int material, int firstIndex, Vec3 position, MorphSurface surface, Vec3 restPosition) {
+        public Hit(int material, int firstIndex, Vec3 position, MorphSurface surface) {
+            this(material,firstIndex,position,surface,null);
+        }
+    }
     private record Request(Screen owner, long model, double x, double y, boolean withPosition, boolean morph, Consumer<Hit> callback) {}
     private static Request pending;
     private static Hit closestMorph;
@@ -141,7 +145,7 @@ public final class ModelPartPicker {
             }
             """;
 
-    public static void draw(long model, int positions, int uv, int indices, int indexSize, int indexType,
+    public static void draw(long model, int positions, int reference, int uv, int indices, int indexSize, int indexType,
                             ModelMaterial[] materials, ByteBuffer meshes, int meshCount, AlphaResolver alpha,
                             FloatBuffer view, FloatBuffer projection) {
         var request = pending != null && (pending.model == model || pending.model == 0) ? pending : null;
@@ -156,7 +160,7 @@ public final class ModelPartPicker {
             unavailable = program == 0;
         }
         if (program != 0) {
-            hit = sample(request, model, positions, uv, indices, indexSize, indexType,
+            hit = sample(request, model, positions, reference, uv, indices, indexSize, indexType,
                     materials, meshes, meshCount, alpha, view, projection);
         }
         if (request != null && request.morph) {
@@ -169,7 +173,7 @@ public final class ModelPartPicker {
         return current == null || hit.surface.depth() < current.surface.depth() ? hit : current;
     }
 
-    private static Hit sample(Request request, long model, int positions, int uv, int indices, int indexSize, int indexType,
+    private static Hit sample(Request request, long model, int positions, int reference, int uv, int indices, int indexSize, int indexType,
                               ModelMaterial[] materials, ByteBuffer meshes, int meshCount, AlphaResolver alpha,
                               FloatBuffer view, FloatBuffer projection) {
         try (MemoryStack stack = MemoryStack.stackPush()) {
@@ -286,7 +290,12 @@ public final class ModelPartPicker {
                     surface = MorphSurface.read(model, id.get(1), indexSize, positions, projection, view,
                             (px + 0.5f) * 2 / width - 1, (py + 0.5f) * 2 / height - 1, stack);
                 }
-                return new Hit(id.get(0), id.get(1), position, surface);
+                Vec3 rest = null;
+                if (request.withPosition && surface != null && reference != 0) {
+                    var p = surface.samplePosition(id.get(1), indexSize, reference);
+                    if (p.isFinite()) rest = new Vec3(p);
+                }
+                return new Hit(id.get(0), id.get(1), position, surface, rest);
             } finally {
                 glBindFramebuffer(GL_DRAW_FRAMEBUFFER, draw);
                 glBindFramebuffer(GL_READ_FRAMEBUFFER, read);

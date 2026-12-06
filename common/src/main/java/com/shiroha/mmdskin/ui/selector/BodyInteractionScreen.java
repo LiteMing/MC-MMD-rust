@@ -84,7 +84,10 @@ public final class BodyInteractionScreen extends CursorOnlyScreen implements Mod
     public record SurfacePoint(LivingEntity entity, String modelId, String modelFolder, Vec3 local, Vec3 world) {}
 
     /** Position on the deformed mesh in model units, and the same pixel in world coordinates. */
-    public record ModelSurface(LivingEntity entity, String modelId, Vec3 modelPosition, Vec3 world, int material, String materialName) {
+    public record ModelSurface(LivingEntity entity, String modelId, Vec3 modelPosition, Vec3 world, int material, String materialName, Vec3 restPosition) {
+        public ModelSurface(LivingEntity entity, String modelId, Vec3 modelPosition, Vec3 world, int material, String materialName) {
+            this(entity,modelId,modelPosition,world,material,materialName,null);
+        }
         public ModelSurface(LivingEntity entity, String modelId, Vec3 modelPosition, Vec3 world, int material) {
             this(entity, modelId, modelPosition, world, material, "");
         }
@@ -93,7 +96,7 @@ public final class BodyInteractionScreen extends CursorOnlyScreen implements Mod
     public boolean pickSurface(double x, double y, Consumer<ModelSurface> callback) {
         return requestSurface(x, y, (entity, actor, hit) -> callback.accept(hit == null ? null :
                 new ModelSurface(entity, actor.modelName(), new Vec3(hit.surface().modelPosition()),
-                        hit.position(), hit.material(), NativeFunc.GetInst().GetMaterialName(hit.surface().model(), hit.material()))));
+                        hit.position(), hit.material(), NativeFunc.GetInst().GetMaterialName(hit.surface().model(), hit.material()), hit.restPosition())));
     }
 
     /** Asynchronous visible pixel, relative to an evaluated bone, and in Minecraft world coordinates. */

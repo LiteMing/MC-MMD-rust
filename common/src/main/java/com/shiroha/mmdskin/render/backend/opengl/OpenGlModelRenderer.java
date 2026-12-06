@@ -1,5 +1,6 @@
 package com.shiroha.mmdskin.render.backend.opengl;
 
+import com.shiroha.mmdskin.api.SurfaceOverlayApi;
 import com.shiroha.mmdskin.render.shader.ModelPartPicker;
 import com.shiroha.mmdskin.ui.selector.BodyInteractionScreen;
 import com.shiroha.mmdskin.render.shader.EntityOutlineMask;
@@ -97,7 +98,8 @@ final class OpenGlModelRenderer {
                     target.modelViewMatBuff, target.projMatBuff);
         }
         if (ModelPartPicker.requested(target.nativeModelHandle(), scene)) {
-            ModelPartPicker.draw(target.nativeModelHandle(), target.vertexBufferObject, target.texcoordBufferObject,
+            ModelPartPicker.draw(target.nativeModelHandle(), target.vertexBufferObject,
+                    target.surfaceRain.ensureReferenceBuffer(target.nativeBackendPort(), target.nativeModelHandle(), target.vertexCount, 0), target.texcoordBufferObject,
                     target.drawIndexBuffer(scene, target.indexBufferObject), target.indexElementSize, target.indexType,
                     target.mats, target.subMeshDataBuf, target.subMeshCount, target::effectiveMaterialAlpha,
                     target.modelViewMatBuff, target.projMatBuff);
@@ -164,6 +166,9 @@ final class OpenGlModelRenderer {
                         target.vertexCount, target.mats, target.subMeshDataBuf, target.subMeshCount, target.surfaceRain);
                 SurfaceRain water = updateRain(target, entity, scene, pitch, glideRotation);
                 var cameraFade = ToonRenderHelper.cameraFadeParams(target, entity, scene, target.modelViewMatBuff, 0, 0);
+                if (!SurfaceOverlayApi.forDraw(entity).isEmpty())
+                    target.surfaceRain.ensureReferenceBuffer(target.nativeBackendPort(), target.nativeModelHandle(), target.vertexCount, 0);
+                irisMaterial.selectSurfaceOverlays(entity, target.surfaceModelId());
                 irisMaterial.begin(target.modelViewMatBuff, target.projMatBuff, target.light0Direction,
                         target.surfaceRain.referenceBuffer(), water, cameraFade, target.nativeModelHandle(), target.getNativeUpdateRevision(), light.statusLight(), light.glowing());
             }
@@ -510,6 +515,9 @@ final class OpenGlModelRenderer {
         ToonRenderHelper.resolveNeckFaceBlend(target, target.nativeBackendPort(), target.nativeModelHandle(),
                 target.vertexCount, target.mats, target.subMeshDataBuf, target.subMeshCount, target.surfaceRain);
         SurfaceRain water = updateRain(target, entity, scene, pitch, glideRotation);
+        if (!SurfaceOverlayApi.forDraw(entity).isEmpty())
+            target.surfaceRain.ensureReferenceBuffer(target.nativeBackendPort(), target.nativeModelHandle(), target.vertexCount, 0);
+        OpenGlModelInstance.toonShaderCpu.selectSurfaceOverlays(entity, target.surfaceModelId());
         boolean outline = !light.glowing() && OpenGlModelInstance.toonConfig.isOutlineEnabled();
         var mainTarget = Minecraft.getInstance().getMainRenderTarget();
         boolean multisampled = ToonMultisampleTarget.begin(mainTarget, outline, target, 0, 0, target.mats,

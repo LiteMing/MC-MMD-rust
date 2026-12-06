@@ -50,6 +50,7 @@ float mmdCelFactor = 1.0;
 /* MMD_RAIN_CLEARCOAT */
 /* MMD_TOON_RAMP */
 /* MMD_PBR */
+/* MMD_SURFACE_OVERLAY */
 
 float mmdBayerThreshold(ivec2 pixel) {
     const float bayer[16] = float[16](
@@ -296,6 +297,7 @@ vec4 mmdApplyMaterial(vec4 color) {
         if (coverage <= 0.001) discard;
         color.a = coverage;
     }
+    if (HasRainReference) color.rgb = mmdSurfaceColor(color.rgb,mmdRainData.xyz);
     mmdEmission = mmdReadEmission(mmdMaterialUv, color.rgb * mmdDiffuse);
     if (mmdEntityGlowing) {
         vec3 albedo = clamp(color.rgb * mmdDiffuse, 0.0, 1.0);

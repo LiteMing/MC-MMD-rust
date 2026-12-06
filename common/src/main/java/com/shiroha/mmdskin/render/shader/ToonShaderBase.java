@@ -1,6 +1,8 @@
 package com.shiroha.mmdskin.render.shader;
 
 import com.mojang.blaze3d.systems.RenderSystem;
+import com.shiroha.mmdskin.api.SurfaceOverlayApi;
+import net.minecraft.world.entity.Entity;
 import com.shiroha.mmdskin.config.ConfigManager;
 import com.shiroha.mmdskin.config.ToonStyle;
 import org.joml.Matrix3f;
@@ -30,12 +32,13 @@ public abstract class ToonShaderBase {
         String rainSurface = AssetsUtil.getAssetsAsString("shader/rain_surface.glsl");
         String clearcoat = AssetsUtil.getAssetsAsString("shader/rain_clearcoat.glsl");
         String toonRamp = AssetsUtil.getAssetsAsString("shader/toon_ramp.glsl");
+        String overlays = AssetsUtil.getAssetsAsString("shader/surface_overlay.glsl");
         String pbr = AssetsUtil.getAssetsAsString("shader/material_pbr.glsl");
-        if (body == null || rainSurface == null || clearcoat == null || toonRamp == null || pbr == null) {
+        if (body == null || rainSurface == null || clearcoat == null || toonRamp == null || overlays == null || pbr == null) {
             throw new IllegalStateException("Missing Toon fragment shader resources");
         }
         return body.replace(RAIN_SURFACE_MARKER, rainSurface).replace("/* MMD_RAIN_CLEARCOAT */", clearcoat)
-                .replace("/* MMD_TOON_RAMP */", toonRamp).replace("/* MMD_PBR */", pbr);
+                .replace("/* MMD_TOON_RAMP */", toonRamp).replace("/* MMD_SURFACE_OVERLAY */", overlays).replace("/* MMD_PBR */", pbr);
     }
 
     protected static final String OUTLINE_FRAGMENT_SHADER_BODY =
@@ -193,6 +196,7 @@ public abstract class ToonShaderBase {
         rainUpLocation = GL46C.glGetUniformLocation(mainProgram, "RainUp");
         environmentUpLocation = GL46C.glGetUniformLocation(mainProgram, "EnvironmentUp");
         faceShadingLocation = GL46C.glGetUniformLocation(mainProgram, "FaceShading");
+        overlays = new SurfaceOverlayUniforms(mainProgram);
         materialNoRainLocation = GL46C.glGetUniformLocation(mainProgram, "MaterialNoRain");
         translucentPassLocation = GL46C.glGetUniformLocation(mainProgram, "MaterialPass");
         materialAlphaLocation = GL46C.glGetUniformLocation(mainProgram, "MaterialAlpha");
@@ -276,7 +280,14 @@ public abstract class ToonShaderBase {
         return sampleRainAtlas ? rainAtlas : null;
     }
 
+    private SurfaceOverlayUniforms overlays;
+
+    public void selectSurfaceOverlays(Entity entity, String model) {
+        overlays.select(SurfaceOverlayApi.forDraw(entity), model, entity == null ? 0 : entity.level().getGameTime());
+    }
+
     public void bindMaterial(ModelMaterial material, float alpha) {
+        overlays.bind(material.name);
         GL46C.glUniform1i(faceShadingLocation, material.faceShading());
         GL46C.glUniform1i(materialNoRainLocation, material.noRain ? 1 : 0);
         GL46C.glUniform1f(materialAlphaLocation, alpha);
