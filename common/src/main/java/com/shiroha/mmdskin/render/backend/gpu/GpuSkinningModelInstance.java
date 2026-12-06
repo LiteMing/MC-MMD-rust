@@ -613,11 +613,10 @@ public class GpuSkinningModelInstance extends BaseModelInstance {
     protected void doRenderModel(Entity entityIn,
                                  float entityYaw,
                                  float entityPitch,
-                                 Vector3f entityTrans,
                                  PoseStack deliverStack,
                                  int packedLight,
                                  RenderScene scene, org.joml.Quaternionfc glideRotation) {
-        GpuSkinningModelRenderer.render(this, entityIn, entityYaw, entityPitch, entityTrans, deliverStack, packedLight, scene, glideRotation);
+        GpuSkinningModelRenderer.render(this, entityIn, entityYaw, entityPitch, deliverStack, packedLight, scene, glideRotation);
     }
 
     void updateLocation(int program) {
@@ -659,10 +658,6 @@ public class GpuSkinningModelInstance extends BaseModelInstance {
 
     Quaternionf workingQuaternion() {
         return tempQuat;
-    }
-
-    float modelScaleValue() {
-        return getModelScale();
     }
 
     int materialMorphResultCountValue() {

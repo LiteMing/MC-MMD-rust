@@ -30,7 +30,6 @@ import net.minecraft.client.renderer.texture.TextureManager;
 import net.minecraft.world.entity.Entity;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
-import org.joml.Vector3f;
 import org.lwjgl.opengl.GL46C;
 import org.lwjgl.system.MemoryUtil;
 
@@ -45,7 +44,6 @@ final class GpuSkinningModelRenderer {
                        Entity entityIn,
                        float entityYaw,
                        float entityPitch,
-                       Vector3f entityTrans,
                        PoseStack deliverStack,
                        int packedLight,
                        RenderScene scene,
@@ -61,16 +59,6 @@ final class GpuSkinningModelRenderer {
         float yawRad = entityYaw * ((float) Math.PI / 180F);
         target.light0Direction.rotate(workingQuat.identity().rotateY(yawRad));
         target.light1Direction.rotate(workingQuat.identity().rotateY(yawRad));
-
-        deliverStack.mulPose(workingQuat.identity().rotateY(-yawRad));
-        if (glideRotation == null) {
-            deliverStack.mulPose(workingQuat.identity().rotateX(entityPitch * ((float) Math.PI / 180F)));
-        } else {
-            GpuSkinningModelInstance.rotateGlide(deliverStack, glideRotation);
-        }
-        deliverStack.translate(entityTrans.x, entityTrans.y, entityTrans.z);
-        float baseScale = target.modelScaleValue();
-        deliverStack.scale(baseScale, baseScale, baseScale);
 
         boolean irisActive = IrisCompat.isIrisShaderActive();
         boolean useToon = !irisActive && initializeToonShaderIfNeeded(light.glowing());

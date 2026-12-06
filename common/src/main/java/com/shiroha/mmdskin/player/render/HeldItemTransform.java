@@ -6,11 +6,13 @@ import com.shiroha.mmdskin.NativeFunc;
 import net.minecraft.client.renderer.block.model.ItemTransform;
 import net.minecraft.client.resources.model.BakedModel;
 import net.minecraft.util.Mth;
+import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.item.ItemDisplayContext;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import org.joml.Matrix3f;
 import org.joml.Matrix4f;
+import org.joml.Matrix4fc;
 import org.joml.Quaternionf;
 import org.joml.Vector3f;
 
@@ -51,6 +53,15 @@ final class HeldItemTransform {
     private static final Quaternionf PALM_ROTATION = new Quaternionf();
 
     private HeldItemTransform() {}
+
+    static void applyBlockPitch(PoseStack pose, ItemStack item, Matrix4fc modelPose) {
+        if (item.getItem() instanceof BlockItem) {
+            // Express the model's lateral axis in hand space so the pitch keeps the grip in place.
+            Vector3f pitchAxis = modelPose.transformDirection(1, 0, 0, new Vector3f());
+            pose.last().pose().get3x3(new Matrix3f()).invert().transform(pitchAxis).normalize();
+            if (pitchAxis.isFinite()) pose.mulPose(Axis.of(pitchAxis).rotationDegrees(90));
+        }
+    }
 
     static void apply(PoseStack pose, ItemStack item, BakedModel model, ItemDisplayContext context,
                       boolean left, boolean using, long avatar, Matrix4f grip, float lookYaw, float lookPitch, boolean shieldGuard) {

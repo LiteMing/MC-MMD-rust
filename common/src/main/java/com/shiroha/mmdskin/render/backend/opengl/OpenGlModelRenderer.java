@@ -28,7 +28,6 @@ import net.minecraft.client.renderer.texture.TextureManager;
 import net.minecraft.world.entity.Entity;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
-import org.joml.Vector3f;
 import org.lwjgl.opengl.GL46C;
 import org.lwjgl.system.MemoryUtil;
 
@@ -39,7 +38,7 @@ final class OpenGlModelRenderer {
     }
 
     static void render(OpenGlModelInstance target, Entity entityIn, float entityYaw, float entityPitch,
-                       Vector3f entityTrans, PoseStack deliverStack, int packedLight, RenderScene scene, org.joml.Quaternionfc glideRotation) {
+                       PoseStack deliverStack, int packedLight, RenderScene scene, org.joml.Quaternionfc glideRotation) {
         Minecraft minecraft = Minecraft.getInstance();
         LightingHelper.LightData light = LightingHelper.sampleLight(entityIn, minecraft, packedLight, scene != null && scene.isWorldScene());
         var workingQuat = target.workingQuaternion();
@@ -51,16 +50,6 @@ final class OpenGlModelRenderer {
         float yawRad = entityYaw * ((float) Math.PI / 180F);
         target.light0Direction.rotate(workingQuat.identity().rotateY(yawRad));
         target.light1Direction.rotate(workingQuat.identity().rotateY(yawRad));
-
-        deliverStack.mulPose(workingQuat.identity().rotateY(-yawRad));
-        if (glideRotation == null) {
-            deliverStack.mulPose(workingQuat.identity().rotateX(entityPitch * ((float) Math.PI / 180F)));
-        } else {
-            OpenGlModelInstance.rotateGlide(deliverStack, glideRotation);
-        }
-        deliverStack.translate(entityTrans.x, entityTrans.y, entityTrans.z);
-        float baseScale = target.modelScaleValue();
-        deliverStack.scale(baseScale, baseScale, baseScale);
 
         long materialMorphTimer = RenderPerformanceProfiler.get().startTimer();
         target.loadMaterialMorphResults();

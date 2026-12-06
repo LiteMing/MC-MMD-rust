@@ -139,6 +139,7 @@ public class ItemRenderHelper {
 
         HumanoidArm arm = hand == InteractionHand.MAIN_HAND ? player.getMainArm() : player.getMainArm().getOpposite();
         boolean left = arm == HumanoidArm.LEFT;
+        var modelPose = matrixStack.last().pose();
         matrixStack.pushPose();
         try {
             long avatar = model.modelInstance().modelHandle();
@@ -164,6 +165,7 @@ public class ItemRenderHelper {
             applyConfiguredRotation(matrixStack, player, model, hand);
             float baseScale = (hasGrip ? 7.0f : 10.0f) * resolveItemScale(config.heldItemScale);
             matrixStack.scale(baseScale, baseScale, baseScale);
+            HeldItemTransform.applyBlockPitch(matrixStack, itemStack, modelPose);
 
             ItemDisplayContext displayCtx = left ? ItemDisplayContext.THIRD_PERSON_LEFT_HAND
                     : ItemDisplayContext.THIRD_PERSON_RIGHT_HAND;

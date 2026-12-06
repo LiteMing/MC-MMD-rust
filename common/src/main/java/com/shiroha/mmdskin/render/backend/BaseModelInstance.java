@@ -18,7 +18,9 @@ import com.mojang.blaze3d.platform.Window;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.PoseStack;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.player.AbstractClientPlayer;
 import net.minecraft.client.renderer.ShaderInstance;
+import net.minecraft.util.Mth;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
 import org.apache.logging.log4j.LogManager;
@@ -137,7 +139,7 @@ public abstract class BaseModelInstance implements ModelInstance {
         if (model == 0 || !isReady()) return;
 
         if (context == RenderScene.ITEM) {
-            doRenderModel(entityIn, entityYaw, entityPitch, entityTrans, mat, packedLight, context, glideRotation);
+            drawModel(entityIn, entityYaw, entityPitch, entityTrans, mat, packedLight, context, glideRotation);
             return;
         }
 
@@ -149,7 +151,7 @@ public abstract class BaseModelInstance implements ModelInstance {
             }
             if (IrisCompat.isRenderingShadows()) {
                 lastWorldRenderFrame = RenderPriorityService.get().currentFrameIndex();
-                doRenderModel(entityIn, entityYaw, entityPitch, entityTrans, mat, packedLight, context, glideRotation);
+                drawModel(entityIn, entityYaw, entityPitch, entityTrans, mat, packedLight, context, glideRotation);
                 return;
             }
         } else {
@@ -166,7 +168,7 @@ public abstract class BaseModelInstance implements ModelInstance {
         if (worldDecision.shouldUpdate()) {
             update(shouldDedupFrame(context));
         }
-        doRenderModel(entityIn, entityYaw, entityPitch, entityTrans, mat, packedLight, context, glideRotation);
+        drawModel(entityIn, entityYaw, entityPitch, entityTrans, mat, packedLight, context, glideRotation);
     }
 
     @Override
@@ -339,7 +341,7 @@ public abstract class BaseModelInstance implements ModelInstance {
             if (context != null && context.isWorldScene()) {
                 lastWorldRenderFrame = RenderPriorityService.get().currentFrameIndex();
             }
-            doRenderModel(entityIn, entityYaw, entityPitch, entityTrans, mat, packedLight, context, glideRotation);
+            drawModel(entityIn, entityYaw, entityPitch, entityTrans, mat, packedLight, context, glideRotation);
             return;
         }
         boolean dedupFrame = shouldDedupFrame(context);
@@ -374,10 +376,30 @@ public abstract class BaseModelInstance implements ModelInstance {
                 update(dedupFrame);
             }
         }
-        doRenderModel(entityIn, entityYaw, entityPitch, entityTrans, mat, packedLight, context, glideRotation);
-        if (interactivePmx && context != null && context.isWorldScene()) {
+        boolean drawn = drawModel(entityIn, entityYaw, entityPitch, entityTrans, mat, packedLight, context, glideRotation);
+        if (drawn && interactivePmx && context != null && context.isWorldScene()) {
             PlayerBoneRenderFrame.recordDraw(entityIn, playerPmxModelId, this, mat.last().pose(), context);
         }
+    }
+
+    private boolean drawModel(Entity entity, float yaw, float pitch, Vector3f translation, PoseStack pose,
+                              int light, RenderScene scene, Quaternionfc glideRotation) {
+        // Held items and equipment use the avatar's transformed pose even when its mesh is hidden.
+        pose.mulPose(tempQuat.rotationY(-yaw * Mth.DEG_TO_RAD));
+        if (glideRotation == null) {
+            pose.mulPose(tempQuat.rotationX(pitch * Mth.DEG_TO_RAD));
+        } else {
+            rotateGlide(pose, glideRotation);
+        }
+        pose.translate(translation.x, translation.y, translation.z);
+        float scale = getModelScale();
+        pose.scale(scale, scale, scale);
+
+        if (scene != null && scene.isWorldScene() && entity instanceof AbstractClientPlayer && entity.isInvisible()) {
+            return false;
+        }
+        doRenderModel(entity, yaw, pitch, pose, light, scene, glideRotation);
+        return true;
     }
 
     public final void syncModelMorphPreview(LivingEntity entity) {
@@ -608,7 +630,7 @@ public abstract class BaseModelInstance implements ModelInstance {
     }
 
     protected abstract void doRenderModel(Entity entityIn, float entityYaw, float entityPitch,
-                                           Vector3f entityTrans, PoseStack mat, int packedLight, RenderScene scene,
+                                           PoseStack mat, int packedLight, RenderScene scene,
                                            Quaternionfc glideRotation);
 
     protected abstract void onUpdate(float deltaTime);

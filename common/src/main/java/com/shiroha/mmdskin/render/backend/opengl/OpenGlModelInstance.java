@@ -178,11 +178,10 @@ public class OpenGlModelInstance extends BaseModelInstance {
     protected void doRenderModel(Entity entityIn,
                                  float entityYaw,
                                  float entityPitch,
-                                 Vector3f entityTrans,
                                  PoseStack deliverStack,
                                  int packedLight,
                                  RenderScene scene, org.joml.Quaternionfc glideRotation) {
-        OpenGlModelRenderer.render(this, entityIn, entityYaw, entityPitch, entityTrans, deliverStack, packedLight, scene, glideRotation);
+        OpenGlModelRenderer.render(this, entityIn, entityYaw, entityPitch, deliverStack, packedLight, scene, glideRotation);
     }
 
     void updateLocation(int shaderProgram) {
@@ -241,10 +240,6 @@ public class OpenGlModelInstance extends BaseModelInstance {
 
     Quaternionf workingQuaternion() {
         return tempQuat;
-    }
-
-    float modelScaleValue() {
-        return getModelScale();
     }
 
     void loadMaterialMorphResults() {
