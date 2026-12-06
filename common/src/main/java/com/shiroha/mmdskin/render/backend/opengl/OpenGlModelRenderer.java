@@ -26,6 +26,7 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.ShaderInstance;
 import net.minecraft.client.renderer.texture.TextureManager;
 import net.minecraft.world.entity.Entity;
+import java.nio.ByteBuffer;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.lwjgl.opengl.GL46C;
@@ -42,8 +43,6 @@ final class OpenGlModelRenderer {
         Minecraft minecraft = Minecraft.getInstance();
         LightingHelper.LightData light = LightingHelper.sampleLight(entityIn, minecraft, packedLight, scene != null && scene.isWorldScene());
         var workingQuat = target.workingQuaternion();
-        var nativeBackend = target.nativeBackendPort();
-        long modelHandle = target.nativeModelHandle();
 
         target.light0Direction.set(1.0f, 0.75f, 0.0f).normalize();
         target.light1Direction.set(-1.0f, 0.75f, 0.0f).normalize();
@@ -51,14 +50,7 @@ final class OpenGlModelRenderer {
         target.light0Direction.rotate(workingQuat.identity().rotateY(yawRad));
         target.light1Direction.rotate(workingQuat.identity().rotateY(yawRad));
 
-        long materialMorphTimer = RenderPerformanceProfiler.get().startTimer();
-        target.loadMaterialMorphResults();
-        RenderPerformanceProfiler.get().endTimer(RenderPerformanceProfiler.SECTION_MATERIAL_MORPH_FETCH, materialMorphTimer);
-
-        long subMeshTimer = RenderPerformanceProfiler.get().startTimer();
-        target.subMeshDataBuf.clear();
-        nativeBackend.batchGetSubMeshData(modelHandle, target.subMeshDataBuf);
-        RenderPerformanceProfiler.get().endTimer(RenderPerformanceProfiler.SECTION_SUB_MESH_FETCH, subMeshTimer);
+        prepareMaterials(target);
 
         boolean useToon = !IrisCompat.isIrisShaderActive() && initializeToonShaderIfNeeded(light.glowing());
         if (useToon) {
@@ -79,12 +71,39 @@ final class OpenGlModelRenderer {
         }
     }
 
+    static void renderOutline(OpenGlModelInstance target, Entity entity, PoseStack pose, RenderScene scene) {
+        prepareMaterials(target);
+        int previousBuffer = GL46C.glGetInteger(GL46C.GL_ARRAY_BUFFER_BINDING);
+        try {
+            uploadGeometryIfNeeded(target, false);
+        } finally {
+            GL46C.glBindBuffer(GL46C.GL_ARRAY_BUFFER, previousBuffer);
+        }
+        prepareMatrices(target, pose);
+        drawOutline(target, scene, entity);
+    }
+
+    private static void prepareMaterials(OpenGlModelInstance target) {
+        long materialMorphTimer = RenderPerformanceProfiler.get().startTimer();
+        target.loadMaterialMorphResults();
+        RenderPerformanceProfiler.get().endTimer(RenderPerformanceProfiler.SECTION_MATERIAL_MORPH_FETCH, materialMorphTimer);
+
+        long subMeshTimer = RenderPerformanceProfiler.get().startTimer();
+        target.subMeshDataBuf.clear();
+        target.nativeBackendPort().batchGetSubMeshData(target.nativeModelHandle(), target.subMeshDataBuf);
+        RenderPerformanceProfiler.get().endTimer(RenderPerformanceProfiler.SECTION_SUB_MESH_FETCH, subMeshTimer);
+    }
+
+    private static void drawOutline(OpenGlModelInstance target, RenderScene scene, Entity entity) {
+        EntityOutlineMask.draw(entity, target.vertexBufferObject, target.texcoordBufferObject,
+                target.drawIndexBuffer(scene, target.indexBufferObject), target.indexElementSize, target.indexType,
+                target.mats, target.subMeshDataBuf, target.subMeshCount, target::effectiveMaterialAlpha,
+                target.modelViewMatBuff, target.projMatBuff);
+    }
+
     private static void drawWorldMasks(OpenGlModelInstance target, RenderScene scene, Entity entity, boolean glowing) {
         if (glowing && EntityOutlineMask.available(entity, scene)) {
-            EntityOutlineMask.draw(entity, target.vertexBufferObject, target.texcoordBufferObject,
-                    target.drawIndexBuffer(scene, target.indexBufferObject), target.indexElementSize, target.indexType,
-                    target.mats, target.subMeshDataBuf, target.subMeshCount, target::effectiveMaterialAlpha,
-                    target.modelViewMatBuff, target.projMatBuff);
+            drawOutline(target, scene, entity);
         }
         if (ModelPartPicker.requested(target.nativeModelHandle(), scene)) {
             ModelPartPicker.draw(target.nativeModelHandle(), target.vertexBufferObject,
@@ -192,6 +211,13 @@ final class OpenGlModelRenderer {
 
     private static void uploadDynamicBuffers(OpenGlModelInstance target, int blockLight, int skyLight,
                                              float skyDarken, boolean irisActive) {
+        uploadGeometryIfNeeded(target, true);
+        int blockBrightness = LightingHelper.computeBlockBrightness(blockLight);
+        int skyBrightness = LightingHelper.computeSkyBrightness(skyLight, skyDarken, irisActive);
+        uploadLightBufferIfNeeded(target, blockBrightness, skyBrightness);
+    }
+
+    private static void uploadGeometryIfNeeded(OpenGlModelInstance target, boolean orphan) {
         long currentRevision = target.nativeUpdateRevisionValue();
         if (target.lastPositionRevision != currentRevision) {
             var nativeBackend = target.nativeBackendPort();
@@ -200,32 +226,29 @@ final class OpenGlModelRenderer {
 
             long posData = nativeBackend.getPositionDataAddress(modelHandle);
             nativeBackend.copyNativeDataToBuffer(target.posBuffer, posData, posAndNorSize);
-            GL46C.glBindBuffer(GL46C.GL_ARRAY_BUFFER, target.vertexBufferObject);
-            // VBO buffer orphaning avoids implicit driver pipeline stalls waiting on previous-frame draws.
-            GL46C.glBufferData(GL46C.GL_ARRAY_BUFFER, (long) posAndNorSize, GL46C.GL_STREAM_DRAW);
-            GL46C.glBufferSubData(GL46C.GL_ARRAY_BUFFER, 0, target.posBuffer);
+            uploadGeometryBuffer(target.vertexBufferObject, target.posBuffer, posAndNorSize, orphan);
 
             long normalData = nativeBackend.getNormalDataAddress(modelHandle);
             nativeBackend.copyNativeDataToBuffer(target.norBuffer, normalData, posAndNorSize);
-            GL46C.glBindBuffer(GL46C.GL_ARRAY_BUFFER, target.normalBufferObject);
-            GL46C.glBufferData(GL46C.GL_ARRAY_BUFFER, (long) posAndNorSize, GL46C.GL_STREAM_DRAW);
-            GL46C.glBufferSubData(GL46C.GL_ARRAY_BUFFER, 0, target.norBuffer);
+            uploadGeometryBuffer(target.normalBufferObject, target.norBuffer, posAndNorSize, orphan);
 
             if (target.hasUvMorph) {
                 int uv0Size = target.vertexCount * 8;
                 long uv0Data = nativeBackend.getUvDataAddress(modelHandle);
                 nativeBackend.copyNativeDataToBuffer(target.uv0Buffer, uv0Data, uv0Size);
-                GL46C.glBindBuffer(GL46C.GL_ARRAY_BUFFER, target.texcoordBufferObject);
-                GL46C.glBufferData(GL46C.GL_ARRAY_BUFFER, (long) uv0Size, GL46C.GL_STREAM_DRAW);
-                GL46C.glBufferSubData(GL46C.GL_ARRAY_BUFFER, 0, target.uv0Buffer);
+                uploadGeometryBuffer(target.texcoordBufferObject, target.uv0Buffer, uv0Size, orphan);
             }
 
             target.lastPositionRevision = currentRevision;
         }
 
-        int blockBrightness = LightingHelper.computeBlockBrightness(blockLight);
-        int skyBrightness = LightingHelper.computeSkyBrightness(skyLight, skyDarken, irisActive);
-        uploadLightBufferIfNeeded(target, blockBrightness, skyBrightness);
+    }
+
+    private static void uploadGeometryBuffer(int buffer, ByteBuffer data, int bytes, boolean orphan) {
+        GL46C.glBindBuffer(GL46C.GL_ARRAY_BUFFER, buffer);
+        // Orphan the old store when requested to avoid stalls on previous-frame draws.
+        if (orphan) GL46C.glBufferData(GL46C.GL_ARRAY_BUFFER, (long) bytes, GL46C.GL_STREAM_DRAW);
+        GL46C.glBufferSubData(GL46C.GL_ARRAY_BUFFER, 0, data);
     }
 
     private static void uploadLightBufferIfNeeded(OpenGlModelInstance target, int blockBrightness, int skyBrightness) {
@@ -248,12 +271,15 @@ final class OpenGlModelRenderer {
         target.lastSkyBrightness = skyBrightness;
     }
 
-    private static void uploadMatrixUniforms(OpenGlModelInstance target, PoseStack deliverStack) {
+    private static void prepareMatrices(OpenGlModelInstance target, PoseStack deliverStack) {
         target.modelViewMatBuff.clear();
         target.projMatBuff.clear();
         com.shiroha.mmdskin.player.render.InventoryRenderHelper.modelView(deliverStack.last().pose()).get(target.modelViewMatBuff);
         RenderSystem.getProjectionMatrix().get(target.projMatBuff);
+    }
 
+    private static void uploadMatrixUniforms(OpenGlModelInstance target, PoseStack deliverStack) {
+        prepareMatrices(target, deliverStack);
         if (ClientRenderRuntime.get().renderBackendRegistry().shaderPipelineMode() != 1) {
             return;
         }
@@ -469,35 +495,8 @@ final class OpenGlModelRenderer {
         RenderSystem.blendEquation(GL46C.GL_FUNC_ADD);
         RenderSystem.blendFunc(GlStateManager.SourceFactor.SRC_ALPHA, GlStateManager.DestFactor.ONE_MINUS_SRC_ALPHA);
 
-        long currentRevision = target.nativeUpdateRevisionValue();
-        if (target.lastPositionRevision != currentRevision) {
-            var nativeBackend = target.nativeBackendPort();
-            long modelHandle = target.nativeModelHandle();
-            int posAndNorSize = target.vertexCount * 12;
-            long posData = nativeBackend.getPositionDataAddress(modelHandle);
-            nativeBackend.copyNativeDataToBuffer(target.posBuffer, posData, posAndNorSize);
-            long normalData = nativeBackend.getNormalDataAddress(modelHandle);
-            nativeBackend.copyNativeDataToBuffer(target.norBuffer, normalData, posAndNorSize);
-
-            GL46C.glBindBuffer(GL46C.GL_ARRAY_BUFFER, target.vertexBufferObject);
-            GL46C.glBufferSubData(GL46C.GL_ARRAY_BUFFER, 0, target.posBuffer);
-            GL46C.glBindBuffer(GL46C.GL_ARRAY_BUFFER, target.normalBufferObject);
-            GL46C.glBufferSubData(GL46C.GL_ARRAY_BUFFER, 0, target.norBuffer);
-            if (target.hasUvMorph) {
-                int uv0Size = target.vertexCount * 8;
-                long uv0Data = nativeBackend.getUvDataAddress(modelHandle);
-                nativeBackend.copyNativeDataToBuffer(target.uv0Buffer, uv0Data, uv0Size);
-                GL46C.glBindBuffer(GL46C.GL_ARRAY_BUFFER, target.texcoordBufferObject);
-                GL46C.glBufferSubData(GL46C.GL_ARRAY_BUFFER, 0, target.uv0Buffer);
-            }
-
-            target.lastPositionRevision = currentRevision;
-        }
-
-        target.modelViewMatBuff.clear();
-        target.projMatBuff.clear();
-        com.shiroha.mmdskin.player.render.InventoryRenderHelper.modelView(deliverStack.last().pose()).get(target.modelViewMatBuff);
-        RenderSystem.getProjectionMatrix().get(target.projMatBuff);
+        uploadGeometryIfNeeded(target, false);
+        prepareMatrices(target, deliverStack);
         GL46C.glBindBuffer(GL46C.GL_ELEMENT_ARRAY_BUFFER, target.drawIndexBuffer(scene, target.indexBufferObject));
 
         drawWorldMasks(target, scene, entity, light.glowing());

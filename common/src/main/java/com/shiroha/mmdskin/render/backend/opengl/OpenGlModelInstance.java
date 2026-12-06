@@ -184,6 +184,11 @@ public class OpenGlModelInstance extends BaseModelInstance {
         OpenGlModelRenderer.render(this, entityIn, entityYaw, entityPitch, deliverStack, packedLight, scene, glideRotation);
     }
 
+    @Override
+    protected void doRenderOutline(Entity entity, PoseStack pose, RenderScene scene) {
+        OpenGlModelRenderer.renderOutline(this, entity, pose, scene);
+    }
+
     void updateLocation(int shaderProgram) {
         if (shaderProgram == cachedShaderProgram) {
             return;

@@ -619,6 +619,11 @@ public class GpuSkinningModelInstance extends BaseModelInstance {
         GpuSkinningModelRenderer.render(this, entityIn, entityYaw, entityPitch, deliverStack, packedLight, scene, glideRotation);
     }
 
+    @Override
+    protected void doRenderOutline(Entity entity, PoseStack pose, RenderScene scene) {
+        GpuSkinningModelRenderer.renderOutline(this, entity, pose, scene);
+    }
+
     void updateLocation(int program) {
         if (program == cachedShaderProgram) {
             return;

@@ -14,7 +14,6 @@ import net.minecraft.client.gui.components.CycleButton;
 import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.components.Tooltip;
 import net.minecraft.client.gui.screens.Screen;
-import net.minecraft.client.gui.screens.inventory.InventoryScreen;
 import net.minecraft.network.chat.CommonComponents;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.entity.EquipmentSlot;
@@ -31,6 +30,7 @@ public final class EquipmentEditorScreen extends Screen {
     private enum Tool { MOVE, ROTATE, SCALE }
 
     private final String model;
+    private final EquipmentPreviewCamera previewCamera = new EquipmentPreviewCamera();
     private final float[] translation = new float[3];
     private final float[] rotation = new float[3];
     private final EditBox[] axisFields = new EditBox[3];
@@ -65,6 +65,8 @@ public final class EquipmentEditorScreen extends Screen {
     @Override
     protected void init() {
         if (minecraft.player == null) return;
+        previewCamera.cancelDrag();
+        dragging = -1;
         if (key.isEmpty()) loadSlot();
         int totalWidth = Math.min(354, width - 20);
         int left = (width - totalWidth) / 2;
@@ -252,7 +254,7 @@ public final class EquipmentEditorScreen extends Screen {
 
     @Override
     public boolean mouseClicked(double x, double y, int button) {
-        if (button == 0 && projectedHandles) {
+        if (button == 0 && projectedHandles && inPreview(x, y)) {
             for (int i = 0; i < (tool == Tool.SCALE ? 1 : 3); i++) {
                 if (handles[i].distanceSquared((float) x, (float) y) <= 49) {
                     dragging = i;
@@ -270,12 +272,17 @@ public final class EquipmentEditorScreen extends Screen {
             dragDirection.set(1, -1);
             return true;
         }
+        if (dragging < 0 && inPreview(x, y) && previewCamera.press(x, y, button)) {
+            setFocused(null);
+            return true;
+        }
         return super.mouseClicked(x, y, button);
     }
 
     @Override
     public boolean mouseDragged(double x, double y, int button, double dx, double dy) {
-        if (dragging < 0) return super.mouseDragged(x, y, button, dx, dy);
+        if (previewCamera.drag(x, y, button, dx, dy)) return true;
+        if (button != 0 || dragging < 0) return super.mouseDragged(x, y, button, dx, dy);
         float sensitivity = tool == Tool.ROTATE ? 1 : tool == Tool.MOVE ? 0.12f : 0.02f;
         if (hasShiftDown()) sensitivity *= 0.2f;
         dragValue += (float) (dx * dragDirection.x + dy * dragDirection.y) * sensitivity;
@@ -291,12 +298,25 @@ public final class EquipmentEditorScreen extends Screen {
 
     @Override
     public boolean mouseReleased(double x, double y, int button) {
+        if (previewCamera.release(button)) return true;
         if (dragging >= 0 && button == 0) {
             dragging = -1;
             updatePreview();
             return true;
         }
         return super.mouseReleased(x, y, button);
+    }
+
+    @Override
+    public boolean mouseScrolled(double x, double y, double delta) {
+        if (!inPreview(x, y)) return super.mouseScrolled(x, y, delta);
+        previewCamera.zoom(delta);
+        return true;
+    }
+
+    private boolean inPreview(double x, double y) {
+        int left = previewX - previewWidth / 2;
+        return minecraft.player != null && x >= left && x < left + previewWidth && y >= top + 16 && y < top + 137;
     }
 
     @Override
@@ -354,10 +374,7 @@ public final class EquipmentEditorScreen extends Screen {
             EquipmentAttachments.beginPreviewFrame();
             graphics.enableScissor(left, top + 16, left + previewWidth, top + 137);
             try {
-                float lookX = dragging >= 0 ? 0 : (previewX - mouseX) * 0.35f;
-                float lookY = dragging >= 0 ? 0 : (top + 61 - mouseY) * 0.35f;
-                InventoryScreen.renderEntityInInventoryFollowsMouse(graphics, previewX, top + 123, 48,
-                        lookX, lookY, minecraft.player);
+                previewCamera.render(graphics, previewX, top + 123, 48, minecraft.player);
                 graphics.pose().pushPose();
                 try {
                     graphics.pose().translate(0, 0, 100);

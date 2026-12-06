@@ -15,7 +15,6 @@ import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.CycleButton;
 import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.screens.Screen;
-import net.minecraft.client.gui.screens.inventory.InventoryScreen;
 import net.minecraft.network.chat.CommonComponents;
 import net.minecraft.network.chat.Component;
 import net.minecraft.util.Mth;
@@ -30,6 +29,7 @@ final class HandMountScreen extends Screen {
     private final String model;
     private final Screen parent;
     private final HandMount[] mounts;
+    private final EquipmentPreviewCamera previewCamera = new EquipmentPreviewCamera();
     private final EditBox[] coordinates = new EditBox[6];
     private List<String> bones = List.of();
     private List<String> matches = List.of();
@@ -61,6 +61,7 @@ final class HandMountScreen extends Screen {
 
     @Override
     protected void init() {
+        previewCamera.cancelDrag();
         draggedAxis = -1;
         panelWidth = Math.min(226, width * 2 / 3 - 12);
         previewWidth = Math.min(112, width - panelWidth - 28);
@@ -248,11 +249,16 @@ final class HandMountScreen extends Screen {
                 return true;
             }
         }
+        if (draggedAxis < 0 && inPreview(mouseX, mouseY) && previewCamera.press(mouseX, mouseY, button)) {
+            setFocused(null);
+            return true;
+        }
         return super.mouseClicked(mouseX, mouseY, button);
     }
 
     @Override
     public boolean mouseDragged(double x, double y, int button, double deltaX, double deltaY) {
+        if (previewCamera.drag(x, y, button, deltaX, deltaY)) return true;
         if (button != 0 || draggedAxis < 0) return super.mouseDragged(x, y, button, deltaX, deltaY);
         double sensitivity = draggedAxis < 3 ? 0.06 : 0.6;
         if (hasShiftDown()) sensitivity *= 0.1;
@@ -264,11 +270,25 @@ final class HandMountScreen extends Screen {
 
     @Override
     public boolean mouseReleased(double x, double y, int button) {
+        if (previewCamera.release(button)) return true;
         if (button == 0 && draggedAxis >= 0) {
             draggedAxis = -1;
             return true;
         }
         return super.mouseReleased(x, y, button);
+    }
+
+    @Override
+    public boolean mouseScrolled(double x, double y, double delta) {
+        if (!inPreview(x, y)) return super.mouseScrolled(x, y, delta);
+        previewCamera.zoom(delta);
+        return true;
+    }
+
+    private boolean inPreview(double x, double y) {
+        int left = previewX - previewWidth / 2;
+        return minecraft.player != null && !modelChanged && x >= left && x < left + previewWidth
+                && y >= top + 15 && y < top + 143;
     }
 
     private void updateButtons() {
@@ -310,9 +330,7 @@ final class HandMountScreen extends Screen {
             graphics.enableScissor(previewLeft, top + 15, previewLeft + previewWidth, top + 143);
             try {
                 InventoryRenderHelper.renderHandMount(model, leftHand, mounts[handIndex()], () ->
-                        InventoryScreen.renderEntityInInventoryFollowsMouse(graphics, previewX, top + 131, 46,
-                                draggedAxis < 0 ? (previewX - mouseX) * 0.35f : -12,
-                                draggedAxis < 0 ? (top + 75 - mouseY) * 0.35f : 0, player));
+                        previewCamera.render(graphics, previewX, top + 131, 46, player));
             } finally {
                 graphics.disableScissor();
             }

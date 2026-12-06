@@ -8,7 +8,7 @@ architectury {
 	minecraft = '1.20.1'
 }
 
-ext.forkVersion = '0.7.2'
+ext.forkVersion = '0.7.3'
 ext.distributionVersionSuffix = "HCDRS_${forkVersion}"
 if (!providers.gradleProperty("prebuiltNativesDir").isPresent()) {
     def os = System.getProperty('os.name').toLowerCase(Locale.ROOT)

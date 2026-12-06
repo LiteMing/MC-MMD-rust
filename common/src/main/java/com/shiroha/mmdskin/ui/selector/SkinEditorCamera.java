@@ -1,5 +1,6 @@
 package com.shiroha.mmdskin.ui.selector;
 
+import com.shiroha.mmdskin.ui.EditorCameraOrbit;
 import java.util.UUID;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.CameraType;
@@ -13,7 +14,7 @@ public final class SkinEditorCamera {
     private Entity subject;
     private CameraType previousView;
     private Vec3 offset = Vec3.ZERO;
-    private float yaw, pitch;
+    private final EditorCameraOrbit orbit = new EditorCameraOrbit();
     private double distance;
     private boolean initialized;
 
@@ -47,8 +48,7 @@ public final class SkinEditorCamera {
         if (editor.subject == null && screen instanceof BodyInteractionScreen) editor.subject = mc.player;
         if (editor.subject == null) return null;
         if (!editor.initialized) {
-            editor.yaw = editor.subject.getViewYRot(partialTick) + 180;
-            editor.pitch = 4;
+            editor.orbit.setAngles(editor.subject.getViewYRot(partialTick) + 180, 4);
             double fov = Math.toRadians(mc.options.fov().get());
             editor.distance = Mth.clamp(editor.subject.getBbHeight() * 0.65 / Math.tan(fov / 2), 1.0, 12.0);
             editor.initialized = true;
@@ -61,15 +61,14 @@ public final class SkinEditorCamera {
     }
 
     public Vec3 position(float tick) {
-        return center(tick).add(offset).subtract(Vec3.directionFromRotation(pitch, yaw).scale(distance));
+        return center(tick).add(offset).subtract(Vec3.directionFromRotation(pitch(), yaw()).scale(distance));
     }
 
-    public float yaw() { return yaw; }
-    public float pitch() { return pitch; }
+    public float yaw() { return orbit.yaw(); }
+    public float pitch() { return orbit.pitch(); }
 
     void orbit(double dx, double dy) {
-        yaw = Mth.wrapDegrees(yaw + (float)dx * 0.55f);
-        pitch = Mth.clamp(pitch - (float)dy * 0.55f, -89f, 89f);
+        orbit.drag(dx, dy);
     }
 
     void pan(double dx, double dy, int height) {
@@ -81,7 +80,7 @@ public final class SkinEditorCamera {
     }
 
     void zoom(double wheel) {
-        distance = Mth.clamp(distance * Math.exp(-0.18 * wheel), 0.12, 24.0);
+        distance = EditorCameraOrbit.zoomDistance(distance, wheel, 0.12, 24.0);
     }
 
     void focus(Vec3 position) {

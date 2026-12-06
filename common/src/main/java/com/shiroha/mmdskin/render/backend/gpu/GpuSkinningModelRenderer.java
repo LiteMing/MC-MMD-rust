@@ -78,18 +78,11 @@ final class GpuSkinningModelRenderer {
         RenderSystem.blendEquation(GL46C.GL_FUNC_ADD);
         RenderSystem.blendFunc(GlStateManager.SourceFactor.SRC_ALPHA, GlStateManager.DestFactor.ONE_MINUS_SRC_ALPHA);
 
-        target.modelViewMatBuff.clear();
-        target.projMatBuff.clear();
-        com.shiroha.mmdskin.player.render.InventoryRenderHelper.modelView(deliverStack.last().pose()).get(target.modelViewMatBuff);
-        RenderSystem.getProjectionMatrix().get(target.projMatBuff);
+        prepareMatrices(target, deliverStack);
 
         GL46C.glBindBuffer(GL46C.GL_ELEMENT_ARRAY_BUFFER, target.drawIndexBuffer(scene, target.indexBufferObject));
         if (light.glowing() && EntityOutlineMask.available(entityIn, scene)) {
-            EntityOutlineMask.draw(entityIn, target.skinnedPositionsBuffer,
-                    target.skinnedUvBuffer > 0 ? target.skinnedUvBuffer : target.uv0BufferObject,
-                    target.drawIndexBuffer(scene, target.indexBufferObject), target.indexElementSize, target.indexType,
-                    target.mats, target.subMeshDataBuf, target.subMeshCount, target::effectiveMaterialAlpha,
-                    target.modelViewMatBuff, target.projMatBuff);
+            drawOutline(target, entityIn, scene);
         }
         if (ModelPartPicker.requested(modelHandle, scene)) {
             ModelPartPicker.draw(modelHandle, target.skinnedPositionsBuffer,
@@ -127,6 +120,27 @@ final class GpuSkinningModelRenderer {
         }
         BufferUploader.reset();
         RenderSystem.setShaderColor(1.0f, 1.0f, 1.0f, 1.0f);
+    }
+
+    static void renderOutline(GpuSkinningModelInstance target, Entity entity, PoseStack pose, RenderScene scene) {
+        updateGpuStateIfDirty(target, target.nativeBackendPort(), target.nativeModelHandle(), entity, scene);
+        prepareMatrices(target, pose);
+        drawOutline(target, entity, scene);
+    }
+
+    private static void prepareMatrices(GpuSkinningModelInstance target, PoseStack pose) {
+        target.modelViewMatBuff.clear();
+        target.projMatBuff.clear();
+        com.shiroha.mmdskin.player.render.InventoryRenderHelper.modelView(pose.last().pose()).get(target.modelViewMatBuff);
+        RenderSystem.getProjectionMatrix().get(target.projMatBuff);
+    }
+
+    private static void drawOutline(GpuSkinningModelInstance target, Entity entity, RenderScene scene) {
+        EntityOutlineMask.draw(entity, target.skinnedPositionsBuffer,
+                target.skinnedUvBuffer > 0 ? target.skinnedUvBuffer : target.uv0BufferObject,
+                target.drawIndexBuffer(scene, target.indexBufferObject), target.indexElementSize, target.indexType,
+                target.mats, target.subMeshDataBuf, target.subMeshCount, target::effectiveMaterialAlpha,
+                target.modelViewMatBuff, target.projMatBuff);
     }
 
     private static SurfaceRain updateRain(GpuSkinningModelInstance target, Entity entity, RenderScene scene,

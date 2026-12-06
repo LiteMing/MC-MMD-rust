@@ -9,6 +9,7 @@ import com.shiroha.mmdskin.render.pipeline.ModelMorphPreview;
 import com.shiroha.mmdskin.render.pipeline.RenderPerformanceProfiler;
 import com.shiroha.mmdskin.render.policy.WorldRenderPolicy;
 import com.shiroha.mmdskin.render.policy.RenderPriorityService;
+import com.shiroha.mmdskin.render.shader.EntityOutlineMask;
 import com.shiroha.mmdskin.compat.iris.IrisCompat;
 import com.shiroha.mmdskin.player.render.InventoryRenderHelper;
 import com.shiroha.mmdskin.player.render.PlayerBoneRenderFrame;
@@ -396,6 +397,9 @@ public abstract class BaseModelInstance implements ModelInstance {
         pose.scale(scale, scale, scale);
 
         if (scene != null && scene.isWorldScene() && entity instanceof AbstractClientPlayer && entity.isInvisible()) {
+            if (EntityOutlineMask.available(entity, scene)) {
+                doRenderOutline(entity, pose, scene);
+            }
             return false;
         }
         doRenderModel(entity, yaw, pitch, pose, light, scene, glideRotation);
@@ -632,6 +636,8 @@ public abstract class BaseModelInstance implements ModelInstance {
     protected abstract void doRenderModel(Entity entityIn, float entityYaw, float entityPitch,
                                            PoseStack mat, int packedLight, RenderScene scene,
                                            Quaternionfc glideRotation);
+
+    protected abstract void doRenderOutline(Entity entity, PoseStack pose, RenderScene scene);
 
     protected abstract void onUpdate(float deltaTime);
 
