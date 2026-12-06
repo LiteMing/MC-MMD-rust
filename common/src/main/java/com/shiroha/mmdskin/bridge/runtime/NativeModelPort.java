@@ -14,6 +14,13 @@ public interface NativeModelPort {
 
     void getEyeBonePosition(long modelHandle, float[] output);
 
+    default void getUnconstrainedEyeBonePosition(long modelHandle, float[] output) {
+        getEyeBonePosition(modelHandle, output);
+    }
+
+    default boolean constrainFirstPersonEye(long modelHandle, boolean constrained, float x, float y, float z,
+                                            boolean cpuSkinning) { return false; }
+
     void applyVrTrackingInput(long modelHandle, float[] trackingData);
 
     void setVrEnabled(long modelHandle, boolean enabled);

@@ -4132,6 +4132,38 @@ pub extern "system" fn Java_com_shiroha_mmdskin_NativeFunc_GetEyeBonePosition(
     }
 }
 
+#[no_mangle]
+pub extern "system" fn Java_com_shiroha_mmdskin_NativeFunc_GetUnconstrainedEyeBonePosition(
+    env: JNIEnv,
+    _class: JClass,
+    model: jlong,
+    out: jni::objects::JFloatArray,
+) {
+    let models = MODELS.read().unwrap();
+    if let Some(model) = models.get(&model) {
+        let eye = model.lock().unwrap().unconstrained_eye_position();
+        let _ = env.set_float_array_region(&out, 0, &eye.to_array());
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_shiroha_mmdskin_NativeFunc_ConstrainFirstPersonEye(
+    _env: JNIEnv,
+    _class: JClass,
+    model: jlong,
+    constrained: jboolean,
+    x: jfloat,
+    y: jfloat,
+    z: jfloat,
+    cpu_skinning: jboolean,
+) -> jboolean {
+    let models = MODELS.read().unwrap();
+    let target = (constrained != 0).then(|| Vec3::new(x, y, z));
+    models.get(&model).is_some_and(|model| {
+        model.lock().unwrap().constrain_first_person_eye(target, cpu_skinning != 0)
+    }) as jboolean
+}
+
 // ============================================================================
 // 批量子网格元数据（G3 优化）
 // ============================================================================

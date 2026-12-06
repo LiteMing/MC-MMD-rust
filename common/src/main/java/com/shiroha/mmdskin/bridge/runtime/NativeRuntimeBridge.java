@@ -233,6 +233,17 @@ public final class NativeRuntimeBridge implements
     }
 
     @Override
+    public void getUnconstrainedEyeBonePosition(long modelHandle, float[] output) {
+        nativeFunc().GetUnconstrainedEyeBonePosition(modelHandle, output);
+    }
+
+    @Override
+    public boolean constrainFirstPersonEye(long modelHandle, boolean constrained, float x, float y, float z,
+                                           boolean cpuSkinning) {
+        return nativeFunc().ConstrainFirstPersonEye(modelHandle, constrained, x, y, z, cpuSkinning);
+    }
+
+    @Override
     public void applyVrTrackingInput(long modelHandle, float[] trackingData) {
         nativeFunc().ApplyVRTrackingInput(modelHandle, trackingData);
     }

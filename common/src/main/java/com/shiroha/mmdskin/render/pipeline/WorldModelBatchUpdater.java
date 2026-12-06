@@ -117,7 +117,7 @@ public final class WorldModelBatchUpdater {
                 POSE_SCRATCH.reset();
                 RenderScene scene;
                 if (living instanceof AbstractClientPlayer player) {
-                    scene = PlayerModelRenderCoordinator.prepareWorldStateForBatch(
+                    scene = PlayerModelRenderCoordinator.prepareWorldState(
                             player, managed, target.modelName(), target.localPlayer(), partialTick, frame, POSE_SCRATCH);
                 } else {
                     EntityAnimationResolver.resolve(living, managed, living.getYRot(), partialTick, POSE_SCRATCH);

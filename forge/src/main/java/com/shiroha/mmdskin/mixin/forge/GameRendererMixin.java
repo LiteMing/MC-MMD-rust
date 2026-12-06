@@ -1,6 +1,7 @@
 package com.shiroha.mmdskin.mixin.forge;
 
 import com.mojang.blaze3d.vertex.PoseStack;
+import com.shiroha.mmdskin.forge.YsmCompat;
 import com.shiroha.mmdskin.player.runtime.FirstPersonManager;
 import com.shiroha.mmdskin.render.pipeline.WorldModelBatchUpdater;
 import com.shiroha.mmdskin.stage.client.camera.MMDCameraController;
@@ -28,6 +29,12 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 /** 文件职责：舞台模式 FOV/Roll 覆盖，第一人称 reach 修正。 */
 @Mixin(GameRenderer.class)
 public abstract class GameRendererMixin {
+
+    @Inject(method = "renderLevel", at = @At("HEAD"))
+    private void mmdskin$prepareEyeCamera(float partialTick, long finishTimeNano, PoseStack poseStack, CallbackInfo ci) {
+        var player = Minecraft.getInstance().player;
+        FirstPersonManager.prepareEyeCamera(partialTick, player != null && YsmCompat.isYsmActive(player));
+    }
 
     @Inject(method = "getFov", at = @At("RETURN"), cancellable = true)
     private void onGetFov(Camera camera, float partialTick, boolean useFovSetting, CallbackInfoReturnable<Double> cir) {
@@ -87,7 +94,7 @@ public abstract class GameRendererMixin {
             return;
         }
 
-        Vec3 cameraPos = mc.gameRenderer.getMainCamera().getPosition();
+        Vec3 cameraPos = FirstPersonManager.computeModelEyeCameraPosition(player, partialTick);
         Vec3 viewDir = player.getViewVector(partialTick);
         if (viewDir.lengthSqr() < 1.0E-6) return;
 

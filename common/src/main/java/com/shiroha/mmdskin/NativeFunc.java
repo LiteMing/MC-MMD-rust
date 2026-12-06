@@ -404,6 +404,9 @@ public class NativeFunc {
     public native float GetHeadBonePositionY(long model);
 
     public native void GetEyeBonePosition(long model, float[] out);
+    public native void GetUnconstrainedEyeBonePosition(long model, float[] out);
+    public native boolean ConstrainFirstPersonEye(long model, boolean constrained, float x, float y, float z,
+                                                  boolean cpuSkinning);
 
     public native String GetBoneNames(long model);
 

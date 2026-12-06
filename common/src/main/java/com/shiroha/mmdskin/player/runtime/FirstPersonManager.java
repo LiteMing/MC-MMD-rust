@@ -3,11 +3,21 @@ package com.shiroha.mmdskin.player.runtime;
 import com.shiroha.mmdskin.bridge.runtime.NativeModelPort;
 import com.shiroha.mmdskin.config.RuntimeConfigPortHolder;
 import com.shiroha.mmdskin.model.runtime.ModelRenderProperties;
+import com.shiroha.mmdskin.model.runtime.ModelInstance;
+import com.shiroha.mmdskin.model.runtime.ModelRequestKey;
 import com.shiroha.mmdskin.config.FirstPersonCameraMode;
 import com.shiroha.mmdskin.config.RuntimeConfigPort;
 import com.shiroha.mmdskin.player.animation.AnimationStateManager;
 import com.shiroha.mmdskin.player.port.VrRuntimePort;
+import com.shiroha.mmdskin.player.render.PlayerModelRenderCoordinator;
+import com.shiroha.mmdskin.player.sync.PlayerModelSyncService;
+import com.shiroha.mmdskin.render.backend.BaseModelInstance;
+import com.shiroha.mmdskin.render.bootstrap.ClientRenderRuntime;
+import com.shiroha.mmdskin.render.policy.RenderPriorityService;
 import com.shiroha.mmdskin.render.scene.MutableRenderPose;
+import com.shiroha.mmdskin.render.scene.RenderScene;
+import com.shiroha.mmdskin.stage.client.camera.MMDCameraController;
+import com.shiroha.mmdskin.ui.selector.ModelGrabView;
 import org.joml.Quaternionf;
 import org.joml.Quaternionfc;
 import org.joml.Vector3f;
@@ -60,6 +70,11 @@ public final class FirstPersonManager {
     private static boolean activeVrEyeCamera = false;
     private static final float[] eyeBonePos = new float[3];
     private static boolean eyeBoneValid = false;
+    private static EyeCameraFrame eyeCameraFrame;
+    private static BaseModelInstance constrainedHeadModel;
+
+    private record EyeCameraFrame(AbstractClientPlayer player, BaseModelInstance model, long frame,
+                                  MutableRenderPose pose, Vec3 camera) {}
 
     private static Vec3 vrModelRootOffset = Vec3.ZERO;
     private static boolean vrModelRootOffsetValid = false;
@@ -162,10 +177,7 @@ public final class FirstPersonManager {
         if (activeDesktopFirstPerson && modelHandle != 0) {
             try {
                 modelPort.getEyeBonePosition(modelHandle, eyeBonePos);
-                eyeBoneValid = Float.isFinite(eyeBonePos[0])
-                        && Float.isFinite(eyeBonePos[1])
-                        && Float.isFinite(eyeBonePos[2])
-                        && (eyeBonePos[0] != 0.0f || eyeBonePos[1] != 0.0f || eyeBonePos[2] != 0.0f);
+                eyeBoneValid = validEyePosition();
                 return eyeBoneValid;
             } catch (Exception e) {
                 logger.warn("GetEyeBonePosition failed for model {}", modelHandle, e);
@@ -175,6 +187,118 @@ public final class FirstPersonManager {
         }
         clearEyeBoneState();
         return false;
+    }
+
+    private static boolean validEyePosition() {
+        return Float.isFinite(eyeBonePos[0]) && Float.isFinite(eyeBonePos[1]) && Float.isFinite(eyeBonePos[2])
+                && (eyeBonePos[0] != 0.0f || eyeBonePos[1] != 0.0f || eyeBonePos[2] != 0.0f);
+    }
+
+    /** Prepare the local eye pose ahead of GameRenderer.pick and Camera.setup. */
+    public static void prepareEyeCamera(float partialTick, boolean ysmActive) {
+        eyeCameraFrame = null;
+        Minecraft mc = Minecraft.getInstance();
+        var player = mc.player;
+        if (player == null || ysmActive || mc.screen instanceof ModelGrabView
+                || MMDCameraController.getInstance().isActive() || !shouldRenderFirstPerson()
+                || RuntimeConfigPortHolder.get().getFirstPersonCameraMode() != FirstPersonCameraMode.MODEL_CAMERA
+                || isLargeBodyRotationPose(player)) {
+            clearHeadConstraint();
+            return;
+        }
+
+        var runtime = ClientRenderRuntime.get();
+        if (runtime == null) return;
+        String selected = PlayerModelSyncService.getPlayerModel(player.getUUID(), player.getName().getString(), true);
+        var managed = runtime.modelRepository().findLoaded(ModelRequestKey.player(player, selected));
+        if (managed == null || !(managed.modelInstance() instanceof BaseModelInstance model)
+                || !model.isModelReady() || managed.entityState().playStageAnim) {
+            clearHeadConstraint();
+            clearEyeBoneState();
+            return;
+        }
+        if (constrainedHeadModel != model) clearHeadConstraint();
+
+        long frame = RenderPriorityService.get().currentFrameIndex();
+        var pose = new MutableRenderPose();
+        if (PlayerModelRenderCoordinator.prepareWorldState(player, managed, selected, true, partialTick, frame, pose)
+                != RenderScene.FIRST_PERSON) return;
+        model.prepareFirstPersonPose(player, pose.bodyYaw, partialTick, pose.rotation());
+
+        long handle = model.getModelHandle();
+        modelPort.getUnconstrainedEyeBonePosition(handle, eyeBonePos);
+        eyeBoneValid = validEyePosition();
+        if (!eyeBoneValid) {
+            clearHeadConstraint();
+            return;
+        }
+
+        Vec3 origin = fallbackRenderOrigin(player, partialTick).add(getEntityRenderOffset(player, partialTick));
+        Vec3 eye = origin.add(eyeOffset(pose));
+        Vec3 cameraOffset = getCameraOffset(player, partialTick);
+        Vec3 desiredCamera = eye.add(cameraOffset);
+        Vec3 camera = desiredCamera;
+        if (player.isInWall()) {
+            clearHeadConstraint();
+        } else {
+            Vec3 anchor = cameraCollisionAnchor(player, partialTick);
+            Vec3 safeCamera = FirstPersonCameraCollision.limit(player.level(), player, anchor, desiredCamera);
+            Vec3 safeEye = cameraOffset.lengthSqr() == 0 ? safeCamera
+                    : FirstPersonCameraCollision.limit(player.level(), player, anchor, safeCamera.subtract(cameraOffset));
+            Vec3 correction = safeEye.subtract(eye);
+            camera = safeCamera;
+            if (player.isAlive() && correction.lengthSqr() > 1e-8) {
+                Vector3f target = modelSpaceDirection(correction, pose, MODEL_SCALE * cachedConfigModelScale, cachedOuterScale)
+                        .add(eyeBonePos[0], eyeBonePos[1], eyeBonePos[2]);
+                if (modelPort.constrainFirstPersonEye(handle, true, target.x, target.y, target.z, model.usesCpuSkinningForBatch())) {
+                    model.invalidateRenderedPose();
+                }
+                constrainedHeadModel = model;
+                if (refreshEyeBonePosition(handle)) {
+                    desiredCamera = origin.add(eyeOffset(pose)).add(cameraOffset);
+                    camera = FirstPersonCameraCollision.limit(player.level(), player, anchor, desiredCamera);
+                }
+            } else {
+                clearHeadConstraint();
+            }
+        }
+        eyeCameraFrame = new EyeCameraFrame(player, model, frame, pose, camera);
+    }
+
+    public static MutableRenderPose preparedEyeRenderPose(ModelInstance model, long frame) {
+        var prepared = eyeCameraFrame;
+        return prepared != null && prepared.model() == model && prepared.frame() == frame ? prepared.pose() : null;
+    }
+
+    private static Vec3 eyeOffset(MutableRenderPose pose) {
+        return transformEyePositionToWorldOffset(eyeBonePos, MODEL_SCALE * cachedConfigModelScale, cachedOuterScale,
+                pose.translation, pose.bodyPitch, pose.rotation(), pose.bodyYaw);
+    }
+
+    static Vector3f modelSpaceDirection(Vec3 direction, MutableRenderPose pose, float innerScale, float outerScale) {
+        Vector3f local = new Vector3f((float) direction.x, (float) direction.y, (float) direction.z)
+                .div(outerScale).rotateY(pose.bodyYaw * Mth.DEG_TO_RAD);
+        var rotation = pose.rotation();
+        if (rotation != null) {
+            new Quaternionf(rotation).conjugate().transform(local);
+        } else {
+            local.rotateX(-pose.bodyPitch * Mth.DEG_TO_RAD);
+        }
+        return local.div(innerScale);
+    }
+
+    private static void clearHeadConstraint() {
+        BaseModelInstance model = constrainedHeadModel;
+        constrainedHeadModel = null;
+        if (model != null && model.isModelReady()
+                && modelPort.constrainFirstPersonEye(model.getModelHandle(), false, 0, 0, 0, model.usesCpuSkinningForBatch())) {
+            model.invalidateRenderedPose();
+        }
+    }
+
+    private static Vec3 cameraCollisionAnchor(Player player, float partialTick) {
+        return FirstPersonCameraCollision.safeAnchor(player.level(), player, getVanillaEyePosition(player, partialTick),
+                player.getEyePosition());
     }
 
     public static void postRender(long modelHandle, Player player, float tickDelta) {
@@ -224,7 +348,7 @@ public final class FirstPersonManager {
 
     /** 判断桌面第一人称在当前实体姿态下是否应移动相机以跟随模型动画眼睛骨骼。 */
     public static boolean shouldMoveCameraToEyeBone(Entity entity) {
-        return isActive() && isEyeBoneValid() && !shouldUseModelShiftAlignment(entity);
+        return eyeCameraFrame != null && eyeCameraFrame.player() == entity && isActive();
     }
 
     public static boolean isEyeCameraActive() {
@@ -469,7 +593,16 @@ public final class FirstPersonManager {
 
     /** 计算“模型视角”模式下基于眼睛骨骼与前后/上下偏移的相机目标世界坐标。 */
     public static Vec3 computeModelEyeCameraPosition(Entity entity, float partialTick) {
-        Vec3 boneEyePos = getRotatedEyePosition(entity, partialTick);
+        var prepared = eyeCameraFrame;
+        if (prepared != null && prepared.player() == entity) return prepared.camera();
+        Vec3 desired = getRotatedEyePosition(entity, partialTick).add(getCameraOffset(entity, partialTick));
+        if (entity instanceof Player player && !player.isInWall()) {
+            return FirstPersonCameraCollision.limit(player.level(), player, cameraCollisionAnchor(player, partialTick), desired);
+        }
+        return desired;
+    }
+
+    private static Vec3 getCameraOffset(Entity entity, float partialTick) {
         float originalYaw = entity.getViewYRot(partialTick);
         float originalPitch = entity.getViewXRot(partialTick);
         float lookPitchRad = originalPitch * Mth.DEG_TO_RAD;
@@ -486,10 +619,7 @@ public final class FirstPersonManager {
         double rotatedY = verticalOffset * cosLookPitch - forwardOffset * sinLookPitch;
         double horizontalDist = verticalOffset * sinLookPitch + forwardOffset * cosLookPitch;
 
-        double targetX = boneEyePos.x + (double) (sinLookYaw * (float) (-horizontalDist));
-        double targetY = boneEyePos.y + (double) rotatedY;
-        double targetZ = boneEyePos.z + (double) (cosLookYaw * (float) horizontalDist);
-        return new Vec3(targetX, targetY, targetZ);
+        return new Vec3(-sinLookYaw * horizontalDist, rotatedY, cosLookYaw * horizontalDist);
     }
 
     /** 仅当桌面第一人称实际移动了相机到模型眼睛骨骼时，启用原版 reach 距离校验。 */
@@ -528,6 +658,8 @@ public final class FirstPersonManager {
     }
 
     public static void reset() {
+        clearHeadConstraint();
+        eyeCameraFrame = null;
         disableTrackedModel();
         activeDesktopFirstPerson = false;
         activeVrEyeCamera = false;

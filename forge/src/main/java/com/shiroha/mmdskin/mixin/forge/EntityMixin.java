@@ -34,11 +34,6 @@ public abstract class EntityMixin {
             }
 
             if (mc.options.getCameraType().isFirstPerson()) {
-                net.minecraft.client.Camera camera = mc.gameRenderer.getMainCamera();
-                if (camera.isInitialized() && camera.getEntity() == entity) {
-                    cir.setReturnValue(camera.getPosition());
-                    return;
-                }
                 cir.setReturnValue(FirstPersonManager.computeModelEyeCameraPosition(entity, partialTick));
                 return;
             }
@@ -58,6 +53,10 @@ public abstract class EntityMixin {
         Minecraft mc = Minecraft.getInstance();
         if (mc.player != null && mc.player.getUUID().equals(entity.getUUID())
                 && mc.options.getCameraType().isFirstPerson()) {
+            if (modelEyeCameraActive) {
+                cir.setReturnValue(Vec3.directionFromRotation(entity.getViewXRot(partialTick), entity.getViewYRot(partialTick)));
+                return;
+            }
             net.minecraft.client.Camera camera = mc.gameRenderer.getMainCamera();
             if (camera.isInitialized() && camera.getEntity() == entity) {
                 float originalYaw = camera.getYRot();

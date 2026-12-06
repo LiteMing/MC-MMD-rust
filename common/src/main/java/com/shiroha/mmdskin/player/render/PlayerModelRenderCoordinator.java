@@ -66,7 +66,7 @@ public final class PlayerModelRenderCoordinator {
         boolean isFirstPerson = !staged && !isVr && selection.isLocalPlayer() && FirstPersonManager.isActive();
         var state = modelData.entityState();
         long currentFrame = RenderPriorityService.get().currentFrameIndex();
-        boolean alreadyPrepared = state != null && state.lastBatchPreparedFrame == currentFrame;
+        boolean alreadyPrepared = state != null && state.lastWorldPreparedFrame == currentFrame;
 
         if (!alreadyPrepared) {
             boolean scripted = ScriptedModelStateClient.updateAnimation(player, modelData, !isVr && !player.isSleeping());
@@ -79,8 +79,10 @@ public final class PlayerModelRenderCoordinator {
             consumePendingSignals(player, modelData, selection.isLocalPlayer());
         }
 
-        MutableRenderPose params = PlayerRenderHelper.calculateMutableRenderPose(player, modelData, tickDelta,
-                !isVr && !isFirstPerson);
+        MutableRenderPose params = FirstPersonManager.preparedEyeRenderPose(model, currentFrame);
+        if (params == null) {
+            params = PlayerRenderHelper.calculateMutableRenderPose(player, modelData, tickDelta, !isVr && !isFirstPerson);
+        }
         if (!alreadyPrepared) {
             PlayerRagdollRender.apply(player, modelData, params, size[0], tickDelta, !isVr && !isFirstPerson);
             if (isVr || isFirstPerson) {
@@ -200,8 +202,8 @@ public final class PlayerModelRenderCoordinator {
         }
     }
 
-    /** 供帧首并行批量更新器调用：同步玩家动画、脚步地形、布料地形并返回本帧渲染姿态。 */
-    public static RenderScene prepareWorldStateForBatch(AbstractClientPlayer player,
+    /** 同步动画、脚步地形和布料，为批量更新或第一人称相机准备当前帧。 */
+    public static RenderScene prepareWorldState(AbstractClientPlayer player,
                                                         ManagedModel modelData,
                                                         String selectedModel,
                                                         boolean isLocalPlayer,
@@ -251,7 +253,7 @@ public final class PlayerModelRenderCoordinator {
             } else if (state.worldClothTerrain != null) {
                 state.worldClothTerrain.clear(model);
             }
-            state.lastBatchPreparedFrame = currentFrame;
+            state.lastWorldPreparedFrame = currentFrame;
         }
 
         outPose.bodyYaw = params.bodyYaw;

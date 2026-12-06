@@ -607,6 +607,23 @@ impl BoneSet {
         self.update_global_transform_recursive(index);
     }
 
+    /// Override an evaluated render pose without writing into animation channels.
+    pub(crate) fn override_render_transform(&mut self, index: usize, transform: Mat4) {
+        let parent = usize::try_from(self.parent_index(index)).ok()
+            .map(|parent| self.get_global_transform(parent)).unwrap_or(Mat4::IDENTITY);
+        self.links[index].local_to_parent = parent.inverse() * transform;
+        self.update_global_transform_recursive(index);
+    }
+
+    pub(crate) fn is_in_chain(&self, mut bone: usize, ancestor: usize) -> bool {
+        for _ in 0..self.links.len() {
+            if bone == ancestor { return true; }
+            let Ok(parent) = usize::try_from(self.parent_index(bone)) else { return false; };
+            bone = parent;
+        }
+        false
+    }
+
     /// 设置全局变换（物理专用，不递归更新子骨骼）
     pub fn set_global_transform_physics(&mut self, index: usize, transform: Mat4) {
         if index >= self.links.len() {

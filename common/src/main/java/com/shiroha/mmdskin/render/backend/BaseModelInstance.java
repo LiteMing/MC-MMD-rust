@@ -345,7 +345,6 @@ public abstract class BaseModelInstance implements ModelInstance {
             drawModel(entityIn, entityYaw, entityPitch, entityTrans, mat, packedLight, context, glideRotation);
             return;
         }
-        boolean dedupFrame = shouldDedupFrame(context);
         long currentFrame = (context != null && context.isWorldScene())
                 ? RenderPriorityService.get().currentFrameIndex()
                 : Long.MIN_VALUE;
@@ -353,34 +352,40 @@ public abstract class BaseModelInstance implements ModelInstance {
             lastWorldRenderFrame = currentFrame;
         }
 
-        boolean alreadyUpdatedThisFrame = dedupFrame && currentFrame != Long.MIN_VALUE && lastUpdateFrame == currentFrame;
-        if (!alreadyUpdatedThisFrame) {
-            boolean stagePlaying = MMDCameraController.getInstance().isStagePlayingModel(model);
-
-            applyPhysicsState(worldDecision.physicsEnabled());
-
-            if (worldDecision.shouldUpdate()) {
-                long syncTimer = RenderPerformanceProfiler.get().startTimer();
-                syncModelMorphPreview(entityIn);
-                LivingEntityModelStateHelper.syncModelState(
-                        model,
-                        entityIn,
-                        entityYaw,
-                        tickDelta,
-                        context,
-                        getModelName(),
-                        stagePlaying,
-                        vrActive,
-                        glideRotation);
-                RenderPerformanceProfiler.get().endTimer(RenderPerformanceProfiler.SECTION_LIVING_STATE_SYNC, syncTimer);
-
-                update(dedupFrame);
-            }
+        if (context != RenderScene.FIRST_PERSON || lastUpdateFrame != currentFrame) {
+            prepareLivingPose(entityIn, entityYaw, tickDelta, context, worldDecision, glideRotation);
         }
         boolean drawn = drawModel(entityIn, entityYaw, entityPitch, entityTrans, mat, packedLight, context, glideRotation);
         if (drawn && interactivePmx && context != null && context.isWorldScene()) {
             PlayerBoneRenderFrame.recordDraw(entityIn, playerPmxModelId, this, mat.last().pose(), context);
         }
+    }
+
+    public final void prepareFirstPersonPose(LivingEntity entity, float yaw, float tickDelta, Quaternionfc rotation) {
+        if (!Minecraft.getInstance().isPaused()) {
+            prepareLivingPose(entity, yaw, tickDelta, RenderScene.FIRST_PERSON,
+                    WorldRenderPolicy.get().resolve(model, entity), rotation);
+        }
+        lastUpdateFrame = RenderPriorityService.get().currentFrameIndex();
+    }
+
+    public final void invalidateRenderedPose() {
+        nativeUpdateRevision.incrementAndGet();
+    }
+
+    private void prepareLivingPose(LivingEntity entity, float yaw, float tickDelta, RenderScene scene,
+                                   WorldRenderPolicy.Decision decision, Quaternionfc rotation) {
+        boolean dedupFrame = shouldDedupFrame(scene);
+        if (dedupFrame && lastUpdateFrame == RenderPriorityService.get().currentFrameIndex()) return;
+
+        applyPhysicsState(decision.physicsEnabled());
+        if (!decision.shouldUpdate()) return;
+        long syncTimer = RenderPerformanceProfiler.get().startTimer();
+        syncModelMorphPreview(entity);
+        LivingEntityModelStateHelper.syncModelState(model, entity, yaw, tickDelta, scene, getModelName(),
+                MMDCameraController.getInstance().isStagePlayingModel(model), vrActive, rotation);
+        RenderPerformanceProfiler.get().endTimer(RenderPerformanceProfiler.SECTION_LIVING_STATE_SYNC, syncTimer);
+        update(dedupFrame);
     }
 
     private boolean drawModel(Entity entity, float yaw, float pitch, Vector3f translation, PoseStack pose,

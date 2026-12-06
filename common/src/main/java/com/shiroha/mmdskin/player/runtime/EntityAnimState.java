@@ -80,7 +80,7 @@ public class EntityAnimState {
     public String presentationAnimation;
     public int presentationClockTick;
     public String presentationMorph;
-    public long lastBatchPreparedFrame = Long.MIN_VALUE;
+    public long lastWorldPreparedFrame = Long.MIN_VALUE;
     public WorldClothTerrain worldClothTerrain;
     public int lastSwingTime = -1;
     public int gaitTick = Integer.MIN_VALUE;

@@ -78,6 +78,15 @@ fn rand_float() -> f32 {
 }
 
 const HEAD_BONE_NAMES: [&str; 4] = ["頭", "head", "Head", "あたま"];
+const NECK_BONE_NAMES: [&str; 3] = ["首", "neck", "Neck"];
+
+struct FirstPersonHeadPose {
+    eye: Vec3,
+    target: Vec3,
+    head: (usize, Mat4),
+    neck: Option<(usize, Mat4)>,
+    cpu_skinning: bool,
+}
 
 #[derive(Default)]
 struct FootSupport {
@@ -258,6 +267,7 @@ pub struct MmdModel {
     first_person_hidden_triangles: Vec<u32>,
     /// 头部检测是否已初始化
     head_detection_initialized: bool,
+    first_person_head_pose: Option<FirstPersonHeadPose>,
     /// 用户设置的材质可见性备份（进入第一人称前保存，退出时恢复）
     /// 眼睛骨骼索引缓存（両目 > 目 > 左目/右目 > 头部 fallback）
     eye_bone_index: Option<usize>,
@@ -412,6 +422,7 @@ impl MmdModel {
             head_submesh_flags: Vec::new(),
             first_person_hidden_triangles: Vec::new(),
             head_detection_initialized: false,
+            first_person_head_pose: None,
             eye_bone_index: None,
             eye_bone_pair: None,
             eye_bone_offset: Vec3::ZERO,
@@ -724,9 +735,8 @@ impl MmdModel {
         }
 
         // 2. 确定颈部分界线 Y 坐标（优先颈部骨骼，fallback 到头部骨骼）
-        let neck_names = ["首", "neck", "Neck"];
         let mut neck_y: Option<f32> = None;
-        for name in &neck_names {
+        for name in &NECK_BONE_NAMES {
             if let Some(idx) = self.bone_manager.find_bone_by_name(name) {
                 if let Some(bone) = self.bone_manager.get_bone(idx) {
                     neck_y = Some(bone.initial_position.y);
@@ -930,6 +940,9 @@ impl MmdModel {
             return;
         }
 
+        if !enabled {
+            self.constrain_first_person_eye(None, false);
+        }
         self.first_person_enabled = enabled;
         if let Some(mut runtime_state) = self.vrm_runtime_state.take() {
             runtime_state.input.first_person = enabled;
@@ -999,6 +1012,87 @@ impl MmdModel {
         Vec3::ZERO
     }
 
+    pub(crate) fn unconstrained_eye_position(&mut self) -> Vec3 {
+        if let Some(pose) = &self.first_person_head_pose {
+            pose.eye
+        } else {
+            self.get_eye_bone_animated_position()
+        }
+    }
+
+    pub(crate) fn constrain_first_person_eye(&mut self, target: Option<Vec3>, cpu_skinning: bool) -> bool {
+        let target = target.filter(|target| target.is_finite() && self.first_person_enabled && !self.vr_enabled);
+        if let (Some(target), Some(previous)) = (target, &self.first_person_head_pose) {
+            if previous.target.abs_diff_eq(target, 1e-5) {
+                return false;
+            }
+        }
+
+        let previous = self.first_person_head_pose.take();
+        if let Some(pose) = &previous {
+            if let Some((neck, transform)) = pose.neck {
+                self.bone_manager.override_render_transform(neck, transform);
+            }
+            self.bone_manager.override_render_transform(pose.head.0, pose.head.1);
+        }
+
+        if let Some(target) = target {
+            self.solve_first_person_head(target, cpu_skinning);
+        }
+        if previous.is_none() && self.first_person_head_pose.is_none() {
+            return false;
+        }
+        self.end_animation();
+        self.with_vrm_runtime_state(|model, runtime| runtime.refresh_output(model));
+        if cpu_skinning || previous.is_some_and(|pose| pose.cpu_skinning) {
+            self.update();
+        }
+        true
+    }
+
+    fn solve_first_person_head(&mut self, target: Vec3, cpu_skinning: bool) {
+        let eye = self.get_eye_bone_animated_position();
+        let Some(head) = self.head_bone_index else { return; };
+        let tracked = self.eye_bone_pair.map_or_else(
+            || self.eye_bone_index.is_some_and(|eye| self.bone_manager.is_in_chain(eye, head)),
+            |(left, right)| self.bone_manager.is_in_chain(left, head) && self.bone_manager.is_in_chain(right, head),
+        );
+        if !tracked || !eye.is_finite() || eye.abs_diff_eq(target, 1e-5) {
+            return;
+        }
+
+        let head_transform = self.bone_manager.get_global_transform(head);
+        let head_position = head_transform.w_axis.truncate();
+        let neck = NECK_BONE_NAMES.iter().find_map(|name| self.bone_manager.find_bone_by_name(name))
+            .filter(|&neck| neck != head && self.bone_manager.is_in_chain(head, neck))
+            .map(|neck| (neck, self.bone_manager.get_global_transform(neck)));
+        if let Some((neck, transform)) = neck {
+            let pivot = transform.w_axis.truncate();
+            if let (Some(from), Some(to)) = ((eye - pivot).try_normalize(), (target - pivot).try_normalize()) {
+                let turn = Quat::from_rotation_arc(from, to);
+                let angle = from.dot(to).clamp(-1.0, 1.0).acos();
+                let turn = Quat::IDENTITY.slerp(turn, (0.45 / angle.max(0.45)).min(1.0));
+                let rotated = Mat4::from_translation(pivot) * Mat4::from_quat(turn)
+                    * Mat4::from_translation(-pivot) * transform;
+                self.bone_manager.override_render_transform(neck, rotated);
+            }
+        }
+
+        // Retain the authored gaze. Let the neck bend before using limited head travel
+        // for the residual, so distant targets cannot pull the head off its chain.
+        let bent_head = self.bone_manager.get_global_transform(head).w_axis.truncate();
+        let eye_from_head = eye - head_position;
+        let neck_length = neck.map_or(0.0, |(_, transform)| head_position.distance(transform.w_axis.truncate()));
+        let travel = (neck_length * 1.5).max(eye_from_head.length());
+        let remaining = (target - bent_head - eye_from_head).clamp_length_max(travel);
+        let mut solved_head = head_transform;
+        solved_head.w_axis = (bent_head + remaining).extend(1.0);
+        self.bone_manager.override_render_transform(head, solved_head);
+        self.first_person_head_pose = Some(FirstPersonHeadPose {
+            eye, target, head: (head, head_transform), neck, cpu_skinning,
+        });
+    }
+
     pub fn current_head_rotation(&mut self) -> Quat {
         if !self.head_detection_initialized {
             self.init_head_detection();
@@ -1024,6 +1118,7 @@ impl MmdModel {
 
     /// 开始动画帧
     pub fn begin_animation(&mut self) {
+        self.first_person_head_pose = None;
         self.bone_manager.begin_update();
         self.morph_manager.begin_animation_frame();
     }
@@ -1114,12 +1209,12 @@ impl MmdModel {
         // 将输出切片分块，每个顶点对应 3 个 f32
         let pos_raw = &mut self.update_positions_raw;
         let norm_raw = &mut self.update_normals_raw;
-        let positions = &mut self.update_positions;
+        let positions = &self.update_positions;
         let normals = &mut self.update_normals;
 
         // 并行计算所有顶点（使用已应用 Morph 的 update_positions）
         positions
-            .par_iter_mut()
+            .par_iter()
             .enumerate()
             .zip(normals.par_iter_mut())
             .zip(pos_raw.par_chunks_mut(3))
@@ -1127,11 +1222,10 @@ impl MmdModel {
             .zip(vertices.par_iter())
             .zip(weights.par_iter())
             .for_each(
-                |((((((vid, pos_out), norm_out), pos_chunk), norm_chunk), vertex), weight)| {
-                    // 使用 pos_out（即 update_positions，已应用 Morph）作为蒙皮输入
-                    let morph_position = *pos_out;
+                |((((((vid, morph_position), norm_out), pos_chunk), norm_chunk), vertex), weight)| {
+                    // Keep the morphed input for repeat skinning after a camera pose correction.
                     let (mut pos, norm) = compute_vertex_skinning(
-                        morph_position, // 使用已应用 Morph 的位置
+                        *morph_position,
                         vertex.normal,
                         weight,
                         &bone_matrices,
@@ -1150,7 +1244,6 @@ impl MmdModel {
                         }
                     }
 
-                    *pos_out = pos;
                     *norm_out = norm;
 
                     pos_chunk[0] = pos.x;
@@ -4268,6 +4361,52 @@ mod tests {
         assert!(eye.abs_diff_eq(Vec3::new(0.0, 12.1, -0.4), 1e-5), "{eye:?}");
         assert!(model.eye_bone_pair.is_some());
         assert_eq!(model.eye_bone_offset, Vec3::ZERO);
+    }
+
+    #[test]
+    fn first_person_head_ik_reaches_and_releases_eye_target() {
+        let mut model = MmdModel::new();
+        for (name, parent, position) in [
+            ("上半身", -1, Vec3::new(0.0, 9.0, 0.0)),
+            ("首", 0, Vec3::new(0.0, 12.0, 0.0)),
+            ("頭", 1, Vec3::new(0.0, 13.0, 0.0)),
+            ("左目", 2, Vec3::new(-0.2, 14.0, -0.4)),
+            ("右目", 2, Vec3::new(0.2, 14.0, -0.4)),
+        ] {
+            let mut bone = BoneLink::new(name.into());
+            bone.parent_index = parent;
+            bone.initial_position = position;
+            model.bone_manager.add_bone(bone);
+        }
+        model.bone_manager.build_hierarchy();
+        model.set_first_person_mode(true);
+        let input = Vec3::new(0.5, 10.0, 0.0);
+        model.vertices.push(RuntimeVertex { position: input, normal: Vec3::Y, uv: Vec2::ZERO });
+        model.weights.push(VertexWeight::Bdef1 { bone: 0 });
+        model.update_positions.push(input);
+        model.update_normals.push(Vec3::Y);
+        model.bone_manager.set_bone_translation(0, Vec3::X);
+        model.update_node_animation(false);
+        model.end_animation();
+        model.update();
+        let skinned = model.update_positions_raw.clone();
+        assert_eq!(skinned[0], input.x + 1.0);
+        let eye = model.get_eye_bone_animated_position();
+        let head = model.current_head_rotation();
+        let torso = model.bone_manager.get_global_transform(0);
+        let target = eye + Vec3::new(0.3, -0.2, 1.25);
+        assert!(model.constrain_first_person_eye(Some(target), true));
+        assert!(model.get_eye_bone_animated_position().abs_diff_eq(target, 1e-5));
+        assert!(model.unconstrained_eye_position().abs_diff_eq(eye, 1e-5));
+        assert!(model.current_head_rotation().abs_diff_eq(head, 1e-5));
+        assert_eq!(model.bone_manager.get_global_transform(0), torso);
+        assert_eq!(model.update_positions_raw, skinned);
+        assert!(!model.constrain_first_person_eye(Some(target), true));
+        assert!(model.constrain_first_person_eye(Some(eye + Vec3::Z * 20.0), true));
+        assert!(model.get_eye_bone_animated_position().distance(eye) < 4.0);
+        assert!(model.constrain_first_person_eye(None, true));
+        assert!(model.get_eye_bone_animated_position().abs_diff_eq(eye, 1e-5));
+        assert_eq!(model.update_positions_raw, skinned);
     }
 
     #[test]
