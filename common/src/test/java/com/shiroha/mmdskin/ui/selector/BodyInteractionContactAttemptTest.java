@@ -68,17 +68,12 @@ class BodyInteractionContactAttemptTest {
     }
 
     @Test
-    void heldKeyCannotCloseAfterOpeningOrReopenAfterClosing() {
+    void openingKeyRepeatsAreIgnoredUntilReleasedInTheWorld() {
         var hotkey = new BodyInteractionScreen.HotkeyPress();
-        assertTrue(hotkey.poll(true, true));
-        assertFalse(hotkey.press());
-        hotkey.release();
-
-        assertTrue(hotkey.press());
-        assertFalse(hotkey.press());
-        assertFalse(hotkey.poll(true, true));
-        assertFalse(hotkey.poll(true, false));
-        assertTrue(hotkey.poll(true, true));
+        assertTrue(hotkey.poll(true,true));
+        assertFalse(hotkey.poll(true,true));
+        assertFalse(hotkey.poll(false,false));
+        assertTrue(hotkey.poll(true,true));
     }
 
     @Test
@@ -90,15 +85,15 @@ class BodyInteractionContactAttemptTest {
             assertTrue(hotkey.pollShared(() -> touch.getAndDecrement() > 0, () -> pick.getAndDecrement() > 0, true));
             assertTrue(touch.get() <= 0);
             assertTrue(pick.get() <= 0);
-            assertFalse(hotkey.press());
+            assertFalse(hotkey.poll(true,true));
             assertFalse(hotkey.pollShared(() -> touch.getAndDecrement() > 0, () -> pick.getAndDecrement() > 0, false));
         }
     }
 
     @Test
-    void quickOpeningTapLeavesTheNextScreenPressAvailable() {
+    void consecutiveReleasedWorldTapsCanRequestAgain() {
         var hotkey = new BodyInteractionScreen.HotkeyPress();
         assertTrue(hotkey.poll(true, false));
-        assertTrue(hotkey.press());
+        assertTrue(hotkey.poll(true, false));
     }
 }

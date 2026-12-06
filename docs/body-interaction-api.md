@@ -1,8 +1,8 @@
 # PMX 身体互动 / PMX body interaction
 
-默认按鼠标中键可以连续触摸自己、其他玩家、盔甲架及 NPC 已加载的 PMX 模型。目标须在玩家四格内可见。与原版选取方块共用中键时，瞄准可达的 PMX 实体会打开互动，瞄准方块或普通实体会执行选取；准星落空时仍可打开附近模型。再次按中键可退出，界面内用 Shift＋右键拖动平移镜头。按住 Shift＋左键滑过多个实体，鼠标会选中最前面的可见表面。跨实体时，旧接触结束，新接触开始。Ctrl＋左键拉动衣物，Alt＋左键调整形态键，两者锁定首次命中的实体直到松手。松开后衣物交回物理，形态键保留在当前模型实例。Esc 关闭。客户端也可以在游戏线程调用 `BodyInteractionScreen.open(UUID)` 指定初始焦点，返回是否成功。
+默认按鼠标中键可以连续触摸自己、其他玩家、盔甲架及 NPC 已加载的 PMX 模型。目标须在玩家四格内可见。与原版选取方块共用中键时，瞄准可达的 PMX 实体会打开互动，瞄准方块或普通实体会执行选取；准星落空时仍可打开附近模型。界面内用中键拖动平移镜头，右键拖动环绕。按住 Shift＋左键滑过多个实体，鼠标会选中最前面的可见表面。跨实体时，旧接触结束，新接触开始。Ctrl＋左键拉动衣物，Alt＋左键调整形态键，两者锁定首次命中的实体直到松手。松开后衣物交回物理，形态键保留在当前模型实例。Esc 关闭。客户端也可以在游戏线程调用 `BodyInteractionScreen.open(UUID)` 指定初始焦点，返回是否成功。
 
-Press the middle mouse button (rebindable) to interact with visible PMX models within four blocks, including your own player, other players, armor stands and mobs. With the default bindings, aiming at a block or a non-PMX entity keeps vanilla pick. Press the same button to exit. Shift-right-drag pans the camera with the default binding. Hold Shift and drag across actors to stroke the frontmost visible surface. Crossing to another actor ends the old contact and begins a new one. Ctrl-drag pulls cloth and Alt-drag adjusts a morph on the initially selected actor until release.
+Press the middle mouse button (rebindable) to interact with visible PMX models within four blocks, including your own player, other players, armor stands and mobs. With the default bindings, aiming at a block or a non-PMX entity keeps vanilla pick. Middle-drag pans the camera, right-drag orbits, and Esc closes the screen. Hold Shift and drag across actors to stroke the frontmost visible surface. Crossing to another actor ends the old contact and begins a new one. Ctrl-drag pulls cloth and Alt-drag adjusts a morph on the initially selected actor until release.
 
 ## 服务端事件 / Server events
 

@@ -328,22 +328,13 @@ public final class BodyInteractionScreen extends CursorOnlyScreen implements Mod
             return poll(touchClicked || pickClicked, down);
         }
 
-        // The world queues key presses, including repeats. Screens receive the edges directly.
+        // A held world key can enqueue repeats while entry is pending.
         boolean poll(boolean clicked, boolean physicallyDown) {
             boolean fresh = clicked && !held;
             held = physicallyDown && (held || fresh);
             return fresh;
         }
 
-        boolean press() {
-            if (held) return false;
-            held = true;
-            return true;
-        }
-
-        void release() {
-            held = false;
-        }
     }
     @Override public boolean isClayMode() { return pulling; }
     @Override public boolean grabsModel(long model) { return model == handle && start != null; }
@@ -432,27 +423,7 @@ public final class BodyInteractionScreen extends CursorOnlyScreen implements Mod
     @Override public Vector2d grabMousePosition(boolean initial) { return initial && pulling ? start : cursor; }
     private Vector2d ndc(double x, double y) { return new Vector2d(2*x/width-1, 1-2*y/height); }
 
-    private void closeFromHotkey() {
-        if (HOTKEY.press()) onClose();
-    }
-
-    @Override public boolean keyPressed(int keyCode, int scanCode, int modifiers) {
-        if (!OPEN.matches(keyCode, scanCode)) return super.keyPressed(keyCode, scanCode, modifiers);
-        closeFromHotkey();
-        return true;
-    }
-
-    @Override public boolean keyReleased(int keyCode, int scanCode, int modifiers) {
-        if (!OPEN.matches(keyCode, scanCode)) return super.keyReleased(keyCode, scanCode, modifiers);
-        HOTKEY.release();
-        return true;
-    }
-
     @Override public boolean mouseClicked(double x, double y, int button) {
-        if (OPEN.matchesMouse(button)) {
-            closeFromHotkey();
-            return true;
-        }
         if (button != 0) return super.mouseClicked(x,y,button);
         cancelGesture();
         if (hasAltDown()) {
@@ -467,18 +438,13 @@ public final class BodyInteractionScreen extends CursorOnlyScreen implements Mod
         return true;
     }
     @Override public boolean mouseDragged(double x, double y, int button, double dx, double dy) {
-        if (button == 1 && OPEN.matchesMouse(2) && hasShiftDown()) camera.pan(dx,dy,height);
-        else if (button == 1) camera.orbit(dx,dy);
-        else if (button == 2 && !OPEN.matchesMouse(2)) camera.pan(dx,dy,height);
+        if (button == 1) camera.orbit(dx,dy);
+        else if (button == 2) camera.pan(dx,dy,height);
         else if (button == 0 && morph.active()) morph.move(x,y);
         else if (button == 0 && start != null) cursor = ndc(x,y);
         return true;
     }
     @Override public boolean mouseReleased(double x, double y, int button) {
-        if (OPEN.matchesMouse(button)) {
-            HOTKEY.release();
-            return true;
-        }
         if (button == 0 && morph.active()) morph.release(x,y);
         else if (button == 0 && start != null) {
             if (contact == null && selection != null && (!watchAllowed
@@ -678,7 +644,7 @@ public final class BodyInteractionScreen extends CursorOnlyScreen implements Mod
     }
 
     @Override public void removed() {
-        if (hotkeyDown(minecraft)) HOTKEY.press();
+        HOTKEY.held = hotkeyDown(minecraft);
         cancelGesture();
         stopWatching();
         camera.close(minecraft);
