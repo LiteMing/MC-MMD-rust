@@ -177,8 +177,7 @@ public final class EquipmentAttachments {
             }
         }
 
-        var assetKey = new ModelRequestKey(ModelSubjectKind.EQUIPMENT, "shared", attachment.asset);
-        ManagedModel equipment = ClientRenderRuntime.get().modelRepository().acquire(assetKey);
+        ManagedModel equipment = acquireAsset(attachment);
         stack.pushPose();
         try {
             stack.mulPoseMatrix(boneTransform);
@@ -198,6 +197,11 @@ public final class EquipmentAttachments {
         } finally {
             stack.popPose();
         }
+    }
+
+    public static ManagedModel acquireAsset(Attachment attachment) {
+        var key = new ModelRequestKey(ModelSubjectKind.EQUIPMENT, "shared", attachment.asset());
+        return ClientRenderRuntime.get().modelRepository().acquire(key);
     }
 
     private static float stowBlend(ManagedModel avatar, EquipmentSlot slot, boolean stowed) {
