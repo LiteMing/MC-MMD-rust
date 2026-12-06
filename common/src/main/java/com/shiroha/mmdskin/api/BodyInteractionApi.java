@@ -91,18 +91,28 @@ public final class BodyInteractionApi {
     }
 
     public record Sample(UUID npc, String gesture, String phase, String model, String material, String bone,
-                         String morph, float fromWeight, float weight, Point from, Point to) {
+                         String morph, float fromWeight, float weight, Point from, Point to, Point rest, int materialIndex) {
+        public Sample(UUID npc, String gesture, String phase, String model, String material, String bone,
+                      String morph, float fromWeight, float weight, Point from, Point to) {
+            this(npc, gesture, phase, model, material, bone, morph, fromWeight, weight, from, to, null, -1);
+        }
+
         public void write(FriendlyByteBuf out) {
             out.writeUUID(npc).writeUtf(gesture, 12).writeUtf(phase, 8).writeUtf(model, 240)
                     .writeUtf(material, 128).writeUtf(bone, 128).writeUtf(morph, 128)
                     .writeFloat(fromWeight).writeFloat(weight);
             out.writeNullable(from, (buf, point) -> point.write(buf));
             out.writeNullable(to, (buf, point) -> point.write(buf));
+            if (rest != null) {
+                rest.write(out);
+                out.writeVarInt(materialIndex);
+            }
         }
         public static Sample read(FriendlyByteBuf in) {
             return new Sample(in.readUUID(), in.readUtf(12), in.readUtf(8), in.readUtf(240), in.readUtf(128),
                     in.readUtf(128), in.readUtf(128), in.readFloat(), in.readFloat(),
-                    in.readNullable(Point::read), in.readNullable(Point::read));
+                    in.readNullable(Point::read), in.readNullable(Point::read),
+                    in.isReadable() ? Point.read(in) : null, in.isReadable() ? in.readVarInt() : -1);
         }
         boolean valid() {
             boolean adjusting = "adjust".equals(gesture);
@@ -110,6 +120,7 @@ public final class BodyInteractionApi {
                     && ("begin".equals(phase) || "update".equals(phase) || "end".equals(phase))
                     && !model.isBlank() && (!material.isBlank() || !bone.isBlank() || !morph.isBlank())
                     && (adjusting ? !morph.isBlank() && from == null : morph.isEmpty() && fromWeight == 0 && weight == 0)
+                    && (rest == null || rest.valid() && materialIndex >= 0)
                     && fromWeight >= 0 && fromWeight <= 1 && weight >= 0 && weight <= 1
                     && (from == null ? to == null : from.valid() && to != null && to.valid());
         }
@@ -309,6 +320,10 @@ public final class BodyInteractionApi {
         map.put("gesture",s.gesture); map.put("model",s.model); map.put("bone",s.bone);
         map.put("material",s.material); map.put("morph",s.morph);
         map.put("fromWeight",s.fromWeight); map.put("weight",s.weight);
+        if (s.rest != null) {
+            map.put("materialIndex",s.materialIndex);
+            map.put("restX",s.rest.x); map.put("restY",s.rest.y); map.put("restZ",s.rest.z);
+        }
         if (s.from != null && s.to != null) {
             map.put("fromX",s.from.x); map.put("fromY",s.from.y); map.put("fromZ",s.from.z);
             map.put("toX",s.to.x); map.put("toY",s.to.y); map.put("toZ",s.to.z);

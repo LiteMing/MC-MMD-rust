@@ -17,6 +17,7 @@ public class ModelMaterial {
 
     public int tex = 0;
     public boolean hasAlpha = false;
+    public int materialIndex = -1;
     public String name = "";
     public String texturePath = "";
     private String diffuseTexturePath = "";
@@ -117,6 +118,7 @@ public class ModelMaterial {
 
     public static ModelMaterial load(NativeRenderBackendPort backend, long model, int index, List<String> keys) {
         ModelMaterial material = new ModelMaterial();
+        material.materialIndex = index;
         float[] parameters = new float[16];
         if (backend.getPmxRenderMaterial(model, index, parameters)) {
             material.pmx = new PmxParameters(parameters);

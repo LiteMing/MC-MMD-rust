@@ -1,5 +1,6 @@
 package com.shiroha.mmdskin.render.shader;
 
+import com.shiroha.mmdskin.api.SurfaceWeatherMaskApi;
 import com.shiroha.mmdskin.bridge.runtime.NativeRenderBackendPort;
 import com.shiroha.mmdskin.config.ConfigManager;
 import com.shiroha.mmdskin.render.material.ModelMaterial;
@@ -98,12 +99,13 @@ public final class SurfaceRain {
         float strength() { return rain + snow; }
     }
 
-    public SurfaceRain update(Entity entity, NativeRenderBackendPort backend, long handle, int vertexCount,
+    public SurfaceRain update(Entity entity, String model, NativeRenderBackendPort backend, long handle, int vertexCount,
                               int positions, int normals, int originalPositions, float pitch, Quaternionfc bodyRotation,
                               OccluderMesh occluders) {
         boolean enabled = ConfigManager.isSurfaceRainEnabled();
         if (!enabled || entity == null) {
             if (!enabled && program >= 0) clearShaders();
+            SurfaceWeatherMaskApi.sampleWeather(entity,model,0,false,false,0,0);
             clearWetSurface();
             wetness = 0;
             exposure = WeatherExposure.NONE;
@@ -135,6 +137,8 @@ public final class SurfaceRain {
         snowSpecks = approachPrecipitation(snowSpecks, exposure.snow(), elapsed);
         wetness = snowOnly ? 0f : Mth.clamp(wetness + elapsed * (0.64f * exposure.rain() * (1f - wetness)
                 - (1f - exposure.rain()) / 12f), 0f, 1f);
+        SurfaceWeatherMaskApi.sampleWeather(entity, model, now, wetness > 0.002f, snowSpecks >= 0.005f,
+                exposure.rain(), exposure.snow());
         if (wetness <= 0.002f && droplets < 0.005f && snowSpecks < 0.005f) {
             clearWetSurface();
             return null;

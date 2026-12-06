@@ -22,6 +22,30 @@ struct RainSurfaceState {
     float snowMask;
 };
 
+// A rest-space capsule suppresses detail, water film and snow independently.
+uniform int mmdStrokeCount;
+uniform vec4 mmdStrokeStart[32];
+uniform vec3 mmdStrokeEnd[32];
+uniform vec4 mmdStrokeChannels[32];
+
+vec4 surfaceWeatherMask(vec3 rest) {
+    vec4 mask = vec4(0.0);
+    for (int i = 0; i < mmdStrokeCount; i++) {
+        vec3 a = mmdStrokeStart[i].xyz, b = mmdStrokeEnd[i];
+        float radius = mmdStrokeStart[i].w;
+        vec3 ab = b - a;
+        float t = clamp(dot(rest - a, ab) / max(dot(ab, ab), 1e-10), 0.0, 1.0);
+        float d = length(rest - (a + t * ab)) / radius;
+        mask.xyz = max(mask.xyz, mmdStrokeChannels[i].xyz * (1.0 - smoothstep(.5, 1.0, d)));
+        // Narrow raised end of the stroke. The weather pass supplies the available water.
+        vec3 tip = b + ab * (0.8 * radius * inversesqrt(max(dot(ab, ab), 1e-10)));
+        float edge = 1.0 - smoothstep(.12, .55, length(rest - tip) / radius);
+        mask.w = max(mask.w, mmdStrokeChannels[i].w * edge);
+    }
+    mask.w *= 1.0 - mask.x;
+    return mask;
+}
+
 struct RainChart {
     vec2 uv;
     vec2 dx;
@@ -192,10 +216,11 @@ RainSurfaceState evaluateRainSurface(vec3 normal, vec3 position, vec3 anchor, ve
                                     float surfaceWater, int faceShading, float faceWeight) {
     RainSurfaceState rain = RainSurfaceState(0.0, vec3(0.0), 0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
     if ((RainWetness <= 0.0 && SnowSpecks < 0.005) || MaterialNoRain || faceShading == 2) return rain;
+    vec4 wipe = HasRainReference ? surfaceWeatherMask(anchor) : vec4(0.0);
     float localWater = clamp(surfaceWater, 0.0, 1.0);
     float film = RainWetness * (HasRainMesh ? mix(0.32, 1.0, smoothstep(0.02, 0.65, localWater)) : 0.92);
-    rain.albedoDarken = mix(0.065, 0.035, faceWeight) * film;
-    rain.wetFilm = film;
+    rain.albedoDarken = mix(0.065, 0.035, faceWeight) * film * (1.0 - wipe.y);
+    rain.wetFilm = film * (1.0 - wipe.y);
     if (!HasRainAtlas || !HasRainReference || RainDropSettings.y <= 0.0) return rain;
 
     vec3 dx = dFdx(position), dy = dFdy(position);
@@ -253,11 +278,13 @@ RainSurfaceState evaluateRainSurface(vec3 normal, vec3 position, vec3 anchor, ve
         if (splashVisibility > 0.0) impactSplash(y, weight.y * splashVisibility, rain);
     }
 
+    float crest = wipe.w * wet;
+    wet *= 1.0 - wipe.x;
     rain.normalOffset *= wet * min(1.0, 0.83 / max(length(rain.normalOffset), 1e-6));
-    rain.beadMask = clamp(rain.beadMask * wet, 0.0, 1.0);
+    rain.beadMask = clamp(rain.beadMask * wet + crest, 0.0, 1.0);
     rain.trailMask = clamp(rain.trailMask * wet, 0.0, 1.0);
     rain.splashMask = clamp(rain.splashMask * wet, 0.0, 1.0);
-    rain.dropLip = min(0.075, rain.dropLip * wet);
-    rain.snowMask = clamp(rain.snowMask, 0.0, 1.0);
+    rain.dropLip = min(0.075, rain.dropLip * wet + 0.045 * crest);
+    rain.snowMask = clamp(rain.snowMask, 0.0, 1.0) * (1.0 - wipe.z);
     return rain;
 }

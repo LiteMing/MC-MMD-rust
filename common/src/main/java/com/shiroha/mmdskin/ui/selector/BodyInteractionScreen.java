@@ -229,7 +229,7 @@ public final class BodyInteractionScreen extends CursorOnlyScreen implements Mod
         if (sliding() && !released) {
             double x = (1 + cursor.x) * width * 0.5;
             double y = (1 - cursor.y) * height * 0.5;
-            ModelPartPicker.requestMorphHover(this, 0, x, y, this::pickGrab);
+            ModelPartPicker.requestSurface(this, x, y, this::pickGrab);
         }
     }
     @Override protected void init() { camera.open(minecraft); }
@@ -436,7 +436,8 @@ public final class BodyInteractionScreen extends CursorOnlyScreen implements Mod
             attempt.begin();
             pulling = hasControlDown();
             start = cursor = ndc(x,y);
-            ModelPartPicker.requestMorph(this, 0, x, y, this::pickGrab);
+            if (pulling) ModelPartPicker.requestMorph(this, 0, x, y, this::pickGrab);
+            else ModelPartPicker.requestSurface(this, x, y, this::pickGrab);
         }
         return true;
     }
@@ -586,8 +587,10 @@ public final class BodyInteractionScreen extends CursorOnlyScreen implements Mod
         boolean first = contact == null;
         Point origin = first ? point : contact.from();
         Point latest = origin == null ? null : point != null ? point : contact.to();
+        Vec3 hit = "stroke".equals(gesture) && surface != null ? surface.restPosition() : null;
+        Point rest = hit == null ? null : new Point((float)hit.x, (float)hit.y, (float)hit.z);
         contact = new Sample(selection.uuid(),gesture,first ? "begin" : "update",clean(selection.modelName(),240),
-                material,bone,key,before,current,origin,latest);
+                material,bone,key,before,current,origin,latest,rest,hit == null ? -1 : surface.material());
         if (first) send("begin");
     }
     private static String clean(String s, int max) {
@@ -598,7 +601,7 @@ public final class BodyInteractionScreen extends CursorOnlyScreen implements Mod
         var c = contact;
         if (c == null || minecraft.player == null || minecraft.getConnection() == null) return;
         transport.accept(new Sample(c.npc(),c.gesture(),phase,c.model(),c.material(),c.bone(),c.morph(),
-                c.fromWeight(),c.weight(),c.from(),c.to()));
+                c.fromWeight(),c.weight(),c.from(),c.to(),c.rest(),c.materialIndex()));
         lastSend = minecraft.player.tickCount;
     }
     private void endContact() {

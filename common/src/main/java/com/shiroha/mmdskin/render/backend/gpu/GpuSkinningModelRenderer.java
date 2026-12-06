@@ -144,7 +144,7 @@ final class GpuSkinningModelRenderer {
     private static SurfaceRain updateRain(GpuSkinningModelInstance target, Entity entity, RenderScene scene,
                                           float pitch, org.joml.Quaternionfc glideRotation) {
         if (scene == null || !scene.isWorldScene() || IrisCompat.isRenderingShadows()) return null;
-        return target.surfaceRain.update(entity, target.nativeBackendPort(), target.nativeModelHandle(),
+        return target.surfaceRain.update(entity, target.surfaceModelId(), target.nativeBackendPort(), target.nativeModelHandle(),
                 target.vertexCount, target.skinnedPositionsBuffer, target.skinnedNormalsBuffer,
                 target.positionBufferObject, pitch, glideRotation, new SurfaceRain.OccluderMesh(
                         target.skinnedUvBuffer > 0 ? target.skinnedUvBuffer : target.uv0BufferObject,

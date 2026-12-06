@@ -551,7 +551,7 @@ final class OpenGlModelRenderer {
     private static SurfaceRain updateRain(OpenGlModelInstance target, Entity entity, RenderScene scene,
                                           float pitch, org.joml.Quaternionfc glideRotation) {
         if (scene == null || !scene.isWorldScene() || IrisCompat.isRenderingShadows()) return null;
-        return target.surfaceRain.update(entity, target.nativeBackendPort(), target.nativeModelHandle(), target.vertexCount,
+        return target.surfaceRain.update(entity, target.surfaceModelId(), target.nativeBackendPort(), target.nativeModelHandle(), target.vertexCount,
                 target.vertexBufferObject, target.normalBufferObject, 0, pitch, glideRotation,
                 new SurfaceRain.OccluderMesh(target.texcoordBufferObject, target.indexBufferObject,
                         target.indexElementSize, target.indexType, target.mats, target.subMeshDataBuf,

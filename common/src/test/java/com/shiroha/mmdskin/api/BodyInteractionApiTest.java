@@ -18,6 +18,23 @@ class BodyInteractionApiTest {
         return new Sample(npc, "pull", phase, "Yuyuko", "Hat", "Head", "", 0, 0, from, to);
     }
 
+    @Test void strokePublishesTheRestPointSeparatelyFromTheMovingPoint() {
+        Point rest = new Point(1, 16, -0.5f);
+        var sample = new Sample(npc,"stroke","update","model","skin","shoulder","",0,0,hat,hat,rest,9);
+        var buffer = new FriendlyByteBuf(Unpooled.buffer());
+        try {
+            sample.write(buffer);
+            var copy = Sample.read(buffer);
+            assertEquals(sample,copy);
+            var data = BodyInteractionApi.event(player,copy,"update");
+            assertEquals(rest.y(),data.get("restY"));
+            assertEquals(9,data.get("materialIndex"));
+            assertEquals(hat.y(),data.get("toY"));
+        } finally {
+            buffer.release();
+        }
+    }
+
     @Test void finalSampleRetainsContactIdentityAndSerializesTheObservedEndpoint() {
         var begin = pull("begin", hat, hat);
         var end = pull("end", hat, new Point(2, 17.75f, -1));
