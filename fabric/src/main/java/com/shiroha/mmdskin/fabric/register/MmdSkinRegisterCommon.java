@@ -1,5 +1,7 @@
 package com.shiroha.mmdskin.fabric.register;
 
+import com.shiroha.mmdskin.MmdSkin;
+import com.shiroha.mmdskin.api.BodyMorphProfiles;
 import com.shiroha.mmdskin.fabric.stage.FabricStageSessionRegistry;
 import com.shiroha.mmdskin.player.sync.ServerModelRegistry;
 import com.shiroha.mmdskin.player.sync.PlayerRelayBudget;
@@ -8,9 +10,12 @@ import com.shiroha.mmdskin.ui.network.NetworkOpCode;
 import net.fabricmc.fabric.api.networking.v1.PacketByteBufs;
 import net.fabricmc.fabric.api.networking.v1.PlayerLookup;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
+import net.fabricmc.fabric.api.resource.IdentifiableResourceReloadListener;
+import net.fabricmc.fabric.api.resource.ResourceManagerHelper;
 import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.server.packs.PackType;
 import net.minecraft.world.entity.Entity;
 import java.util.Collection;
 
@@ -26,6 +31,7 @@ public class MmdSkinRegisterCommon {
     public static ResourceLocation SKIN_S2C = new ResourceLocation("3d-skin", "network_s2c");
 
     public static void Register() {
+        ResourceManagerHelper.get(PackType.SERVER_DATA).registerReloadListener(new FabricBodyMorphProfiles());
         com.shiroha.mmdskin.fabric.network.PresentationNetwork.register();
         com.shiroha.mmdskin.fabric.network.ModelStateNetwork.registerServer();
         net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback.EVENT.register((dispatcher, registryAccess, environment) -> com.shiroha.mmdskin.command.MmdSkinCommands.register(dispatcher));
@@ -112,5 +118,12 @@ public class MmdSkinRegisterCommon {
                     RELAY_BUDGET.remove(handler.getPlayer().getUUID());
                     FabricStageSessionRegistry.getInstance().onPlayerDisconnect(server, handler.getPlayer());
                 });
+    }
+
+    private static final class FabricBodyMorphProfiles extends BodyMorphProfiles implements IdentifiableResourceReloadListener {
+        @Override
+        public ResourceLocation getFabricId() {
+            return new ResourceLocation(MmdSkin.MOD_ID, "body_morph_profiles");
+        }
     }
 }

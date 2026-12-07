@@ -6,6 +6,21 @@ impl MmdModel {
     /// Per-triangle selection footprint, computed only when the editor selects a morph.
     pub fn morph_triangle_mask(&self, index: usize) -> Vec<i32> {
         let mut mask = vec![0; self.indices.len() / 3];
+        let (vertices, materials) = self.morph_selection_parts(index);
+        for mesh in &self.submeshes {
+            let first = mesh.begin_index as usize;
+            let end = first.saturating_add(mesh.index_count as usize);
+            if let Some(indices) = self.indices.get(first..end) {
+                let all = materials.contains(&-1) || materials.contains(&mesh.material_id);
+                for (i, tri) in indices.chunks_exact(3).enumerate() {
+                    mask[first / 3 + i] = i32::from(all || tri.iter().any(|v| vertices.contains(v)));
+                }
+            }
+        }
+        mask
+    }
+
+    pub(super) fn morph_selection_parts(&self, index: usize) -> (HashSet<u32>, HashSet<i32>) {
         let mut vertices = HashSet::new();
         let mut materials = HashSet::new();
         let mut bones = HashSet::new();
@@ -45,17 +60,7 @@ impl MmdModel {
                 if affected { vertices.insert(i as u32); }
             }
         }
-        for mesh in &self.submeshes {
-            let first = mesh.begin_index as usize;
-            let end = first.saturating_add(mesh.index_count as usize);
-            if let Some(indices) = self.indices.get(first..end) {
-                let all = materials.contains(&-1) || materials.contains(&mesh.material_id);
-                for (i, tri) in indices.chunks_exact(3).enumerate() {
-                    mask[first / 3 + i] = i32::from(all || tri.iter().any(|v| vertices.contains(v)));
-                }
-            }
-        }
-        mask
+        (vertices, materials)
     }
 
     /// All editable morphs which can affect this rendered triangle, in PMX order.

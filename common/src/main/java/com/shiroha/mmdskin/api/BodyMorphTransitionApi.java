@@ -2,6 +2,7 @@ package com.shiroha.mmdskin.api;
 
 import com.shiroha.mmdskin.api.BodyInteractionApi.Point;
 import com.shiroha.mmdskin.api.BodyInteractionApi.Sample;
+import com.shiroha.mmdskin.api.BodyMorphProfiles.Rule;
 import com.shiroha.mmdskin.player.sync.ServerModelRegistry;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -12,7 +13,6 @@ import java.util.UUID;
 import java.util.WeakHashMap;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
-import java.util.regex.Pattern;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.Tag;
 import net.minecraft.network.FriendlyByteBuf;
@@ -21,11 +21,9 @@ import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Player;
 import org.apache.logging.log4j.LogManager;
 
-/** Server-side rules for completed PMX manipulation and the state they commit. */
+/** Completed PMX manipulation events and committed entity state. */
 public final class BodyMorphTransitionApi {
     private static final String NBT_KEY = "MmdSkinBodyMorphs";
-    private static final int ARM_HOLD_TICKS = 200;
-    private static final Map<String, Rule> RULES = new LinkedHashMap<>();
     private static final Map<String, Consumer<Map<String, Object>>> LISTENERS = new LinkedHashMap<>();
     private static final Map<LivingEntity, Map<String, Map<String, Float>>> MORPHS = new WeakHashMap<>();
     private static final Map<LivingEntity, ArmLease> ARMS = new HashMap<>();
@@ -33,23 +31,7 @@ public final class BodyMorphTransitionApi {
 
     private BodyMorphTransitionApi() {}
 
-    private record Rule(String id, String model, Pattern materials, Pattern bones, String morph,
-                        float threshold, int direction, String requiresMorph, boolean requiresArm,
-                        String upper, String elbow, String wrist) {
-        boolean isArm() { return !upper.isEmpty(); }
-        boolean matches(Sample sample) {
-            if (!model.equals(sample.model())) return false;
-            if (materials == null) return "adjust".equals(sample.gesture()) && morph.equals(sample.morph());
-            return "pull".equals(sample.gesture()) && sample.pull() != null
-                    && materials.matcher(sample.material()).matches() && bones.matcher(sample.bone()).matches();
-        }
-        boolean crossed(Sample sample) {
-            return materials == null ? sample.weight() >= threshold
-                    : direction * sample.pull().y() >= threshold;
-        }
-    }
-
-    private record ArmLease(String model, UUID gesture, Arm pose, int expires) {}
+    private record ArmLease(String model, UUID gesture, Arm pose, long expires, Rule rule) {}
 
     public record Arm(UUID actor, String upper, String elbow, String wrist, String grip, Point offset, boolean held) {
         void write(FriendlyByteBuf out) {
@@ -78,74 +60,51 @@ public final class BodyMorphTransitionApi {
         }
     }
 
-    /** Commit an Alt adjustment to weight 1 when released above the given threshold. */
-    public static synchronized void registerAdjust(String id, String model, String morph, float threshold) {
-        RULES.put(id, new Rule(id, model, null, null, morph, positive(threshold, 1), 0, "", false, "", "", ""));
-    }
-
-    /** Register a Ctrl pull rule. Direction is 1 for up or -1 for down, in PMX model units. */
-    public static synchronized void registerPull(String id, String model, String materialPattern, String bonePattern,
-                                                 int direction, float distance, String morph, String requiresMorph,
-                                                 boolean requiresRaisedArm) {
-        if (direction != 1 && direction != -1) throw new IllegalArgumentException("Expected a vertical pull direction");
-        RULES.put(id, new Rule(id, model, Pattern.compile(materialPattern), Pattern.compile(bonePattern), morph,
-                positive(distance, 256), direction, requiresMorph, requiresRaisedArm, "", "", ""));
-    }
-
-    /** Hold the pulled arm briefly after release above the lift threshold. */
-    public static synchronized void registerArm(String id, String model, String materialPattern, String bonePattern,
-                                                float distance, String upper, String elbow, String wrist) {
-        RULES.put(id, new Rule(id, model, Pattern.compile(materialPattern), Pattern.compile(bonePattern), "",
-                positive(distance, 256), 1, "", false, upper, elbow, wrist));
-    }
-
-    public static synchronized void unregisterRule(String id) { RULES.remove(id); }
-
     public static synchronized void register(String id, Consumer<Map<String, Object>> listener) {
         LISTENERS.put(id, listener);
     }
 
     public static synchronized void unregister(String id) { LISTENERS.remove(id); }
 
-    private static float positive(float value, float limit) {
-        if (!(value > 0 && value <= limit)) throw new IllegalArgumentException("Invalid morph threshold");
-        return value;
-    }
-
-    private static synchronized List<Rule> rules() { return List.copyOf(RULES.values()); }
-
-    static void complete(UUID player, LivingEntity target, UUID gesture, Sample sample, int tick) {
-        if (!sample.model().equals(effectiveModel(target))) return;
-        for (Rule rule : rules()) {
-            if (!rule.matches(sample) || !rule.crossed(sample)) continue;
-            if (rule.isArm()) {
+    static void complete(UUID player, LivingEntity target, UUID gesture, Sample sample, int tick, List<Rule> rules) {
+        String model = sample.model();
+        if (rules != BodyMorphProfiles.rules(model) || !model.equals(effectiveModel(target))) return;
+        var weights = weights(target, model);
+        for (Rule rule : rules) {
+            if (!rule.matches(sample) || !rule.crossed(sample) || !rule.prerequisites(weights)) continue;
+            if (rule.pose() != null) {
                 updateArm(player, target, gesture, sample, tick, rule, true);
                 return;
             }
-            if (commitMorph(player, target, gesture, sample, tick, rule)) return;
+            if (commitMorph(player, target, gesture, sample, tick, rule, weights)) return;
         }
     }
 
-    private static boolean commitMorph(UUID player, LivingEntity target, UUID gesture, Sample sample, int tick, Rule rule) {
-        var weights = weights(target, rule.model);
+    private static boolean commitMorph(UUID player, LivingEntity target, UUID gesture, Sample sample,
+                                       int tick, Rule rule, Map<String, Float> weights) {
+        String model = sample.model();
+        var change = rule.change();
+        if (!change.applies(weights)) return false;
+        boolean needsPose = !rule.requiredPoses().isEmpty();
         ArmLease arm = ARMS.get(target);
-        if (rule.requiresArm && (arm == null || !arm.pose.held || tick >= arm.expires
-                || !arm.pose.actor.equals(player) || !arm.model.equals(rule.model))) return false;
-        if (!rule.requiresMorph.isEmpty() && weights.getOrDefault(rule.requiresMorph, 0f) < 1f) return false;
-        float previous = weights.getOrDefault(rule.morph, 0f);
-        if (previous == 1) return false;
+        if (needsPose && (arm == null || !arm.pose.held || tick >= arm.expires
+                || !arm.pose.actor.equals(player) || !arm.model.equals(model)
+                || !rule.requiredPoses().contains(arm.rule.id()) || !BodyMorphProfiles.rules(model).contains(arm.rule)))
+            return false;
 
         MORPHS.computeIfAbsent(target, entity -> new HashMap<>())
-                .computeIfAbsent(rule.model, model -> new LinkedHashMap<>()).put(rule.morph, 1f);
-        if (rule.requiresArm) ARMS.remove(target);
-        publish(target, rule.model);
+                .computeIfAbsent(model, key -> new LinkedHashMap<>()).put(change.morph(), change.after());
+        if (needsPose) ARMS.remove(target);
+        publish(target, model);
 
         var event = Map.<String, Object>ofEntries(
                 Map.entry("player", player.toString()), Map.entry("target", target.getUUID().toString()),
-                Map.entry("model", rule.model), Map.entry("ruleId", rule.id), Map.entry("morph", rule.morph),
-                Map.entry("fromWeight", previous), Map.entry("weight", 1f), Map.entry("gestureId", gesture.toString()),
-                Map.entry("transitionId", UUID.randomUUID().toString()), Map.entry("gesture", sample.gesture()),
-                Map.entry("material", sample.material()), Map.entry("bone", sample.bone()));
+                Map.entry("model", model), Map.entry("profileId", rule.profile().toString()),
+                Map.entry("part", rule.part() == null ? "" : rule.part().id()),
+                Map.entry("ruleId", rule.id().toString()), Map.entry("morph", change.morph()),
+                Map.entry("fromWeight", change.before()), Map.entry("weight", change.after()),
+                Map.entry("gestureId", gesture.toString()), Map.entry("transitionId", UUID.randomUUID().toString()),
+                Map.entry("gesture", sample.gesture()), Map.entry("material", sample.material()), Map.entry("bone", sample.bone()));
         List<Consumer<Map<String, Object>>> listeners;
         synchronized (BodyMorphTransitionApi.class) { listeners = List.copyOf(LISTENERS.values()); }
         for (var listener : listeners) {
@@ -155,11 +114,13 @@ public final class BodyMorphTransitionApi {
         return true;
     }
 
-    static void preview(UUID actor, LivingEntity target, UUID gesture, Sample sample, int tick) {
-        if (!"pull".equals(sample.gesture()) || sample.pull() == null
-                || !sample.model().equals(effectiveModel(target))) return;
-        for (Rule rule : rules()) {
-            if (rule.isArm() && rule.matches(sample)) {
+    static void preview(UUID actor, LivingEntity target, UUID gesture, Sample sample, int tick, List<Rule> rules) {
+        String model = sample.model();
+        if (rules != BodyMorphProfiles.rules(model) || !"pull".equals(sample.gesture()) || sample.pull() == null
+                || !model.equals(effectiveModel(target))) return;
+        var weights = weights(target, model);
+        for (Rule rule : rules) {
+            if (rule.pose() != null && rule.matches(sample) && rule.prerequisites(weights)) {
                 updateArm(actor, target, gesture, sample, tick, rule, false);
                 return;
             }
@@ -170,10 +131,12 @@ public final class BodyMorphTransitionApi {
                                   boolean held) {
         ArmLease existing = ARMS.get(target);
         if (existing != null && !existing.pose.actor.equals(actor)) return;
-        var pose = new Arm(actor, rule.upper, rule.elbow, rule.wrist, sample.bone(), sample.pull(), held);
-        int expires = tick + (held ? ARM_HOLD_TICKS : 21);
-        ARMS.put(target, new ArmLease(rule.model, gesture, pose, expires));
-        if (existing == null || !existing.pose.equals(pose)) publish(target, rule.model);
+        var chain = rule.pose();
+        var pose = new Arm(actor, chain.root(), chain.middle(), chain.tip(), sample.bone(), sample.pull(), held);
+        long expires = (long)tick + (held ? chain.holdTicks() : 21);
+        String model = sample.model();
+        ARMS.put(target, new ArmLease(model, gesture, pose, expires, rule));
+        if (existing == null || !existing.model.equals(model) || !existing.pose.equals(pose)) publish(target, model);
     }
 
     static void endPreview(UUID actor, LivingEntity target, UUID gesture) {
@@ -194,6 +157,7 @@ public final class BodyMorphTransitionApi {
             var arm = ARMS.get(target);
             var actor = server.getPlayerList().getPlayer(arm.pose.actor);
             if (actor == null || target.isRemoved() || server.getTickCount() >= arm.expires
+                    || !BodyMorphProfiles.rules(arm.model).contains(arm.rule)
                     || !arm.model.equals(effectiveModel(target)) || !BodyInteractionApi.canReach(actor, target)
                     || !BodyInteractionApi.allowsServerContact(arm.pose.actor, target.getUUID())) removeArm(target, arm);
         }

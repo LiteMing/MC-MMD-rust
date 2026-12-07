@@ -1,0 +1,223 @@
+package com.shiroha.mmdskin.api;
+
+import com.google.gson.Gson;
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
+import com.shiroha.mmdskin.api.BodyInteractionApi.Point;
+import com.shiroha.mmdskin.api.BodyInteractionApi.Sample;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.regex.Pattern;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.server.packs.resources.ResourceManager;
+import net.minecraft.server.packs.resources.SimpleJsonResourceReloadListener;
+import net.minecraft.util.GsonHelper;
+import net.minecraft.util.profiling.ProfilerFiller;
+import org.apache.logging.log4j.LogManager;
+
+/** Server datapack definitions for named PMX parts and their transitions. */
+public class BodyMorphProfiles extends SimpleJsonResourceReloadListener {
+    private static volatile Map<String, List<Rule>> rules = Map.of();
+
+    public BodyMorphProfiles() {
+        super(new Gson(), "mmd_body_profiles");
+    }
+
+    @Override
+    protected void apply(Map<ResourceLocation, JsonElement> data, ResourceManager manager, ProfilerFiller profiler) {
+        rules = load(data);
+        LogManager.getLogger().info("Loaded body morph profiles for {} models", rules.size());
+    }
+
+    static List<Rule> rules(String model) {
+        return rules.getOrDefault(model, List.of());
+    }
+
+    static Map<String, List<Rule>> load(Map<ResourceLocation, JsonElement> data) {
+        var byModel = new HashMap<String, List<Rule>>();
+        var registered = new HashSet<ResourceLocation>();
+        data.entrySet().stream().sorted(Map.Entry.comparingByKey()).forEach(entry -> {
+            try {
+                var profile = parse(entry.getKey(), entry.getValue().getAsJsonObject());
+                for (Rule rule : profile.rules) {
+                    if (registered.contains(rule.id)) throw invalid("Duplicate transition " + rule.id);
+                }
+                profile.rules.forEach(rule -> registered.add(rule.id));
+                for (String model : profile.models) {
+                    byModel.computeIfAbsent(model, key -> new ArrayList<>()).addAll(profile.rules);
+                }
+            } catch (RuntimeException e) {
+                LogManager.getLogger().error("Invalid body morph profile {}: {}", entry.getKey(), e.getMessage());
+            }
+        });
+        byModel.replaceAll((model, definitions) -> List.copyOf(definitions));
+        return Map.copyOf(byModel);
+    }
+
+    record Profile(Set<String> models, List<Rule> rules) {}
+    record Part(String id, Pattern material, Pattern bone, int materialIndex, Point min, Point max) {
+        boolean matches(Sample sample) {
+            Point rest = sample.rest();
+            return (material == null || material.matcher(sample.material()).matches())
+                    && (bone == null || bone.matcher(sample.bone()).matches())
+                    && (materialIndex < 0 || materialIndex == sample.materialIndex())
+                    && (min == null || rest != null && min.x() <= rest.x() && rest.x() <= max.x()
+                            && min.y() <= rest.y() && rest.y() <= max.y() && min.z() <= rest.z() && rest.z() <= max.z());
+        }
+    }
+    record Change(String morph, float before, float after) {
+        boolean applies(Map<String, Float> weights) {
+            return weights.getOrDefault(morph, 0f) == before;
+        }
+    }
+    record Pose(String root, String middle, String tip, int holdTicks) {}
+    record Rule(ResourceLocation profile, ResourceLocation id, Part part, Point direction, String inputMorph,
+                float threshold, boolean atMost, Change change, Map<String, Float> requiredMorphs,
+                Set<ResourceLocation> requiredPoses, Pose pose) {
+        boolean matches(Sample sample) {
+            if (part != null && !part.matches(sample)) return false;
+            return direction == null ? "adjust".equals(sample.gesture()) && inputMorph.equals(sample.morph())
+                    : "pull".equals(sample.gesture()) && sample.pull() != null;
+        }
+
+        boolean crossed(Sample sample) {
+            if (direction == null) return atMost ? sample.weight() <= threshold : sample.weight() >= threshold;
+            Point pull = sample.pull();
+            return direction.x() * pull.x() + direction.y() * pull.y() + direction.z() * pull.z() >= threshold;
+        }
+
+        boolean prerequisites(Map<String, Float> weights) {
+            return requiredMorphs.entrySet().stream()
+                    .allMatch(entry -> weights.getOrDefault(entry.getKey(), 0f) >= entry.getValue());
+        }
+    }
+
+    static Profile parse(ResourceLocation id, JsonObject json) {
+        var models = new HashSet<String>();
+        for (JsonElement model : GsonHelper.getAsJsonArray(json, "models")) {
+            String name = GsonHelper.convertToString(model, "model");
+            if (!ModelStateApi.isValidId(name) || !models.add(name)) throw invalid("Invalid or duplicate model " + name);
+        }
+        if (models.isEmpty()) throw invalid("Expected at least one model");
+
+        var parts = new LinkedHashMap<String, Part>();
+        GsonHelper.getAsJsonObject(json, "parts", new JsonObject()).entrySet().forEach(entry -> {
+            var selectors = entry.getValue().getAsJsonObject();
+            var material = pattern(selectors, "material");
+            var bone = pattern(selectors, "bone");
+            int index = GsonHelper.getAsInt(selectors, "material_index", -1);
+            Point min = selectors.has("rest_min") ? vector(selectors, "rest_min") : null;
+            Point max = selectors.has("rest_max") ? vector(selectors, "rest_max") : null;
+            if (entry.getKey().isBlank() || index < -1 || (min == null) != (max == null)
+                    || min != null && (min.x() > max.x() || min.y() > max.y() || min.z() > max.z())
+                    || material == null && bone == null && min == null && index < 0)
+                throw invalid("Invalid part " + entry.getKey());
+            parts.put(entry.getKey(), new Part(entry.getKey(), material, bone, index, min, max));
+        });
+
+        var transitions = new LinkedHashMap<ResourceLocation, Rule>();
+        for (JsonElement element : GsonHelper.getAsJsonArray(json, "transitions")) {
+            Rule rule = parseRule(id, parts, element.getAsJsonObject());
+            if (transitions.putIfAbsent(rule.id, rule) != null) throw invalid("Duplicate transition " + rule.id);
+        }
+        for (Rule rule : transitions.values()) {
+            for (var poseId : rule.requiredPoses) {
+                Rule source = transitions.get(poseId);
+                if (source == null || source.pose == null) throw invalid("Unknown pose " + poseId + " for " + rule.id);
+            }
+        }
+        return new Profile(Set.copyOf(models), List.copyOf(transitions.values()));
+    }
+
+    private static Rule parseRule(ResourceLocation profile, Map<String, Part> parts, JsonObject json) {
+        var id = new ResourceLocation(GsonHelper.getAsString(json, "id"));
+        String partId = GsonHelper.getAsString(json, "part", "");
+        Part part = parts.get(partId);
+        if (!partId.isEmpty() && part == null) throw invalid("Unknown part " + partId + " for " + id);
+        String gesture = GsonHelper.getAsString(json, "gesture");
+        Point direction = null;
+        String inputMorph = "";
+        boolean atMost = false;
+        float threshold = GsonHelper.getAsFloat(json, "threshold");
+        if ("ctrl".equals(gesture)) {
+            if (part == null) throw invalid("Ctrl requires a part for " + id);
+            direction = direction(json);
+            if (!(threshold > 0 && threshold <= 256)) throw invalid("Invalid drag threshold for " + id);
+        } else if ("alt".equals(gesture)) {
+            inputMorph = name(GsonHelper.getAsString(json, "input_morph"));
+            atMost = GsonHelper.getAsBoolean(json, "at_most", false);
+            weight(threshold);
+        } else {
+            throw invalid("Unknown gesture " + gesture + " for " + id);
+        }
+
+        var requiredMorphs = new LinkedHashMap<String, Float>();
+        GsonHelper.getAsJsonObject(json, "requires_morphs", new JsonObject()).entrySet().forEach(entry ->
+                requiredMorphs.put(name(entry.getKey()), weight(GsonHelper.convertToFloat(entry.getValue(), "weight"))));
+        var requiredPoses = new HashSet<ResourceLocation>();
+        if (json.has("requires_any_pose")) {
+            for (var value : GsonHelper.getAsJsonArray(json, "requires_any_pose")) {
+                requiredPoses.add(new ResourceLocation(GsonHelper.convertToString(value, "pose ID")));
+            }
+            if (requiredPoses.isEmpty()) throw invalid("Expected a pose prerequisite for " + id);
+        }
+
+        Change change = null;
+        Pose pose = null;
+        if (json.has("set_morph") == json.has("hold_pose")) throw invalid("Expected one outcome for " + id);
+        if (json.has("set_morph")) {
+            var spec = GsonHelper.getAsJsonObject(json, "set_morph");
+            change = new Change(name(GsonHelper.getAsString(spec, "name")),
+                    weight(GsonHelper.getAsFloat(spec, "from", 0)), weight(GsonHelper.getAsFloat(spec, "to", 1)));
+            if (change.before == change.after) throw invalid("Unchanged weight for " + id);
+        } else {
+            if (direction == null || !requiredPoses.isEmpty()) throw invalid("Invalid pose outcome for " + id);
+            var spec = GsonHelper.getAsJsonObject(json, "hold_pose");
+            int ticks = GsonHelper.getAsInt(spec, "ticks", 200);
+            if (ticks <= 0) throw invalid("Invalid hold duration for " + id);
+            pose = new Pose(name(GsonHelper.getAsString(spec, "root")), name(GsonHelper.getAsString(spec, "middle")),
+                    name(GsonHelper.getAsString(spec, "tip")), ticks);
+        }
+        return new Rule(profile, id, part, direction, inputMorph, threshold, atMost, change,
+                Map.copyOf(requiredMorphs), Set.copyOf(requiredPoses), pose);
+    }
+
+    private static Point direction(JsonObject json) {
+        Point vector = vector(json, "direction");
+        double length = Math.hypot(Math.hypot(vector.x(), vector.y()), vector.z());
+        if (!(length > 0)) throw invalid("Direction must be nonzero");
+        return new Point((float)(vector.x() / length), (float)(vector.y() / length), (float)(vector.z() / length));
+    }
+
+    private static Point vector(JsonObject json, String key) {
+        var xyz = GsonHelper.getAsJsonArray(json, key);
+        if (xyz.size() != 3) throw invalid(key + " needs three components");
+        var vector = new Point(GsonHelper.convertToFloat(xyz.get(0), key),
+                GsonHelper.convertToFloat(xyz.get(1), key), GsonHelper.convertToFloat(xyz.get(2), key));
+        if (!vector.valid()) throw invalid(key + " must be finite");
+        return vector;
+    }
+
+    private static Pattern pattern(JsonObject json, String key) {
+        return json.has(key) ? Pattern.compile(GsonHelper.getAsString(json, key)) : null;
+    }
+
+    private static float weight(float value) {
+        if (!(value >= 0 && value <= 1)) throw invalid("Morph weight must be between 0 and 1");
+        return value;
+    }
+
+    private static String name(String value) {
+        if (value.isBlank() || value.length() > 128) throw invalid("Invalid PMX name");
+        return value;
+    }
+
+    private static IllegalArgumentException invalid(String message) {
+        return new IllegalArgumentException(message);
+    }
+}

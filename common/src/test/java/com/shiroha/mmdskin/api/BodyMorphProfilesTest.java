@@ -1,0 +1,63 @@
+package com.shiroha.mmdskin.api;
+
+import com.google.gson.JsonParser;
+import com.shiroha.mmdskin.api.BodyInteractionApi.Point;
+import com.shiroha.mmdskin.api.BodyInteractionApi.Sample;
+import java.util.Map;
+import java.util.UUID;
+import net.minecraft.resources.ResourceLocation;
+import org.junit.jupiter.api.Test;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+class BodyMorphProfilesTest {
+    private static final ResourceLocation PROFILE = new ResourceLocation("test", "accessories");
+    private static final String JSON = """
+            {
+              "models": ["Model A", "Model B"],
+              "parts": {"clasp": {"material": "Metal", "material_index": 7,
+                "rest_min": [-2, 0, 0], "rest_max": [0, 3, 2]}},
+              "transitions": [
+                {"id": "test:slide_clasp", "gesture": "ctrl", "part": "clasp",
+                  "direction": [3, 0, -4], "threshold": 2, "requires_morphs": {"Latch": 0.75},
+                  "set_morph": {"name": "Clasp", "from": 0.25, "to": 0}},
+                {"id": "test:loosen", "gesture": "alt", "part": "clasp",
+                  "input_morph": "Open", "threshold": 0.2, "at_most": true,
+                  "set_morph": {"name": "Latch"}}
+              ]
+            }
+            """;
+
+    private static Sample pull(Point drag, Point rest, int material) {
+        return new Sample(UUID.randomUUID(), "pull", "release", "Model A", "Metal", "Neck",
+                "", 0, 0, null, null, rest, material, drag);
+    }
+
+    @Test void sharesOneProfileAcrossOptedInModelsAndMatchesAnyConfiguredDirection() {
+        var rules = BodyMorphProfiles.load(Map.of(PROFILE, JsonParser.parseString(JSON)));
+        assertEquals(rules.get("Model A"), rules.get("Model B"));
+        assertFalse(rules.containsKey("Model C"));
+        var slide = rules.get("Model A").get(0);
+        var rest = new Point(-1, 2, 1);
+        var matching = pull(new Point(3, 0, -4), rest, 7);
+        assertTrue(slide.matches(matching));
+        assertTrue(slide.crossed(matching));
+        assertFalse(slide.crossed(pull(new Point(-3, 0, 4), rest, 7)));
+        assertFalse(slide.crossed(pull(new Point(0, 10, 0), rest, 7)));
+        assertFalse(slide.matches(pull(new Point(3, 0, -4), rest, 8)));
+        assertFalse(slide.matches(pull(new Point(3, 0, -4), new Point(1, 2, 1), 7)));
+        assertFalse(slide.prerequisites(Map.of("Latch", 0.5f)));
+        assertTrue(slide.prerequisites(Map.of("Latch", 0.8f)));
+        assertTrue(slide.change().applies(Map.of("Clasp", 0.25f)));
+        assertFalse(slide.change().applies(Map.of("Clasp", 0f)));
+    }
+
+    @Test void rejectsZeroDirectionAndUnresolvedPoseReferences() {
+        var zero = JSON.replace("[3, 0, -4]", "[0, 0, 0]");
+        assertThrows(IllegalArgumentException.class,
+                () -> BodyMorphProfiles.parse(PROFILE, JsonParser.parseString(zero).getAsJsonObject()));
+        var unknown = JSON.replace("\"threshold\": 2,", "\"threshold\": 2, \"requires_any_pose\": [\"test:absent\"],");
+        assertThrows(IllegalArgumentException.class,
+                () -> BodyMorphProfiles.parse(PROFILE, JsonParser.parseString(unknown).getAsJsonObject()));
+    }
+}

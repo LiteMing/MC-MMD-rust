@@ -345,6 +345,11 @@ public final class BodyInteractionScreen extends CursorOnlyScreen implements Mod
     @Override public boolean grabsModel(long model) { return model == handle && start != null; }
     public boolean canPick(long model) { return nearby.containsKey(model); }
 
+    public boolean canShowMorphCenters(long model) {
+        var actor = nearby.get(model);
+        return actor != null && canReach(minecraft, actor);
+    }
+
     private static boolean sameActor(ModelEntityTarget a, ModelEntityTarget b) {
         return a != null && b != null && a.uuid().equals(b.uuid()) && a.modelName().equals(b.modelName());
     }
@@ -470,11 +475,14 @@ public final class BodyInteractionScreen extends CursorOnlyScreen implements Mod
         // A release may arrive before the first hit or while the target is culled.
         if (released && !processedRelease) finishPhysicalGesture(false);
         processedRelease = false;
+        boolean showMorphs = !cursorOnly() && minecraft.isWindowActive() && hasAltDown() && start == null;
+        morph.drawCenters(gui, showMorphs, 0, (left, top) -> true);
         if (cursorOnly()) return;
         if (selection != null) gui.drawString(font, selection.displayName(), 10, 10, 0xffffff);
         else gui.drawString(font, Component.translatable("key.mmdskin.body_interaction"), 10, 10, 0xffffff);
         if (contact != null) gui.drawString(font, Component.literal(String.join("  ", material, bone, contact.morph()).strip()), 10, 22, 0xffffff);
         morph.draw(gui, font);
+        morph.hover(gui, font, showMorphs, 0, x, y);
     }
 
     private void pickGrab(ModelPartPicker.Hit hit) {
@@ -588,6 +596,7 @@ public final class BodyInteractionScreen extends CursorOnlyScreen implements Mod
     String morphSurface(ModelPartPicker.Hit hit) {
         if (!selectHit(hit)) return null;
         identify(hit);
+        surface = hit;
         return selection.modelName();
     }
     void startMorph(String name, int index, float before) {
@@ -603,7 +612,7 @@ public final class BodyInteractionScreen extends CursorOnlyScreen implements Mod
         boolean first = contact == null;
         Point origin = first ? point : contact.from();
         Point latest = origin == null ? null : point != null ? point : contact.to();
-        Vec3 hit = surface == null || "adjust".equals(gesture) ? null : surface.restPosition();
+        Vec3 hit = surface == null ? null : surface.restPosition();
         Point rest = hit == null ? null : new Point((float)hit.x, (float)hit.y, (float)hit.z);
         contact = new Sample(selection.uuid(),gesture,first ? "begin" : "update",clean(selection.modelName(),240),
                 material,bone,key,before,current,origin,latest,rest,hit == null ? -1 : surface.material(),pull);

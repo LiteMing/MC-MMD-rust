@@ -146,12 +146,14 @@ public final class BodyInteractionApi {
         final LivingEntity target;
         final UUID targetId;
         final UUID gestureId = UUID.randomUUID();
+        final List<BodyMorphProfiles.Rule> rules;
         Sample sample, published;
         int tick;
 
         Active(LivingEntity target, UUID targetId, Sample begin, int tick) {
             this.target = target;
             this.targetId = targetId;
+            this.rules = BodyMorphProfiles.rules(begin.model());
             this.sample = this.published = begin;
             this.tick = tick;
         }
@@ -269,7 +271,7 @@ public final class BodyInteractionApi {
                 active.remove(id);
                 if (target != null) {
                     if ("release".equals(sample.phase) && tick - previous.tick <= 20)
-                        BodyMorphTransitionApi.complete(id, target, previous.gestureId, sample, tick);
+                        BodyMorphTransitionApi.complete(id, target, previous.gestureId, sample, tick, previous.rules);
                     BodyMorphTransitionApi.endPreview(id, target, previous.gestureId);
                 }
                 previous.measure(sample, tick);
@@ -277,7 +279,7 @@ public final class BodyInteractionApi {
                 return;
             }
             previous.measure(sample, tick);
-            if (target != null) BodyMorphTransitionApi.preview(id, target, previous.gestureId, sample, tick);
+            if (target != null) BodyMorphTransitionApi.preview(id, target, previous.gestureId, sample, tick, previous.rules);
         }
     }
 
@@ -298,6 +300,7 @@ public final class BodyInteractionApi {
     static boolean sameContact(Sample a, Sample b) {
         return a.npc.equals(b.npc) && a.model.equals(b.model) && a.gesture.equals(b.gesture)
                 && ("stroke".equals(a.gesture) || a.material.equals(b.material) && a.bone.equals(b.bone))
+                && ("stroke".equals(a.gesture) || a.materialIndex == b.materialIndex && Objects.equals(a.rest, b.rest))
                 && a.morph.equals(b.morph)
                 && Objects.equals(a.from, b.from) && a.fromWeight == b.fromWeight;
     }

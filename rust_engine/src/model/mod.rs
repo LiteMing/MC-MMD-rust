@@ -6,6 +6,7 @@ mod loader;
 mod material;
 mod part_selection;
 mod morph_drag;
+mod morph_centers;
 mod runtime;
 mod render_bounds;
 mod submesh;

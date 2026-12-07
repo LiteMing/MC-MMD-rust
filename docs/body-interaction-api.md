@@ -4,6 +4,8 @@
 
 Press the middle mouse button (rebindable) to interact with visible PMX models within four blocks, including your own player, other players, armor stands and mobs. With the default bindings, aiming at a block or a non-PMX entity keeps vanilla pick. Middle-drag pans the camera, right-drag orbits, and Esc closes the screen. Hold Shift and drag across actors to stroke the frontmost visible surface. Crossing to another actor ends the old contact and begins a new one. Ctrl-drag pulls cloth and Alt-drag adjusts a morph on the initially selected actor until release.
 
+按住 Alt 时，模型上会标出形态键影响区域的中心。鼠标悬停在标记或模型表面时会显示形态键名称。
+
 ## 服务端事件 / Server events
 
 客户端互动界面扩展可调用当前 `BodyInteractionScreen.pickSurface(boneName, x, y, callback)` 请求可见表面。坐标为 GUI 像素。返回 `true` 表示已排队，回调收到命中实体、模型 ID、模型目录、指定骨骼局部点和世界点；没有命中或骨骼不可用时收到 `null`。已有拾取请求或正在进行内置手势时返回 `false`，调用方可在下一帧重试。
@@ -45,15 +47,43 @@ ReSt's optional CreatureChat integration is a KubeJS server script, `cchat_pmx_t
 
 在归家之梦中，KubeJS 脚本负责将此接口接入 CreatureChat。脚本可以读取同一手势的材质、骨骼、形态键、表面点和权重。开始时结算一次，持续触摸和松手更新事实。修改脚本后执行 `/reload`，上一次未结束的手势会被丢弃。
 
-## 衣物形态键切换 / Clothing morph transitions
+## 模型部位与形态键切换 / Model part and morph transitions
 
-`com.shiroha.mmdskin.api.BodyMorphTransitionApi` 在服务端线程处理已注册的模型规则。每条规则使用精确模型 ID。材质和骨骼参数接受正则表达式，匹配完整名称。
+服务端数据包的 `data/<命名空间>/mmd_body_profiles/<名称>.json` 定义部位和操作。Forge 和 Fabric 在进服及 `/reload` 时加载。配置可列出多个共用命名和坐标约定的 PMX。材质、骨骼和形态键使用各模型实际的名称，服务端需要能读到目标当前绑定或同步的模型 ID。
 
-- `registerPull(id, model, materialPattern, bonePattern, direction, distance, morph, requiresMorph, requiresRaisedArm)` 在正常松手时判断拉动。方向 `1` 表示向上，`-1` 表示向下，距离为 PMX 模型单位。满足前置条件时将指定形态键设为 `1`。没有前置形态键时传空字符串。
-- `registerAdjust(id, model, morph, threshold)` 把正常松手时超过阈值的 Alt 调整提交至权重 `1`。后续 Ctrl 规则可用该形态键作为前置条件。
-- `registerArm(id, model, materialPattern, bonePattern, distance, upper, elbow, wrist)` 为匹配的 Ctrl 手势启用手臂 IK。向上拉到阈值并松手后，同一操作玩家可在十秒内继续拉外衣。外衣切换、退出交互和失去接触权限都会结束举臂姿态。
-- 同一规则 ID 可在脚本重载时覆盖，`unregisterRule(id)` 取消注册。完成的权重按实体和模型保存，并同步给观察者。
+```json
+{
+  "models": ["Model A", "Model B"],
+  "parts": {
+    "clasp": { "material": "Metal|Clasp.*", "bone": "Neck" }
+  },
+  "transitions": [
+    {
+      "id": "example:loosen_clasp",
+      "gesture": "alt",
+      "part": "clasp",
+      "input_morph": "ClaspLoosen",
+      "threshold": 0.65,
+      "set_morph": { "name": "ClaspLoosen" }
+    },
+    {
+      "id": "example:remove_clasp",
+      "gesture": "ctrl",
+      "part": "clasp",
+      "direction": [1, 0, -1],
+      "threshold": 2,
+      "requires_morphs": { "ClaspLoosen": 1 },
+      "set_morph": { "name": "ClaspHidden", "from": 0, "to": 1 }
+    }
+  ]
+}
+```
 
-`register(id, listener)` 订阅成功提交事件，`unregister(id)` 取消监听。事件提供 `player`、`target`、`model`、`ruleId`、`morph`、`fromWeight`、`weight`、`gestureId`、`transitionId`、`gesture`、`material` 和 `bone`。取消、超时和重复切换只结束接触。发物品等脚本行为应监听成功提交事件。
+- `parts` 可按完整材质名或骨骼名正则、`material_index`、`rest_min` 和 `rest_max` 匹配 PMX 表面。组合多个条件时须同时满足。坐标范围使用静止模型空间。
+- Ctrl 把游标拖动投影到归一化的 `direction`，距离使用 PMX 模型单位。Alt 用形态键权重判断，可用 `at_most: true` 改为从高权重向低权重判定。Alt 规则可省略部位。
+- `set_morph` 支持 `0..1` 的起止权重，默认 `0 → 1`。起始权重和 `requires_morphs` 读取已提交的状态。满足规则的正常松手才保存并同步。各配置按资源 ID 排序，同一配置按数组顺序检查。
+- Ctrl 也可使用 `hold_pose: {"root":"UpperArm","middle":"Elbow","tip":"Wrist","ticks":200}` 作为结果。三个骨骼必须组成同一条链。正常松手后可在指定时长内继续交互。`requires_any_pose` 填写同一配置中的姿态规则 ID，后一步完成后解除姿态。
 
-服务端验证操作玩家、距离、目标、当前模型和规则的前置状态。抓取位置、位移和 Alt 权重由操作客户端采集，仍沿用身体互动事件的几何数据来源。
+脚本用 `com.shiroha.mmdskin.api.BodyMorphTransitionApi.register(id, listener)` 订阅成功提交事件。同一监听 ID 覆盖旧监听，`unregister(id)` 取消监听。事件提供 `player`、`target`、`model`、`profileId`、`part`、`ruleId`、`morph`、`fromWeight`、`weight`、`gestureId`、`transitionId`、`gesture`、`material` 和 `bone`。取消、超时和相同状态的重复切换只结束接触。可按规则 ID 配置奖励或剧情动作。
+
+服务端验证操作玩家、距离、目标、当前模型和规则的前置状态。数据包作者要为列出的模型确认相应形态键和骨骼确实存在。抓取位置、位移和 Alt 权重由操作客户端采集。

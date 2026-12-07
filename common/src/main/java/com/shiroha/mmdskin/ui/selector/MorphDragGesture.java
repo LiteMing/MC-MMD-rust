@@ -4,9 +4,15 @@ import com.shiroha.mmdskin.NativeFunc;
 import com.shiroha.mmdskin.config.ModelConfigManager;
 import com.shiroha.mmdskin.render.bootstrap.ClientRenderRuntime;
 import com.shiroha.mmdskin.render.shader.ModelPartPicker;
+import com.shiroha.mmdskin.render.shader.MorphCenterOverlay;
+import com.shiroha.mmdskin.render.shader.MorphCenterOverlay.Marker;
 import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Comparator;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.function.BiConsumer;
+import java.util.function.BiPredicate;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.screens.Screen;
@@ -21,6 +27,7 @@ public final class MorphDragGesture {
     private long nextHover, hoverGeneration;
     private double sampledX, sampledY;
     private List<Component> hoverNames = List.of();
+    private List<Marker> centers = List.of();
     private final List<Direction> candidates = new ArrayList<>();
     private boolean active, pending, released, awaitingPermission;
     private double startX, startY, x, y;
@@ -81,9 +88,39 @@ public final class MorphDragGesture {
         return result;
     }
 
+    public void drawCenters(GuiGraphics graphics, boolean enabled, long model, BiPredicate<Integer, Integer> inViewport) {
+        centers = MorphCenterOverlay.nextFrame(owner, enabled, model).stream()
+                .filter(marker -> inViewport.test(marker.x(), marker.y())).toList();
+        for (Marker marker : centers) {
+            int left = marker.x(), top = marker.y();
+            graphics.fill(left - 2, top - 2, left + 3, top + 3, 0xdd132736);
+            graphics.fill(left - 1, top - 1, left + 2, top + 2, 0xff68ccff);
+        }
+    }
+
+    public void hideCenters() {
+        MorphCenterOverlay.cancel(owner);
+        centers = List.of();
+    }
+
     public void hover(GuiGraphics graphics, Font font, boolean enabled, long model, int x, int y) {
         if (!enabled || active) {
             clearHover();
+            return;
+        }
+        var hovered = centers.stream()
+                .filter(marker -> Math.abs(marker.x() - x) <= 5 && Math.abs(marker.y() - y) <= 5)
+                .sorted(Comparator.comparingDouble((Marker marker) -> Math.hypot(marker.x() - x, marker.y() - y))
+                        .thenComparingDouble(Marker::depth)).toList();
+        if (!hovered.isEmpty()) {
+            clearHover();
+            var nearest = hovered.get(0);
+            var keys = new LinkedHashSet<Integer>();
+            for (Marker marker : hovered) {
+                if (marker.model() == nearest.model()) keys.add(marker.morph());
+            }
+            var labels = names(nearest.model(), keys);
+            if (!labels.isEmpty()) graphics.renderComponentTooltip(font, labels, x, y);
             return;
         }
         long now = System.nanoTime();
@@ -95,19 +132,30 @@ public final class MorphDragGesture {
                 sampledY = y;
                 if (hit == null || hit.surface() == null) { hoverNames = List.of(); return; }
                 var options = directions(hit);
-                options.sort(java.util.Comparator.comparingDouble(Direction::extent));
-                var labels = new ArrayList<Component>();
-                for (var option : options) {
-                    if (labels.size() == 4) break;
-                    String name = NativeFunc.GetInst().GetMorphName(hit.surface().model(), option.index());
-                    if (name != null && !name.isBlank()) labels.add(Component.literal(name));
+                options.sort(Comparator.comparingDouble(Direction::extent));
+                long handle = hit.surface().model();
+                var keys = new LinkedHashSet<Integer>();
+                options.forEach(option -> keys.add(option.index()));
+                if (keys.isEmpty()) {
+                    int[] affected = NativeFunc.GetInst().GetTriangleMorphs(handle, hit.firstIndex(), hit.material());
+                    if (affected != null) for (int key : affected) keys.add(key);
                 }
-                if (options.size() > 4) labels.add(Component.literal("+" + (options.size() - 4)));
-                hoverNames = labels;
+                hoverNames = names(handle, keys);
             })) nextHover = now + 125_000_000L;
         }
         if (!hoverNames.isEmpty() && Math.abs(x - sampledX) <= 5 && Math.abs(y - sampledY) <= 5)
             graphics.renderComponentTooltip(font, hoverNames, x, y);
+    }
+
+    private static List<Component> names(long model, Collection<Integer> keys) {
+        var labels = new ArrayList<Component>();
+        for (int key : keys) {
+            if (labels.size() == 4) break;
+            String name = NativeFunc.GetInst().GetMorphName(model, key);
+            if (name != null && !name.isBlank()) labels.add(Component.literal(name));
+        }
+        if (keys.size() > 4) labels.add(Component.literal("+" + (keys.size() - 4)));
+        return labels;
     }
 
     private void clearHover() {
@@ -232,6 +280,7 @@ public final class MorphDragGesture {
     }
 
     public void cancel() {
+        hideCenters();
         clearHover();
         if (active && selected != null && !(owner instanceof BodyInteractionScreen))
             NativeFunc.GetInst().SetModelMorphOverride(handle, selected.index, previousOverride);

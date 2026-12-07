@@ -2,6 +2,7 @@ package com.shiroha.mmdskin.render.backend.gpu;
 
 import com.shiroha.mmdskin.api.SurfaceOverlayApi;
 import com.shiroha.mmdskin.render.shader.ModelPartPicker;
+import com.shiroha.mmdskin.render.shader.MorphCenterOverlay;
 import com.shiroha.mmdskin.ui.selector.BodyInteractionScreen;
 import com.shiroha.mmdskin.render.shader.EntityOutlineMask;
 
@@ -84,6 +85,8 @@ final class GpuSkinningModelRenderer {
         if (light.glowing() && EntityOutlineMask.available(entityIn, scene)) {
             drawOutline(target, entityIn, scene);
         }
+        MorphCenterOverlay.capture(modelHandle, scene, target.supportsPmxInteraction(), target.subMeshDataBuf,
+                target.subMeshCount, target::effectiveMaterialAlpha, target.modelViewMatBuff, target.projMatBuff);
         if (ModelPartPicker.requested(modelHandle, scene)) {
             ModelPartPicker.draw(modelHandle, target.skinnedPositionsBuffer,
                     target.positionBufferObject,

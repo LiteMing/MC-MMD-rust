@@ -3694,6 +3694,17 @@ pub extern "system" fn Java_com_shiroha_mmdskin_NativeFunc_GetTriangleMorphDragC
 }
 
 #[no_mangle]
+pub extern "system" fn Java_com_shiroha_mmdskin_NativeFunc_GetPosedMorphCenters(
+    env: JNIEnv, _class: JClass, handle: jlong,
+) -> jni::sys::jfloatArray {
+    let Some(instance) = MODELS.read().unwrap().get(&handle).cloned() else { return ptr::null_mut() };
+    let rows = instance.lock().unwrap().posed_morph_centers();
+    let Ok(array) = env.new_float_array(rows.len() as jint) else { return ptr::null_mut() };
+    if env.set_float_array_region(&array, 0, &rows).is_err() { return ptr::null_mut() }
+    array.into_raw()
+}
+
+#[no_mangle]
 pub extern "system" fn Java_com_shiroha_mmdskin_NativeFunc_GetMorphTriangleMask(
     env: JNIEnv, _class: JClass, model: jlong, index: jint,
 ) -> jni::sys::jintArray {

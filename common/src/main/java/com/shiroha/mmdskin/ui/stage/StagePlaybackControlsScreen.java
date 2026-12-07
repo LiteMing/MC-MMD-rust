@@ -69,6 +69,9 @@ public final class StagePlaybackControlsScreen extends CursorOnlyScreen {
     @Override
     public void render(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {
         ModelPartPicker.finishFrame(this);
+        boolean showMorphs = !cursorOnly() && minecraft.isWindowActive() && hasAltDown() && stage.hasPlaybackControls()
+                && stage.isMouseReleased() && !isDragging() && pressPosition == null;
+        morphDrag.drawCenters(graphics, showMorphs, 0, (x, y) -> !overControls(x, y));
         if (cursorOnly()) return;
         if (morphDrag.active()) ModelPartPicker.drawOutline(this);
         if (arrangement != null) arrangement.render(graphics, font, mouseX, mouseY);
@@ -83,16 +86,18 @@ public final class StagePlaybackControlsScreen extends CursorOnlyScreen {
         pauseButton.active = stage.canControlTimeline();
         super.render(graphics, mouseX, mouseY, partialTick);
         morphDrag.draw(graphics, font);
-        boolean overControls = mouseX >= left && mouseX < left + panelWidth && mouseY >= top;
-        morphDrag.hover(graphics, font, minecraft.isWindowActive() && hasAltDown() && stage.hasPlaybackControls()
-                && stage.isMouseReleased() && !isDragging() && pressPosition == null && !overControls
-                && (arrangement == null || !arrangement.contains(mouseX, mouseY)), 0, mouseX, mouseY);
+        morphDrag.hover(graphics, font, showMorphs && !overControls(mouseX, mouseY), 0, mouseX, mouseY);
         graphics.drawCenteredString(font, Component.translatable("gui.mmdskin.stage.model_interaction"),
                 width / 2, top - 12, TranslucentTrayChrome.BODY_TEXT);
         if (stage.isFreeCamera()) {
             graphics.drawCenteredString(font, Component.translatable("gui.mmdskin.stage.free_camera_hint"),
                     width / 2, top - 24, TranslucentTrayChrome.BODY_TEXT);
         }
+    }
+
+    private boolean overControls(int x, int y) {
+        return (x >= left && x < left + panelWidth && y >= top)
+                || arrangement != null && arrangement.contains(x, y);
     }
 
     @Override

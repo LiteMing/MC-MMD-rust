@@ -1,5 +1,6 @@
 package com.shiroha.mmdskin.forge.register;
 
+import com.shiroha.mmdskin.api.BodyMorphProfiles;
 import com.shiroha.mmdskin.forge.network.MmdSkinNetworkPack;
 import com.shiroha.mmdskin.forge.network.ModelStateNetwork;
 import com.shiroha.mmdskin.forge.stage.ForgeStageSessionRegistry;
@@ -8,6 +9,7 @@ import com.shiroha.mmdskin.player.sync.ServerModelRegistry;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraftforge.common.MinecraftForge;
+import net.minecraftforge.event.AddReloadListenerEvent;
 import net.minecraftforge.event.entity.player.PlayerEvent;
 import net.minecraftforge.network.NetworkRegistry;
 import net.minecraftforge.network.simple.SimpleChannel;
@@ -32,6 +34,7 @@ public class MmdSkinRegisterCommon {
         ModelStateNetwork.register();
         com.shiroha.mmdskin.forge.network.PresentationNetwork.register();
         MinecraftForge.EVENT_BUS.addListener(ModelStateCommands::register);
+        MinecraftForge.EVENT_BUS.addListener((AddReloadListenerEvent event) -> event.addListener(new BodyMorphProfiles()));
 
         MinecraftForge.EVENT_BUS.addListener((PlayerEvent.PlayerLoggedOutEvent event) -> {
             ServerModelRegistry.onPlayerLeave(event.getEntity().getUUID());

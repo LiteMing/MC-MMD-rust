@@ -188,6 +188,7 @@ pub struct MmdModel {
     breast_physics: Option<BreastPhysics>,
     model_morph_overrides: Vec<(usize, f32)>,
     model_morph_preview: Vec<(usize, f32)>,
+    pub(super) morph_centers: Option<super::morph_centers::MorphCenters>,
     body_arm_target: Option<([usize; 3], Vec3)>,
     /// 离线构建的防穿模代理胶囊与顶点掩码数据
     anti_clipping: Option<AntiClippingData>,
@@ -374,6 +375,7 @@ impl MmdModel {
             breast_physics: None,
             model_morph_overrides: Vec::new(),
             model_morph_preview: Vec::new(),
+            morph_centers: None,
             body_arm_target: None,
             anti_clipping: None,
             cloth_mesh: None,

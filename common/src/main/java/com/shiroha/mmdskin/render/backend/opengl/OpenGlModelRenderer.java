@@ -2,6 +2,7 @@ package com.shiroha.mmdskin.render.backend.opengl;
 
 import com.shiroha.mmdskin.api.SurfaceOverlayApi;
 import com.shiroha.mmdskin.render.shader.ModelPartPicker;
+import com.shiroha.mmdskin.render.shader.MorphCenterOverlay;
 import com.shiroha.mmdskin.ui.selector.BodyInteractionScreen;
 import com.shiroha.mmdskin.render.shader.EntityOutlineMask;
 
@@ -102,6 +103,8 @@ final class OpenGlModelRenderer {
     }
 
     private static void drawWorldMasks(OpenGlModelInstance target, RenderScene scene, Entity entity, boolean glowing) {
+        MorphCenterOverlay.capture(target.nativeModelHandle(), scene, target.supportsPmxInteraction(),
+                target.subMeshDataBuf, target.subMeshCount, target::effectiveMaterialAlpha, target.modelViewMatBuff, target.projMatBuff);
         if (glowing && EntityOutlineMask.available(entity, scene)) {
             drawOutline(target, scene, entity);
         }
