@@ -6,6 +6,7 @@ import com.shiroha.mmdskin.render.shader.ModelPartPicker;
 import com.shiroha.mmdskin.render.shader.MorphCenterOverlay;
 import com.shiroha.mmdskin.ui.selector.BodyInteractionScreen;
 import com.shiroha.mmdskin.render.shader.EntityOutlineMask;
+import com.shiroha.mmdskin.render.shader.SurfaceCutoutGuideOverlay;
 
 import com.mojang.blaze3d.platform.GlStateManager;
 import com.mojang.blaze3d.systems.RenderSystem;
@@ -120,6 +121,13 @@ final class OpenGlModelRenderer {
                     target.drawIndexBuffer(scene, target.indexBufferObject), target.indexElementSize, target.indexType,
                     target.mats, target.subMeshDataBuf, target.subMeshCount, target::effectiveMaterialAlpha,
                     target.modelViewMatBuff, target.projMatBuff);
+        }
+        if (SurfaceCutoutGuideOverlay.requested(entity, target.surfaceModelId(), scene)) {
+            SurfaceCutoutGuideOverlay.capture(entity, target.surfaceModelId(), target.vertexBufferObject,
+                    () -> target.surfaceRain.ensureReferenceBuffer(target.nativeBackendPort(), target.nativeModelHandle(), target.vertexCount, 0),
+                    target.texcoordBufferObject, target.drawIndexBuffer(scene, target.indexBufferObject),
+                    target.indexElementSize, target.indexType, target.mats, target.subMeshDataBuf, target.subMeshCount,
+                    target::effectiveMaterialAlpha, target.modelViewMatBuff, target.projMatBuff);
         }
     }
 

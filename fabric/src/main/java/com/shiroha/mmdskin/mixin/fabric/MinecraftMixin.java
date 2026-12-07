@@ -1,8 +1,10 @@
 package com.shiroha.mmdskin.mixin.fabric;
 
+import com.shiroha.mmdskin.render.bootstrap.ClientRenderRuntime;
 import com.shiroha.mmdskin.stage.client.camera.MMDCameraController;
 import com.shiroha.mmdskin.ui.selector.BodyInteractionScreen;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.multiplayer.ClientLevel;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.injection.At;
@@ -17,6 +19,11 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
  */
 @Mixin(Minecraft.class)
 public abstract class MinecraftMixin {
+
+    @Inject(method = "updateLevelInEngines", at = @At("HEAD"))
+    private void mmdskin$clearGuideForLevelChange(ClientLevel level, CallbackInfo ci) {
+        ClientRenderRuntime.clearSurfaceCutoutGuide();
+    }
 
     @Shadow
     private void pickBlock() { throw new AssertionError(); }

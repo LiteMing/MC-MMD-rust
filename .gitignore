@@ -110,6 +110,9 @@ UniVRM/
 shader/
 !common/src/main/resources/assets/mmdskin/shader/
 !common/src/main/java/com/shiroha/mmdskin/render/shader/
+!common/src/test/java/com/shiroha/mmdskin/render/shader/
+common/src/test/java/com/shiroha/mmdskin/render/shader/*
+!common/src/test/java/com/shiroha/mmdskin/render/shader/SurfaceCutoutGuide*Test.java
 !common/src/main/java/com/shiroha/mmdskin/compat/iris/
 AGENT.md
 /docs

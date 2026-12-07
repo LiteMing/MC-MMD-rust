@@ -2,6 +2,7 @@ package com.shiroha.mmdskin.render.shader;
 
 import com.shiroha.mmdskin.api.SurfaceCutoutApi;
 import java.util.List;
+import java.util.function.ObjIntConsumer;
 import static org.lwjgl.opengl.GL33C.*;
 
 /** Binds per-material cutouts for one program. Both packed integers are exactly representable as floats. */
@@ -29,6 +30,10 @@ final class SurfaceCutoutUniforms {
     }
 
     void bind(String material) {
+        bind(material, null);
+    }
+
+    void bind(String material, ObjIntConsumer<SurfaceCutoutApi.Patch> onBind) {
         if (count < 0) return;
         int n = 0;
         for (var patch : patches) {
@@ -38,6 +43,7 @@ final class SurfaceCutoutUniforms {
             int jagged = Math.round(patch.jagged() * 4095);
             glUniform4f(shapes[n], 1f / patch.rx(), 1f / patch.ry(), 1f / patch.rz(), seed * 4096 + jagged);
             glUniform2f(edges[n], patch.edgeRgb(), patch.edgeWidth());
+            if (onBind != null) onBind.accept(patch, n);
             n++;
         }
         setCount(n);

@@ -6,6 +6,7 @@ import com.shiroha.mmdskin.render.shader.ModelPartPicker;
 import com.shiroha.mmdskin.render.shader.MorphCenterOverlay;
 import com.shiroha.mmdskin.ui.selector.BodyInteractionScreen;
 import com.shiroha.mmdskin.render.shader.EntityOutlineMask;
+import com.shiroha.mmdskin.render.shader.SurfaceCutoutGuideOverlay;
 
 import com.mojang.blaze3d.platform.GlStateManager;
 import com.mojang.blaze3d.systems.RenderSystem;
@@ -93,6 +94,14 @@ final class GpuSkinningModelRenderer {
         if (ModelPartPicker.requested(modelHandle, scene)) {
             ModelPartPicker.draw(modelHandle, target.skinnedPositionsBuffer,
                     target.positionBufferObject,
+                    target.skinnedUvBuffer > 0 ? target.skinnedUvBuffer : target.uv0BufferObject,
+                    target.drawIndexBuffer(scene, target.indexBufferObject), target.indexElementSize, target.indexType,
+                    target.mats, target.subMeshDataBuf, target.subMeshCount, target::effectiveMaterialAlpha,
+                    target.modelViewMatBuff, target.projMatBuff);
+        }
+        if (SurfaceCutoutGuideOverlay.requested(entityIn, target.surfaceModelId(), scene)) {
+            SurfaceCutoutGuideOverlay.capture(entityIn, target.surfaceModelId(), target.skinnedPositionsBuffer,
+                    () -> target.positionBufferObject,
                     target.skinnedUvBuffer > 0 ? target.skinnedUvBuffer : target.uv0BufferObject,
                     target.drawIndexBuffer(scene, target.indexBufferObject), target.indexElementSize, target.indexType,
                     target.mats, target.subMeshDataBuf, target.subMeshCount, target::effectiveMaterialAlpha,

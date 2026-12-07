@@ -4,6 +4,7 @@ import com.mojang.blaze3d.vertex.PoseStack;
 import com.shiroha.mmdskin.forge.YsmCompat;
 import com.shiroha.mmdskin.player.runtime.FirstPersonManager;
 import com.shiroha.mmdskin.render.pipeline.WorldModelBatchUpdater;
+import com.shiroha.mmdskin.render.shader.SurfaceCutoutGuideOverlay;
 import com.shiroha.mmdskin.stage.client.camera.MMDCameraController;
 import net.minecraft.client.Camera;
 import net.minecraft.client.Minecraft;
@@ -29,6 +30,11 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 /** 文件职责：舞台模式 FOV/Roll 覆盖，第一人称 reach 修正。 */
 @Mixin(GameRenderer.class)
 public abstract class GameRendererMixin {
+
+    @Inject(method = "render", at = @At("HEAD"))
+    private void mmdskin$beginGuideFrame(float partialTick, long nanoTime, boolean renderLevel, CallbackInfo ci) {
+        SurfaceCutoutGuideOverlay.beginFrame();
+    }
 
     @Inject(method = "renderLevel", at = @At("HEAD"))
     private void mmdskin$prepareEyeCamera(float partialTick, long finishTimeNano, PoseStack poseStack, CallbackInfo ci) {
