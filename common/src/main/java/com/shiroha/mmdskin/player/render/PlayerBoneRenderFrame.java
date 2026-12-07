@@ -71,7 +71,7 @@ public final class PlayerBoneRenderFrame {
         if (pass.grab != null) pass.grab.consider(entity, model, worldFromModel, scene);
         if (playerModelId != null) {
             pass.draws.put(entity, new Draw(playerModelId, model,
-                    new RenderedPose(model.getModelHandle(), revision, worldFromModel)));
+                    new RenderedPose(model.getModelHandle(), revision, worldFromModel), scene.isFirstPerson()));
         }
     }
 
@@ -91,11 +91,23 @@ public final class PlayerBoneRenderFrame {
 
     /** Copy the inverse of this entity's actual model draw. The handle is valid for this pass. */
     public static long copyModelFromWorld(LivingEntity entity, String modelId, Matrix4d inverse) {
-        Draw draw = currentDraw(entity, modelId);
+        return copyModelFromWorld(currentDraw(entity, modelId), inverse);
+    }
+
+    private static long copyModelFromWorld(Draw draw, Matrix4d inverse) {
         if (draw == null || draw.pose().handle() != draw.model().getModelHandle()
                 || draw.pose().revision() != draw.model().getNativeUpdateRevision()) return 0;
         inverse.set(draw.pose().worldFromModel()).invert();
         return inverse.isFinite() ? draw.pose().handle() : 0;
+    }
+
+    public record SurfaceDraw(long handle, int positionBuffer, boolean hideHead) {}
+
+    /** Copies the inverse and identifies the position buffer from the same world draw. */
+    public static SurfaceDraw copySurfaceDraw(LivingEntity entity, String modelId, Matrix4d inverse) {
+        Draw draw = currentDraw(entity, modelId);
+        long handle = copyModelFromWorld(draw, inverse);
+        return handle == 0 ? null : new SurfaceDraw(handle, draw.model().renderedPositionBuffer(), draw.hideHead());
     }
 
     private static Draw currentDraw(LivingEntity entity, String modelId) {
@@ -142,7 +154,7 @@ public final class PlayerBoneRenderFrame {
         Matrix4d worldFromView() { return PlayerBoneRenderFrame.worldFromView(view, x, y, z); }
     }
 
-    private record Draw(String modelId, BaseModelInstance model, RenderedPose pose) {}
+    private record Draw(String modelId, BaseModelInstance model, RenderedPose pose, boolean hideHead) {}
 
     @FunctionalInterface
     interface BoneMatrixReader {

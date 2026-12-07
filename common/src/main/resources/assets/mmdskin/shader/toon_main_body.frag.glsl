@@ -78,7 +78,9 @@ float saturate(float value) {
 /* MMD_RAIN_CLEARCOAT */
 /* MMD_TOON_RAMP */
 /* MMD_PBR */
+/* MMD_SURFACE_NOISE */
 /* MMD_SURFACE_OVERLAY */
+/* MMD_SURFACE_CUTOUT */
 
 void main() {
     vec3 normal = normalize(viewNormal);
@@ -145,7 +147,10 @@ void main() {
         discard;
     }
 
-    if (HasRainReference) texColor.rgb = mmdSurfaceColor(texColor.rgb,rainAnchor);
+    if (HasRainReference) {
+        texColor.rgb = mmdSurfaceColor(texColor.rgb, rainAnchor);
+        if (mmdSurfaceCutout(rainAnchor, texColor.rgb)) discard;
+    }
     vec3 albedo = texColor.rgb * (PmxMaterial ? MaterialDiffuse : vec3(1.0));
     vec4 emission = mmdReadEmission(diffuseUV, albedo);
     if (FaceShading == 0 && faceWeight > 0.0) {

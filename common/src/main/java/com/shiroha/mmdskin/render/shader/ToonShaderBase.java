@@ -2,6 +2,7 @@ package com.shiroha.mmdskin.render.shader;
 
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.shiroha.mmdskin.api.SurfaceOverlayApi;
+import com.shiroha.mmdskin.api.SurfaceCutoutApi;
 import com.shiroha.mmdskin.api.SurfaceWeatherMaskApi;
 import net.minecraft.world.entity.Entity;
 import com.shiroha.mmdskin.config.ConfigManager;
@@ -9,7 +10,6 @@ import com.shiroha.mmdskin.config.ToonStyle;
 import org.joml.Matrix3f;
 import org.lwjgl.system.MemoryStack;
 import com.shiroha.mmdskin.render.material.ModelMaterial;
-import com.shiroha.mmdskin.util.AssetsUtil;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.lwjgl.opengl.GL46C;
@@ -25,25 +25,6 @@ public abstract class ToonShaderBase {
     protected int mainProgram = 0;
     protected int outlineProgram = 0;
     protected boolean initialized = false;
-
-    private static final String RAIN_SURFACE_MARKER = "/* MMD_RAIN_SURFACE */";
-
-    private static String mainFragmentSource() {
-        String body = AssetsUtil.getAssetsAsString("shader/toon_main_body.frag.glsl");
-        String rainSurface = AssetsUtil.getAssetsAsString("shader/rain_surface.glsl");
-        String clearcoat = AssetsUtil.getAssetsAsString("shader/rain_clearcoat.glsl");
-        String toonRamp = AssetsUtil.getAssetsAsString("shader/toon_ramp.glsl");
-        String overlays = AssetsUtil.getAssetsAsString("shader/surface_overlay.glsl");
-        String pbr = AssetsUtil.getAssetsAsString("shader/material_pbr.glsl");
-        if (body == null || rainSurface == null || clearcoat == null || toonRamp == null || overlays == null || pbr == null) {
-            throw new IllegalStateException("Missing Toon fragment shader resources");
-        }
-        return body.replace(RAIN_SURFACE_MARKER, rainSurface).replace("/* MMD_RAIN_CLEARCOAT */", clearcoat)
-                .replace("/* MMD_TOON_RAMP */", toonRamp).replace("/* MMD_SURFACE_OVERLAY */", overlays).replace("/* MMD_PBR */", pbr);
-    }
-
-    protected static final String OUTLINE_FRAGMENT_SHADER_BODY =
-            AssetsUtil.getAssetsAsString("shader/toon_outline_body.frag.glsl");
 
     protected int projMatLocation = -1;
     protected int modelViewMatLocation = -1;
@@ -128,11 +109,11 @@ public abstract class ToonShaderBase {
 
         try {
 
-            mainProgram = compileProgram(getMainVertexShader(), mainFragmentSource(),
+            mainProgram = compileProgram(getMainVertexShader(), SurfaceShaderSource.load("toon_main_body.frag.glsl"),
                                         getShaderName() + "主着色器");
             if (mainProgram == 0) return false;
 
-            outlineProgram = compileProgram(getOutlineVertexShader(), OUTLINE_FRAGMENT_SHADER_BODY,
+            outlineProgram = compileProgram(getOutlineVertexShader(), SurfaceShaderSource.load("toon_outline_body.frag.glsl"),
                                             getShaderName() + "描边着色器");
             if (outlineProgram == 0) {
                 GL46C.glDeleteProgram(mainProgram);
@@ -198,6 +179,9 @@ public abstract class ToonShaderBase {
         environmentUpLocation = GL46C.glGetUniformLocation(mainProgram, "EnvironmentUp");
         faceShadingLocation = GL46C.glGetUniformLocation(mainProgram, "FaceShading");
         overlays = new SurfaceOverlayUniforms(mainProgram);
+        mainCutouts = new SurfaceCutoutUniforms(mainProgram);
+        outlineCutouts = new SurfaceCutoutUniforms(outlineProgram);
+        outlineRainReferenceLocation = GL46C.glGetUniformLocation(outlineProgram, "HasRainReference");
         materialNoRainLocation = GL46C.glGetUniformLocation(mainProgram, "MaterialNoRain");
         translucentPassLocation = GL46C.glGetUniformLocation(mainProgram, "MaterialPass");
         materialAlphaLocation = GL46C.glGetUniformLocation(mainProgram, "MaterialAlpha");
@@ -282,14 +266,21 @@ public abstract class ToonShaderBase {
     }
 
     private SurfaceOverlayUniforms overlays;
+    private SurfaceCutoutUniforms mainCutouts;
+    private SurfaceCutoutUniforms outlineCutouts;
+    private int outlineRainReferenceLocation;
 
     public void selectSurfaceOverlays(Entity entity, String model) {
+        var cutouts = SurfaceCutoutApi.forDraw(entity);
+        mainCutouts.select(cutouts, model);
+        outlineCutouts.select(cutouts, model);
         overlays.select(SurfaceOverlayApi.forDraw(entity), SurfaceWeatherMaskApi.forDraw(entity, model),
                 model, entity == null ? 0 : entity.level().getGameTime());
     }
 
     public void bindMaterial(ModelMaterial material, float alpha) {
         overlays.bind(material.name, material.materialIndex);
+        mainCutouts.bind(material.name);
         GL46C.glUniform1i(faceShadingLocation, material.faceShading());
         GL46C.glUniform1i(materialNoRainLocation, material.noRain ? 1 : 0);
         GL46C.glUniform1f(materialAlphaLocation, alpha);
@@ -326,7 +317,15 @@ public abstract class ToonShaderBase {
     }
 
     public void bindRainReference(int referenceBuffer) {
-        GL46C.glUniform1i(rainReferenceLocation, referenceBuffer == 0 ? 0 : 1);
+        bindReference(rainReferenceLocation, referenceBuffer);
+    }
+
+    public void bindOutlineRainReference(int referenceBuffer) {
+        bindReference(outlineRainReferenceLocation, referenceBuffer);
+    }
+
+    private static void bindReference(int location, int referenceBuffer) {
+        GL46C.glUniform1i(location, referenceBuffer == 0 ? 0 : 1);
         if (referenceBuffer == 0) {
             GL46C.glDisableVertexAttribArray(5);
             return;
@@ -357,6 +356,7 @@ public abstract class ToonShaderBase {
     }
 
     public void bindOutlineMaterial(ModelMaterial material, float alpha, float width) {
+        outlineCutouts.bind(material.name);
         GL46C.glUniform1i(outlineHasDiffuseLocation, material.tex == 0 ? 0 : 1);
         if (material.pmx == null) {
             setOutlineWidth(width);

@@ -487,6 +487,9 @@ public abstract class BaseModelInstance implements ModelInstance {
     /** Effective PMX selection, including variants; matches BodyInteractionScreen.ModelSurface.modelId. */
     public final String surfaceModelId() { return playerPmxModelId; }
 
+    /** Position buffer of the last PMX draw, valid on the render thread. */
+    public int renderedPositionBuffer() { return 0; }
+
     public final boolean supportsPmxInteraction() {
         return interactivePmx;
     }

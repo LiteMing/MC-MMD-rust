@@ -1,0 +1,100 @@
+package com.shiroha.mmdskin.api;
+
+import com.google.common.collect.MapMaker;
+import java.util.ArrayList;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import net.minecraft.world.entity.Entity;
+
+/** Client-side cutouts in the same undeformed model space as {@link SurfaceOverlayApi}. */
+public final class SurfaceCutoutApi {
+    public static final int LIMIT = 24;
+    private static final Map<Entity, List<Patch>> PATCHES = new MapMaker().weakKeys().makeMap();
+
+    private SurfaceCutoutApi() {}
+
+    public record Patch(String model, String key, Set<String> materials, float x, float y, float z,
+                        float rx, float ry, float rz, float strength, float jagged,
+                        float edgeWidth, int edgeRgb, int seed) {
+        public Patch {
+            materials = Set.copyOf(materials);
+        }
+
+        public boolean matches(String model, String material) {
+            return this.model.equals(model) && material != null && materials.contains(material);
+        }
+    }
+
+    public static boolean put(Entity entity, String model, String key, String material,
+                              float x, float y, float z, float rx, float ry, float rz,
+                              float strength, float jagged, float edgeWidth, int edgeRgb, int seed) {
+        return putMaterials(entity, model, key, new String[]{material}, x, y, z, rx, ry, rz,
+                strength, jagged, edgeWidth, edgeRgb, seed);
+    }
+
+    /** Replaces the patch for this model and key. Zero strength clears it. Names match exactly. */
+    public static boolean putMaterials(Entity entity, String model, String key, String[] materials,
+                                       float x, float y, float z, float rx, float ry, float rz,
+                                       float strength, float jagged, float edgeWidth, int edgeRgb, int seed) {
+        if (entity == null || !entity.level().isClientSide() || entity.isRemoved()
+                || !validName(model) || !validName(key) || materials == null || materials.length == 0
+                || !Float.isFinite(x) || !Float.isFinite(y) || !Float.isFinite(z)
+                || !validRadius(rx) || !validRadius(ry) || !validRadius(rz)
+                || !(strength >= 0 && strength <= 1) || !(jagged >= 0 && jagged <= 1)
+                || !(edgeWidth >= 0 && edgeWidth <= 0.5f) || (edgeRgb & 0xff000000) != 0) return false;
+
+        var names = new LinkedHashSet<String>();
+        for (String material : materials) {
+            if (!validName(material)) return false;
+            names.add(material);
+        }
+        var patch = new Patch(model, key, names, x, y, z, rx, ry, rz, strength, jagged, edgeWidth, edgeRgb, seed);
+        synchronized (PATCHES) {
+            var next = new ArrayList<>(PATCHES.getOrDefault(entity, List.of()));
+            next.removeIf(p -> p.model().equals(model) && p.key().equals(key));
+            if (strength > 0) {
+                if (next.size() >= LIMIT) return false;
+                next.add(patch);
+            }
+            if (next.isEmpty()) PATCHES.remove(entity);
+            else PATCHES.put(entity, List.copyOf(next));
+            return true;
+        }
+    }
+
+    public static void clear(Entity entity, String model, String key) {
+        if (entity == null) return;
+        synchronized (PATCHES) {
+            var next = forDraw(entity).stream()
+                    .filter(p -> !(p.model().equals(model) && p.key().equals(key))).toList();
+            if (next.isEmpty()) PATCHES.remove(entity);
+            else PATCHES.put(entity, next);
+        }
+    }
+
+    public static void clearModel(Entity entity, String model) {
+        if (entity == null) return;
+        synchronized (PATCHES) {
+            var next = forDraw(entity).stream().filter(p -> !p.model().equals(model)).toList();
+            if (next.isEmpty()) PATCHES.remove(entity);
+            else PATCHES.put(entity, next);
+        }
+    }
+
+    public static List<Patch> forDraw(Entity entity) {
+        if (entity == null) return List.of();
+        synchronized (PATCHES) {
+            return PATCHES.getOrDefault(entity, List.of());
+        }
+    }
+
+    private static boolean validName(String name) {
+        return name != null && !name.isBlank();
+    }
+
+    private static boolean validRadius(float radius) {
+        return radius > 0 && Float.isFinite(radius) && Float.isFinite(1f / radius);
+    }
+}

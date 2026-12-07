@@ -3074,6 +3074,117 @@ impl MmdModel {
         contact.is_finite().then_some((bone, contact, nearest, material))
     }
 
+    /// Intersect the current native mesh, using the same morphs and skeletal pose as skinning.
+    pub(crate) fn raycast_model_surface(
+        &self, origin: Vec3, end: Vec3, hide_head: bool,
+    ) -> Option<(usize, Vec3, Vec3, f32, u32)> {
+        if self.is_vrm || !origin.is_finite() || !(end - origin).is_finite() || end == origin {
+            return None;
+        }
+        let mut effective = vec![0.0; self.morph_manager.morph_count()];
+        self.morph_manager.compute_effective_weights_into(&mut effective);
+        let mut positions: Vec<_> = self.vertices.iter().map(|vertex| vertex.position).collect();
+        for (index, weight) in effective.into_iter().enumerate() {
+            let Some(morph) = self.morph_manager.get_morph(index) else { continue };
+            if morph.morph_type != crate::morph::MorphType::Vertex || weight == 0.0 {
+                continue;
+            }
+            for offset in &morph.vertex_offsets {
+                if let Some(position) = positions.get_mut(offset.vertex_index as usize) {
+                    *position += offset.offset * weight;
+                }
+            }
+        }
+        let bones = self.bone_manager.get_skinning_matrices();
+        let masks = self.anti_clipping.as_ref().map(|data| data.vertex_masks()).unwrap_or_default();
+        let colliders = &self.gpu_collider_buf;
+        let positions: Vec<f32> = positions.par_iter().zip(&self.vertices).zip(&self.weights).enumerate()
+            .flat_map_iter(|(index, ((&position, vertex), weight))| {
+                let (mut position, normal) = compute_vertex_skinning(position, vertex.normal, weight, bones);
+                if let Some(&mask) = masks.get(index).filter(|&&mask| mask != 0 && !colliders.is_empty()) {
+                    position = AntiClippingData::apply_cpu_vertex_projection(
+                        position, normal, mask, colliders,
+                    );
+                }
+                position.to_array()
+            })
+            .collect();
+        self.raycast_rendered_model_surface(origin, end, hide_head, &positions)
+    }
+
+    /// The render backend can supply the exact drawn vertices, including GPU cloth.
+    pub(crate) fn raycast_rendered_model_surface(
+        &self, origin: Vec3, end: Vec3, hide_head: bool, positions: &[f32],
+    ) -> Option<(usize, Vec3, Vec3, f32, u32)> {
+        let ray = end - origin;
+        if self.is_vrm || !origin.is_finite() || !ray.is_finite() || ray == Vec3::ZERO
+            || positions.len() != self.vertices.len().checked_mul(3)?
+        {
+            return None;
+        }
+
+        let origin64 = origin.as_dvec3();
+        let ray64 = ray.as_dvec3();
+        let mut nearest = 1.0;
+        let mut hit = None;
+        for (mesh_index, mesh) in self.submeshes.iter().enumerate() {
+            let material = mesh.material_id as usize;
+            let Some(base) = self.materials.get(material) else { continue };
+            let alpha = self.morph_manager.get_material_morph_result(material)
+                .map_or(base.diffuse.w, |morph| base.diffuse.w * morph.mul.diffuse.w + morph.add.diffuse.w);
+            if !self.is_material_visible(material) || alpha < 0.001
+                || (hide_head && self.head_submesh_flags.get(mesh_index) == Some(&true))
+            {
+                continue;
+            }
+            let first = mesh.begin_index as usize;
+            let Some(indices) = self.indices.get(first..first.saturating_add(mesh.index_count as usize)) else {
+                continue;
+            };
+            for (index, triangle) in indices.chunks_exact(3).enumerate() {
+                let first = first + index * 3;
+                if hide_head && self.first_person_hidden_triangles.binary_search(&(first as u32)).is_ok() {
+                    continue;
+                }
+                let position = |vertex: u32| {
+                    let i = (vertex as usize).checked_mul(3)?;
+                    Some(Vec3::from_slice(positions.get(i..i.checked_add(3)?)?))
+                };
+                let (Some(a), Some(b), Some(c)) = (position(triangle[0]), position(triangle[1]), position(triangle[2])) else {
+                    continue;
+                };
+                // Moller-Trumbore in f64 so short segments and very small triangles can still hit.
+                let a = a.as_dvec3();
+                let ab = b.as_dvec3() - a;
+                let ac = c.as_dvec3() - a;
+                let across = ray64.cross(ac);
+                let determinant = ab.dot(across);
+                if determinant == 0.0 || !determinant.is_finite() {
+                    continue;
+                }
+                let from_a = origin64 - a;
+                let u = from_a.dot(across) / determinant;
+                let cross = from_a.cross(ab);
+                let v = ray64.dot(cross) / determinant;
+                let fraction = ac.dot(cross) / determinant;
+                if u >= 0.0 && v >= 0.0 && u + v <= 1.0 && (0.0..=nearest).contains(&fraction)
+                    && (hit.is_none() || fraction < nearest)
+                {
+                    nearest = fraction;
+                    hit = Some((first, triangle, [(1.0 - u - v) as f32, u as f32, v as f32], mesh.material_id));
+                }
+            }
+        }
+        let (first, triangle, barycentric, material) = hit?;
+        let bone = self.triangle_contact_bone(first, barycentric)?;
+        let rest = triangle.iter().zip(barycentric).fold(Vec3::ZERO, |rest, (&vertex, factor)| {
+            rest + self.vertices[vertex as usize].position * factor
+        });
+        let fraction = nearest as f32;
+        let point = (origin64 + ray64 * nearest).as_vec3();
+        (point.is_finite() && rest.is_finite()).then_some((bone, point, rest, fraction, material as u32))
+    }
+
     pub(crate) fn triangle_contact_bone(&self, first: usize, barycentric: [f32; 3]) -> Option<usize> {
         let triangle = self.indices.get(first..first.checked_add(3)?)?;
         let mut influences = HashMap::<usize, f32>::new();
@@ -4214,6 +4325,73 @@ mod tests {
             assert_eq!(model.morph_manager.get_morph_weight(0), 0.25);
             assert_eq!(model.model_morph_override(0), 0.0);
         }
+    }
+
+    #[test]
+    fn surface_raycast_interpolates_rest_coordinates_and_resolves_dominant_bone() {
+        use crate::morph::{Morph, MorphType, VertexMorphOffset};
+        let mut model = MmdModel::new();
+        model.bone_manager.add_bone(BoneLink::new("root".into()));
+        model.bone_manager.add_bone(BoneLink::new("sleeve".into()));
+        model.bone_manager.build_hierarchy();
+
+        let rest = [
+            Vec3::new(0.0, 0.0, -3.0),
+            Vec3::new(4.0, 0.0, -5.0),
+            Vec3::new(0.0, 4.0, -7.0),
+        ];
+        model.vertices = rest.into_iter().map(|position| RuntimeVertex {
+            position, normal: Vec3::Z, uv: Vec2::ZERO,
+        }).collect();
+        model.weights = vec![
+            VertexWeight::Bdef1 { bone: 0 },
+            VertexWeight::Bdef1 { bone: 1 },
+            VertexWeight::Bdef2 { bones: [1, 0], weight: 0.75 },
+        ];
+        model.materials.resize_with(2, MmdMaterial::default);
+        model.indices = vec![0, 1, 2];
+        model.submeshes.push(SubMesh::new(0, 3, 1));
+        model.init_material_visibility();
+        let displacement = Vec3::new(0.0, 0.0, 5.0);
+        let mut morph = Morph::new("damage".into(), MorphType::Vertex);
+        for vertex_index in 0..3 {
+            morph.vertex_offsets.push(VertexMorphOffset { vertex_index, offset: displacement });
+        }
+        morph.weight = 1.0;
+        model.morph_manager.add_morph(morph);
+
+        // The hit has barycentric weights [0.25, 0.50, 0.25].
+        let expected_rest = Vec3::new(2.0, 1.0, -5.0);
+        let origin = Vec3::new(2.0, 1.0, 2.0);
+        let end = Vec3::new(2.0, 1.0, -6.0);
+        let (bone, position, anchor, fraction, material) =
+            model.raycast_model_surface(origin, end, false).unwrap();
+        assert_eq!((bone, material), (1, 1));
+        assert_eq!(fraction, 0.25);
+        assert_eq!(position, expected_rest + displacement);
+        assert_eq!(anchor, expected_rest);
+
+        // A different rendered mesh (e.g. after GPU cloth) still uses the original anchors.
+        let rendered: Vec<_> = rest.iter().flat_map(|&p| (p + displacement + Vec3::Z).to_array()).collect();
+        let (_, position, anchor, fraction, _) =
+            model.raycast_rendered_model_surface(origin, end, false, &rendered).unwrap();
+        assert_eq!(fraction, 0.125);
+        assert_eq!(position, expected_rest + displacement + Vec3::Z);
+        assert_eq!(anchor, expected_rest);
+        assert!(model.raycast_rendered_model_surface(origin, end, false, &rendered[..6]).is_none());
+        assert!(model.raycast_model_surface(origin, Vec3::new(2.0, 1.0, 1.0), false).is_none());
+        assert!(model.raycast_model_surface(origin, origin, false).is_none());
+        assert!(model.raycast_model_surface(Vec3::splat(f32::NAN), end, false).is_none());
+
+        assert_eq!(model.raycast_model_surface(origin, origin.with_z(0.0), false).unwrap().3, 1.0);
+        model.first_person_hidden_triangles.push(0);
+        assert!(model.raycast_model_surface(origin, end, true).is_none());
+        assert!(model.raycast_model_surface(origin, end, false).is_some());
+        model.materials[1].diffuse.w = 0.0;
+        assert!(model.raycast_model_surface(origin, end, false).is_none());
+        model.materials[1].diffuse.w = 1.0;
+        model.set_material_visible(1, false);
+        assert!(model.raycast_model_surface(origin, end, false).is_none());
     }
 
     #[test]

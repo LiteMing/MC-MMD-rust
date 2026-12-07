@@ -4258,6 +4258,56 @@ pub extern "system" fn Java_com_shiroha_mmdskin_NativeFunc_RaycastModelGrab(
 }
 
 #[no_mangle]
+pub extern "system" fn Java_com_shiroha_mmdskin_NativeFunc_RaycastModelSurface(
+    env: JNIEnv, _class: JClass, model: jlong, ray: JFloatArray, hide_head: jboolean, output: JFloatArray,
+) -> jint {
+    raycast_surface(env, model, ray, hide_head, output, None)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_shiroha_mmdskin_NativeFunc_RaycastRenderedModelSurface(
+    env: JNIEnv, _class: JClass, model: jlong, ray: JFloatArray, hide_head: jboolean, output: JFloatArray,
+    positions: JByteBuffer,
+) -> jint {
+    raycast_surface(env, model, ray, hide_head, output, Some(positions))
+}
+
+fn raycast_surface(
+    env: JNIEnv, handle: jlong, ray: JFloatArray, hide_head: jboolean, output: JFloatArray,
+    positions: Option<JByteBuffer>,
+) -> jint {
+    if ray.is_null() || output.is_null() || env.get_array_length(&ray).unwrap_or(0) < 6
+        || env.get_array_length(&output).unwrap_or(0) < 8
+    {
+        return -1;
+    }
+    let mut points = [0.0; 6];
+    if env.get_float_array_region(&ray, 0, &mut points).is_err() { return -1; }
+    let Ok(models) = MODELS.read() else { return -1 };
+    let Some(slot) = models.get(&handle) else { return -1 };
+    let Ok(model) = slot.lock() else { return -1 };
+    let origin = Vec3::from_slice(&points[..3]);
+    let end = Vec3::from_slice(&points[3..]);
+    let hit = if let Some(buffer) = positions {
+        let Ok(ptr) = env.get_direct_buffer_address(&buffer) else { return -1 };
+        let Ok(bytes) = env.get_direct_buffer_capacity(&buffer) else { return -1 };
+        let Some(expected) = model.vertices.len().checked_mul(3 * size_of::<f32>()) else { return -1 };
+        if bytes != expected || bytes > isize::MAX as usize || ptr.cast::<f32>().align_offset(1) != 0 {
+            return -1;
+        }
+        // The Java render thread keeps the direct buffer alive and exclusively owned for this call.
+        let positions = unsafe { std::slice::from_raw_parts(ptr.cast::<f32>(), bytes / size_of::<f32>()) };
+        model.raycast_rendered_model_surface(origin, end, hide_head != 0, positions)
+    } else {
+        model.raycast_model_surface(origin, end, hide_head != 0)
+    };
+    let Some((bone, point, rest, fraction, material)) = hit else { return -1 };
+    let values = [point.x, point.y, point.z, rest.x, rest.y, rest.z, fraction, material as f32];
+    if env.set_float_array_region(&output, 0, &values).is_err() { return -1; }
+    bone as jint
+}
+
+#[no_mangle]
 pub extern "system" fn Java_com_shiroha_mmdskin_NativeFunc_GetTriangleContactBone(
     _env: JNIEnv, _class: JClass, model: jlong, first: jint, a: jfloat, b: jfloat, c: jfloat,
 ) -> jint {

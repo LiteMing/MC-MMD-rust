@@ -3,6 +3,7 @@
 layout(location = 0) in vec3 Position;
 layout(location = 1) in vec3 Normal;
 layout(location = 2) in vec2 UV0;
+layout(location = 5) in vec3 RainReference;
 
 uniform mat4 ProjMat;
 uniform mat4 ModelViewMat;
@@ -11,6 +12,7 @@ uniform float OutlineWidth;
 out vec2 texCoord0;
 out vec3 viewNormal;
 out vec3 viewPos;
+out vec3 rainAnchor;
 
 void main() {
     mat3 normalMatrix = transpose(inverse(mat3(ModelViewMat)));
@@ -29,5 +31,6 @@ void main() {
 
     gl_Position = ProjMat * vPos;
     texCoord0 = UV0;
+    rainAnchor = RainReference;
     viewNormal = transformedNormal;
 }

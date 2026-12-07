@@ -81,6 +81,9 @@ public class GpuSkinningModelInstance extends BaseModelInstance {
     int uv2BufferObject;
 
     int skinnedPositionsBuffer;
+
+    @Override
+    public int renderedPositionBuffer() { return skinnedPositionsBuffer; }
     int skinnedNormalsBuffer;
 
     int boneMatrixSSBO;

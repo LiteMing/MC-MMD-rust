@@ -837,7 +837,11 @@ mod tests {
         for key in ["block", "bow", "crossbow", "drink", "eat", "hold", "spear", "strike"] {
             for (side, arm) in [("Right", "右腕"), ("Left", "左腕")] {
                 let clip = VmdAnimation::load(defaults.join(format!("{key}{side}.vmd"))).unwrap();
-                assert!(clip.max_frame() > 0);
+                if matches!(key, "block" | "hold") {
+                    assert_eq!(clip.max_frame(), 0, "{key}{side} is a static pose");
+                } else {
+                    assert!(clip.max_frame() > 0, "{key}{side} is animated");
+                }
                 assert!(clip.contains_bone_track(arm));
             }
         }

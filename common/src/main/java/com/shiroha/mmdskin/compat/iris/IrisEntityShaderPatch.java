@@ -1,7 +1,7 @@
 package com.shiroha.mmdskin.compat.iris;
 
 import com.shiroha.mmdskin.render.shader.ShaderCompiler;
-import com.shiroha.mmdskin.util.AssetsUtil;
+import com.shiroha.mmdskin.render.shader.SurfaceShaderSource;
 import java.util.regex.MatchResult;
 import java.util.regex.Pattern;
 import org.apache.logging.log4j.LogManager;
@@ -12,6 +12,7 @@ import org.lwjgl.opengl.GL46C;
 public final class IrisEntityShaderPatch {
     private static final Logger LOGGER = LogManager.getLogger();
     private static final Pattern ENTITY_PROGRAM = Pattern.compile("\"vertex\"\\s*:\\s*\"entities_translucent\"");
+    private static final Pattern ENTITY_SHADOW_PROGRAM = Pattern.compile("\"vertex\"\\s*:\\s*\"shadow_entities_cutout\"");
     private static final Pattern POSITION = Pattern.compile("\\bin\\s+vec([34])\\s+iris_Position\\s*;");
     private static final Pattern NORMAL = Pattern.compile("\\bin\\s+vec3\\s+iris_Normal\\s*;");
     private static final Pattern MAIN = Pattern.compile("\\bvoid\\s+main\\s*\\(\\s*(?:void\\s*)?\\)\\s*\\{");
@@ -71,25 +72,15 @@ public final class IrisEntityShaderPatch {
     public record Sources(String vertex, String fragment) {}
 
     public static Sources patch(String json, String vertex, String fragment) {
-        if (!ENTITY_PROGRAM.matcher(json).find() || vertex == null || fragment == null) return null;
+        if (vertex == null || fragment == null) return null;
 
         try {
-            String material = AssetsUtil.getAssetsAsString("shader/iris_entity_material.glsl");
-            String rain = AssetsUtil.getAssetsAsString("shader/rain_surface.glsl");
-            String clearcoat = AssetsUtil.getAssetsAsString("shader/rain_clearcoat.glsl");
-            String toonRamp = AssetsUtil.getAssetsAsString("shader/toon_ramp.glsl");
-            String overlays = AssetsUtil.getAssetsAsString("shader/surface_overlay.glsl");
-            String pbr = AssetsUtil.getAssetsAsString("shader/material_pbr.glsl");
-            if (material == null || rain == null || clearcoat == null || toonRamp == null || overlays == null || pbr == null) {
-                LOGGER.warn("MMD Iris material shader resources are missing");
-                return null;
-            }
+            if (ENTITY_SHADOW_PROGRAM.matcher(json).find()) return patchShadow(vertex, fragment);
+            if (!ENTITY_PROGRAM.matcher(json).find()) return null;
             var uv = Pattern.compile("\\bin\\s+vec[234]\\s+(iris_UV0|UV0)\\s*;").matcher(vertex);
             boolean hasUv = uv.find();
             String patchedVertex = patchVertex(vertex, hasUv ? uv.group(1) + ".xy" : "vec2(0.0)");
-            String materialSource = material.replace("/* MMD_RAIN_SURFACE */", rain)
-                    .replace("/* MMD_RAIN_CLEARCOAT */", clearcoat).replace("/* MMD_TOON_RAMP */", toonRamp)
-                    .replace("/* MMD_SURFACE_OVERLAY */", overlays).replace("/* MMD_PBR */", pbr);
+            String materialSource = SurfaceShaderSource.load("iris_entity_material.glsl");
             if (!hasUv) materialSource = materialSource.replace("uniform ivec2 mmdPbrMaps;",
                     "const ivec2 mmdPbrMaps = ivec2(0);").replace("texture(mmdEmissionMap, uv)", "vec4(0.0)");
             FragmentHooks hooks = adaptFragment(fragment);
@@ -114,6 +105,20 @@ public final class IrisEntityShaderPatch {
             LOGGER.warn("Could not add MMD material to Iris entities_translucent", e);
             return null;
         }
+    }
+
+    private static Sources patchShadow(String vertex, String fragment) {
+        String patchedVertex = insert(vertex, """
+                in vec3 mmdShadowReference;
+                out vec3 mmdShadowRest;
+                """, "mmdShadowRest = mmdShadowReference;");
+        String patchedFragment = insert(fragment, SurfaceShaderSource.load("iris_entity_shadow_cutout.glsl"),
+                "if (mmdCutoutCount > 0) mmdApplyShadowCutout();");
+        if (patchedVertex == null || patchedFragment == null) return null;
+        int validation = ShaderCompiler.compileRenderProgram(patchedVertex, patchedFragment, "MMD Iris cutout shadow");
+        if (validation == 0) return null;
+        GL46C.glDeleteProgram(validation);
+        return new Sources(patchedVertex, patchedFragment);
     }
 
     private static String patchVertex(String source, String uvExpression) {

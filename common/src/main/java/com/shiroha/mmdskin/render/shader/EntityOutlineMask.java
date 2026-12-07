@@ -1,6 +1,7 @@
 package com.shiroha.mmdskin.render.shader;
 
 import com.mojang.blaze3d.pipeline.RenderTarget;
+import com.shiroha.mmdskin.api.SurfaceCutoutApi;
 import com.shiroha.mmdskin.compat.iris.IrisCompat;
 import com.shiroha.mmdskin.render.material.ModelMaterial;
 import com.shiroha.mmdskin.render.material.SubMeshDrawHelper.AlphaResolver;
@@ -13,6 +14,7 @@ import org.lwjgl.system.MemoryStack;
 
 import java.nio.ByteBuffer;
 import java.nio.FloatBuffer;
+import java.util.List;
 
 import static org.lwjgl.opengl.GL33C.*;
 
@@ -22,29 +24,38 @@ public final class EntityOutlineMask {
             #version 330 core
             layout(location=0) in vec3 position;
             layout(location=1) in vec2 uv;
+            layout(location=2) in vec3 rest;
             uniform mat4 view, projection;
             out vec2 texCoord;
+            out vec3 restAnchor;
             void main() {
                 gl_Position = projection * view * vec4(position, 1.0);
                 texCoord = uv;
+                restAnchor = rest;
             }
             """;
     private static final String FRAGMENT = """
             #version 330 core
             in vec2 texCoord;
+            in vec3 restAnchor;
             uniform sampler2D diffuse;
             uniform bool textured;
             uniform float opacity;
             uniform vec3 teamColor;
             out vec4 color;
+            /* MMD_SURFACE_NOISE */
+            /* MMD_SURFACE_CUTOUT */
             void main() {
                 if (textured && texture(diffuse, texCoord).a * opacity < 0.001) discard;
+                vec3 tint = teamColor;
+                if (mmdSurfaceCutout(restAnchor, tint)) discard;
                 color = vec4(teamColor, 1.0);
             }
             """;
 
     private static int program, vao;
     private static Entity outlinedEntity;
+    private static SurfaceCutoutUniforms cutouts;
     private static int viewLocation, projectionLocation, colorLocation, texturedLocation, opacityLocation;
 
     private EntityOutlineMask() {}
@@ -64,7 +75,7 @@ public final class EntityOutlineMask {
                 && !scene.isFirstPerson() && !IrisCompat.isRenderingShadows();
     }
 
-    public static void draw(Entity entity, int positions, int uv, int indices, int indexSize, int indexType,
+    public static void draw(Entity entity, String model, int positions, int reference, int uv, int indices, int indexSize, int indexType,
                             ModelMaterial[] materials, ByteBuffer meshes, int count, AlphaResolver alpha,
                             FloatBuffer view, FloatBuffer projection) {
         RenderTarget target = Minecraft.getInstance().levelRenderer.entityTarget();
@@ -73,19 +84,22 @@ public final class EntityOutlineMask {
         drawMask(smooth ? EntityOutlineComposite.framebuffer() : target.frameBufferId,
                 smooth ? EntityOutlineComposite.width() : target.viewWidth,
                 smooth ? EntityOutlineComposite.height() : target.viewHeight, entity.getTeamColor(),
-                positions, uv, indices, indexSize, indexType, materials, meshes, count, alpha, view, projection);
+                positions, reference, uv, indices, indexSize, indexType, materials, meshes, count, alpha, view, projection,
+                reference == 0 ? List.of() : SurfaceCutoutApi.forDraw(entity), model);
     }
 
-    static void drawMask(int framebuffer, int width, int height, int rgb, int positions, int uv,
+    private static void drawMask(int framebuffer, int width, int height, int rgb, int positions, int reference, int uv,
                          int indices, int indexSize, int indexType, ModelMaterial[] materials, ByteBuffer meshes,
-                         int count, AlphaResolver alpha, FloatBuffer view, FloatBuffer projection) {
+                         int count, AlphaResolver alpha, FloatBuffer view, FloatBuffer projection,
+                         List<SurfaceCutoutApi.Patch> patches, String model) {
         if (program == 0) {
-            program = ShaderCompiler.compileRenderProgram(VERTEX, FRAGMENT, "PMX entity outline");
+            program = ShaderCompiler.compileRenderProgram(VERTEX, SurfaceShaderSource.expand(FRAGMENT), "PMX entity outline");
             if (program == 0) {
                 program = -1;
                 return;
             }
             vao = glGenVertexArrays();
+            cutouts = new SurfaceCutoutUniforms(program);
             viewLocation = glGetUniformLocation(program, "view");
             projectionLocation = glGetUniformLocation(program, "projection");
             colorLocation = glGetUniformLocation(program, "teamColor");
@@ -127,6 +141,8 @@ public final class EntityOutlineMask {
                 glBindVertexArray(vao);
                 attribute(0, positions, 3);
                 attribute(1, uv, 2);
+                attribute(2, reference, 3);
+                cutouts.select(patches, model);
                 glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, indices);
                 glBindSampler(0, 0);
                 for (int i = 0; i < count; i++) {
@@ -140,10 +156,12 @@ public final class EntityOutlineMask {
                     glBindTexture(GL_TEXTURE_2D, diffuse);
                     glUniform1i(texturedLocation, diffuse != 0 ? 1 : 0);
                     glUniform1f(opacityLocation, opacity);
+                    cutouts.bind(materials[material].name);
                     glDrawElements(GL_TRIANGLES, meshes.getInt(base + 8), indexType,
                             (long) meshes.getInt(base + 4) * indexSize);
                 }
             } finally {
+                cutouts.clear();
                 glBindFramebuffer(GL_DRAW_FRAMEBUFFER, draw);
                 glViewport(viewport.get(0), viewport.get(1), viewport.get(2), viewport.get(3));
                 glUseProgram(previousProgram);
@@ -183,5 +201,6 @@ public final class EntityOutlineMask {
         if (program > 0) glDeleteProgram(program);
         if (vao != 0) glDeleteVertexArrays(vao);
         program = vao = 0;
+        cutouts = null;
     }
 }

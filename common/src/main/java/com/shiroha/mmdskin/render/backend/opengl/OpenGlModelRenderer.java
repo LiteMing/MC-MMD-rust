@@ -1,6 +1,7 @@
 package com.shiroha.mmdskin.render.backend.opengl;
 
 import com.shiroha.mmdskin.api.SurfaceOverlayApi;
+import com.shiroha.mmdskin.api.SurfaceCutoutApi;
 import com.shiroha.mmdskin.render.shader.ModelPartPicker;
 import com.shiroha.mmdskin.render.shader.MorphCenterOverlay;
 import com.shiroha.mmdskin.ui.selector.BodyInteractionScreen;
@@ -14,6 +15,7 @@ import com.shiroha.mmdskin.config.ConfigManager;
 import com.shiroha.mmdskin.compat.iris.IrisCompat;
 import com.shiroha.mmdskin.render.bootstrap.ClientRenderRuntime;
 import com.shiroha.mmdskin.render.shader.IrisEntityMaterial;
+import com.shiroha.mmdskin.render.shader.IrisShadowCutouts;
 import com.shiroha.mmdskin.render.shader.ToonShaderCpu;
 import com.shiroha.mmdskin.render.shader.SurfaceRain;
 import com.shiroha.mmdskin.render.shader.ToonRenderHelper;
@@ -53,7 +55,8 @@ final class OpenGlModelRenderer {
 
         prepareMaterials(target);
 
-        boolean useToon = !IrisCompat.isIrisShaderActive() && initializeToonShaderIfNeeded(light.glowing());
+        boolean useToon = !IrisCompat.isIrisShaderActive() && initializeToonShaderIfNeeded(light.glowing()
+                || SurfaceCutoutApi.forDraw(entityIn).stream().anyMatch(patch -> patch.model().equals(target.surfaceModelId())));
         if (useToon) {
             long drawTimer = RenderPerformanceProfiler.get().startTimer();
             try {
@@ -96,7 +99,10 @@ final class OpenGlModelRenderer {
     }
 
     private static void drawOutline(OpenGlModelInstance target, RenderScene scene, Entity entity) {
-        EntityOutlineMask.draw(entity, target.vertexBufferObject, target.texcoordBufferObject,
+        int reference = SurfaceCutoutApi.forDraw(entity).isEmpty() ? 0
+                : target.surfaceRain.ensureReferenceBuffer(
+                        target.nativeBackendPort(), target.nativeModelHandle(), target.vertexCount, 0);
+        EntityOutlineMask.draw(entity, target.surfaceModelId(), target.vertexBufferObject, reference, target.texcoordBufferObject,
                 target.drawIndexBuffer(scene, target.indexBufferObject), target.indexElementSize, target.indexType,
                 target.mats, target.subMeshDataBuf, target.subMeshCount, target::effectiveMaterialAlpha,
                 target.modelViewMatBuff, target.projMatBuff);
@@ -117,8 +123,8 @@ final class OpenGlModelRenderer {
         }
     }
 
-    private static boolean initializeToonShaderIfNeeded(boolean glowing) {
-        if (!glowing && !ConfigManager.isToonRenderingEnabled()) {
+    private static boolean initializeToonShaderIfNeeded(boolean required) {
+        if (!required && !ConfigManager.isToonRenderingEnabled()) {
             return false;
         }
 
@@ -171,21 +177,29 @@ final class OpenGlModelRenderer {
         drawWorldMasks(target, scene, entity, light.glowing());
         bindCustomShaderAttributes(target);
         bindIrisAttributes(target);
+        IrisShadowCutouts shadowCutouts = null;
+        if (irisActive && IrisCompat.isRenderingShadows() && shader != null && target.shaderProgram == shader.getId()
+                && !SurfaceCutoutApi.forDraw(entity).isEmpty()) {
+            int reference = target.surfaceRain.ensureReferenceBuffer(
+                    target.nativeBackendPort(), target.nativeModelHandle(), target.vertexCount, 0);
+            shadowCutouts = IrisShadowCutouts.begin(shader, entity, target.surfaceModelId(), reference);
+        }
         try {
             if (irisMaterial != null) {
                 ToonRenderHelper.resolveNeckFaceBlend(target, target.nativeBackendPort(), target.nativeModelHandle(),
                         target.vertexCount, target.mats, target.subMeshDataBuf, target.subMeshCount, target.surfaceRain);
                 SurfaceRain water = updateRain(target, entity, scene, pitch, glideRotation);
                 var cameraFade = ToonRenderHelper.cameraFadeParams(target, entity, scene, target.modelViewMatBuff, 0, 0);
-                if (!SurfaceOverlayApi.forDraw(entity).isEmpty())
+                if (!SurfaceOverlayApi.forDraw(entity).isEmpty() || !SurfaceCutoutApi.forDraw(entity).isEmpty())
                     target.surfaceRain.ensureReferenceBuffer(target.nativeBackendPort(), target.nativeModelHandle(), target.vertexCount, 0);
                 irisMaterial.selectSurfaceOverlays(entity, target.surfaceModelId());
                 irisMaterial.begin(target.modelViewMatBuff, target.projMatBuff, target.light0Direction,
                         target.surfaceRain.referenceBuffer(), water, cameraFade, target.nativeModelHandle(), target.getNativeUpdateRevision(), light.statusLight(), light.glowing());
             }
-            drawSubMeshes(target, minecraft, irisMaterial);
+            drawSubMeshes(target, minecraft, irisMaterial, shadowCutouts);
         } finally {
             if (irisMaterial != null) irisMaterial.end();
+            if (shadowCutouts != null) shadowCutouts.end();
             clearStandardRenderState(target);
         }
     }
@@ -429,7 +443,8 @@ final class OpenGlModelRenderer {
         }
     }
 
-    private static void drawSubMeshes(OpenGlModelInstance target, Minecraft minecraft, IrisEntityMaterial irisMaterial) {
+    private static void drawSubMeshes(OpenGlModelInstance target, Minecraft minecraft, IrisEntityMaterial irisMaterial,
+                                      IrisShadowCutouts shadowCutouts) {
         int missingTextureId = minecraft.getTextureManager()
                 .getTexture(TextureManager.INTENTIONAL_MISSING_TEXTURE)
                 .getId();
@@ -439,8 +454,9 @@ final class OpenGlModelRenderer {
             irisMaterial.drawOutline(target.mats, target.subMeshDataBuf, target.subMeshCount,
                     target.indexElementSize, target.indexType, textures, target::effectiveMaterialAlpha);
         }
-        SubMeshDrawHelper.MaterialBinder binder = irisMaterial == null ? null
-                : (id, alpha) -> irisMaterial.bindMaterial(target.mats[id], alpha);
+        SubMeshDrawHelper.MaterialBinder binder = null;
+        if (shadowCutouts != null) binder = (id, alpha) -> shadowCutouts.bind(target.mats[id].name);
+        if (irisMaterial != null) binder = (id, alpha) -> irisMaterial.bindMaterial(target.mats[id], alpha);
         if (irisMaterial != null) {
             SubMeshDrawHelper.drawFaceLayers(target.mats, target.subMeshDataBuf, target.subMeshCount,
                     target.indexElementSize, target.indexType, textures, target::effectiveMaterialAlpha, binder, null, binder);
@@ -506,10 +522,11 @@ final class OpenGlModelRenderer {
         ToonRenderHelper.resolveNeckFaceBlend(target, target.nativeBackendPort(), target.nativeModelHandle(),
                 target.vertexCount, target.mats, target.subMeshDataBuf, target.subMeshCount, target.surfaceRain);
         SurfaceRain water = updateRain(target, entity, scene, pitch, glideRotation);
-        if (!SurfaceOverlayApi.forDraw(entity).isEmpty())
+        if (!SurfaceOverlayApi.forDraw(entity).isEmpty() || !SurfaceCutoutApi.forDraw(entity).isEmpty())
             target.surfaceRain.ensureReferenceBuffer(target.nativeBackendPort(), target.nativeModelHandle(), target.vertexCount, 0);
         OpenGlModelInstance.toonShaderCpu.selectSurfaceOverlays(entity, target.surfaceModelId());
-        boolean outline = !light.glowing() && OpenGlModelInstance.toonConfig.isOutlineEnabled();
+        boolean outline = !light.glowing() && ConfigManager.isToonRenderingEnabled()
+                && OpenGlModelInstance.toonConfig.isOutlineEnabled();
         var mainTarget = Minecraft.getInstance().getMainRenderTarget();
         boolean multisampled = ToonMultisampleTarget.begin(mainTarget, outline, target, 0, 0, target.mats,
                 target.modelViewMatBuff, target.projMatBuff);
@@ -575,6 +592,7 @@ final class OpenGlModelRenderer {
         OpenGlModelInstance.toonShaderCpu.setOutlineProjectionMatrix(target.projMatBuff);
         OpenGlModelInstance.toonShaderCpu.setOutlineModelViewMatrix(target.modelViewMatBuff);
         ToonRenderHelper.setupOutlineUniforms(OpenGlModelInstance.toonShaderCpu);
+        OpenGlModelInstance.toonShaderCpu.bindOutlineRainReference(target.surfaceRain.referenceBuffer());
         OpenGlModelInstance.toonShaderCpu.setOutlineCameraFadeParams(
                 cameraFade.nearStart(), cameraFade.nearEnd(), cameraFade.entityAlpha());
         RenderSystem.depthMask(false);
@@ -584,6 +602,7 @@ final class OpenGlModelRenderer {
             ToonRenderHelper.drawOutlines(OpenGlModelInstance.toonShaderCpu, target.mats, target.subMeshDataBuf,
                     target.subMeshCount, target.indexElementSize, target.indexType, target::effectiveMaterialAlpha);
         } finally {
+            GL46C.glDisableVertexAttribArray(5);
             GL46C.glCullFace(GL46C.GL_BACK);
             RenderSystem.depthMask(true);
         }

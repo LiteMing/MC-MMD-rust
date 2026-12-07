@@ -77,6 +77,9 @@ public class OpenGlModelInstance extends BaseModelInstance {
     int vertexArrayObject;
     int indexBufferObject;
     int vertexBufferObject;
+
+    @Override
+    public int renderedPositionBuffer() { return vertexBufferObject; }
     int colorBufferObject;
     int normalBufferObject;
     int texcoordBufferObject;

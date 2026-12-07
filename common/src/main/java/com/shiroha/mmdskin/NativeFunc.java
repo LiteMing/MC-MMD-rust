@@ -413,6 +413,11 @@ public class NativeFunc {
 
     public native String GetBoneNames(long model);
 
+    public native int RaycastModelSurface(long model, float[] ray, boolean hideHead, float[] output);
+
+    public native int RaycastRenderedModelSurface(long model, float[] ray, boolean hideHead, float[] output,
+                                                  ByteBuffer positions);
+
     public native int RaycastModelGrab(long model, float[] ray, boolean hideHead, float[] output);
     public native void SetModelTouch(long model, int bone, float[] contact, float[] probe, float radius);
     public native void SetExternalCapsule(long model, long owner, float ax, float ay, float az,

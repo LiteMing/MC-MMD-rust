@@ -1,6 +1,7 @@
 package com.shiroha.mmdskin.render.shader;
 
 import com.shiroha.mmdskin.api.SurfaceOverlayApi;
+import com.shiroha.mmdskin.api.SurfaceCutoutApi;
 import com.shiroha.mmdskin.api.SurfaceWeatherMaskApi;
 import net.minecraft.world.entity.Entity;
 import com.shiroha.mmdskin.config.ConfigManager;
@@ -82,6 +83,7 @@ public final class IrisEntityMaterial {
         hasReference = location("HasRainReference");
         hasMesh = location("HasRainMesh");
         overlays = new SurfaceOverlayUniforms(program);
+        cutouts = new SurfaceCutoutUniforms(program);
         noRain = location("MaterialNoRain");
         wetness = location("RainWetness");
         droplets = location("RainDroplets");
@@ -220,6 +222,7 @@ public final class IrisEntityMaterial {
                         return ToonRenderHelper.hasOutline(materials[id], opacity) ? opacity : 0f;
                     }, (id, opacity) -> {
                         ModelMaterial material = materials[id];
+                        cutouts.bind(material.name);
                         glUniform1i(hasDiffuse, material.tex != 0 ? 1 : 0);
                         if (material.pmx == null) {
                             glUniform1f(outlineWidth, width);
@@ -247,14 +250,17 @@ public final class IrisEntityMaterial {
     }
 
     private SurfaceOverlayUniforms overlays;
+    private SurfaceCutoutUniforms cutouts;
 
     public void selectSurfaceOverlays(Entity entity, String model) {
+        cutouts.select(SurfaceCutoutApi.forDraw(entity), model);
         overlays.select(SurfaceOverlayApi.forDraw(entity), SurfaceWeatherMaskApi.forDraw(entity, model),
                 model, entity == null ? 0 : entity.level().getGameTime());
     }
 
     public void bindMaterial(ModelMaterial material, float opacity) {
         overlays.bind(material.name, material.materialIndex);
+        cutouts.bind(material.name);
         glUniform1i(shading, material.faceShading());
         glUniform1i(noRain, material.noRain ? 1 : 0);
         glUniform1i(hasDiffuse, material.tex != 0 ? 1 : 0);
@@ -298,6 +304,7 @@ public final class IrisEntityMaterial {
     }
 
     public void end() {
+        cutouts.clear();
         glUniform1i(enabled, 0);
         pbrTextures.restore();
         if (referenceBound) glDisableVertexAttribArray(referenceAttribute);
@@ -407,6 +414,7 @@ public final class IrisEntityMaterial {
 
     public static void clear() {
         PROGRAMS.clear();
+        IrisShadowCutouts.clearPrograms();
         if (atlas != null) atlas.close();
         atlas = null;
         atlasLoadAttempted = false;

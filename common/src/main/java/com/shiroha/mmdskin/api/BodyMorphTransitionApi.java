@@ -1,16 +1,17 @@
 package com.shiroha.mmdskin.api;
 
+import com.google.common.collect.MapMaker;
 import com.shiroha.mmdskin.api.BodyInteractionApi.Point;
 import com.shiroha.mmdskin.api.BodyInteractionApi.Sample;
 import com.shiroha.mmdskin.api.BodyMorphProfiles.Rule;
 import com.shiroha.mmdskin.player.sync.ServerModelRegistry;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
-import java.util.WeakHashMap;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import net.minecraft.nbt.CompoundTag;
@@ -18,6 +19,7 @@ import net.minecraft.nbt.Tag;
 import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Player;
@@ -31,7 +33,9 @@ import org.apache.logging.log4j.LogManager;
 public final class BodyMorphTransitionApi {
     private static final String NBT_KEY = "MmdSkinBodyMorphs";
     private static final Map<String, Consumer<Map<String, Object>>> LISTENERS = new LinkedHashMap<>();
-    private static final Map<LivingEntity, Map<String, Map<String, Float>>> MORPHS = new WeakHashMap<>();
+    // Entity NBT can load on an asynchronous chunk-storage worker. Stored values are immutable.
+    private static final Map<LivingEntity, Map<String, Map<String, Float>>> MORPHS =
+            Collections.synchronizedMap(new MapMaker().weakKeys().makeMap());
     private static final Map<LivingEntity, ArmLease> ARMS = new HashMap<>();
     private static BiConsumer<LivingEntity, Snapshot> transport = (entity, snapshot) -> {};
 
@@ -64,6 +68,74 @@ public final class BodyMorphTransitionApi {
                     Map.copyOf(in.readMap(buf -> buf.readUtf(128), FriendlyByteBuf::readFloat)),
                     in.readNullable(Arm::read));
         }
+    }
+
+    /** Sets one persistent PMX morph on the logical server thread. Finite weights are clamped to 0..1. */
+    public static boolean setMorphWeight(LivingEntity entity, String model, String morph, float weight) {
+        return validMorphName(morph) && setMorphWeights(entity, model, Map.of(morph, weight));
+    }
+
+    /** Validates the entire batch before applying it and publishing one snapshot. */
+    public static boolean setMorphWeights(LivingEntity entity, String model, Map<String, Float> updates) {
+        if (!canAccess(entity, model) || updates == null) return false;
+        var validated = new LinkedHashMap<String, Float>();
+        // Rhino may supply Double or Integer values even when the Java signature specifies Float.
+        for (var entry : ((Map<?, ?>) updates).entrySet()) {
+            if (!(entry.getKey() instanceof String name) || !validMorphName(name)
+                    || !(entry.getValue() instanceof Number number)) return false;
+            double weight = number.doubleValue();
+            if (!Double.isFinite(weight)) return false;
+            validated.put(name, (float) Math.max(0, Math.min(1, weight)));
+        }
+        if (validated.isEmpty()) return true;
+        updateWeights(entity, model, validated);
+        publish(entity, model);
+        return true;
+    }
+
+    /** Returns an immutable snapshot of the persistent overrides on the logical server thread. */
+    public static Map<String, Float> getMorphWeights(LivingEntity entity, String model) {
+        return canAccess(entity, model) ? weights(entity, model) : Map.of();
+    }
+
+    /** Releases an override so the underlying animation or preview can control the morph again. */
+    public static boolean clearMorphWeight(LivingEntity entity, String model, String morph) {
+        if (!canAccess(entity, model) || !validMorphName(morph)) return false;
+        synchronized (MORPHS) {
+            var current = weights(entity, model);
+            if (!current.containsKey(morph)) return true;
+            var remaining = new LinkedHashMap<>(current);
+            remaining.remove(morph);
+            storeWeights(entity, model, remaining);
+        }
+        publish(entity, model);
+        return true;
+    }
+
+    private static void updateWeights(LivingEntity entity, String model, Map<String, Float> updates) {
+        synchronized (MORPHS) {
+            var next = new LinkedHashMap<>(weights(entity, model));
+            next.putAll(updates);
+            storeWeights(entity, model, next);
+        }
+    }
+
+    private static void storeWeights(LivingEntity entity, String model, Map<String, Float> weights) {
+        var models = new HashMap<>(MORPHS.getOrDefault(entity, Map.of()));
+        if (weights.isEmpty()) models.remove(model);
+        else models.put(model, Map.copyOf(weights));
+        if (models.isEmpty()) MORPHS.remove(entity);
+        else MORPHS.put(entity, Map.copyOf(models));
+    }
+
+    private static boolean canAccess(LivingEntity entity, String model) {
+        return entity != null && !entity.isRemoved() && entity.level() instanceof ServerLevel level
+                && level.getServer().isSameThread() && ModelStateApi.isValidId(model);
+    }
+
+    private static boolean validMorphName(String name) {
+        return name != null && !name.isBlank() && name.length() <= 128
+                && name.chars().noneMatch(Character::isISOControl);
     }
 
     public static synchronized void register(String id, Consumer<Map<String, Object>> listener) {
@@ -141,8 +213,7 @@ public final class BodyMorphTransitionApi {
     private static void commitMorph(UUID player, LivingEntity target, UUID gesture, String model,
                                     String input, String material, String bone, Rule rule, ItemStack spent) {
         var change = rule.change();
-        MORPHS.computeIfAbsent(target, entity -> new HashMap<>())
-                .computeIfAbsent(model, key -> new LinkedHashMap<>()).put(change.morph(), change.after());
+        updateWeights(target, model, Map.of(change.morph(), change.after()));
         if (!rule.requiredPoses().isEmpty()) ARMS.remove(target);
         if (!spent.isEmpty()) spent.shrink(1);
         publish(target, model);
@@ -230,7 +301,7 @@ public final class BodyMorphTransitionApi {
 
     private static Snapshot snapshot(LivingEntity entity, String model) {
         var arm = ARMS.get(entity);
-        return new Snapshot(entity.getUUID(), model, Map.copyOf(weights(entity, model)),
+        return new Snapshot(entity.getUUID(), model, weights(entity, model),
                 arm != null && arm.model.equals(model) ? arm.pose : null);
     }
 
@@ -270,10 +341,10 @@ public final class BodyMorphTransitionApi {
                 if (morphs.contains(name, Tag.TAG_ANY_NUMERIC) && name.length() <= 128
                         && weight >= 0 && weight <= 1) weights.put(name, weight);
             }
-            if (!weights.isEmpty()) state.put(model, weights);
+            if (!weights.isEmpty()) state.put(model, Map.copyOf(weights));
         }
         if (state.isEmpty()) MORPHS.remove(entity);
-        else MORPHS.put(entity, state);
+        else MORPHS.put(entity, Map.copyOf(state));
     }
 
     static void copyPersistentState(LivingEntity from, LivingEntity to) {
