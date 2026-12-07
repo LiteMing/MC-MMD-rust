@@ -75,7 +75,9 @@ public final class MorphDragGesture {
             }
             if (modelName != null) candidates.addAll(directions(hit));
         }
-        feedback = Component.translatable(LANG + (candidates.isEmpty() ? "drag_empty" : "drag_direction"));
+        if (!(owner instanceof BodyInteractionScreen)) {
+            feedback = Component.translatable(LANG + (candidates.isEmpty() ? "drag_empty" : "drag_direction"));
+        }
         move(x, y);
         if (released) finish();
     }
@@ -122,10 +124,14 @@ public final class MorphDragGesture {
         boolean glow = alpha >= 4;
         var centers = MorphCenterOverlay.nextFrame(owner, glow || current != null,
                 glow || current == null ? model : current.model);
+        if (owner instanceof BodyInteractionScreen body) {
+            centers = centers.stream().filter(marker -> body.allowsAlt(marker.model(), marker.morph())).toList();
+        }
         if (glow) drawParticles(graphics, centers, alpha, inViewport);
         if (current != null) {
             var labels = new ArrayList<MorphCallouts.Label>();
             for (HoveredMorph morph : current.morphs) {
+                if (owner instanceof BodyInteractionScreen body && !body.allowsAlt(current.model, morph.index)) continue;
                 Marker anchor = centers.stream().filter(marker -> marker.model() == current.model
                                 && marker.morph() == morph.index && inViewport.test(marker.x(), marker.y()))
                         .findFirst().orElseGet(() -> new Marker(current.model, morph.index, current.x, current.y, 0));
@@ -178,6 +184,7 @@ public final class MorphDragGesture {
             var names = new LinkedHashSet<String>();
             var morphs = new ArrayList<HoveredMorph>();
             for (Direction option : options) {
+                if (owner instanceof BodyInteractionScreen body && !body.allowsAlt(hoveredModel, option.index())) continue;
                 String name = NativeFunc.GetInst().GetMorphName(hoveredModel, option.index());
                 if (name != null && !name.isBlank() && names.add(name)) {
                     morphs.add(new HoveredMorph(option.index(), name));
@@ -271,10 +278,21 @@ public final class MorphDragGesture {
         this.y = y;
         if (!active || pending) return;
         double dx = x - startX, dy = y - startY;
-        Direction direction = selected == null ? choose(candidates, dx, dy) : selected;
-        if (direction == null) return;
-        if (owner instanceof BodyInteractionScreen body && !body.allowsSelectedDeformation()) {
-            awaitingPermission = active && !released && selected == null;
+        BodyInteractionScreen body = owner instanceof BodyInteractionScreen screen ? screen : null;
+        List<Direction> options = candidates;
+        if (body != null) {
+            if (!body.knowsAltPolicy(handle) || !body.allowsSelectedDeformation()) {
+                awaitingPermission = active && !released;
+                return;
+            }
+            if (selected == null) {
+                options = candidates.stream().filter(option -> body.allowsAlt(handle, option.index())).toList();
+                if (!candidates.isEmpty() && options.isEmpty()) { cancel(); return; }
+            }
+        }
+        Direction direction = selected == null ? choose(options, dx, dy) : selected;
+        if (direction == null) {
+            if (body != null && !options.isEmpty()) feedback = Component.translatable(LANG + "drag_direction");
             return;
         }
         awaitingPermission = false;
@@ -282,12 +300,16 @@ public final class MorphDragGesture {
             selected = direction;
             key = NativeFunc.GetInst().GetMorphName(handle, selected.index);
             if (key == null || key.isBlank()) { cancel(); return; }
-            if (!com.shiroha.mmdskin.ui.CursorOnlyScreen.active(owner)) {
-                ModelPartPicker.select(owner, handle, -1, selected.index);
-            }
-            previousOverride = owner instanceof BodyInteractionScreen ? selected.start()
+            previousOverride = body != null ? selected.start()
                     : ModelConfigManager.getConfig(modelName).morphWeights.getOrDefault(key, 0f);
-            if (owner instanceof BodyInteractionScreen body) body.startMorph(key, selected.index(), selected.start());
+            if (body != null) body.startMorph(key, selected.index(), selected.start());
+        }
+        if (body != null && (!body.allowsMorphPreview() || !body.allowsAlt(handle, selected.index()))) {
+            awaitingPermission = !released;
+            return;
+        }
+        if (!com.shiroha.mmdskin.ui.CursorOnlyScreen.active(owner)) {
+            ModelPartPicker.select(owner, handle, -1, selected.index);
         }
         value = selected.weight(dx, dy);
         NativeFunc.GetInst().SetModelMorphOverride(handle, selected.index, value);

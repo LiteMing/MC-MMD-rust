@@ -1,6 +1,8 @@
 package com.shiroha.mmdskin.api;
 
 import com.google.gson.JsonParser;
+import com.shiroha.mmdskin.api.BodyInteractionApi.GestureDecision;
+import com.shiroha.mmdskin.api.BodyInteractionApi.GestureStatus;
 import com.shiroha.mmdskin.api.BodyInteractionApi.Point;
 import com.shiroha.mmdskin.api.BodyInteractionApi.Sample;
 import com.shiroha.mmdskin.render.pipeline.BodyMorphTransitionClient;
@@ -55,6 +57,7 @@ class BodyMorphTransitionApiTest {
 
     @AfterEach
     void clearState() {
+        BodyInteractionApi.clear();
         BodyMorphTransitionApi.clear();
         BodyMorphTransitionApi.bindTransport((target, snapshot) -> {});
         BodyMorphTransitionClient.clear();
@@ -67,6 +70,110 @@ class BodyMorphTransitionApiTest {
         when(target.level()).thenReturn(level);
         when(target.getUUID()).thenReturn(uuid);
         return target;
+    }
+
+    @Test
+    void sleeveAuthorizationScopesPreviewAndRemovalAndCancelsRevokedAttempts() {
+        final String model = "博麗霊夢 ver3.00 · 触摸与战损";
+        final String loose = "衣装·左袖放宽", hide = "隐藏·左袖";
+        final String profile = "rest:reimu_clothes", removal = "rest:reimu_remove_left_sleeve";
+        final String owner = "test:story";
+        var profiles = new BodyMorphProfiles();
+        profiles.apply(Map.of(new ResourceLocation(profile), JsonParser.parseString("""
+                {"models":["博麗霊夢 ver3.00 · 触摸与战损"],
+                 "parts":{"left_sleeve":{"material":"袖２?|左袖·.*"},"right_sleeve":{"material":"右袖"}},
+                 "transitions":[
+                    {"id":"rest:reimu_loosen_left_sleeve","gesture":"alt","part":"left_sleeve",
+                     "input_morph":"衣装·左袖放宽","threshold":0.65,"set_morph":{"name":"衣装·左袖放宽"}},
+                    {"id":"rest:reimu_remove_left_sleeve","gesture":"ctrl","part":"left_sleeve",
+                     "direction":[0,-1,0],"threshold":2,"requires_morphs":{"衣装·左袖放宽":1},
+                     "set_morph":{"name":"隐藏·左袖"}},
+                    {"id":"rest:reimu_remove_right_sleeve","gesture":"ctrl","part":"right_sleeve",
+                     "direction":[0,-1,0],"threshold":2,"set_morph":{"name":"隐藏·右袖"}}]}
+                """)), null, null);
+        assertTrue(ModelStateApi.applyTypeRuleState(entity, new ModelStateApi.State(model, "", true), "test"));
+        var actor = mock(net.minecraft.server.level.ServerPlayer.class);
+        UUID actorId = UUID.randomUUID(), other = UUID.randomUUID();
+        var level = (ServerLevel) entity.level();
+        when(actor.getUUID()).thenReturn(actorId);
+        when(actor.level()).thenReturn(level);
+        when(actor.serverLevel()).thenReturn(level);
+        var decisions = new ArrayList<GestureDecision>();
+        var feedback = new ArrayList<BodyInteractionApi.PullFeedback>();
+        var rewards = new ArrayList<Map<String, Object>>();
+        BodyMorphTransitionApi.register("test:rewards", event -> {
+            if (removal.equals(event.get("ruleId"))) rewards.add(event);
+        });
+        var origin = new Point(4, 12, 0);
+        var pull = new Point(0,-3,0);
+        var alt = new Sample(id,"adjust","begin",model,"袖","左腕",loose,0,0,null,null,null,-1,null,1);
+        java.util.function.BiFunction<Long, String, Sample> ctrl = (attempt, phase) ->
+                new Sample(id,"pull",phase,model,"袖","左腕","",0,0,origin,origin,origin,7,
+                        "begin".equals(phase) ? null : pull,attempt);
+        try {
+            assertTrue(BodyManipulationApi.setAltAllowed(owner, actor, entity, model, loose, false));
+            assertEquals(java.util.Set.of(loose), BodyManipulationApi.deniedAlt(actorId, id, model));
+            assertTrue(BodyManipulationApi.deniedAlt(other, id, model).isEmpty());
+            assertTrue(BodyManipulationApi.deniedAlt(actorId, UUID.randomUUID(), model).isEmpty());
+            assertTrue(BodyManipulationApi.deniedAlt(actorId, id, "another model").isEmpty());
+            BodyInteractionApi.receiveReachable(actorId, entity, id, alt, 10, feedback::add, decisions::add);
+            assertEquals(new GestureDecision(1, GestureStatus.CANCELLED), decisions.get(0));
+            assertTrue(BodyInteractionApi.contacts(id.toString()).isEmpty());
+
+            assertTrue(BodyManipulationApi.setAltAllowed(owner, actor, entity, model, loose, true));
+            var group = new Sample(id,"adjust","begin",model,"袖","左腕","Group",0,0,null,null,
+                    null,-1,null,2,List.of("Group",loose));
+            BodyInteractionApi.receiveReachable(actorId, entity, id, group, 11, feedback::add, decisions::add);
+            assertEquals(new GestureDecision(2, GestureStatus.ADMITTED), decisions.get(1));
+            assertTrue(BodyManipulationApi.setAltAllowed(owner, actor, entity, model, loose, false));
+            assertEquals(new GestureDecision(2, GestureStatus.CANCELLED), decisions.get(2));
+            assertTrue(BodyInteractionApi.contacts(id.toString()).isEmpty());
+            assertTrue(BodyMorphTransitionApi.getMorphWeights(entity, model).isEmpty());
+            assertTrue(BodyMorphTransitionApi.setMorphWeight(entity, model, loose, 1));
+
+            assertTrue(BodyManipulationApi.setPullAllowed(owner, actor, entity, model, profile, "left_sleeve", false));
+            assertEquals(1, BodyManipulationApi.deniedPull(actorId,id,model).size());
+            assertEquals(List.of("rest:reimu_remove_right_sleeve"), BodyMorphTransitionApi.pullRules(actorId, entity, model, 12)
+                    .stream().map(rule -> rule.id().toString()).toList());
+            assertEquals(2, BodyMorphTransitionApi.pullRules(other, entity, model, 12).size());
+            BodyInteractionApi.receiveReachable(actorId, entity, id, ctrl.apply(3L,"begin"), 12, feedback::add, decisions::add);
+            assertEquals(new GestureDecision(3, GestureStatus.CANCELLED), decisions.get(3));
+
+            assertTrue(BodyManipulationApi.setPullAllowed(owner, actor, entity, model, profile, "left_sleeve", true));
+            assertTrue(BodyManipulationApi.setRemovalAllowed(owner, actor, entity, model, removal, false));
+            BodyInteractionApi.receiveReachable(actorId, entity, id, ctrl.apply(4L,"begin"), 13, feedback::add, decisions::add);
+            assertEquals(new GestureDecision(4, GestureStatus.ADMITTED), decisions.get(4));
+            BodyInteractionApi.receiveReachable(actorId, entity, id, ctrl.apply(4L,"update"), 14, feedback::add, decisions::add);
+            BodyInteractionApi.maintain(actorId, 14, true);
+            assertTrue(feedback.isEmpty());
+            BodyInteractionApi.receiveReachable(actorId, entity, id, ctrl.apply(4L,"release"), 15, feedback::add, decisions::add);
+            assertEquals(new GestureDecision(4, GestureStatus.RELEASED), decisions.get(5));
+            assertTrue(rewards.isEmpty());
+
+            assertTrue(BodyManipulationApi.setRemovalAllowed(owner, actor, entity, model, removal, true));
+            BodyInteractionApi.receiveReachable(actorId, entity, id, ctrl.apply(5L,"begin"), 16, feedback::add, decisions::add);
+            BodyInteractionApi.receiveReachable(actorId, entity, id, ctrl.apply(5L,"update"), 17, feedback::add, decisions::add);
+            BodyInteractionApi.maintain(actorId, 17, true);
+            assertEquals(new BodyInteractionApi.PullFeedback(5, hide, 1), feedback.get(0));
+            assertTrue(BodyManipulationApi.setRemovalAllowed(owner, actor, entity, model, removal, false));
+            assertEquals(new GestureDecision(5, GestureStatus.CANCELLED), decisions.get(7));
+            assertEquals(BodyInteractionApi.PullFeedback.clear(5), feedback.get(1));
+            assertTrue(BodyManipulationApi.setRemovalAllowed(owner, actor, entity, model, removal, true));
+            BodyInteractionApi.receiveReachable(actorId, entity, id, ctrl.apply(5L,"release"), 17, feedback::add, decisions::add);
+            assertTrue(rewards.isEmpty());
+            assertFalse(BodyMorphTransitionApi.getMorphWeights(entity, model).containsKey(hide));
+
+            BodyInteractionApi.receiveReachable(actorId, entity, id, ctrl.apply(6L,"begin"), 18, feedback::add, decisions::add);
+            BodyInteractionApi.receiveReachable(actorId, entity, id, ctrl.apply(6L,"release"), 19, feedback::add, decisions::add);
+            BodyInteractionApi.receiveReachable(actorId, entity, id, ctrl.apply(6L,"release"), 19, feedback::add, decisions::add);
+            assertEquals(1, rewards.size());
+            assertEquals(actorId.toString(), rewards.get(0).get("player"));
+            assertEquals(1f, BodyMorphTransitionApi.getMorphWeights(entity, model).get(hide));
+        } finally {
+            BodyMorphTransitionApi.unregister("test:rewards");
+            ModelStateApi.clearTypeRuleState(entity);
+            profiles.apply(Map.of(), null, null);
+        }
     }
 
     @Test
@@ -110,7 +217,8 @@ class BodyMorphTransitionApiTest {
         var request = new BodyPullGuides.Request(42, id, MODEL);
         var guide = new BodyPullGuides.Guide("Sleeve", "Sleeve.*", "Arm", 2,
                 new Point(-1, 0, -1), new Point(1, 2, 1), new Point(0, -1, 0), 2f);
-        var reply = new BodyPullGuides.Reply(request, List.of(guide));
+        var reply = new BodyPullGuides.Reply(request, List.of(guide), java.util.Set.of("Locked"),
+                List.of(new BodyPullGuides.PartMask("Sleeve", "", 5, null, null)));
         var buffer = new FriendlyByteBuf(Unpooled.buffer());
         try {
             reply.write(buffer);

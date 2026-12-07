@@ -3,7 +3,9 @@ package com.shiroha.mmdskin.forge.network;
 import com.shiroha.mmdskin.MmdSkin;
 import com.shiroha.mmdskin.api.BodyContactWatch;
 import com.shiroha.mmdskin.api.BodyInteractionApi;
+import com.shiroha.mmdskin.api.BodyInteractionApi.GestureDecision;
 import com.shiroha.mmdskin.api.BodyInteractionApi.PullFeedback;
+import com.shiroha.mmdskin.api.BodyManipulationApi;
 import com.shiroha.mmdskin.api.BodyPullGuides;
 import com.shiroha.mmdskin.player.sync.PresentationAssetPacket;
 import com.shiroha.mmdskin.player.sync.PresentationAssetServer;
@@ -25,9 +27,9 @@ import net.minecraftforge.network.PacketDistributor;
 import net.minecraftforge.network.simple.SimpleChannel;
 
 public final class PresentationNetwork {
-    private static final SimpleChannel BODY = channel("body_interaction_v3");
+    private static final SimpleChannel BODY = channel("body_interaction_v4");
     private static final SimpleChannel BODY_WATCH = channel("body_contact_watch");
-    private static final SimpleChannel PULL_GUIDES = channel("body_pull_guides");
+    private static final SimpleChannel PULL_GUIDES = channel("body_pull_guides_v2");
     private static final SimpleChannel CONTROL = channel("presentation");
     private static final SimpleChannel ASSETS = channel("presentation_assets");
     private static final SimpleChannel SCENE = channel("scene_layout");
@@ -44,15 +46,14 @@ public final class PresentationNetwork {
 
     public static void register() {
         BodyInteractionApi.configureEntityReach(Player::getEntityReach);
+        BodyManipulationApi.bindInvalidation(PresentationNetwork::sendGuide);
         PULL_GUIDES.registerMessage(0, BodyPullGuides.Request.class, BodyPullGuides.Request::write,
                 BodyPullGuides.Request::read, (request, supplier) -> {
                     var ctx = supplier.get();
                     var sender = ctx.getSender();
                     ctx.enqueueWork(() -> {
                         var reply = BodyPullGuides.receive(sender, request);
-                        if (reply != null && sender.connection.connection.isConnected()) {
-                            PULL_GUIDES.send(PacketDistributor.PLAYER.with(() -> sender), reply);
-                        }
+                        if (reply != null) sendGuide(sender, reply);
                     });
                     ctx.setPacketHandled(true);
                 }, Optional.of(NetworkDirection.PLAY_TO_SERVER));
@@ -81,16 +82,18 @@ public final class PresentationNetwork {
                 (sample, supplier) -> {
                     var ctx = supplier.get();
                     var sender = ctx.getSender();
-                    ctx.enqueueWork(() -> BodyInteractionApi.receive(sender, sample, feedback -> {
-                        if (sender.connection.connection.isConnected()) {
-                            BODY.send(PacketDistributor.PLAYER.with(() -> sender), feedback);
-                        }
-                    }));
+                    ctx.enqueueWork(() -> BodyInteractionApi.receive(sender, sample,
+                            feedback -> sendBody(sender, feedback), decision -> sendBody(sender, decision)));
                     ctx.setPacketHandled(true);
                 }, Optional.of(NetworkDirection.PLAY_TO_SERVER));
         BODY.registerMessage(1, PullFeedback.class, PullFeedback::write, PullFeedback::read, (feedback, supplier) -> {
             var ctx = supplier.get();
             ctx.enqueueWork(() -> com.shiroha.mmdskin.ui.selector.BodyInteractionScreen.receivePullFeedback(feedback));
+            ctx.setPacketHandled(true);
+        }, Optional.of(NetworkDirection.PLAY_TO_CLIENT));
+        BODY.registerMessage(2, GestureDecision.class, GestureDecision::write, GestureDecision::read, (decision, supplier) -> {
+            var ctx = supplier.get();
+            ctx.enqueueWork(() -> com.shiroha.mmdskin.ui.selector.BodyInteractionScreen.receiveGestureDecision(decision));
             ctx.setPacketHandled(true);
         }, Optional.of(NetworkDirection.PLAY_TO_CLIENT));
         SCENE.registerMessage(0, SceneEdit.class, (edit, out) -> out.writeUtf(edit.model(), 240),
@@ -195,6 +198,17 @@ public final class PresentationNetwork {
     private static void sendScene(ServerPlayer player, com.shiroha.mmdskin.scene.ScenePlacement placement) {
         if (player.connection != null && SCENE.isRemotePresent(player.connection.connection))
             SCENE.send(PacketDistributor.PLAYER.with(() -> player), placement);
+    }
+
+    private static void sendGuide(ServerPlayer player, BodyPullGuides.Reply reply) {
+        if (player.connection != null && player.connection.connection.isConnected()
+                && PULL_GUIDES.isRemotePresent(player.connection.connection))
+            PULL_GUIDES.send(PacketDistributor.PLAYER.with(() -> player), reply);
+    }
+
+    private static void sendBody(ServerPlayer player, Object message) {
+        if (player.connection != null && player.connection.connection.isConnected())
+            BODY.send(PacketDistributor.PLAYER.with(() -> player), message);
     }
 
     public static boolean supports(ServerPlayer player) {

@@ -322,6 +322,7 @@ public class NativeFunc {
     public native long GetMorphCount(long model);
 
     public native String GetMorphName(long model, int index);
+    public native int[] GetMorphInputDependencies(long model, int index);
 
     public native float GetMorphWeight(long model, int index);
 

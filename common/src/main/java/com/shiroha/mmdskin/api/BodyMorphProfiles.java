@@ -23,7 +23,8 @@ import org.apache.logging.log4j.LogManager;
 
 /** Server datapack definitions for named PMX parts and their transitions. */
 public class BodyMorphProfiles extends SimpleJsonResourceReloadListener {
-    private static volatile Map<String, List<Rule>> rules = Map.of();
+    private record Catalog(Map<String, List<Rule>> rules, Map<String, List<ProfilePart>> parts) {}
+    private static volatile Catalog catalog = new Catalog(Map.of(), Map.of());
 
     public BodyMorphProfiles() {
         super(new Gson(), "mmd_body_profiles");
@@ -31,20 +32,29 @@ public class BodyMorphProfiles extends SimpleJsonResourceReloadListener {
 
     @Override
     protected void apply(Map<ResourceLocation, JsonElement> data, ResourceManager manager, ProfilerFiller profiler) {
-        rules = load(data);
-        LogManager.getLogger().info("Loaded body morph profiles for {} models", rules.size());
+        catalog = compile(data);
+        LogManager.getLogger().info("Loaded body morph profiles for {} models", catalog.rules.size());
     }
 
     static List<Rule> rules(String model) {
-        return rules.getOrDefault(model, List.of());
+        return catalog.rules.getOrDefault(model, List.of());
+    }
+
+    static List<ProfilePart> parts(String model) {
+        return catalog.parts.getOrDefault(model, List.of());
     }
 
     static Rule matchingRule(Sample sample, List<Rule> rules, Map<String, Float> weights,
                              Predicate<Rule> hasRequiredPose, boolean includeBelowThreshold) {
+        return matchingRule(sample, rules, weights, hasRequiredPose, rule -> true, includeBelowThreshold);
+    }
+
+    static Rule matchingRule(Sample sample, List<Rule> rules, Map<String, Float> weights,
+                             Predicate<Rule> hasRequiredPose, Predicate<Rule> permitted, boolean includeBelowThreshold) {
         Rule nearest = null;
         float progress = 0;
         for (Rule rule : rules) {
-            if (!rule.matches(sample) || !rule.prerequisites(weights)
+            if (!rule.matches(sample) || !permitted.test(rule) || !rule.prerequisites(weights)
                     || rule.change() != null && (!rule.change().applies(weights) || !hasRequiredPose.test(rule))) continue;
             if (rule.crossed(sample)) return rule;
             if (includeBelowThreshold && rule.change() != null) {
@@ -59,7 +69,12 @@ public class BodyMorphProfiles extends SimpleJsonResourceReloadListener {
     }
 
     static Map<String, List<Rule>> load(Map<ResourceLocation, JsonElement> data) {
+        return compile(data).rules;
+    }
+
+    private static Catalog compile(Map<ResourceLocation, JsonElement> data) {
         var byModel = new HashMap<String, List<Rule>>();
+        var partsByModel = new HashMap<String, List<ProfilePart>>();
         var registered = new HashSet<ResourceLocation>();
         data.entrySet().stream().sorted(Map.Entry.comparingByKey()).forEach(entry -> {
             try {
@@ -70,16 +85,20 @@ public class BodyMorphProfiles extends SimpleJsonResourceReloadListener {
                 profile.rules.forEach(rule -> registered.add(rule.id));
                 for (String model : profile.models) {
                     byModel.computeIfAbsent(model, key -> new ArrayList<>()).addAll(profile.rules);
+                    var parts = partsByModel.computeIfAbsent(model, key -> new ArrayList<>());
+                    profile.parts.values().forEach(part -> parts.add(new ProfilePart(entry.getKey(), part)));
                 }
             } catch (RuntimeException e) {
                 LogManager.getLogger().error("Invalid body morph profile {}: {}", entry.getKey(), e.getMessage());
             }
         });
         byModel.replaceAll((model, definitions) -> List.copyOf(definitions));
-        return Map.copyOf(byModel);
+        partsByModel.replaceAll((model, parts) -> List.copyOf(parts));
+        return new Catalog(Map.copyOf(byModel), Map.copyOf(partsByModel));
     }
 
-    record Profile(Set<String> models, List<Rule> rules) {}
+    record Profile(Set<String> models, List<Rule> rules, Map<String, Part> parts) {}
+    record ProfilePart(ResourceLocation profile, Part part) {}
     record Part(String id, Pattern material, Pattern bone, int materialIndex, Point min, Point max) {
         boolean matches(Sample sample) {
             return matches(sample.material(), sample.bone(), sample.materialIndex(), sample.rest());
@@ -163,7 +182,7 @@ public class BodyMorphProfiles extends SimpleJsonResourceReloadListener {
                 if (source == null || source.pose == null) throw invalid("Unknown pose " + poseId + " for " + rule.id);
             }
         }
-        return new Profile(Set.copyOf(models), List.copyOf(transitions.values()));
+        return new Profile(Set.copyOf(models), List.copyOf(transitions.values()), Map.copyOf(parts));
     }
 
     private static Rule parseRule(ResourceLocation profile, Map<String, Part> parts, JsonObject json) {

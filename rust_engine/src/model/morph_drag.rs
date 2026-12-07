@@ -11,6 +11,25 @@ fn influences(weight: &VertexWeight) -> &[i32] {
 }
 
 impl MmdModel {
+    /// All PMX keys influenced by this input, including the input itself.
+    pub(crate) fn morph_input_dependencies(&self, index: usize) -> Vec<i32> {
+        let mut pending = vec![index];
+        let mut seen = std::collections::HashSet::new();
+        let mut result = Vec::new();
+        while let Some(index) = pending.pop() {
+            let Some(morph) = self.morph_manager.get_morph(index) else { continue };
+            if !seen.insert(index) { continue }
+            result.push(index as i32);
+            match morph.morph_type {
+                MorphType::Group | MorphType::Flip => pending.extend(morph.group_offsets.iter()
+                    .filter(|child| child.influence.is_finite() && child.influence != 0.0)
+                    .map(|child| child.morph_index as usize)),
+                _ => {}
+            }
+        }
+        result
+    }
+
     pub(super) fn alt_morphs(&self) -> &[bool] {
         self.alt_morphs.get_or_init(|| {
             let count = self.morph_manager.morph_count();

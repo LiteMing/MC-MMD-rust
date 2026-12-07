@@ -328,7 +328,8 @@ public final class ModelGrabController {
                 return;
             }
             if (editor instanceof BodyInteractionScreen body
-                    && !body.allowsDeformation(candidate.entity().getUUID())) return;
+                    && (!body.allowsDeformation(candidate.entity().getUUID())
+                        || body.isClayMode() && !body.allowsPullPreview())) return;
             lastSeen = System.nanoTime();
             if ((stage != null && stage.isArranging()) || (editor != null && editor.isClayMode())) {
                 previewClay();

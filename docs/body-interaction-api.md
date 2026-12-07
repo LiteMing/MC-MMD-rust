@@ -88,3 +88,20 @@ ReSt's optional CreatureChat integration is a KubeJS server script, `cchat_pmx_t
 脚本用 `com.shiroha.mmdskin.api.BodyMorphTransitionApi.register(id, listener)` 订阅成功提交事件。同一监听 ID 覆盖旧监听，`unregister(id)` 取消监听。事件提供 `player`、`target`、`model`、`profileId`、`part`、`ruleId`、`morph`、`fromWeight`、`weight`、`gestureId`、`transitionId`、`gesture`、`material` 和 `bone`。物品操作通过 `item` 提供物品 ID。取消、超时和相同状态的重复切换只结束接触。可按规则 ID 配置奖励或剧情动作。
 
 服务端验证操作玩家、距离、目标、当前模型和规则的前置状态。数据包作者要为列出的模型确认相应形态键和骨骼确实存在。抓取位置、位移和 Alt 权重由操作客户端采集。
+
+## 按玩家限制身体互动
+
+在服务端线程调用 `BodyManipulationApi`。每条限制绑定操作玩家 UUID、目标 UUID 和模型 ID。KubeJS 可以在剧情、关系或装备条件改变时更新权限。
+
+```js
+const Body = Java.loadClass('com.shiroha.mmdskin.api.BodyManipulationApi')
+const owner = 'example:outfit_permission'
+Body.setAltAllowed(owner, player, npc, modelId, 'SleeveLoosen', false)
+Body.setPullAllowed(owner, player, npc, modelId, 'example:outfit', 'sleeve', false)
+Body.setRemovalAllowed(owner, player, npc, modelId, 'example:remove_sleeve', false)
+```
+
+- Alt 使用 PMX 形态键名称。组合键和翻转键会检查它们驱动的形态键。
+- Ctrl 拉动使用数据包资源 ID 和其 `parts` 下的部位 ID。材质、骨骼与静止坐标条件沿用部位定义。Ctrl 拆卸使用 `transitions` 下的规则 ID。
+- `false` 添加当前脚本的限制。传 `true` 移除该脚本的同一条限制。多个脚本限制同一操作时，全部解除才恢复。用 `clearOwner(server, owner)` 清除该脚本登记的限制。权限状态存于当前服务端进程。
+- 受限的项目会从提示中移除。拖动途中撤权会取消当前尝试并恢复预览。允许拉动且限制拆卸时，玩家仍能拉动布料。撤权和取消都不会发出成功切换事件。

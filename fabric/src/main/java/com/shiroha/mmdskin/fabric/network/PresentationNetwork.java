@@ -3,6 +3,7 @@ package com.shiroha.mmdskin.fabric.network;
 import com.shiroha.mmdskin.MmdSkin;
 import com.shiroha.mmdskin.api.BodyContactWatch;
 import com.shiroha.mmdskin.api.BodyInteractionApi;
+import com.shiroha.mmdskin.api.BodyManipulationApi;
 import com.shiroha.mmdskin.api.BodyPullGuides;
 import com.shiroha.mmdskin.player.sync.PresentationAssetPacket;
 import com.shiroha.mmdskin.player.sync.PresentationAssetServer;
@@ -18,9 +19,9 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerPlayer;
 
 public final class PresentationNetwork {
-    public static final ResourceLocation BODY = new ResourceLocation(MmdSkin.MOD_ID, "body_interaction_v3");
+    public static final ResourceLocation BODY = new ResourceLocation(MmdSkin.MOD_ID, "body_interaction_v4");
     public static final ResourceLocation BODY_WATCH = new ResourceLocation(MmdSkin.MOD_ID, "body_contact_watch");
-    public static final ResourceLocation PULL_GUIDES = new ResourceLocation(MmdSkin.MOD_ID, "body_pull_guides");
+    public static final ResourceLocation PULL_GUIDES = new ResourceLocation(MmdSkin.MOD_ID, "body_pull_guides_v2");
     public static final ResourceLocation CONTROL = new ResourceLocation(MmdSkin.MOD_ID, "presentation");
     public static final ResourceLocation ASSETS = new ResourceLocation(MmdSkin.MOD_ID, "presentation_assets");
     public static final ResourceLocation SCENE = new ResourceLocation(MmdSkin.MOD_ID, "scene_layout");
@@ -28,16 +29,13 @@ public final class PresentationNetwork {
     private PresentationNetwork() {}
 
     public static void register() {
+        BodyManipulationApi.bindInvalidation(PresentationNetwork::sendGuide);
         ServerPlayNetworking.registerGlobalReceiver(PULL_GUIDES, (server, player, handler, in, response) -> {
             var request = BodyPullGuides.Request.read(in);
             server.execute(() -> {
                 if (!handler.isAcceptingMessages() || !ServerPlayNetworking.canSend(player, PULL_GUIDES)) return;
                 var reply = BodyPullGuides.receive(player, request);
-                if (reply != null) {
-                    var out = PacketByteBufs.create();
-                    reply.write(out);
-                    ServerPlayNetworking.send(player, PULL_GUIDES, out);
-                }
+                if (reply != null) sendGuide(player, reply);
             });
         });
         ServerPlayNetworking.registerGlobalReceiver(BODY_WATCH, (server, player, handler, in, response) -> {
@@ -55,7 +53,14 @@ public final class PresentationNetwork {
             server.execute(() -> BodyInteractionApi.receive(player, sample, feedback -> {
                 if (!handler.isAcceptingMessages() || !ServerPlayNetworking.canSend(player, BODY)) return;
                 var out = PacketByteBufs.create();
+                out.writeBoolean(false);
                 feedback.write(out);
+                ServerPlayNetworking.send(player, BODY, out);
+            }, decision -> {
+                if (!handler.isAcceptingMessages() || !ServerPlayNetworking.canSend(player, BODY)) return;
+                var out = PacketByteBufs.create();
+                out.writeBoolean(true);
+                decision.write(out);
                 ServerPlayNetworking.send(player, BODY, out);
             }));
         });
@@ -95,6 +100,14 @@ public final class PresentationNetwork {
     }
 
     public static boolean supports(ServerPlayer player) { return ServerPlayNetworking.canSend(player, CONTROL); }
+
+    private static void sendGuide(ServerPlayer player, BodyPullGuides.Reply reply) {
+        if (player.connection == null || !player.connection.isAcceptingMessages()
+                || !ServerPlayNetworking.canSend(player, PULL_GUIDES)) return;
+        var out = PacketByteBufs.create();
+        reply.write(out);
+        ServerPlayNetworking.send(player, PULL_GUIDES, out);
+    }
 
     private static void sendScene(ServerPlayer player, com.shiroha.mmdskin.scene.ScenePlacement placement) {
         if (!ServerPlayNetworking.canSend(player, SCENE)) return;

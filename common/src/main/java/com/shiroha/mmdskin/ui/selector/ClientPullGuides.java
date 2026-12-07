@@ -3,6 +3,7 @@ package com.shiroha.mmdskin.ui.selector;
 import com.mojang.math.Axis;
 import com.shiroha.mmdskin.NativeFunc;
 import com.shiroha.mmdskin.api.BodyPullGuides.Guide;
+import com.shiroha.mmdskin.api.BodyPullGuides.PartMask;
 import com.shiroha.mmdskin.api.BodyPullGuides.Reply;
 import com.shiroha.mmdskin.api.BodyPullGuides.Request;
 import com.shiroha.mmdskin.entity.ModelEntityTarget;
@@ -17,6 +18,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.Predicate;
 import java.util.regex.Pattern;
 import net.minecraft.Util;
@@ -52,15 +54,73 @@ final class ClientPullGuides {
 
     void accept(Reply reply) {
         var request = reply.request();
-        if (request.session() != session) return;
         for (var target : targets.values()) {
             if (!target.actor.uuid().equals(request.target()) || !target.actor.modelName().equals(request.model())) continue;
+            if (request.session() != 0 && request.session() != target.request) continue;
+            target.deniedAlt = reply.deniedAlt();
             if (!target.rules.equals(reply.guides())) {
                 target.rules = reply.guides();
                 target.selectors = target.rules.stream().map(Selector::new).toList();
                 target.meshes = null;
             }
+            if (!target.deniedPull.equals(reply.deniedPull())) {
+                target.deniedPull = reply.deniedPull();
+                target.blockedSurfaces = target.deniedPull.stream().map(SurfaceSelector::new).toList();
+                target.meshes = null;
+                discovery.clear();
+            }
+            if (request.session() == 0) {
+                target.request = target.nextQuery = 0;
+                discovery.clear();
+            }
         }
+    }
+
+    boolean knowsPolicy(long handle) {
+        var target = targets.get(handle);
+        return target != null && target.deniedAlt != null;
+    }
+
+    boolean allowsAlt(long handle, int index) {
+        var target = targets.get(handle);
+        if (target == null || target.deniedAlt == null) return false;
+        if (target.deniedAlt.isEmpty()) return true;
+        var inputs = morphInputs(handle, index);
+        return !inputs.isEmpty() && inputs.stream().noneMatch(target.deniedAlt::contains);
+    }
+
+    List<String> morphInputs(long handle, int index) {
+        var target = targets.get(handle);
+        if (target == null) return List.of();
+        return target.morphInputs.computeIfAbsent(index, id -> resolveMorphInputs(handle, id));
+    }
+
+    private static List<String> resolveMorphInputs(long handle, int index) {
+        var nativeFunc = NativeFunc.GetInst();
+        int[] dependencies = nativeFunc.GetMorphInputDependencies(handle, index);
+        if (dependencies == null) return List.of();
+        var result = new ArrayList<String>(dependencies.length);
+        for (int dependency : dependencies) {
+            String morph = nativeFunc.GetMorphName(handle, dependency);
+            if (morph != null && !morph.isBlank() && morph.length() <= 128) result.add(morph);
+        }
+        return List.copyOf(result);
+    }
+
+    void updatePolicies(Map<Long, ModelEntityTarget> nearby) {
+        long now = Util.getMillis();
+        targets.keySet().removeIf(handle -> !nearby.containsKey(handle) || !owner.canShowMorphCenters(handle));
+        nearby.forEach((handle, actor) -> {
+            if (!owner.canShowMorphCenters(handle)) return;
+            var target = targets.compute(handle, (key, previous) ->
+                    previous != null && previous.actor.uuid().equals(actor.uuid()) && previous.actor.modelName().equals(actor.modelName())
+                            ? previous : new Target(actor));
+            if (now >= target.nextQuery) {
+                target.nextQuery = now + QUERY_INTERVAL;
+                target.request = BodyInteractionScreen.ContactAttempt.nextId();
+                transport.test(new Request(target.request, actor.uuid(), actor.modelName()));
+            }
+        });
     }
 
     boolean requested(long handle) {
@@ -69,7 +129,7 @@ final class ClientPullGuides {
                 && MorphDragGesture.guideAlpha(Util.getMillis() - started) >= 4;
     }
 
-    void draw(GuiGraphics graphics, Font font, boolean enabled, Map<Long, ModelEntityTarget> nearby, int x, int y) {
+    void draw(GuiGraphics graphics, Font font, boolean enabled, int x, int y) {
         if (!enabled) {
             stop();
             return;
@@ -79,17 +139,6 @@ final class ClientPullGuides {
             started = now;
             session = BodyInteractionScreen.ContactAttempt.nextId();
         }
-        targets.keySet().removeIf(handle -> !nearby.containsKey(handle) || !owner.canShowMorphCenters(handle));
-        nearby.forEach((handle, actor) -> {
-            if (!owner.canShowMorphCenters(handle)) return;
-            var target = targets.compute(handle, (key, previous) ->
-                    previous != null && previous.actor.uuid().equals(actor.uuid()) && previous.actor.modelName().equals(actor.modelName())
-                            ? previous : new Target(actor));
-            if (now >= target.nextQuery) {
-                target.nextQuery = now + QUERY_INTERVAL;
-                transport.test(new Request(session, actor.uuid(), actor.modelName()));
-            }
-        });
         if (now >= nextHover || !near(x, y)) {
             long expected = session;
             if (ModelPartPicker.requestPullHover(owner, x, y, hit -> {
@@ -120,7 +169,6 @@ final class ClientPullGuides {
     void stop() {
         started = session = nextHover = 0;
         hover = null;
-        targets.clear();
         discovery.clear();
     }
 
@@ -139,9 +187,10 @@ final class ClientPullGuides {
         var bary = surface.barycentric();
         int boneIndex = nativeFunc.GetTriangleContactBone(model, hover.firstIndex(), bary.x, bary.y, bary.z);
         String bone = boneIndex >= 0 ? nativeFunc.GetBoneName(model, boneIndex) : "";
+        if (target.blockedSurfaces.stream().anyMatch(mask -> mask.matches(hover.material(), material, bone, hover.restPosition())))
+            return null;
         for (Selector selector : target.selectors) {
-            if (!selector.materialMatches(hover.material(), material) || !selector.boneMatches(bone)
-                    || !selector.contains(hover.restPosition())) continue;
+            if (!selector.surface.matches(hover.material(), material, bone, hover.restPosition())) continue;
             Guide guide = selector.guide;
             var direction = guide.direction();
             float step = guide.threshold();
@@ -163,7 +212,7 @@ final class ClientPullGuides {
             }
         }
         if (!visible.equals(target.meshes)) {
-            target.anchors = resolveAnchors(handle, indexSize, meshes, visible, target.selectors);
+            target.anchors = resolveAnchors(handle, indexSize, meshes, visible, target.selectors, target.blockedSurfaces);
             target.meshes = visible;
         }
         if (target.anchors.isEmpty()) return;
@@ -193,19 +242,30 @@ final class ClientPullGuides {
         }
     }
 
-    private record Selector(Guide guide, Pattern material, Pattern bone) {
+    private record Selector(Guide guide, SurfaceSelector surface) {
         Selector(Guide guide) {
-            this(guide, guide.material().isEmpty() ? null : Pattern.compile(guide.material()),
-                    guide.bone().isEmpty() ? null : Pattern.compile(guide.bone()));
+            this(guide, new SurfaceSelector(new PartMask(guide.material(), guide.bone(), guide.materialIndex(), guide.min(), guide.max())));
         }
+    }
+
+    private record SurfaceSelector(PartMask part, Pattern material, Pattern bone) {
+        SurfaceSelector(PartMask part) {
+            this(part, part.material().isEmpty() ? null : Pattern.compile(part.material()),
+                    part.bone().isEmpty() ? null : Pattern.compile(part.bone()));
+        }
+
+        boolean matches(int index, String materialName, String boneName, Vec3 point) {
+            return materialMatches(index, materialName) && boneMatches(boneName) && contains(point);
+        }
+
         boolean materialMatches(int index, String name) {
-            return (guide.materialIndex() < 0 || guide.materialIndex() == index)
+            return (part.materialIndex() < 0 || part.materialIndex() == index)
                     && (material == null || name != null && material.matcher(name).matches());
         }
         boolean boneMatches(String name) { return bone == null || name != null && bone.matcher(name).matches(); }
         boolean contains(Vec3 point) {
-            var min = guide.min();
-            var max = guide.max();
+            var min = part.min();
+            var max = part.max();
             return min == null || point != null && point.x >= min.x() && point.x <= max.x()
                     && point.y >= min.y() && point.y <= max.y() && point.z >= min.z() && point.z <= max.z();
         }
@@ -213,7 +273,11 @@ final class ClientPullGuides {
 
     private static final class Target {
         final ModelEntityTarget actor;
-        long nextQuery;
+        long nextQuery, request;
+        Set<String> deniedAlt;
+        List<PartMask> deniedPull = List.of();
+        List<SurfaceSelector> blockedSurfaces = List.of();
+        final Map<Integer, List<String>> morphInputs = new java.util.HashMap<>();
         List<Guide> rules = List.of();
         List<Selector> selectors = List.of();
         List<Integer> meshes;
@@ -224,7 +288,8 @@ final class ClientPullGuides {
     private record Anchor(Guide guide, int a, int b, int c, Vec3 center) {}
 
     private static List<Anchor> resolveAnchors(long handle, int indexSize, ByteBuffer meshes,
-                                               List<Integer> visible, List<Selector> selectors) {
+                                               List<Integer> visible, List<Selector> selectors,
+                                               List<SurfaceSelector> blocked) {
         var nativeFunc = NativeFunc.GetInst();
         long indexAddress = nativeFunc.GetIndices(handle);
         long count = nativeFunc.GetIndexCount(handle), vertices = nativeFunc.GetVertexCount(handle);
@@ -235,14 +300,15 @@ final class ClientPullGuides {
         var buffer = MemoryUtil.memAlloc((int)vertices * 12);
         try {
             if (nativeFunc.CopyOriginalPositionsToBuffer(handle, buffer, (int)vertices) != vertices) return List.of();
-            return resolveAnchors(handle, indexSize, meshes, visible, selectors, indices, buffer.asFloatBuffer(), count, vertices);
+            return resolveAnchors(handle, indexSize, meshes, visible, selectors, blocked, indices, buffer.asFloatBuffer(), count, vertices);
         } finally {
             MemoryUtil.memFree(buffer);
         }
     }
 
     private static List<Anchor> resolveAnchors(long handle, int indexSize, ByteBuffer meshes, List<Integer> visible,
-                                               List<Selector> selectors, ByteBuffer indices, FloatBuffer positions,
+                                               List<Selector> selectors, List<SurfaceSelector> blocked,
+                                               ByteBuffer indices, FloatBuffer positions,
                                                long count, long vertices) {
         var nativeFunc = NativeFunc.GetInst();
         var result = new ArrayList<Anchor>();
@@ -252,7 +318,10 @@ final class ClientPullGuides {
             var boneNames = new java.util.HashMap<Integer, String>();
             for (int mesh : visible) {
                 int base = mesh * 20, material = meshes.getInt(base);
-                if (!selector.materialMatches(material, nativeFunc.GetMaterialName(handle, material))) continue;
+                String materialName = nativeFunc.GetMaterialName(handle, material);
+                if (!selector.surface.materialMatches(material, materialName)) continue;
+                var matchingMasks = blocked.stream().filter(mask -> mask.materialMatches(material, materialName)).toList();
+                boolean checkBone = selector.surface.bone != null || matchingMasks.stream().anyMatch(mask -> mask.bone != null);
                 int start = meshes.getInt(base + 4), end = start + meshes.getInt(base + 8);
                 if (start < 0 || end > count) continue;
                 for (int first = start; first + 2 < end; first += 3) {
@@ -260,12 +329,15 @@ final class ClientPullGuides {
                     int c = index(indices, indexSize, first + 2);
                     if (a < 0 || b < 0 || c < 0 || a >= vertices || b >= vertices || c >= vertices) continue;
                     var center = new Vec3(mean(positions, a,b,c,0), mean(positions,a,b,c,1), mean(positions,a,b,c,2));
-                    if (!selector.contains(center)) continue;
-                    if (selector.bone != null) {
+                    if (!selector.surface.contains(center)) continue;
+                    String boneName = "";
+                    if (checkBone) {
                         int bone = nativeFunc.GetTriangleContactBone(handle, first, 1f/3, 1f/3, 1f/3);
-                        String name = boneNames.computeIfAbsent(bone, index -> index < 0 ? "" : nativeFunc.GetBoneName(handle, index));
-                        if (!selector.boneMatches(name)) continue;
+                        boneName = boneNames.computeIfAbsent(bone, index -> index < 0 ? "" : nativeFunc.GetBoneName(handle, index));
                     }
+                    String matchedBone = boneName;
+                    if (!selector.surface.boneMatches(boneName) || matchingMasks.stream()
+                            .anyMatch(mask -> mask.boneMatches(matchedBone) && mask.contains(center))) continue;
                     matches.add(new Anchor(selector.guide, a,b,c, center));
                     x += center.x; y += center.y; z += center.z;
                 }

@@ -141,8 +141,13 @@ public class MmdSkinRegisterClient {
         });
         var bodyChannel = com.shiroha.mmdskin.fabric.network.PresentationNetwork.BODY;
         ClientPlayNetworking.registerGlobalReceiver(bodyChannel, (client, handler, in, response) -> {
-            var feedback = com.shiroha.mmdskin.api.BodyInteractionApi.PullFeedback.read(in);
-            client.execute(() -> com.shiroha.mmdskin.ui.selector.BodyInteractionScreen.receivePullFeedback(feedback));
+            if (in.readBoolean()) {
+                var decision = com.shiroha.mmdskin.api.BodyInteractionApi.GestureDecision.read(in);
+                client.execute(() -> com.shiroha.mmdskin.ui.selector.BodyInteractionScreen.receiveGestureDecision(decision));
+            } else {
+                var feedback = com.shiroha.mmdskin.api.BodyInteractionApi.PullFeedback.read(in);
+                client.execute(() -> com.shiroha.mmdskin.ui.selector.BodyInteractionScreen.receivePullFeedback(feedback));
+            }
         });
         com.shiroha.mmdskin.ui.selector.BodyInteractionScreen.bindTransport(sample -> {
             var channel = bodyChannel;

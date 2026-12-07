@@ -3,6 +3,7 @@ package com.shiroha.mmdskin.api;
 import com.shiroha.mmdskin.api.BodyInteractionApi.Point;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.server.level.ServerPlayer;
@@ -46,11 +47,36 @@ public final class BodyPullGuides {
         }
     }
 
-    public record Reply(Request request, List<Guide> guides) {
+    public record PartMask(String material, String bone, int materialIndex, Point min, Point max) {
+        static PartMask of(BodyMorphProfiles.Part part) {
+            return new PartMask(part.material() == null ? "" : part.material().pattern(),
+                    part.bone() == null ? "" : part.bone().pattern(), part.materialIndex(), part.min(), part.max());
+        }
+
+        void write(FriendlyByteBuf out) {
+            out.writeUtf(material).writeUtf(bone).writeVarInt(materialIndex);
+            out.writeBoolean(min != null);
+            if (min != null) {
+                min.write(out);
+                max.write(out);
+            }
+        }
+
+        static PartMask read(FriendlyByteBuf in) {
+            String material = in.readUtf(), bone = in.readUtf();
+            int index = in.readVarInt();
+            boolean bounds = in.readBoolean();
+            return new PartMask(material, bone, index, bounds ? Point.read(in) : null, bounds ? Point.read(in) : null);
+        }
+    }
+
+    public record Reply(Request request, List<Guide> guides, Set<String> deniedAlt, List<PartMask> deniedPull) {
         public void write(FriendlyByteBuf out) {
             request.write(out);
             out.writeVarInt(guides.size());
             guides.forEach(guide -> guide.write(out));
+            out.writeCollection(deniedAlt, (buf, name) -> buf.writeUtf(name, 128));
+            out.writeCollection(deniedPull, (buf, mask) -> mask.write(buf));
         }
 
         public static Reply read(FriendlyByteBuf in) {
@@ -59,14 +85,15 @@ public final class BodyPullGuides {
             if (count < 0 || count > LIMIT) throw new IllegalArgumentException("Invalid body pull guide count");
             var guides = new ArrayList<Guide>(count);
             for (int i = 0; i < count; i++) guides.add(Guide.read(in));
-            return new Reply(request, List.copyOf(guides));
+            return new Reply(request, List.copyOf(guides), Set.copyOf(in.readList(buf -> buf.readUtf(128))),
+                    List.copyOf(in.readList(PartMask::read)));
         }
     }
 
     public static Reply receive(ServerPlayer player, Request request) {
         if (player == null || request.session <= 0) return null;
         if (!(player.serverLevel().getEntity(request.target) instanceof LivingEntity entity)
-                || !BodyInteractionApi.canReach(player, entity)) return new Reply(request, List.of());
+                || !BodyInteractionApi.canReach(player, entity)) return null;
         int tick = player.serverLevel().getServer().getTickCount();
         var guides = BodyMorphTransitionApi.pullRules(player.getUUID(), entity, request.model, tick).stream().limit(LIMIT)
                 .map(rule -> {
@@ -77,6 +104,7 @@ public final class BodyPullGuides {
                             part == null ? -1 : part.materialIndex(), part == null ? null : part.min(),
                             part == null ? null : part.max(), rule.direction(), rule.threshold());
                 }).toList();
-        return new Reply(request, guides);
+        return new Reply(request, guides, BodyManipulationApi.deniedAlt(player.getUUID(), request.target, request.model),
+                BodyManipulationApi.deniedPull(player.getUUID(), request.target, request.model));
     }
 }

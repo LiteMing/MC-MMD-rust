@@ -6,6 +6,7 @@ import java.util.function.Consumer;
 import java.util.function.Predicate;
 import java.util.function.ToDoubleFunction;
 import net.minecraft.network.FriendlyByteBuf;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.LivingEntity;
@@ -97,7 +98,15 @@ public final class BodyInteractionApi {
 
     public record Sample(UUID npc, String gesture, String phase, String model, String material, String bone,
                          String morph, float fromWeight, float weight, Point from, Point to, Point rest, int materialIndex,
-                         Point pull, long attempt) {
+                         Point pull, long attempt, List<String> morphInputs) {
+        private static final int MAX_MORPH_INPUTS = 256;
+
+        public Sample(UUID npc, String gesture, String phase, String model, String material, String bone,
+                      String morph, float fromWeight, float weight, Point from, Point to, Point rest, int materialIndex,
+                      Point pull, long attempt) {
+            this(npc, gesture, phase, model, material, bone, morph, fromWeight, weight, from, to, rest,
+                    materialIndex, pull, attempt, List.of());
+        }
         public Sample(UUID npc, String gesture, String phase, String model, String material, String bone,
                       String morph, float fromWeight, float weight, Point from, Point to, Point rest, int materialIndex,
                       Point pull) {
@@ -122,7 +131,8 @@ public final class BodyInteractionApi {
             out.writeNullable(rest, (buf, point) -> point.write(buf));
             if (rest != null) out.writeVarInt(materialIndex);
             out.writeNullable(pull, (buf, point) -> point.write(buf));
-            if ("pull".equals(gesture)) out.writeVarLong(attempt);
+            if (manipulating()) out.writeVarLong(attempt);
+            if ("adjust".equals(gesture)) out.writeCollection(morphInputs, (buf, name) -> buf.writeUtf(name, 128));
         }
         public static Sample read(FriendlyByteBuf in) {
             UUID target = in.readUUID();
@@ -133,9 +143,12 @@ public final class BodyInteractionApi {
             Point rest = in.readNullable(Point::read);
             int materialIndex = rest == null ? -1 : in.readVarInt();
             Point pull = in.readNullable(Point::read);
-            long attempt = "pull".equals(gesture) ? in.readVarLong() : 0;
+            long attempt = "pull".equals(gesture) || "adjust".equals(gesture) ? in.readVarLong() : 0;
+            List<String> morphInputs = "adjust".equals(gesture)
+                    ? in.readCollection(FriendlyByteBuf.limitValue(ArrayList::new, MAX_MORPH_INPUTS), buf -> buf.readUtf(128))
+                    : List.of();
             return new Sample(target, gesture, phase, model, material, bone, morph, fromWeight, weight,
-                    from, to, rest, materialIndex, pull, attempt);
+                    from, to, rest, materialIndex, pull, attempt, morphInputs);
         }
         boolean valid() {
             boolean adjusting = "adjust".equals(gesture);
@@ -144,11 +157,22 @@ public final class BodyInteractionApi {
                     && !model.isBlank() && (!material.isBlank() || !bone.isBlank() || !morph.isBlank())
                     && (adjusting ? !morph.isBlank() && from == null : morph.isEmpty() && fromWeight == 0 && weight == 0)
                     && (rest == null || rest.valid() && materialIndex >= 0)
-                    && (attempt == 0 || attempt > 0 && "pull".equals(gesture))
+                    && (attempt == 0 || attempt > 0 && manipulating())
+                    && (adjusting ? morphInputs.size() <= MAX_MORPH_INPUTS : morphInputs.isEmpty())
                     && (pull == null || "pull".equals(gesture) && pull.valid()
                         && Math.abs(pull.x) <= 256 && Math.abs(pull.y) <= 256 && Math.abs(pull.z) <= 256)
                     && fromWeight >= 0 && fromWeight <= 1 && weight >= 0 && weight <= 1
                     && (from == null ? to == null : from.valid() && to != null && to.valid());
+        }
+
+        boolean manipulating() { return "pull".equals(gesture) || "adjust".equals(gesture); }
+    }
+
+    public enum GestureStatus { ADMITTED, CANCELLED, RELEASED }
+    public record GestureDecision(long attempt, GestureStatus status) {
+        public void write(FriendlyByteBuf out) { out.writeVarLong(attempt).writeEnum(status); }
+        public static GestureDecision read(FriendlyByteBuf in) {
+            return new GestureDecision(in.readVarLong(), in.readEnum(GestureStatus.class));
         }
     }
 
@@ -174,6 +198,8 @@ public final class BodyInteractionApi {
         Sample sample, published;
         int tick;
         private Consumer<PullFeedback> sendFeedback;
+        private Consumer<GestureDecision> sendDecision;
+        private Set<ResourceLocation> initialRemovals = Set.of();
         private PullFeedback feedback;
 
         Active(LivingEntity target, UUID targetId, Sample begin, int tick) {
@@ -197,11 +223,22 @@ public final class BodyInteractionApi {
         }
 
         void updateFeedback(UUID actor, int now) {
-            if (sendFeedback != null) reply(BodyMorphTransitionApi.pullFeedback(actor, target, sample, now, rules));
+            if (sendFeedback != null) reply(BodyMorphTransitionApi.pullFeedback(actor, target, sample, now, rules,
+                    rule -> rule.change() == null || initialRemovals.contains(rule.id())));
         }
 
         void clearFeedback() {
             if (sendFeedback != null) reply(PullFeedback.clear(sample.attempt));
+        }
+
+        void decide(GestureStatus status) {
+            if (sendDecision != null) sendDecision.accept(new GestureDecision(sample.attempt, status));
+        }
+
+        boolean stillPermitted(UUID actor) {
+            return validManipulation(actor, target, targetId, sample)
+                    && (initialRemovals.isEmpty() || BodyManipulationApi.allowedRemovals(actor, targetId, sample, rules)
+                            .containsAll(initialRemovals));
         }
 
         Map<String,Object> next(UUID player, String phase, boolean fresh) {
@@ -281,40 +318,57 @@ public final class BodyInteractionApi {
     }
 
     public static void receive(ServerPlayer player, Sample sample, Consumer<PullFeedback> sendFeedback) {
-        if (player == null || !sample.valid()) return;
+        receive(player, sample, sendFeedback, null);
+    }
+
+    public static void receive(ServerPlayer player, Sample sample, Consumer<PullFeedback> sendFeedback,
+                               Consumer<GestureDecision> sendDecision) {
+        if (player == null || !sample.valid() || sample.manipulating() && sample.attempt <= 0) return;
         UUID id = player.getUUID();
         int tick = player.serverLevel().getServer().getTickCount();
         if (!(player.serverLevel().getEntity(sample.npc) instanceof LivingEntity target) || !canReach(player, target)) {
             interrupt(id, sample.npc);
+            denyBegin(sample, sendDecision);
             return;
         }
-        receiveReachable(id, target, target.getUUID(), sample, tick, sendFeedback);
+        receiveReachable(id, target, target.getUUID(), sample, tick, sendFeedback, sendDecision);
     }
 
     static void receiveReachable(UUID id, LivingEntity target, UUID targetId, Sample sample, int tick) {
-        receiveReachable(id, target, targetId, sample, tick, null);
+        receiveReachable(id, target, targetId, sample, tick, null, null);
     }
 
-    private static void receiveReachable(UUID id, LivingEntity target, UUID targetId, Sample sample, int tick,
-                                         Consumer<PullFeedback> sendFeedback) {
+    static void receiveReachable(UUID id, LivingEntity target, UUID targetId, Sample sample, int tick,
+                                 Consumer<PullFeedback> sendFeedback, Consumer<GestureDecision> sendDecision) {
         Active previous = active.get(id);
         if ("begin".equals(sample.phase)) {
             if (previous != null && previous.target == target && previous.targetId.equals(targetId)
                     && sameContact(previous.sample, sample)) {
-                if (!allowsServerContact(id, targetId)) end(id);
+                if (!allowsServerContact(id, targetId) || !previous.stillPermitted(id)) end(id);
                 return;
             }
-            if (!starts.computeIfAbsent(id, unused -> new BeginWindow()).take(tick)) return;
-            if (!allowsServerContact(id, targetId)) return;
+            if (!starts.computeIfAbsent(id, unused -> new BeginWindow()).take(tick)
+                    || !validManipulation(id, target, targetId, sample) || !allowsServerContact(id, targetId)) {
+                denyBegin(sample, sendDecision);
+                return;
+            }
             end(id);
             var contact = new Active(target, targetId, sample, tick);
-            if (sample.attempt > 0) contact.sendFeedback = sendFeedback;
+            if (sample.manipulating()) {
+                if ("pull".equals(sample.gesture)) contact.sendFeedback = sendFeedback;
+                contact.sendDecision = sendDecision;
+                contact.initialRemovals = BodyManipulationApi.allowedRemovals(id, targetId, sample, contact.rules);
+            }
             active.put(id, contact);
             publish(contact.next(id, "begin", true));
+            if (active.get(id) == contact) {
+                if (contact.stillPermitted(id)) contact.decide(GestureStatus.ADMITTED);
+                else end(id);
+            }
         } else {
             if (previous == null || previous.target != target || !previous.targetId.equals(targetId)
                     || !sameContact(previous.sample, sample)) return;
-            if (!allowsServerContact(id, targetId)) {
+            if (tick - previous.tick > 20 || !allowsServerContact(id, targetId) || !previous.stillPermitted(id)) {
                 end(id);
                 return;
             }
@@ -322,10 +376,13 @@ public final class BodyInteractionApi {
                 active.remove(id);
                 previous.clearFeedback();
                 if (target != null) {
-                    if ("release".equals(sample.phase) && tick - previous.tick <= 20)
-                        BodyMorphTransitionApi.complete(id, target, previous.gestureId, sample, tick, previous.rules);
+                    if ("release".equals(sample.phase))
+                        BodyMorphTransitionApi.complete(id, target, previous.gestureId, sample, tick, previous.rules,
+                                rule -> rule.change() == null || !"pull".equals(sample.gesture)
+                                        || previous.initialRemovals.contains(rule.id()));
                     BodyMorphTransitionApi.endPreview(id, target, previous.gestureId);
                 }
+                previous.decide("release".equals(sample.phase) ? GestureStatus.RELEASED : GestureStatus.CANCELLED);
                 previous.measure(sample, tick);
                 publish(previous.next(id, "end", false));
                 return;
@@ -333,6 +390,22 @@ public final class BodyInteractionApi {
             previous.measure(sample, tick);
             if (target != null) BodyMorphTransitionApi.preview(id, target, previous.gestureId, sample, tick, previous.rules);
         }
+    }
+
+    private static void denyBegin(Sample sample, Consumer<GestureDecision> sendDecision) {
+        if (sendDecision != null && sample.manipulating() && "begin".equals(sample.phase)) {
+            sendDecision.accept(new GestureDecision(sample.attempt, GestureStatus.CANCELLED));
+        }
+    }
+
+    private static boolean validManipulation(UUID actor, LivingEntity target, UUID targetId, Sample sample) {
+        return !sample.manipulating() || ((target == null || sample.model.equals(BodyMorphTransitionApi.effectiveModel(target)))
+                && BodyManipulationApi.allowsPreview(actor, targetId, sample));
+    }
+
+    static void recheckManipulation(UUID actor) {
+        var contact = active.get(actor);
+        if (contact != null && !contact.stillPermitted(actor)) end(actor);
     }
 
     public static boolean canReach(Player player, LivingEntity target) {
@@ -355,6 +428,7 @@ public final class BodyInteractionApi {
                 && ("stroke".equals(a.gesture) || a.material.equals(b.material) && a.bone.equals(b.bone))
                 && ("stroke".equals(a.gesture) || a.materialIndex == b.materialIndex && Objects.equals(a.rest, b.rest))
                 && a.morph.equals(b.morph)
+                && a.morphInputs.equals(b.morphInputs)
                 && Objects.equals(a.from, b.from) && a.fromWeight == b.fromWeight;
     }
     public static void tick(MinecraftServer server) {
@@ -380,7 +454,8 @@ public final class BodyInteractionApi {
     static void maintain(UUID id, int tick, boolean reachable) {
         var contact = active.get(id);
         if (contact == null) return;
-        if (!reachable || tick - contact.tick > 20 || !allowsServerContact(id, contact.targetId)) end(id);
+        if (!reachable || tick - contact.tick > 20 || !allowsServerContact(id, contact.targetId)
+                || !contact.stillPermitted(id)) end(id);
         else {
             publish(contact.next(id, "update", contact.sample != contact.published));
             if (active.get(id) == contact) contact.updateFeedback(id, tick);
@@ -390,12 +465,14 @@ public final class BodyInteractionApi {
         for (UUID id : List.copyOf(active.keySet())) end(id);
         starts.clear();
         watches.clear();
+        BodyManipulationApi.clear();
         BodyMorphTransitionApi.clear();
     }
     private static void end(UUID id) {
         Active old = active.remove(id);
         if (old != null) {
             old.clearFeedback();
+            old.decide(GestureStatus.CANCELLED);
             if (old.target != null) BodyMorphTransitionApi.endPreview(id, old.target, old.gestureId);
             publish(old.next(id, "end", false));
         }
