@@ -1,5 +1,7 @@
 package com.shiroha.mmdskin.render.entity;
 
+import com.shiroha.mmdskin.NativeFunc;
+import com.shiroha.mmdskin.api.SleepPoseTimeline;
 import com.shiroha.mmdskin.stage.domain.model.StageOrigin;
 
 import com.shiroha.mmdskin.stage.client.StageActorPlacement;
@@ -8,6 +10,7 @@ import com.shiroha.mmdskin.compat.cchat.NpcSpeechPresentationController;
 import com.shiroha.mmdskin.model.runtime.ManagedModel;
 import com.shiroha.mmdskin.model.runtime.ScriptedModelStateClient;
 import com.shiroha.mmdskin.player.runtime.EntityAnimState;
+import com.shiroha.mmdskin.render.pipeline.BodyMorphTransitionClient;
 import com.shiroha.mmdskin.render.scene.MutableRenderPose;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.Entity;
@@ -34,6 +37,7 @@ public final class EntityAnimationResolver {
         params.translation.zero();
 
         if (model.entityState().playStageAnim && entity.isAlive()) {
+            clearSleepPhase(model);
             if (StageActorPlacement.origin(entity) != null) {
                 params.bodyYaw = StageOrigin.YAW;
             }
@@ -41,6 +45,7 @@ public final class EntityAnimationResolver {
         }
 
         if (entity instanceof LivingEntity living) {
+            if (!living.isSleeping() || !living.isAlive()) clearSleepPhase(model);
             if (ScriptedModelStateClient.updateAnimation(living, model, !living.isSleeping())) {
                 NpcSpeechPresentationController.update(living, model);
                 return;
@@ -51,13 +56,24 @@ public final class EntityAnimationResolver {
                 return;
             }
             if (living.isSleeping()) {
+                var sleep = BodyMorphTransitionClient.sleep(living.getUUID());
+                boolean phased = sleep != null && sleep.phased(model.modelName());
                 var bedDir = living.getBedOrientation();
                 if (bedDir != null) {
-                    params.bodyYaw = bedDir.toYRot() + model.animationLibrary().sleepYawOffsetDegrees();
+                    params.bodyYaw = bedDir.toYRot() + (phased ? 180 : model.animationLibrary().sleepYawOffsetDegrees());
                 }
                 params.bodyPitch = model.renderProperties().sleepingPitch();
                 params.translation.set(model.renderProperties().sleepingTranslation());
-                changeAnimOnce(model, EntityAnimState.State.Sleep, 0);
+                long animation = phased ? model.animationLibrary().bundledSleepAnimation() : model.animationLibrary().animation("sleep");
+                var state = model.entityState();
+                if (state.stateLayers[0] != EntityAnimState.State.Sleep || state.sleepAnimation != animation) {
+                    state.stateLayers[0] = EntityAnimState.State.Sleep;
+                    state.sleepAnimation = animation;
+                    state.sleepDuration = animation == 0 ? 0 : NativeFunc.GetInst().GetAnimMaxFrame(animation);
+                    model.modelInstance().setLayerLoop(0, true);
+                    model.modelInstance().transitionAnim(animation, 0, 0.18f);
+                }
+                syncSleepPhase(living, model, sleep, phased, animation, tickDelta);
                 NpcSpeechPresentationController.update(living, model);
                 return;
             }
@@ -81,6 +97,26 @@ public final class EntityAnimationResolver {
         if (entity instanceof LivingEntity living) {
             NpcSpeechPresentationController.update(living, model);
         }
+    }
+
+    private static void syncSleepPhase(LivingEntity entity, ManagedModel model, BodyMorphTransitionClient.Sleep sleep,
+                                       boolean phased, long animation, float partialTick) {
+        if (sleep == null || animation == 0) {
+            clearSleepPhase(model);
+            return;
+        }
+        var nativeFunc = NativeFunc.GetInst();
+        long now = entity.level().getGameTime();
+        float frame = phased ? SleepPoseTimeline.frame(sleep.start(), now, partialTick)
+                : SleepPoseTimeline.loopingFrame(sleep.start(), now, partialTick, model.entityState().sleepDuration);
+        nativeFunc.SetBodySleepPhase(model.modelInstance().modelHandle(), frame, phased ? SleepPoseTimeline.armWeight(frame) : 1);
+        model.entityState().phasedSleep = true;
+    }
+
+    private static void clearSleepPhase(ManagedModel model) {
+        if (!model.entityState().phasedSleep) return;
+        NativeFunc.GetInst().SetBodySleepPhase(model.modelInstance().modelHandle(), -1, 1);
+        model.entityState().phasedSleep = false;
     }
 
     private static void changeAnimOnce(ManagedModel model,

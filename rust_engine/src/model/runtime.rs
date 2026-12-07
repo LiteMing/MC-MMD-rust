@@ -192,6 +192,8 @@ pub struct MmdModel {
     pub(super) morph_centers: Option<super::morph_centers::MorphCenters>,
     pub(super) alt_morphs: std::sync::OnceLock<Vec<bool>>,
     body_arm_targets: Vec<([usize; 3], Vec3)>,
+    body_sleep_phase: Option<(f32, f32)>,
+    body_refitting: bool,
     /// 离线构建的防穿模代理胶囊与顶点掩码数据
     anti_clipping: Option<AntiClippingData>,
     /// 离线构建的动态布料网格拓扑（用于 GPU XPBD 布料解算）
@@ -381,6 +383,8 @@ impl MmdModel {
             morph_centers: None,
             alt_morphs: std::sync::OnceLock::new(),
             body_arm_targets: Vec::new(),
+            body_sleep_phase: None,
+            body_refitting: false,
             anti_clipping: None,
             cloth_mesh: None,
             mesh_cloth_excluded_bones: std::collections::HashSet::new(),
@@ -1168,6 +1172,7 @@ impl MmdModel {
     pub fn update(&mut self) {
         // 准备 CPU 蒙皮轻量级防穿模数据（在借用 bone_matrices 前完成打包，与 GPU compute_skinning 保持一致）
         let run_anti_clip = !self.is_vrm
+            && !self.body_refitting
             && self.physics_enabled
             && self.anti_clipping.is_some()
             && crate::physics::config::get_config().anti_clipping_enabled;
@@ -2830,6 +2835,11 @@ impl MmdModel {
         self.body_arm_targets.clear();
     }
 
+    pub(crate) fn set_body_sleep_phase(&mut self, frame: f32, arm_weight: f32) {
+        self.body_sleep_phase = (frame >= 0.0 && frame.is_finite() && arm_weight.is_finite())
+            .then(|| (frame, arm_weight.clamp(0.0, 1.0)));
+    }
+
     // The center inherits the master root and can also carry a pose when the master is stationary.
     pub(crate) fn body_pull_rotation(&self) -> Quat {
         let bone = ["センター", "グルーブ", "全ての親", "root", "Root"]
@@ -2856,6 +2866,12 @@ impl MmdModel {
         });
 
         self.animation_layer_manager.update(elapsed);
+        let arm_weight = if let Some((frame, weight)) = self.body_sleep_phase {
+            self.animation_layer_manager.seek_layer(0, frame);
+            weight
+        } else {
+            1.0
+        };
         self.begin_animation();
         self.apply_mmd_neutral_pose();
         self.bone_manager.reset_all_ik_enabled();
@@ -2892,11 +2908,11 @@ impl MmdModel {
         let slope_ankles = self.apply_foot_terrain(elapsed);
         self.update_node_animation(false);
         self.apply_ankle_slopes(slope_ankles);
-        if !self.body_arm_targets.is_empty() && !self.vr_enabled && self.player_ragdoll.is_none() {
+        if arm_weight > 0.0 && !self.body_arm_targets.is_empty() && !self.vr_enabled && self.player_ragdoll.is_none() {
             let posed_from_rest = self.body_pull_rotation();
             for &([upper, elbow, wrist], offset) in &self.body_arm_targets {
                 self.vr_ik_solver.apply_body_interaction_arm(
-                    &mut self.bone_manager, upper, elbow, wrist, posed_from_rest * offset,
+                    &mut self.bone_manager, upper, elbow, wrist, posed_from_rest * offset * arm_weight,
                 );
             }
         }
@@ -2924,7 +2940,7 @@ impl MmdModel {
             runtime_state.process_post_ik(model, elapsed);
         });
 
-        let physics_enabled = !self.is_vrm && self.physics_enabled && self.physics.is_some();
+        let physics_enabled = !self.is_vrm && !self.body_refitting && self.physics_enabled && self.physics.is_some();
         if self.player_ragdoll.is_some() {
             self.update_node_animation(true);
             if let Some(ragdoll) = &self.player_ragdoll {
@@ -2938,7 +2954,9 @@ impl MmdModel {
             if physics_enabled {
                 self.end_physics_update();
             }
-            self.update_breast_physics(elapsed);
+            if !self.body_refitting {
+                self.update_breast_physics(elapsed);
+            }
         }
 
         if self.player_ragdoll.is_none() {
@@ -3765,6 +3783,13 @@ impl MmdModel {
             bp.reset();
         }
         self.terrain_sdf.request_reset();
+    }
+
+    pub(crate) fn set_body_refitting(&mut self, refitting: bool) {
+        if self.body_refitting != refitting {
+            self.body_refitting = refitting;
+            self.reset_physics();
+        }
     }
 
     /// 启用/禁用物理

@@ -18,6 +18,7 @@ public final class BodyInteractionApi {
     private static final Map<String, Consumer<Map<String,Object>>> listeners = new LinkedHashMap<>();
     private static final Map<String, BiPredicate<UUID, UUID>> serverGuards = new LinkedHashMap<>();
     private static final Map<String, BiPredicate<UUID, UUID>> serverItemUseGuards = new LinkedHashMap<>();
+    private static final Map<String, BiPredicate<UUID, UUID>> serverHeldPoseGuards = new LinkedHashMap<>();
     private static final Map<String, Predicate<UUID>> clientGuards = new LinkedHashMap<>();
     private static final Map<UUID, Active> active = new HashMap<>();
     private static final Map<UUID, BeginWindow> starts = new HashMap<>();
@@ -282,6 +283,13 @@ public final class BodyInteractionApi {
 
     public static synchronized void unregisterServerItemUseGuard(String id) { serverItemUseGuards.remove(id); }
 
+    /** Overrides this owner's contact policy when committing or maintaining a released pose. */
+    public static synchronized void registerServerHeldPoseGuard(String id, BiPredicate<UUID, UUID> guard) {
+        serverHeldPoseGuards.put(Objects.requireNonNull(id), Objects.requireNonNull(guard));
+    }
+
+    public static synchronized void unregisterServerHeldPoseGuard(String id) { serverHeldPoseGuards.remove(id); }
+
     /**
      * Runs on the client thread with the target UUID from the visible mesh hit.
      * Return false while waiting for any external authorization. The client retries a held gesture;
@@ -307,10 +315,18 @@ public final class BodyInteractionApi {
     }
 
     static boolean allowsServerItemUse(UUID player, UUID target) {
+        return allowsServerAction(player, target, serverItemUseGuards);
+    }
+
+    static boolean allowsServerHeldPose(UUID player, UUID target) {
+        return allowsServerAction(player, target, serverHeldPoseGuards);
+    }
+
+    private static boolean allowsServerAction(UUID player, UUID target, Map<String, BiPredicate<UUID, UUID>> actionGuards) {
         Map<String, BiPredicate<UUID, UUID>> guards;
         synchronized (BodyInteractionApi.class) {
             guards = new LinkedHashMap<>(serverGuards);
-            guards.putAll(serverItemUseGuards);
+            guards.putAll(actionGuards);
         }
         return allAllow(guards.values(), guard -> guard.test(player, target));
     }
@@ -419,8 +435,16 @@ public final class BodyInteractionApi {
     }
 
     private static boolean validManipulation(UUID actor, LivingEntity target, UUID targetId, Sample sample) {
-        return !sample.manipulating() || ((target == null || sample.model.equals(BodyMorphTransitionApi.effectiveModel(target)))
+        return !sample.manipulating() || ((target == null || sample.model.equals(BodyMorphTransitionApi.effectiveModel(target))
+                && !BodyMorphTransitionApi.sleepTurning(target, sample.model))
                 && BodyManipulationApi.allowsPreview(actor, targetId, sample));
+    }
+
+    static void cancelManipulations(LivingEntity target) {
+        for (UUID actor : List.copyOf(active.keySet())) {
+            var contact = active.get(actor);
+            if (contact != null && contact.target == target && contact.sample.manipulating()) end(actor);
+        }
     }
 
     static void recheckManipulation(UUID actor) {

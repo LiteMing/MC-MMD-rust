@@ -6,6 +6,7 @@
   "refmap": "mmdskin-fabric-refmap.json",
   "mixins": [
     "EntityModelStateMixin",
+    "LivingEntitySleepMixin",
     "PlayerContactMovementMixin"
   ],
   "client": [

@@ -23,8 +23,8 @@ import org.apache.logging.log4j.LogManager;
 
 /** Server datapack definitions for named PMX parts and their transitions. */
 public class BodyMorphProfiles extends SimpleJsonResourceReloadListener {
-    private record Catalog(Map<String, List<Rule>> rules, Map<String, List<ProfilePart>> parts) {}
-    private static volatile Catalog catalog = new Catalog(Map.of(), Map.of());
+    private record Catalog(Map<String, List<Rule>> rules, Map<String, List<ProfilePart>> parts, Set<String> phasedSleep) {}
+    private static volatile Catalog catalog = new Catalog(Map.of(), Map.of(), Set.of());
 
     public BodyMorphProfiles() {
         super(new Gson(), "mmd_body_profiles");
@@ -43,6 +43,10 @@ public class BodyMorphProfiles extends SimpleJsonResourceReloadListener {
     static List<ProfilePart> parts(String model) {
         return catalog.parts.getOrDefault(model, List.of());
     }
+
+    static boolean phasedSleep(String model) { return catalog.phasedSleep.contains(model); }
+
+    static Set<String> phasedSleepModels() { return catalog.phasedSleep; }
 
     static Rule matchingRule(Sample sample, List<Rule> rules, Map<String, Float> weights,
                              Predicate<Rule> hasRequiredPose, boolean includeBelowThreshold) {
@@ -75,6 +79,7 @@ public class BodyMorphProfiles extends SimpleJsonResourceReloadListener {
     private static Catalog compile(Map<ResourceLocation, JsonElement> data) {
         var byModel = new HashMap<String, List<Rule>>();
         var partsByModel = new HashMap<String, List<ProfilePart>>();
+        var phasedSleep = new HashSet<String>();
         var registered = new HashSet<ResourceLocation>();
         data.entrySet().stream().sorted(Map.Entry.comparingByKey()).forEach(entry -> {
             try {
@@ -83,6 +88,7 @@ public class BodyMorphProfiles extends SimpleJsonResourceReloadListener {
                     if (registered.contains(rule.id)) throw invalid("Duplicate transition " + rule.id);
                 }
                 profile.rules.forEach(rule -> registered.add(rule.id));
+                if (profile.phasedSleep) phasedSleep.addAll(profile.models);
                 for (String model : profile.models) {
                     byModel.computeIfAbsent(model, key -> new ArrayList<>()).addAll(profile.rules);
                     var parts = partsByModel.computeIfAbsent(model, key -> new ArrayList<>());
@@ -94,10 +100,10 @@ public class BodyMorphProfiles extends SimpleJsonResourceReloadListener {
         });
         byModel.replaceAll((model, definitions) -> List.copyOf(definitions));
         partsByModel.replaceAll((model, parts) -> List.copyOf(parts));
-        return new Catalog(Map.copyOf(byModel), Map.copyOf(partsByModel));
+        return new Catalog(Map.copyOf(byModel), Map.copyOf(partsByModel), Set.copyOf(phasedSleep));
     }
 
-    record Profile(Set<String> models, List<Rule> rules, Map<String, Part> parts) {}
+    record Profile(Set<String> models, List<Rule> rules, Map<String, Part> parts, boolean phasedSleep) {}
     record ProfilePart(ResourceLocation profile, Part part) {}
     record Part(String id, Pattern material, Pattern bone, int materialIndex, Point min, Point max) {
         boolean matches(Sample sample) {
@@ -120,7 +126,8 @@ public class BodyMorphProfiles extends SimpleJsonResourceReloadListener {
     record Pose(String root, String middle, String tip, int holdTicks) {}
     record Rule(ResourceLocation profile, ResourceLocation id, Part part, Point direction, String inputMorph,
                 ResourceLocation inputItem, float threshold, boolean atMost, Change change, Map<String, Float> requiredMorphs,
-                Set<ResourceLocation> requiredPoses, boolean requireAllPoses, Pose pose, String guideLabel) {
+                Map<String, Float> maxMorphs, Set<ResourceLocation> requiredPoses, boolean requireAllPoses,
+                Pose pose, String guideLabel, int refitTicks) {
         boolean matches(Sample sample) {
             if (inputItem != null || part != null && !part.matches(sample)) return false;
             return direction == null ? "adjust".equals(sample.gesture()) && inputMorph.equals(sample.morph())
@@ -144,7 +151,9 @@ public class BodyMorphProfiles extends SimpleJsonResourceReloadListener {
 
         boolean prerequisites(Map<String, Float> weights) {
             return requiredMorphs.entrySet().stream()
-                    .allMatch(entry -> weights.getOrDefault(entry.getKey(), 0f) >= entry.getValue());
+                    .allMatch(entry -> weights.getOrDefault(entry.getKey(), 0f) >= entry.getValue())
+                    && maxMorphs.entrySet().stream()
+                    .allMatch(entry -> weights.getOrDefault(entry.getKey(), 0f) <= entry.getValue());
         }
     }
 
@@ -186,7 +195,8 @@ public class BodyMorphProfiles extends SimpleJsonResourceReloadListener {
                 }
             }
         }
-        return new Profile(Set.copyOf(models), List.copyOf(transitions.values()), Map.copyOf(parts));
+        return new Profile(Set.copyOf(models), List.copyOf(transitions.values()), Map.copyOf(parts),
+                GsonHelper.getAsBoolean(json, "phased_default_sleep", false));
     }
 
     private static Rule parseRule(ResourceLocation profile, Map<String, Part> parts, JsonObject json) {
@@ -216,9 +226,8 @@ public class BodyMorphProfiles extends SimpleJsonResourceReloadListener {
             throw invalid("Unknown gesture " + gesture + " for " + id);
         }
 
-        var requiredMorphs = new LinkedHashMap<String, Float>();
-        GsonHelper.getAsJsonObject(json, "requires_morphs", new JsonObject()).entrySet().forEach(entry ->
-                requiredMorphs.put(name(entry.getKey()), weight(GsonHelper.convertToFloat(entry.getValue(), "weight"))));
+        var requiredMorphs = morphLimits(json, "requires_morphs");
+        var maxMorphs = morphLimits(json, "max_morphs");
         var requiredPoses = new HashSet<ResourceLocation>();
         boolean requireAllPoses = json.has("requires_all_poses");
         if (requireAllPoses && json.has("requires_any_pose")) throw invalid("Choose one pose requirement for " + id);
@@ -247,8 +256,19 @@ public class BodyMorphProfiles extends SimpleJsonResourceReloadListener {
                     name(GsonHelper.getAsString(spec, "tip")), ticks);
         }
         String guideLabel = name(GsonHelper.getAsString(json, "guide_label", change == null ? pose.root() : change.morph()));
+        int refitTicks = GsonHelper.getAsInt(json, "refit_ticks", 0);
+        if (refitTicks < 0 || refitTicks > 40 || refitTicks > 0 && inputItem == null) {
+            throw invalid("Refit requires item use and 1–40 ticks for " + id);
+        }
         return new Rule(profile, id, part, direction, inputMorph, inputItem, threshold, atMost, change,
-                Map.copyOf(requiredMorphs), Set.copyOf(requiredPoses), requireAllPoses, pose, guideLabel);
+                requiredMorphs, maxMorphs, Set.copyOf(requiredPoses), requireAllPoses, pose, guideLabel, refitTicks);
+    }
+
+    private static Map<String, Float> morphLimits(JsonObject json, String field) {
+        var limits = new LinkedHashMap<String, Float>();
+        GsonHelper.getAsJsonObject(json, field, new JsonObject()).entrySet().forEach(entry ->
+                limits.put(name(entry.getKey()), weight(GsonHelper.convertToFloat(entry.getValue(), "weight"))));
+        return Map.copyOf(limits);
     }
 
     private static Point direction(JsonObject json) {

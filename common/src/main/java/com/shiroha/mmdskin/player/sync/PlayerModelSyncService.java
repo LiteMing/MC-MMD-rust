@@ -56,6 +56,12 @@ public final class PlayerModelSyncService {
         return ModelSelectorConfig.getInstance().getPlayerModel(playerName);
     }
 
+    public static String bodyModel(UUID player, String localKey) {
+        var scripted = ScriptedModelStateClient.getState(player);
+        if (scripted != null) return scripted.modelId().equals(localKey) ? localKey : null;
+        return PresentationClient.bodyModel(player, localKey);
+    }
+
     public static void onPlayerLeave(UUID playerUUID) {
         if (REMOTE_PLAYER_MODELS.remove(playerUUID) != null) {
             LOGGER.debug("清理离线玩家模型缓存: {}", playerUUID);

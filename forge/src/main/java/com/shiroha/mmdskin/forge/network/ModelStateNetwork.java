@@ -52,7 +52,7 @@ public final class ModelStateNetwork {
         channel.registerMessage(2, EntityModelBindingRequest.class,
                 EntityModelBindingRequest::encode, EntityModelBindingRequest::decode,
                 EntityModelBindingRequest::handle, Optional.of(NetworkDirection.PLAY_TO_SERVER));
-        bodyMorphs = NetworkRegistry.newSimpleChannel(new ResourceLocation(MmdSkin.MOD_ID, "body_morphs_v3"), () -> VERSION,
+        bodyMorphs = NetworkRegistry.newSimpleChannel(new ResourceLocation(MmdSkin.MOD_ID, "body_morphs_v5"), () -> VERSION,
                 NetworkRegistry.acceptMissingOr(VERSION), NetworkRegistry.acceptMissingOr(VERSION));
         bodyMorphs.registerMessage(0, BodyMorphTransitionApi.Snapshot.class, BodyMorphTransitionApi.Snapshot::write,
                 BodyMorphTransitionApi.Snapshot::read, (snapshot, supplier) -> {
@@ -172,6 +172,7 @@ public final class ModelStateNetwork {
             if (observer != entity) send(observer, snapshot);
         }
         if (entity instanceof ServerPlayer player) send(player, snapshot);
+        BodyMorphTransitionApi.syncSleepBinding(entity);
     }
 
     private static void send(ServerPlayer player, Snapshot snapshot) {

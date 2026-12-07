@@ -224,6 +224,8 @@ public class NativeFunc {
 
     public native void ResetPhysics(long model);
 
+    public native void SetBodyRefitting(long model, boolean refitting);
+
     public native void SetPhysicsEnabled(long model, boolean enabled);
 
     public native boolean IsPhysicsEnabled(long model);
@@ -343,6 +345,7 @@ public class NativeFunc {
     public native boolean GetBodyPullRotation(long model, float[] rotation);
     public native void AddBodyArmTarget(long model, String upper, String elbow, String wrist, float x, float y, float z);
     public native void ClearBodyArmTargets(long model);
+    public native void SetBodySleepPhase(long model, float frame, float armWeight);
 
     public native void SetMorphWeight(long model, int index, float weight);
 

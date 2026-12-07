@@ -130,7 +130,7 @@ final class ClientPullGuides {
 
     boolean requested(long handle) {
         var target = targets.get(handle);
-        return started != 0 && target != null && !target.selectors.isEmpty()
+        return started != 0 && target != null && !target.selectors.isEmpty() && owner.canShowMorphCenters(handle)
                 && MorphDragGesture.guideAlpha(Util.getMillis() - started) >= 4;
     }
 
@@ -191,7 +191,7 @@ final class ClientPullGuides {
         var surface = hover.surface();
         long model = surface.model();
         var target = targets.get(model);
-        if (target == null || target.selectors.isEmpty()) return null;
+        if (target == null || target.selectors.isEmpty() || !owner.canShowMorphCenters(model)) return null;
         var nativeFunc = NativeFunc.GetInst();
         String material = nativeFunc.GetMaterialName(model, hover.material());
         var bary = surface.barycentric();

@@ -2129,6 +2129,19 @@ pub extern "system" fn Java_com_shiroha_mmdskin_NativeFunc_ResetPhysics(
     }
 }
 
+#[no_mangle]
+pub extern "system" fn Java_com_shiroha_mmdskin_NativeFunc_SetBodyRefitting(
+    _env: JNIEnv,
+    _class: JClass,
+    model: jlong,
+    refitting: jboolean,
+) {
+    let models = MODELS.read().unwrap();
+    if let Some(model_arc) = models.get(&model) {
+        model_arc.lock().unwrap().set_body_refitting(refitting != 0);
+    }
+}
+
 /// 启用/禁用物理
 #[no_mangle]
 pub extern "system" fn Java_com_shiroha_mmdskin_NativeFunc_SetPhysicsEnabled(
@@ -4334,6 +4347,16 @@ pub extern "system" fn Java_com_shiroha_mmdskin_NativeFunc_GetTriangleContactBon
     let models = MODELS.read().unwrap();
     models.get(&model).and_then(|slot| slot.lock().unwrap().triangle_contact_bone(first as usize, [a,b,c]))
         .map_or(-1, |bone| bone as jint)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_shiroha_mmdskin_NativeFunc_SetBodySleepPhase(
+    _env: JNIEnv, _class: JClass, model: jlong, frame: jfloat, arm_weight: jfloat,
+) {
+    let models = MODELS.read().unwrap();
+    if let Some(slot) = models.get(&model) {
+        slot.lock().unwrap().set_body_sleep_phase(frame, arm_weight);
+    }
 }
 
 #[no_mangle]

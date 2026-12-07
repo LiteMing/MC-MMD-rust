@@ -1,5 +1,8 @@
 package com.shiroha.mmdskin.ui.selector;
 
+import com.shiroha.mmdskin.player.sync.PlayerModelSyncService;
+import com.shiroha.mmdskin.render.pipeline.BodyMorphTransitionClient;
+
 import com.mojang.blaze3d.platform.InputConstants;
 import com.shiroha.mmdskin.NativeFunc;
 import com.shiroha.mmdskin.api.BodyContactWatch;
@@ -250,8 +253,15 @@ public final class BodyInteractionScreen extends CursorOnlyScreen implements Mod
                     && (mc.player == living || mc.player.hasLineOfSight(living));
             if (!browseNearby && !BodyInteractionApi.canReach(mc.player, living)) continue;
             var ctx = ModelSelectorServices.materialVisibility().createEntityContext(entry).orElse(null);
-            if (ctx != null && ctx.modelHandle() != 0 && ctx.model() instanceof BaseModelInstance base
-                    && base.supportsPmxInteraction()) actors.put(ctx.modelHandle(), entry);
+            if (ctx == null || ctx.modelHandle() == 0 || !(ctx.model() instanceof BaseModelInstance base)
+                    || !base.supportsPmxInteraction()) continue;
+            if (entry.player()) {
+                String model = PlayerModelSyncService.bodyModel(entry.uuid(), entry.modelName());
+                if (model == null) continue;
+                entry = new ModelEntityTarget(entry.entityId(), entry.uuid(), entry.displayName(), model,
+                        true, entry.localPlayer(), entry.distanceSquared());
+            }
+            actors.put(ctx.modelHandle(), entry);
         }
     }
     @Override public void tick() {
@@ -391,7 +401,12 @@ public final class BodyInteractionScreen extends CursorOnlyScreen implements Mod
 
     public boolean canShowMorphCenters(long model) {
         var actor = nearby.get(model);
-        return actor != null && canReach(minecraft, actor);
+        return actor != null && canReach(minecraft, actor) && !sleepTurning(actor);
+    }
+
+    private boolean sleepTurning(ModelEntityTarget actor) {
+        return level.getEntity(actor.entityId()) instanceof LivingEntity entity && actor.uuid().equals(entity.getUUID())
+                && BodyMorphTransitionClient.sleepTurning(entity, actor.modelName());
     }
 
     private static boolean sameActor(ModelEntityTarget a, ModelEntityTarget b) {
@@ -420,6 +435,10 @@ public final class BodyInteractionScreen extends CursorOnlyScreen implements Mod
         if (minecraft.screen != this || minecraft.player == null || selection == null
                 || !selection.uuid().equals(target)) return false;
         if (attempt.blocked(target)) return false;
+        if ((pulling || morph.active()) && sleepTurning(selection)) {
+            cancelGesture();
+            return false;
+        }
         if (!canReach(minecraft, selection)) {
             denyTarget(target);
             return false;
@@ -650,7 +669,7 @@ public final class BodyInteractionScreen extends CursorOnlyScreen implements Mod
 
     public boolean isArmPull() {
         if (selection == null) return false;
-        var snapshot = com.shiroha.mmdskin.render.pipeline.BodyMorphTransitionClient.get(selection.uuid(), selection.modelName());
+        var snapshot = BodyMorphTransitionClient.get(selection.uuid(), selection.modelName());
         return snapshot != null && snapshot.arms().stream()
                 .anyMatch(arm -> !arm.held() && arm.actor().equals(minecraft.player.getUUID()) && bone.equals(arm.grip()));
     }

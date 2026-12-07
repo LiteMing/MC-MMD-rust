@@ -7,6 +7,7 @@ import com.shiroha.mmdskin.render.scene.RenderScene;
 import com.shiroha.mmdskin.render.pipeline.LivingEntityModelStateHelper;
 import com.shiroha.mmdskin.render.pipeline.ModelMorphPreview;
 import com.shiroha.mmdskin.render.pipeline.BodyMorphTransitionClient;
+import com.shiroha.mmdskin.player.sync.PlayerModelSyncService;
 import com.shiroha.mmdskin.api.BodyMorphTransitionApi;
 import com.shiroha.mmdskin.NativeFunc;
 import com.shiroha.mmdskin.render.pipeline.RenderPerformanceProfiler;
@@ -83,6 +84,7 @@ public abstract class BaseModelInstance implements ModelInstance {
     private boolean interactivePmx;
     private boolean playerBonePoseNeedsUpdate;
     private ModelMorphPreview.Frame appliedMorphPreview = ModelMorphPreview.EMPTY;
+    private boolean bodyRefitting;
     private BodyMorphTransitionApi.Snapshot appliedBodyMorphs;
 
     protected long lastUpdateTime = -1;
@@ -418,7 +420,12 @@ public abstract class BaseModelInstance implements ModelInstance {
     public final void syncModelMorphPreview(LivingEntity entity) {
         ModelMorphPreview.Frame preview = ModelMorphPreview.frame(entity);
         String modelId = playerPmxModelId == null || playerPmxModelId.isBlank() ? getModelName() : playerPmxModelId;
-        var snapshot = BodyMorphTransitionClient.get(entity.getUUID(), modelId);
+        var snapshot = bodyMorphSnapshot(entity, modelId);
+        var refitting = snapshot != null && snapshot.refitUntil() > entity.level().getGameTime();
+        if (bodyRefitting != refitting) {
+            bodyRefitting = refitting;
+            NativeFunc.GetInst().SetBodyRefitting(model, refitting);
+        }
         if (appliedMorphPreview == preview && appliedBodyMorphs == snapshot) return;
         var weights = snapshot == null ? java.util.Map.<String, Float>of() : snapshot.weights();
         if (weights.isEmpty()) {
@@ -445,6 +452,14 @@ public abstract class BaseModelInstance implements ModelInstance {
         appliedMorphPreview = preview;
         appliedBodyMorphs = snapshot;
     }
+
+    private static BodyMorphTransitionApi.Snapshot bodyMorphSnapshot(LivingEntity entity, String localKey) {
+        String modelId = entity instanceof net.minecraft.world.entity.player.Player
+                ? PlayerModelSyncService.bodyModel(entity.getUUID(), localKey) : localKey;
+        return modelId == null ? null : BodyMorphTransitionClient.get(entity.getUUID(), modelId);
+    }
+
+    public final boolean bodyRefitting() { return bodyRefitting; }
 
     private static boolean shouldDedupFrame(RenderScene context) {
         return context != null && context.isWorldScene()

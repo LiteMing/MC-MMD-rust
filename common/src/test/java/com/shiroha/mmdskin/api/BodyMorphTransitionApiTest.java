@@ -22,6 +22,7 @@ import net.minecraft.server.Bootstrap;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.server.players.PlayerList;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.phys.AABB;
@@ -297,10 +298,15 @@ class BodyMorphTransitionApiTest {
     }
 
     @Test
-    void scarfUnlocksBothRequiredPoseGuidesAndCoatConsumesOnlyHeldArms() {
+    void standingCoatConsumesOnlyBothHeldArms() { checkCoatAfterHoldingBothArms(false); }
+
+    @Test
+    void sleepTurnClearsThePosesAndCoatRemainsRemovableInTheNextPhase() { checkCoatAfterHoldingBothArms(true); }
+
+    private void checkCoatAfterHoldingBothArms(boolean sleeping) {
         var profiles = new BodyMorphProfiles();
         var json = JsonParser.parseString("""
-                {"models":["test model"],"parts":{
+                {"models":["test model"],"phased_default_sleep":true,"parts":{
                    "left":{"bone":"LeftGrip"},"right":{"bone":"RightGrip"},"coat":{"material":"Coat"},"scarf":{"material":"Scarf"}},
                  "transitions":[
                     {"id":"test:left","gesture":"ctrl","part":"left","direction":[0,1,0],"threshold":2,
@@ -325,6 +331,9 @@ class BodyMorphTransitionApiTest {
                 null, null, null, -1, new Point(0, 3, 0));
         var scarf = new Sample(id, "pull", "release", MODEL, "Scarf", "", "", 0, 0,
                 null, null, null, -1, new Point(0, 3, 0));
+        var dragging = new java.util.concurrent.atomic.AtomicBoolean(true);
+        BodyInteractionApi.registerServerContactGuard("test:drag", (player, target) -> dragging.get());
+        BodyInteractionApi.registerServerHeldPoseGuard("test:drag", (player, target) -> true);
         try {
             var locked = BodyMorphTransitionApi.pullRules(actor, entity, MODEL, 0).get(3);
             assertEquals("Remove scarf", locked.missingAction());
@@ -340,14 +349,22 @@ class BodyMorphTransitionApiTest {
             when(observer.isAlive()).thenReturn(true);
             when(observer.getEyePosition()).thenReturn(Vec3.ZERO);
             when(observer.hasLineOfSight(entity)).thenReturn(true);
+            var players = mock(PlayerList.class);
+            when(server.getPlayerList()).thenReturn(players);
+            when(players.getPlayer(actor)).thenReturn(observer);
             when(level.getEntity(id)).thenReturn(entity);
             when(entity.isAlive()).thenReturn(true);
             when(entity.getBoundingBox()).thenReturn(new AABB(0, 0, 0, 1, 2, 1));
+            when(entity.isSleeping()).thenReturn(sleeping);
+            if (sleeping) BodyMorphTransitionApi.sleepChanged(entity);
             var request = new BodyPullGuides.Request(1, id, MODEL);
             var guides = BodyPullGuides.receive(observer, request).guides();
             assertEquals(List.of("Hide Coat"), guides.stream().map(BodyPullGuides.Guide::label).toList());
             assertEquals(List.of("LeftWrist", "RightWrist"), poseBones(guides));
             BodyMorphTransitionApi.complete(actor, entity, UUID.randomUUID(), left, 2, rules);
+            dragging.set(false);
+            BodyMorphTransitionApi.tick(server);
+            assertEquals(1, BodyMorphTransitionApi.snapshots(entity).get(0).arms().size());
             assertEquals(List.of("RightWrist"), poseBones(BodyPullGuides.receive(observer, request).guides()));
             assertTrue(BodyManipulationApi.setPullAllowed("test:story", observer, entity, MODEL, "test:clothes", "right", false));
             assertTrue(poseBones(BodyPullGuides.receive(observer, request).guides()).isEmpty());
@@ -362,15 +379,44 @@ class BodyMorphTransitionApiTest {
             assertFalse(BodyMorphTransitionApi.getMorphWeights(entity, MODEL).containsKey("Hide Coat"));
             BodyMorphTransitionApi.releaseArm(other, id);
             BodyMorphTransitionApi.complete(actor, entity, UUID.randomUUID(), right, 6, rules);
+            BodyMorphTransitionApi.tick(server);
             assertTrue(poseBones(BodyPullGuides.receive(observer, request).guides()).isEmpty());
             when(server.getTickCount()).thenReturn(27);
             assertEquals(List.of("LeftWrist"), poseBones(BodyPullGuides.receive(observer, request).guides()));
             BodyMorphTransitionApi.complete(actor, entity, UUID.randomUUID(), left, 27, rules);
+            if (sleeping) {
+                assertEquals(0, BodyMorphTransitionApi.snapshots(entity).get(0).sleepStart());
+                dragging.set(true);
+                var decisions = new ArrayList<GestureDecision>();
+                var points = new Point(0, 3, 0);
+                var begin = new Sample(id, "pull", "begin", MODEL, "Coat", "", "", 0, 0,
+                        null, null, null, -1, null, 1);
+                var release = new Sample(id, "pull", "release", MODEL, "Coat", "", "", 0, 0,
+                        null, null, null, -1, points, 1);
+                when(level.getGameTime()).thenReturn(238L);
+                BodyInteractionApi.receiveReachable(actor, entity, id, begin, 27, null, decisions::add);
+                assertEquals(List.of(new GestureDecision(1, GestureStatus.ADMITTED)), decisions);
+                when(level.getGameTime()).thenReturn(240L);
+                BodyInteractionApi.receiveReachable(actor, entity, id, release, 28, null, decisions::add);
+                assertEquals(new GestureDecision(1, GestureStatus.CANCELLED), decisions.get(1));
+                BodyMorphTransitionApi.tick(server);
+                assertTrue(BodyMorphTransitionApi.snapshots(entity).get(0).arms().isEmpty());
+                assertFalse(BodyMorphTransitionApi.getMorphWeights(entity, MODEL).containsKey("Hide Coat"));
+                assertTrue(BodyInteractionApi.contacts(id.toString()).isEmpty());
+                assertTrue(BodyPullGuides.receive(observer, request).guides().isEmpty());
+                when(level.getGameTime()).thenReturn(260L);
+                assertEquals(List.of("LeftWrist", "RightWrist"), poseBones(BodyPullGuides.receive(observer, request).guides()));
+                BodyMorphTransitionApi.complete(actor, entity, UUID.randomUUID(), left, 27, rules);
+                BodyMorphTransitionApi.complete(actor, entity, UUID.randomUUID(), right, 27, rules);
+            }
+            dragging.set(true);
             BodyMorphTransitionApi.complete(actor, entity, UUID.randomUUID(), coat, 28, rules);
             assertEquals(1f, BodyMorphTransitionApi.getMorphWeights(entity, MODEL).get("Hide Coat"));
             assertTrue(sent.get(sent.size() - 1).arms().isEmpty());
             assertTrue(BodyPullGuides.receive(observer, request).guides().isEmpty());
         } finally {
+            BodyInteractionApi.unregisterServerContactGuard("test:drag");
+            BodyInteractionApi.unregisterServerHeldPoseGuard("test:drag");
             ModelStateApi.clearTypeRuleState(entity);
             profiles.apply(Map.of(), null, null);
         }
@@ -378,6 +424,21 @@ class BodyMorphTransitionApiTest {
 
     private static List<String> poseBones(List<BodyPullGuides.Guide> guides) {
         return guides.stream().flatMap(guide -> guide.poseGuides().stream()).map(BodyPullGuides.PoseGuide::bone).toList();
+    }
+
+    @Test
+    void anEmptyPoseUpdateKeepsTheSharedSleepClockUntilWake() {
+        var arm = new BodyMorphTransitionApi.Arm(UUID.randomUUID(), "Upper", "Elbow", "Wrist", "Grip",
+                new Point(0, 5, 0), true);
+        BodyMorphTransitionClient.receive(new BodyMorphTransitionApi.Snapshot(id, MODEL, Map.of(), List.of(arm),
+                100, true, -1));
+        BodyMorphTransitionClient.receive(new BodyMorphTransitionApi.Snapshot(id, MODEL, Map.of(), List.of(),
+                100, true, -1));
+        assertNull(BodyMorphTransitionClient.get(id, MODEL));
+        assertEquals(new BodyMorphTransitionClient.Sleep(100, MODEL), BodyMorphTransitionClient.sleep(id));
+        BodyMorphTransitionClient.receive(new BodyMorphTransitionApi.Snapshot(id, MODEL, Map.of(), List.of(),
+                -1, false, -1));
+        assertNull(BodyMorphTransitionClient.sleep(id));
     }
 
     @Test

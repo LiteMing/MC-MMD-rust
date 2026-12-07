@@ -14,6 +14,9 @@ import net.minecraft.world.item.ItemStack;
 
 /** 文件职责：保存单个模型实例的动画层与手部矩阵状态。 */
 public class EntityAnimState {
+    public boolean phasedSleep;
+    public long sleepAnimation;
+    public float sleepDuration;
 
     private static final NativeMatrixPort NOOP_MATRIX_PORT = new NativeMatrixPort() {
         @Override

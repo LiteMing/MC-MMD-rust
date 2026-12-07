@@ -239,6 +239,18 @@ public final class PresentationClient {
         return key.startsWith("@relay:") ? RELAY.get(key.substring(7)) : null;
     }
 
+    /** Body state uses the server-declared name even when the verified asset has a different local key. */
+    static String bodyModel(UUID owner, String localKey) {
+        var remote = REMOTES.get(owner);
+        if (remote == null) return localKey;
+        var state = remote.state;
+        if (state.contentHash().isEmpty()) return state.modelName().equals(localKey) ? localKey : null;
+        var exact = LOCAL.get(state.contentHash());
+        var relay = RELAY.get(state.relayHash());
+        return (exact != null && localKey.equals(exact.getFolderName())
+                || relay != null && localKey.equals(relay.getFolderName())) ? state.modelName() : null;
+    }
+
     public static boolean ownsCurrentModel(String subject, String model) {
         try {
             var remote = REMOTES.get(UUID.fromString(subject));

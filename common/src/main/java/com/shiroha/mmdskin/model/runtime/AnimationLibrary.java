@@ -21,6 +21,8 @@ public final class AnimationLibrary {
     private static final Set<String> warnedAnimations = ConcurrentHashMap.newKeySet();
     private static volatile String defaultAnimDir;
     private static volatile String customAnimDir;
+    private static final String PHASED_SLEEP = "@bundled-sleep";
+    private static java.nio.file.Path bundledSleepPath;
 
     private final NativeAnimationPort nativeAnimationPort;
     private final ModelInstance modelInstance;
@@ -47,6 +49,21 @@ public final class AnimationLibrary {
 
     public long animationIfPresent(String animationName) {
         return handlesByName.computeIfAbsent(animationName, this::loadAnimation);
+    }
+
+    public long bundledSleepAnimation() { return animation(PHASED_SLEEP); }
+
+    private static synchronized java.nio.file.Path bundledSleepPath() throws IOException {
+        if (bundledSleepPath != null) return bundledSleepPath;
+        var installed = java.nio.file.Path.of(defaultAnimDir, "sleep.vmd");
+        if (!hasReplacedDefaultAnimation("sleep") && Files.isRegularFile(installed)) return bundledSleepPath = installed;
+        try (var data = AnimationLibrary.class.getResourceAsStream("/assets/mmdskin/default_anim/sleep.vmd")) {
+            if (data == null) throw new IOException("Bundled sleep.vmd is missing");
+            var temp = Files.createTempFile("mmdskin-sleep-", ".vmd");
+            temp.toFile().deleteOnExit();
+            Files.copy(data, temp, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            return bundledSleepPath = temp;
+        }
     }
 
     public void invalidate() {
@@ -161,6 +178,14 @@ public final class AnimationLibrary {
     }
 
     private long loadAnimation(String animationName) {
+        if (PHASED_SLEEP.equals(animationName)) {
+            try {
+                return nativeAnimationPort.loadAnimation(modelInstance.modelHandle(), bundledSleepPath().toString());
+            } catch (IOException e) {
+                logger.warn("Could not load bundled sleep.vmd", e);
+                return 0;
+            }
+        }
         String modelDir = modelInstance.modelDir();
         long animationHandle = 0L;
 

@@ -81,12 +81,16 @@ ReSt's optional CreatureChat integration is a KubeJS server script, `cchat_pmx_t
 
 - `parts` 可按完整材质名或骨骼名正则、`material_index`、`rest_min` 和 `rest_max` 匹配 PMX 表面。组合多个条件时须同时满足。坐标范围使用静止模型空间。
 - Ctrl 把游标拖动投影到归一化的 `direction`，距离使用 PMX 模型单位。`direction` 按静止模型编写，运行时提示方向和保持姿态跟随当前身体根骨的旋转。Alt 用形态键权重判断，可用 `at_most: true` 改为从高权重向低权重判定。Alt 规则可省略部位。
-- `set_morph` 支持 `0..1` 的起止权重，默认 `0 → 1`。起始权重和 `requires_morphs` 读取已提交的状态。满足规则的正常松手才保存并同步。各配置按资源 ID 排序，同一配置按数组顺序检查。
+- `set_morph` 支持 `0..1` 的起止权重，默认 `0 → 1`。`requires_morphs` 设置最低权重，`max_morphs` 设置最高权重。条件读取服务端已提交的状态，可用于限制有遮挡关系的穿戴顺序。各配置按资源 ID 排序，同一配置按数组顺序检查。
 - Ctrl 也可使用 `hold_pose: {"root":"UpperArm","middle":"Elbow","tip":"Wrist","ticks":200}` 作为结果。三个骨骼必须组成同一条链。正常松手后各条手臂链独立保持到期，拖动另一条链时可以同时保持前一条。`requires_any_pose` 要求当前玩家保持其中一个姿态，`requires_all_poses` 要求同时保持全部姿态。两种条件都引用同一配置内的姿态规则 ID，后一步完成时解除参与的保持姿态。
 - Ctrl 规则可用 `guide_label` 为互动点指定显示名称。已获得权限且处于起始状态的部件在前置条件未完成时显示琥珀色提示点，悬停会指出还需要的操作。处理完前置形态键后，按住 Ctrl 悬停在该部件上，才会在缺失姿态的 `hold_pose.tip` 骨骼处显示蓝色方向箭头。抓取仍以姿态规则配置的表面为准。
 - `gesture: "item_use"` 使用 `part` 指定可接受物品的部位，用 `item` 指定物品注册 ID。可通过 `set_morph: {"name":"ClaspHidden","from":1,"to":0}` 恢复已隐藏的部件。交互模组可在服务端线程调用 `BodyMorphTransitionApi.useItem`，传入玩家、目标、模型、选中槽位和采样表面。服务端只在切换成功时扣除一件物品。
 - `BodyInteractionApi.registerServerItemUseGuard(id, guard)` 可为同一个脚本 ID 给物品穿戴设置单独的准入条件。该检查仍收到操作人和目标 UUID，其他脚本的限制继续生效。未登记单独条件的脚本沿用普通接触守卫。卸载脚本时调用 `unregisterServerItemUseGuard(id)`。
+- `BodyInteractionApi.registerServerHeldPoseGuard(id, guard)` 给同一脚本 ID 的松手姿态设置单独的授权。签名为 `(playerUuid, targetUuid) -> boolean`，在提交、保持及检查姿态前置条件时调用。拖动期间继续使用普通接触守卫。脚本卸载时调用 `unregisterServerHeldPoseGuard(id)`。
+- 物品规则可指定 `refit_ticks`（1～40 个游戏刻）。成功穿回后，模型按当前动画姿态复位，在该时间窗内暂停布料模拟和防穿模修正，结束后从当前姿态重新开始计算。
 - 睡眠和爬行姿态按实际表面点验证距离和可见性。脚本控制的躺卧姿态可调用 `BodyMorphTransitionApi.useItem` 的末尾带 `scriptedProne` 参数的重载，由服务端脚本依据自身状态传入 `true`。所有调用仍检查当前模型、手持物品、规则和方块遮挡。
+- NPC 的睡眠动画按服务端入睡时刻播放。配置顶层的 `phased_default_sleep: true` 使用内置 `sleep.vmd` 的平躺、翻身和侧卧时间段。翻身期间暂停部位互动，前 8 个动画帧内将手臂逐步交回动画，侧卧稳定后可继续互动。
+- 服务端提交的形态键按目标实体和模型保存。观察者使用相同内容的玩家 PMX 时，即使本地目录名不同，也会应用同一份状态。
 
 脚本用 `com.shiroha.mmdskin.api.BodyMorphTransitionApi.register(id, listener)` 订阅成功提交事件。同一监听 ID 覆盖旧监听，`unregister(id)` 取消监听。事件提供 `player`、`target`、`model`、`profileId`、`part`、`ruleId`、`morph`、`fromWeight`、`weight`、`gestureId`、`transitionId`、`gesture`、`material` 和 `bone`。物品操作通过 `item` 提供物品 ID。取消、超时和相同状态的重复切换只结束接触。可按规则 ID 配置奖励或剧情动作。
 

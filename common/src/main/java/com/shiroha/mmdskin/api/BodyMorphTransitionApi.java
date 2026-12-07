@@ -12,7 +12,9 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
+import java.util.WeakHashMap;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
@@ -43,6 +45,10 @@ public final class BodyMorphTransitionApi {
     private static final Map<LivingEntity, Map<String, Map<String, Float>>> MORPHS =
             Collections.synchronizedMap(new MapMaker().weakKeys().makeMap());
     private static final Map<LivingEntity, Map<String, ArmSlot>> ARMS = new HashMap<>();
+    private static final Map<LivingEntity, Long> SLEEP_STARTS = new WeakHashMap<>();
+    private static final Map<LivingEntity, Refit> REFITS = new WeakHashMap<>();
+    private static Set<String> phasedSleepModels = Set.of();
+    private record Refit(String model, long until) {}
     private static BiConsumer<LivingEntity, Snapshot> transport = (entity, snapshot) -> {};
 
     private BodyMorphTransitionApi() {}
@@ -65,17 +71,23 @@ public final class BodyMorphTransitionApi {
         }
     }
 
-    public record Snapshot(UUID entity, String model, Map<String, Float> weights, List<Arm> arms) {
+    public record Snapshot(UUID entity, String model, Map<String, Float> weights, List<Arm> arms,
+                           long sleepStart, boolean phasedSleep, long refitUntil) {
+        public static final long NO_SLEEP_UPDATE = Long.MIN_VALUE;
+
         public void write(FriendlyByteBuf out) {
             out.writeUUID(entity).writeUtf(model, 240);
             out.writeMap(weights, (buf, name) -> buf.writeUtf(name, 128), FriendlyByteBuf::writeFloat);
             out.writeCollection(arms, (buf, pose) -> pose.write(buf));
+            out.writeVarLong(sleepStart);
+            out.writeBoolean(phasedSleep);
+            out.writeVarLong(refitUntil);
         }
 
         public static Snapshot read(FriendlyByteBuf in) {
             return new Snapshot(in.readUUID(), in.readUtf(240),
                     Map.copyOf(in.readMap(buf -> buf.readUtf(128), FriendlyByteBuf::readFloat)),
-                    List.copyOf(in.readList(Arm::read)));
+                    List.copyOf(in.readList(Arm::read)), in.readVarLong(), in.readBoolean(), in.readVarLong());
         }
     }
 
@@ -160,7 +172,7 @@ public final class BodyMorphTransitionApi {
     static void complete(UUID player, LivingEntity target, UUID gesture, Sample sample, int tick, List<Rule> rules,
                          Predicate<Rule> admitted) {
         String model = sample.model();
-        if (rules != BodyMorphProfiles.rules(model) || !model.equals(effectiveModel(target))
+        if (rules != BodyMorphProfiles.rules(model) || !model.equals(effectiveModel(target)) || sleepTurning(target, model)
                 || !BodyManipulationApi.allowsPreview(player, target.getUUID(), sample)) return;
         Rule rule = BodyMorphProfiles.matchingRule(sample, rules, weights(target, model),
                 candidate -> hasRequiredPose(player, target, model, tick, candidate),
@@ -168,9 +180,11 @@ public final class BodyMorphTransitionApi {
                         && (candidate.pose() == null || canUseArm(player, target, candidate)),
                 false);
         if (rule == null) return;
-        if (rule.pose() != null) updateArm(player, target, gesture, sample, tick, rule, true);
-        else commitMorph(player, target, gesture, model, sample.gesture(), sample.material(), sample.bone(),
-                tick, rule, ItemStack.EMPTY);
+        if (rule.pose() != null) {
+            if (BodyInteractionApi.allowsServerHeldPose(player, target.getUUID())) {
+                updateArm(player, target, gesture, sample, tick, rule, true);
+            }
+        } else commitMorph(player, target, gesture, model, sample.gesture(), sample.material(), sample.bone(), tick, rule, ItemStack.EMPTY);
     }
 
     static BodyInteractionApi.PullFeedback pullFeedback(UUID player, LivingEntity target, Sample sample,
@@ -178,7 +192,8 @@ public final class BodyMorphTransitionApi {
                                                         Predicate<Rule> admitted) {
         String model = sample.model();
         if (sample.pull() == null || rules.isEmpty() || rules != BodyMorphProfiles.rules(model)
-                || !model.equals(effectiveModel(target))) return BodyInteractionApi.PullFeedback.clear(sample.attempt());
+                || !model.equals(effectiveModel(target)) || sleepTurning(target, model))
+            return BodyInteractionApi.PullFeedback.clear(sample.attempt());
         Rule rule = BodyMorphProfiles.matchingRule(sample, rules, weights(target, model),
                 candidate -> hasRequiredPose(player, target, model, tick, candidate),
                 candidate -> admitted.test(candidate) && BodyManipulationApi.allowsRule(player, target.getUUID(), model, candidate),
@@ -189,7 +204,7 @@ public final class BodyMorphTransitionApi {
 
     static List<BodyPullGuides.Candidate> pullRules(UUID player, LivingEntity target, String model, int tick) {
         var rules = BodyMorphProfiles.rules(model);
-        if (rules.isEmpty() || !model.equals(effectiveModel(target))) return List.of();
+        if (rules.isEmpty() || !model.equals(effectiveModel(target)) || sleepTurning(target, model)) return List.of();
         var weights = weights(target, model);
         var available = rules.stream().filter(rule -> rule.direction() != null
                 && BodyManipulationApi.allowsRule(player, target.getUUID(), model, rule)
@@ -199,10 +214,15 @@ public final class BodyMorphTransitionApi {
             var missingMorph = rule.requiredMorphs().entrySet().stream()
                     .filter(entry -> weights.getOrDefault(entry.getKey(), 0f) < entry.getValue())
                     .map(Map.Entry::getKey).min(String::compareTo).orElse("");
+            if (missingMorph.isEmpty()) missingMorph = rule.maxMorphs().entrySet().stream()
+                    .filter(entry -> weights.getOrDefault(entry.getKey(), 0f) > entry.getValue())
+                    .map(Map.Entry::getKey).min(String::compareTo).orElse("");
+            String prerequisite = missingMorph;
             var missingAction = missingMorph.isEmpty() ? "" : available.stream()
                     .filter(source -> source.profile().equals(rule.profile()) && source.change() != null
-                            && source.change().morph().equals(missingMorph)
-                            && source.change().after() >= rule.requiredMorphs().get(missingMorph))
+                            && source.change().morph().equals(prerequisite)
+                            && source.change().after() >= rule.requiredMorphs().getOrDefault(prerequisite, 0f)
+                            && source.change().after() <= rule.maxMorphs().getOrDefault(prerequisite, 1f))
                     .map(Rule::guideLabel).findFirst().orElse("");
             var held = heldPoses(player, target, model, tick, rule);
             boolean missingPose = !hasRequiredPose(rule, held);
@@ -229,7 +249,7 @@ public final class BodyMorphTransitionApi {
                 || rest != null && !rest.valid() || world == null
                 || !Double.isFinite(world.x) || !Double.isFinite(world.y) || !Double.isFinite(world.z)
                 || !(player.serverLevel().getEntity(targetId) instanceof LivingEntity target)
-                || !model.equals(effectiveModel(target))) return false;
+                || !model.equals(effectiveModel(target)) || sleepTurning(target, model)) return false;
         boolean prone = scriptedProne || isProne(target);
         if (!canReachItemSurface(player, target, world, prone)
                 || !BodyInteractionApi.allowsServerItemUse(player.getUUID(), targetId)) return false;
@@ -284,7 +304,8 @@ public final class BodyMorphTransitionApi {
     }
 
     private static List<ArmLease> heldPoses(UUID player, LivingEntity target, String model, int tick, Rule rule) {
-        if (rule.requiredPoses().isEmpty()) return List.of();
+        if (rule.requiredPoses().isEmpty() || sleepTurning(target, model)
+                || !BodyInteractionApi.allowsServerHeldPose(player, target.getUUID())) return List.of();
         var rules = BodyMorphProfiles.rules(model);
         return ARMS.getOrDefault(target, Map.of()).values().stream().map(ArmSlot::held)
                 .filter(arm -> arm != null && tick < arm.expires && arm.pose.actor.equals(player) && arm.model.equals(model)
@@ -302,6 +323,11 @@ public final class BodyMorphTransitionApi {
         updateWeights(target, model, Map.of(change.morph(), change.after()));
         if (!consumed.isEmpty()) filterArms(target, arm -> !consumed.contains(arm));
         if (!spent.isEmpty()) spent.shrink(1);
+        if (rule.refitTicks() > 0) {
+            long until = target.level().getGameTime() + rule.refitTicks();
+            REFITS.compute(target, (entity, current) -> new Refit(model, current != null && model.equals(current.model)
+                    ? Math.max(current.until, until) : until));
+        }
         publish(target, model);
 
         var event = Map.<String, Object>ofEntries(
@@ -324,7 +350,7 @@ public final class BodyMorphTransitionApi {
     static void preview(UUID actor, LivingEntity target, UUID gesture, Sample sample, int tick, List<Rule> rules) {
         String model = sample.model();
         if (rules != BodyMorphProfiles.rules(model) || !"pull".equals(sample.gesture()) || sample.pull() == null
-                || !model.equals(effectiveModel(target))) return;
+                || !model.equals(effectiveModel(target)) || sleepTurning(target, model)) return;
         var weights = weights(target, model);
         for (Rule rule : rules) {
             if (rule.pose() != null && rule.matches(sample) && rule.prerequisites(weights) && canUseArm(actor, target, rule)
@@ -371,6 +397,17 @@ public final class BodyMorphTransitionApi {
     }
 
     static void tick(MinecraftServer server) {
+        var sleepModels = BodyMorphProfiles.phasedSleepModels();
+        if (!phasedSleepModels.equals(sleepModels)) {
+            var previous = phasedSleepModels;
+            phasedSleepModels = sleepModels;
+            for (var entity : List.copyOf(SLEEP_STARTS.keySet())) {
+                String model = effectiveModel(entity);
+                if (!entity.isRemoved() && entity.isSleeping() && previous.contains(model) != sleepModels.contains(model)) {
+                    publish(entity, model);
+                }
+            }
+        }
         if (ARMS.isEmpty()) return;
         for (var target : List.copyOf(ARMS.keySet())) {
             removeArms(target, arm -> {
@@ -379,7 +416,9 @@ public final class BodyMorphTransitionApi {
                         || !BodyMorphProfiles.rules(arm.model).contains(arm.rule)
                         || !arm.rule.prerequisites(weights(target, arm.model))
                         || !arm.model.equals(effectiveModel(target)) || !BodyInteractionApi.canReach(actor, target)
-                        || !BodyInteractionApi.allowsServerContact(arm.pose.actor, target.getUUID());
+                        || sleepTurning(target, arm.model)
+                        || !(arm.pose.held ? BodyInteractionApi.allowsServerHeldPose(arm.pose.actor, target.getUUID())
+                                : BodyInteractionApi.allowsServerContact(arm.pose.actor, target.getUUID()));
             });
         }
     }
@@ -414,14 +453,49 @@ public final class BodyMorphTransitionApi {
         return entity instanceof Player ? ServerModelRegistry.modelName(entity.getUUID()) : "";
     }
 
+    /** Loader hook for vanilla sleeping pose transitions. */
+    public static void sleepChanged(LivingEntity entity) {
+        if (!(entity.level() instanceof ServerLevel level) || !level.getServer().isSameThread() || entity instanceof Player) return;
+        if (entity.isSleeping()) SLEEP_STARTS.putIfAbsent(entity, level.getGameTime());
+        else if (SLEEP_STARTS.remove(entity) == null) return;
+        String model = effectiveModel(entity);
+        if (BodyMorphProfiles.phasedSleep(model)) {
+            BodyInteractionApi.cancelManipulations(entity);
+            filterArms(entity, arm -> !model.equals(arm.model));
+        }
+        publish(entity, model);
+    }
+
+    private static long sleepStart(LivingEntity entity) {
+        if (!(entity.level() instanceof ServerLevel level) || entity instanceof Player || !entity.isSleeping()
+                || entity.isRemoved()) return -1;
+        return SLEEP_STARTS.computeIfAbsent(entity, unused -> level.getGameTime());
+    }
+
+    static boolean sleepTurning(LivingEntity entity, String model) {
+        if (!BodyMorphProfiles.phasedSleep(model)) return false;
+        long start = sleepStart(entity);
+        return start >= 0 && SleepPoseTimeline.turning(SleepPoseTimeline.frame(start, entity.level().getGameTime(), 0));
+    }
+
     public static void bindTransport(BiConsumer<LivingEntity, Snapshot> sender) { transport = sender; }
+
+    /** Loader hook after a living entity's server model binding changes. */
+    public static void syncSleepBinding(LivingEntity entity) {
+        if (sleepStart(entity) >= 0) publish(entity, effectiveModel(entity));
+    }
 
     private static void publish(LivingEntity entity, String model) { transport.accept(entity, snapshot(entity, model)); }
 
     private static Snapshot snapshot(LivingEntity entity, String model) {
         var arms = ARMS.getOrDefault(entity, Map.of()).values().stream().map(ArmSlot::displayed)
                 .filter(arm -> arm.model.equals(model)).map(ArmLease::pose).toList();
-        return new Snapshot(entity.getUUID(), model, weights(entity, model), arms);
+        boolean carriesClock = !(entity instanceof Player) && model.equals(effectiveModel(entity));
+        long start = carriesClock ? sleepStart(entity) : Snapshot.NO_SLEEP_UPDATE;
+        var refit = REFITS.get(entity);
+        long refitUntil = refit != null && model.equals(refit.model) && refit.until > entity.level().getGameTime() ? refit.until : -1;
+        return new Snapshot(entity.getUUID(), model, weights(entity, model), arms, start,
+                start >= 0 && BodyMorphProfiles.phasedSleep(model), refitUntil);
     }
 
     public static List<Snapshot> snapshots(LivingEntity entity) {
@@ -430,6 +504,10 @@ public final class BodyMorphTransitionApi {
         for (String model : states.keySet()) snapshots.add(snapshot(entity, model));
         ARMS.getOrDefault(entity, Map.of()).values().stream().map(ArmSlot::displayed).map(ArmLease::model).distinct()
                 .filter(model -> !states.containsKey(model)).forEach(model -> snapshots.add(snapshot(entity, model)));
+        String model = effectiveModel(entity);
+        if (sleepStart(entity) >= 0 && snapshots.stream().noneMatch(value -> value.model.equals(model))) {
+            snapshots.add(snapshot(entity, model));
+        }
         return snapshots;
     }
 
@@ -474,6 +552,9 @@ public final class BodyMorphTransitionApi {
 
     static void clear() {
         ARMS.clear();
+        SLEEP_STARTS.clear();
+        REFITS.clear();
+        phasedSleepModels = Set.of();
         MORPHS.clear();
     }
 }

@@ -247,14 +247,17 @@ final class GpuSkinningModelRenderer {
         }
 
         boolean meshClothRequested = target.meshClothThisFrame
+                && !target.bodyRefitting()
                 && target.meshClothPreparedFrame == com.shiroha.mmdskin.render.policy.RenderPriorityService.get().currentFrameIndex()
                 && scene != null && scene.isWorldScene() && !target.stagePhysicsSuspended()
                 && entityIn == Minecraft.getInstance().player;
         boolean useMeshCloth = meshClothRequested && initializeClothShaderIfNeeded();
 
-        int activeColliders = useMeshCloth
-                ? GpuSkinningModelUploader.uploadBodyCollidersOnly(target)
-                : GpuSkinningModelUploader.uploadAntiClippingColliders(target);
+        int activeColliders = 0;
+        if (!target.bodyRefitting()) {
+            activeColliders = useMeshCloth ? GpuSkinningModelUploader.uploadBodyCollidersOnly(target)
+                    : GpuSkinningModelUploader.uploadAntiClippingColliders(target);
+        }
 
         long computeTimer = RenderPerformanceProfiler.get().startTimer();
         GpuSkinningModelInstance.computeShader.dispatch(target.cachedDispatchParams, activeColliders);
