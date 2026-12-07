@@ -5,6 +5,8 @@
   "gui.mmdskin.body.no_target": "请使用 PMX 玩家模型，或靠近可见的 PMX 实体直到能触及",
   "gui.mmdskin.body.pull_away": "向镜头远处拉",
   "gui.mmdskin.body.pull_toward": "向镜头方向拉",
+  "gui.mmdskin.body.pull_requires_morph": "%s · 先调整 %s",
+  "gui.mmdskin.body.pull_requires_pose": "%s · 先保持要求的姿势",
   "gui.mmdskin.stage.pause": "暂停",
   "gui.mmdskin.stage.resume": "继续",
   "gui.mmdskin.stage.speed": "倍速 %s×",

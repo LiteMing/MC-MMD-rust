@@ -651,8 +651,8 @@ public final class BodyInteractionScreen extends CursorOnlyScreen implements Mod
     public boolean isArmPull() {
         if (selection == null) return false;
         var snapshot = com.shiroha.mmdskin.render.pipeline.BodyMorphTransitionClient.get(selection.uuid(), selection.modelName());
-        var arm = snapshot == null ? null : snapshot.arm();
-        return arm != null && !arm.held() && arm.actor().equals(minecraft.player.getUUID()) && bone.equals(arm.grip());
+        return snapshot != null && snapshot.arms().stream()
+                .anyMatch(arm -> !arm.held() && arm.actor().equals(minecraft.player.getUUID()) && bone.equals(arm.grip()));
     }
 
     public void rejectStrokeHit() {

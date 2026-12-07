@@ -191,7 +191,7 @@ pub struct MmdModel {
     model_morph_drag_preview: Option<(usize, f32)>,
     pub(super) morph_centers: Option<super::morph_centers::MorphCenters>,
     pub(super) alt_morphs: std::sync::OnceLock<Vec<bool>>,
-    body_arm_target: Option<([usize; 3], Vec3)>,
+    body_arm_targets: Vec<([usize; 3], Vec3)>,
     /// 离线构建的防穿模代理胶囊与顶点掩码数据
     anti_clipping: Option<AntiClippingData>,
     /// 离线构建的动态布料网格拓扑（用于 GPU XPBD 布料解算）
@@ -380,7 +380,7 @@ impl MmdModel {
             model_morph_drag_preview: None,
             morph_centers: None,
             alt_morphs: std::sync::OnceLock::new(),
-            body_arm_target: None,
+            body_arm_targets: Vec::new(),
             anti_clipping: None,
             cloth_mesh: None,
             mesh_cloth_excluded_bones: std::collections::HashSet::new(),
@@ -2814,14 +2814,20 @@ impl MmdModel {
             .map(|index| (index, weight.clamp(0.0, 1.0)));
     }
 
-    pub(crate) fn set_body_arm_target(&mut self, names: Option<[&str; 3]>, offset: Vec3) {
-        self.body_arm_target = names.filter(|_| offset.is_finite()).and_then(|[upper, elbow, wrist]| {
+    pub(crate) fn add_body_arm_target(&mut self, [upper, elbow, wrist]: [&str; 3], offset: Vec3) {
+        if !offset.is_finite() { return; }
+        let chain = (|| {
             let upper = self.bone_manager.find_bone_by_name(upper)?;
             let elbow = self.bone_manager.find_bone_by_name(elbow)?;
             let wrist = self.bone_manager.find_bone_by_name(wrist)?;
             (upper != elbow && elbow != wrist && self.bone_manager.is_in_chain(elbow, upper)
                 && self.bone_manager.is_in_chain(wrist, elbow)).then_some(([upper, elbow, wrist], offset))
-        });
+        })();
+        self.body_arm_targets.extend(chain);
+    }
+
+    pub(crate) fn clear_body_arm_targets(&mut self) {
+        self.body_arm_targets.clear();
     }
 
     fn apply_model_morph_preview(&mut self) {
@@ -2876,7 +2882,7 @@ impl MmdModel {
         self.update_node_animation(false);
         self.apply_ankle_slopes(slope_ankles);
         if !self.vr_enabled && self.player_ragdoll.is_none() {
-            if let Some(([upper, elbow, wrist], offset)) = self.body_arm_target {
+            for &([upper, elbow, wrist], offset) in &self.body_arm_targets {
                 self.vr_ik_solver.apply_body_interaction_arm(
                     &mut self.bone_manager, upper, elbow, wrist, offset,
                 );

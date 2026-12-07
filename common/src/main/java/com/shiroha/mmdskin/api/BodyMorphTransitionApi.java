@@ -9,11 +9,13 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
+import java.util.function.Predicate;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.Tag;
 import net.minecraft.network.FriendlyByteBuf;
@@ -36,12 +38,15 @@ public final class BodyMorphTransitionApi {
     // Entity NBT can load on an asynchronous chunk-storage worker. Stored values are immutable.
     private static final Map<LivingEntity, Map<String, Map<String, Float>>> MORPHS =
             Collections.synchronizedMap(new MapMaker().weakKeys().makeMap());
-    private static final Map<LivingEntity, ArmLease> ARMS = new HashMap<>();
+    private static final Map<LivingEntity, Map<String, ArmSlot>> ARMS = new HashMap<>();
     private static BiConsumer<LivingEntity, Snapshot> transport = (entity, snapshot) -> {};
 
     private BodyMorphTransitionApi() {}
 
     private record ArmLease(String model, UUID gesture, Arm pose, long expires, Rule rule) {}
+    private record ArmSlot(ArmLease held, ArmLease preview) {
+        ArmLease displayed() { return preview == null ? held : preview; }
+    }
 
     public record Arm(UUID actor, String upper, String elbow, String wrist, String grip, Point offset, boolean held) {
         void write(FriendlyByteBuf out) {
@@ -56,17 +61,17 @@ public final class BodyMorphTransitionApi {
         }
     }
 
-    public record Snapshot(UUID entity, String model, Map<String, Float> weights, Arm arm) {
+    public record Snapshot(UUID entity, String model, Map<String, Float> weights, List<Arm> arms) {
         public void write(FriendlyByteBuf out) {
             out.writeUUID(entity).writeUtf(model, 240);
             out.writeMap(weights, (buf, name) -> buf.writeUtf(name, 128), FriendlyByteBuf::writeFloat);
-            out.writeNullable(arm, (buf, pose) -> pose.write(buf));
+            out.writeCollection(arms, (buf, pose) -> pose.write(buf));
         }
 
         public static Snapshot read(FriendlyByteBuf in) {
             return new Snapshot(in.readUUID(), in.readUtf(240),
                     Map.copyOf(in.readMap(buf -> buf.readUtf(128), FriendlyByteBuf::readFloat)),
-                    in.readNullable(Arm::read));
+                    List.copyOf(in.readList(Arm::read)));
         }
     }
 
@@ -149,23 +154,24 @@ public final class BodyMorphTransitionApi {
     }
 
     static void complete(UUID player, LivingEntity target, UUID gesture, Sample sample, int tick, List<Rule> rules,
-                         java.util.function.Predicate<Rule> admitted) {
+                         Predicate<Rule> admitted) {
         String model = sample.model();
         if (rules != BodyMorphProfiles.rules(model) || !model.equals(effectiveModel(target))
                 || !BodyManipulationApi.allowsPreview(player, target.getUUID(), sample)) return;
         Rule rule = BodyMorphProfiles.matchingRule(sample, rules, weights(target, model),
                 candidate -> hasRequiredPose(player, target, model, tick, candidate),
-                candidate -> admitted.test(candidate) && BodyManipulationApi.allowsRule(player, target.getUUID(), model, candidate),
+                candidate -> admitted.test(candidate) && BodyManipulationApi.allowsRule(player, target.getUUID(), model, candidate)
+                        && (candidate.pose() == null || canUseArm(player, target, candidate)),
                 false);
         if (rule == null) return;
         if (rule.pose() != null) updateArm(player, target, gesture, sample, tick, rule, true);
         else commitMorph(player, target, gesture, model, sample.gesture(), sample.material(), sample.bone(),
-                rule, ItemStack.EMPTY);
+                tick, rule, ItemStack.EMPTY);
     }
 
     static BodyInteractionApi.PullFeedback pullFeedback(UUID player, LivingEntity target, Sample sample,
                                                         int tick, List<Rule> rules,
-                                                        java.util.function.Predicate<Rule> admitted) {
+                                                        Predicate<Rule> admitted) {
         String model = sample.model();
         if (sample.pull() == null || rules.isEmpty() || rules != BodyMorphProfiles.rules(model)
                 || !model.equals(effectiveModel(target))) return BodyInteractionApi.PullFeedback.clear(sample.attempt());
@@ -177,15 +183,20 @@ public final class BodyMorphTransitionApi {
         return new BodyInteractionApi.PullFeedback(sample.attempt(), rule.change().morph(), rule.pullProgress(sample));
     }
 
-    static List<Rule> pullRules(UUID player, LivingEntity target, String model, int tick) {
+    static List<BodyPullGuides.Candidate> pullRules(UUID player, LivingEntity target, String model, int tick) {
         if (BodyMorphProfiles.rules(model).isEmpty() || !model.equals(effectiveModel(target))) return List.of();
         var weights = weights(target, model);
-        var arm = ARMS.get(target);
-        return BodyMorphProfiles.rules(model).stream().filter(rule -> rule.direction() != null
-                && BodyManipulationApi.allowsRule(player, target.getUUID(), model, rule)
-                && rule.prerequisites(weights) && (rule.change() != null
-                    ? rule.change().applies(weights) && hasRequiredPose(player, target, model, tick, rule)
-                    : arm == null || arm.pose.actor.equals(player))).toList();
+        var result = new ArrayList<BodyPullGuides.Candidate>();
+        for (Rule rule : BodyMorphProfiles.rules(model)) {
+            if (rule.direction() == null || !BodyManipulationApi.allowsRule(player, target.getUUID(), model, rule)) continue;
+            if (rule.change() != null && !rule.change().applies(weights)) continue;
+            if (rule.pose() != null && !canUseArm(player, target, rule)) continue;
+            var missingMorph = rule.requiredMorphs().entrySet().stream()
+                    .filter(entry -> weights.getOrDefault(entry.getKey(), 0f) < entry.getValue())
+                    .map(Map.Entry::getKey).min(String::compareTo).orElse("");
+            result.add(new BodyPullGuides.Candidate(rule, missingMorph, !hasRequiredPose(player, target, model, tick, rule)));
+        }
+        return result;
     }
 
     /** Apply a datapack item-use transition to a sampled part and consume one from the selected slot. Server thread. */
@@ -216,7 +227,7 @@ public final class BodyMorphTransitionApi {
                     && rule.prerequisites(weights)
                     && rule.change().applies(weights)
                     && hasRequiredPose(player.getUUID(), target, model, tick, rule)) {
-                commitMorph(player.getUUID(), target, UUID.randomUUID(), model, "item_use", material, bone, rule, stack);
+                commitMorph(player.getUUID(), target, UUID.randomUUID(), model, "item_use", material, bone, tick, rule, stack);
                 player.inventoryMenu.broadcastChanges();
                 return true;
             }
@@ -225,18 +236,24 @@ public final class BodyMorphTransitionApi {
     }
 
     private static boolean hasRequiredPose(UUID player, LivingEntity target, String model, int tick, Rule rule) {
-        if (rule.requiredPoses().isEmpty()) return true;
-        ArmLease arm = ARMS.get(target);
-        return arm != null && arm.pose.held && tick < arm.expires
-                && arm.pose.actor.equals(player) && arm.model.equals(model)
-                && rule.requiredPoses().contains(arm.rule.id()) && BodyMorphProfiles.rules(model).contains(arm.rule);
+        return rule.requiredPoses().isEmpty() || requiredArm(player, target, model, tick, rule) != null;
+    }
+
+    private static ArmLease requiredArm(UUID player, LivingEntity target, String model, int tick, Rule rule) {
+        return ARMS.getOrDefault(target, Map.of()).values().stream().map(ArmSlot::held)
+                .filter(arm -> arm != null && tick < arm.expires && arm.pose.actor.equals(player) && arm.model.equals(model)
+                        && rule.requiredPoses().contains(arm.rule.id()) && BodyMorphProfiles.rules(model).contains(arm.rule))
+                .findFirst().orElse(null);
     }
 
     private static void commitMorph(UUID player, LivingEntity target, UUID gesture, String model,
-                                    String input, String material, String bone, Rule rule, ItemStack spent) {
+                                    String input, String material, String bone, int tick, Rule rule, ItemStack spent) {
         var change = rule.change();
         updateWeights(target, model, Map.of(change.morph(), change.after()));
-        if (!rule.requiredPoses().isEmpty()) ARMS.remove(target);
+        if (!rule.requiredPoses().isEmpty()) {
+            ArmLease consumed = requiredArm(player, target, model, tick, rule);
+            if (consumed != null) filterArms(target, arm -> arm != consumed);
+        }
         if (!spent.isEmpty()) spent.shrink(1);
         publish(target, model);
 
@@ -263,7 +280,7 @@ public final class BodyMorphTransitionApi {
                 || !model.equals(effectiveModel(target))) return;
         var weights = weights(target, model);
         for (Rule rule : rules) {
-            if (rule.pose() != null && rule.matches(sample) && rule.prerequisites(weights)
+            if (rule.pose() != null && rule.matches(sample) && rule.prerequisites(weights) && canUseArm(actor, target, rule)
                     && BodyManipulationApi.allowsRule(actor, target.getUUID(), model, rule)) {
                 updateArm(actor, target, gesture, sample, tick, rule, false);
                 return;
@@ -273,49 +290,74 @@ public final class BodyMorphTransitionApi {
 
     private static void updateArm(UUID actor, LivingEntity target, UUID gesture, Sample sample, int tick, Rule rule,
                                   boolean held) {
-        ArmLease existing = ARMS.get(target);
-        if (existing != null && !existing.pose.actor.equals(actor)) return;
+        if (!canUseArm(actor, target, rule)) return;
         var chain = rule.pose();
         var pose = new Arm(actor, chain.root(), chain.middle(), chain.tip(), sample.bone(), sample.pull(), held);
         long expires = (long)tick + (held ? chain.holdTicks() : 21);
         String model = sample.model();
-        ARMS.put(target, new ArmLease(model, gesture, pose, expires, rule));
+        var arms = ARMS.computeIfAbsent(target, unused -> new LinkedHashMap<>());
+        ArmSlot slot = arms.get(chain.root());
+        ArmLease existing = slot == null ? null : slot.displayed();
+        var next = new ArmLease(model, gesture, pose, expires, rule);
+        arms.put(chain.root(), held ? new ArmSlot(next, null) : new ArmSlot(slot == null ? null : slot.held, next));
         if (existing == null || !existing.model.equals(model) || !existing.pose.equals(pose)) publish(target, model);
     }
 
+    private static boolean canUseArm(UUID actor, LivingEntity target, Rule rule) {
+        var arm = ARMS.getOrDefault(target, Map.of()).get(rule.pose().root());
+        return arm == null || arm.displayed().pose.actor.equals(actor);
+    }
+
     static void endPreview(UUID actor, LivingEntity target, UUID gesture) {
-        var arm = ARMS.get(target);
-        if (arm != null && !arm.pose.held && arm.pose.actor.equals(actor) && arm.gesture.equals(gesture)) removeArm(target, arm);
+        removeArms(target, arm -> !arm.pose.held && arm.pose.actor.equals(actor) && arm.gesture.equals(gesture));
     }
 
     static void recheckArm(UUID actor, LivingEntity target, String model) {
-        var arm = ARMS.get(target);
-        if (arm != null && arm.pose.actor.equals(actor) && arm.model.equals(model)
-                && !BodyManipulationApi.allowsRule(actor, target.getUUID(), model, arm.rule)) removeArm(target, arm);
+        removeArms(target, arm -> arm.pose.actor.equals(actor) && arm.model.equals(model)
+                && !BodyManipulationApi.allowsRule(actor, target.getUUID(), model, arm.rule));
     }
 
     static void releaseArm(UUID actor, UUID target) {
         for (var entity : List.copyOf(ARMS.keySet())) {
-            var arm = ARMS.get(entity);
-            if (entity.getUUID().equals(target) && arm.pose.actor.equals(actor)) removeArm(entity, arm);
+            if (entity.getUUID().equals(target)) removeArms(entity, arm -> arm.pose.actor.equals(actor));
         }
     }
 
     static void tick(MinecraftServer server) {
         if (ARMS.isEmpty()) return;
         for (var target : List.copyOf(ARMS.keySet())) {
-            var arm = ARMS.get(target);
-            var actor = server.getPlayerList().getPlayer(arm.pose.actor);
-            if (actor == null || target.isRemoved() || server.getTickCount() >= arm.expires
-                    || !BodyMorphProfiles.rules(arm.model).contains(arm.rule)
-                    || !arm.model.equals(effectiveModel(target)) || !BodyInteractionApi.canReach(actor, target)
-                    || !BodyInteractionApi.allowsServerContact(arm.pose.actor, target.getUUID())) removeArm(target, arm);
+            removeArms(target, arm -> {
+                var actor = server.getPlayerList().getPlayer(arm.pose.actor);
+                return actor == null || target.isRemoved() || server.getTickCount() >= arm.expires
+                        || !BodyMorphProfiles.rules(arm.model).contains(arm.rule)
+                        || !arm.model.equals(effectiveModel(target)) || !BodyInteractionApi.canReach(actor, target)
+                        || !BodyInteractionApi.allowsServerContact(arm.pose.actor, target.getUUID());
+            });
         }
     }
 
-    private static void removeArm(LivingEntity entity, ArmLease arm) {
-        ARMS.remove(entity);
-        if (!entity.isRemoved()) publish(entity, arm.model);
+    private static void removeArms(LivingEntity target, Predicate<ArmLease> remove) {
+        var models = new LinkedHashSet<String>();
+        filterArms(target, arm -> {
+            if (!remove.test(arm)) return true;
+            models.add(arm.model);
+            return false;
+        });
+        if (!target.isRemoved()) models.forEach(model -> publish(target, model));
+    }
+
+    private static void filterArms(LivingEntity target, Predicate<ArmLease> keep) {
+        var arms = ARMS.get(target);
+        if (arms == null) return;
+        // Contact policies may interrupt this interaction while being evaluated.
+        for (var entry : new LinkedHashMap<>(arms).entrySet()) {
+            var slot = entry.getValue();
+            ArmLease held = slot.held != null && keep.test(slot.held) ? slot.held : null;
+            ArmLease preview = slot.preview != null && keep.test(slot.preview) ? slot.preview : null;
+            if (held == null && preview == null) arms.remove(entry.getKey(), slot);
+            else if (held != slot.held || preview != slot.preview) arms.replace(entry.getKey(), slot, new ArmSlot(held, preview));
+        }
+        if (arms.isEmpty() && ARMS.get(target) == arms) ARMS.remove(target);
     }
 
     static String effectiveModel(LivingEntity entity) {
@@ -329,17 +371,17 @@ public final class BodyMorphTransitionApi {
     private static void publish(LivingEntity entity, String model) { transport.accept(entity, snapshot(entity, model)); }
 
     private static Snapshot snapshot(LivingEntity entity, String model) {
-        var arm = ARMS.get(entity);
-        return new Snapshot(entity.getUUID(), model, weights(entity, model),
-                arm != null && arm.model.equals(model) ? arm.pose : null);
+        var arms = ARMS.getOrDefault(entity, Map.of()).values().stream().map(ArmSlot::displayed)
+                .filter(arm -> arm.model.equals(model)).map(ArmLease::pose).toList();
+        return new Snapshot(entity.getUUID(), model, weights(entity, model), arms);
     }
 
     public static List<Snapshot> snapshots(LivingEntity entity) {
         var states = MORPHS.getOrDefault(entity, Map.of());
         var snapshots = new ArrayList<Snapshot>();
         for (String model : states.keySet()) snapshots.add(snapshot(entity, model));
-        var arm = ARMS.get(entity);
-        if (arm != null && !states.containsKey(arm.model)) snapshots.add(snapshot(entity, arm.model));
+        ARMS.getOrDefault(entity, Map.of()).values().stream().map(ArmSlot::displayed).map(ArmLease::model).distinct()
+                .filter(model -> !states.containsKey(model)).forEach(model -> snapshots.add(snapshot(entity, model)));
         return snapshots;
     }
 

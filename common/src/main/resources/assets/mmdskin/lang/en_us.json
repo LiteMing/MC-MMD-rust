@@ -5,6 +5,8 @@
   "gui.mmdskin.body.no_target": "Equip a PMX model or move within reach of a visible PMX entity",
   "gui.mmdskin.body.pull_away": "Pull away from camera",
   "gui.mmdskin.body.pull_toward": "Pull toward camera",
+  "gui.mmdskin.body.pull_requires_morph": "%s · Adjust %s first",
+  "gui.mmdskin.body.pull_requires_pose": "%s · Hold the required pose first",
   "gui.mmdskin.stage.pause": "Pause",
   "gui.mmdskin.stage.resume": "Resume",
   "gui.mmdskin.stage.speed": "Speed %s×",

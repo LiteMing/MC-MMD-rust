@@ -4,6 +4,8 @@
   "gui.mmdskin.body.no_target": "PMXモデルを装備するか、見えるPMXエンティティに手が届く距離まで近づいてください",
   "gui.mmdskin.body.pull_away": "カメラから遠ざける",
   "gui.mmdskin.body.pull_toward": "カメラに向けて引く",
+  "gui.mmdskin.body.pull_requires_morph": "%s · 先に %s を調整",
+  "gui.mmdskin.body.pull_requires_pose": "%s · 先に必要なポーズを保持",
   "gui.mmdskin.stage.pause": "一時停止",
   "gui.mmdskin.stage.resume": "再開",
   "gui.mmdskin.stage.speed": "速度 %s×",

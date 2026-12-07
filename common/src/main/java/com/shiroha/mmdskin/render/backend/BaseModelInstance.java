@@ -432,12 +432,15 @@ public abstract class BaseModelInstance implements ModelInstance {
             for (int i = 0; i < names.length; i++) values[i] = resolved.get(names[i]);
             backendPort().setModelMorphPreview(model, names, values);
         }
-        var arm = snapshot == null ? null : snapshot.arm();
-        var previousArm = appliedBodyMorphs == null ? null : appliedBodyMorphs.arm();
-        if (!java.util.Objects.equals(arm, previousArm)) {
-            if (arm == null) NativeFunc.GetInst().ClearBodyArmTarget(model);
-            else NativeFunc.GetInst().SetBodyArmTarget(model, arm.upper(), arm.elbow(), arm.wrist(),
-                    arm.offset().x(), arm.offset().y(), arm.offset().z());
+        List<BodyMorphTransitionApi.Arm> arms = snapshot == null ? List.of() : snapshot.arms();
+        var previousArms = appliedBodyMorphs == null ? List.of() : appliedBodyMorphs.arms();
+        if (!arms.equals(previousArms)) {
+            var nativeFunc = NativeFunc.GetInst();
+            nativeFunc.ClearBodyArmTargets(model);
+            for (var arm : arms) {
+                nativeFunc.AddBodyArmTarget(model, arm.upper(), arm.elbow(), arm.wrist(),
+                        arm.offset().x(), arm.offset().y(), arm.offset().z());
+            }
         }
         appliedMorphPreview = preview;
         appliedBodyMorphs = snapshot;

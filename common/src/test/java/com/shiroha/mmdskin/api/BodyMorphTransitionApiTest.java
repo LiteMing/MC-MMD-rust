@@ -129,12 +129,13 @@ class BodyMorphTransitionApiTest {
             assertEquals(new GestureDecision(2, GestureStatus.CANCELLED), decisions.get(2));
             assertTrue(BodyInteractionApi.contacts(id.toString()).isEmpty());
             assertTrue(BodyMorphTransitionApi.getMorphWeights(entity, model).isEmpty());
+            assertEquals(loose, BodyMorphTransitionApi.pullRules(actorId, entity, model, 11).get(0).missingMorph());
             assertTrue(BodyMorphTransitionApi.setMorphWeight(entity, model, loose, 1));
 
             assertTrue(BodyManipulationApi.setPullAllowed(owner, actor, entity, model, profile, "left_sleeve", false));
             assertEquals(1, BodyManipulationApi.deniedPull(actorId,id,model).size());
             assertEquals(List.of("rest:reimu_remove_right_sleeve"), BodyMorphTransitionApi.pullRules(actorId, entity, model, 12)
-                    .stream().map(rule -> rule.id().toString()).toList());
+                    .stream().map(candidate -> candidate.rule().id().toString()).toList());
             assertEquals(2, BodyMorphTransitionApi.pullRules(other, entity, model, 12).size());
             BodyInteractionApi.receiveReachable(actorId, entity, id, ctrl.apply(3L,"begin"), 12, feedback::add, decisions::add);
             assertEquals(new GestureDecision(3, GestureStatus.CANCELLED), decisions.get(3));
@@ -181,31 +182,57 @@ class BodyMorphTransitionApiTest {
         var profiles = new BodyMorphProfiles();
         var json = JsonParser.parseString("""
                 {"models":["test model"],
-                 "parts":{"arm":{"bone":"Arm"},"coat":{"material":"Coat","material_index":7,
+                 "parts":{"arm":{"bone":"Arm"},"other_arm":{"bone":"OtherWrist"},"coat":{"material":"Coat","material_index":7,
                            "rest_min":[-2,10,-1],"rest_max":[2,15,1]}},
                  "transitions":[
                     {"id":"test:arm","gesture":"ctrl","part":"arm","direction":[0,1,0],"threshold":2,
                      "hold_pose":{"root":"Arm","middle":"Elbow","tip":"Wrist","ticks":25}},
+                    {"id":"test:other_arm","gesture":"ctrl","part":"other_arm","direction":[0,1,0],"threshold":2,
+                     "hold_pose":{"root":"OtherArm","middle":"OtherElbow","tip":"OtherWrist","ticks":40}},
                     {"id":"test:coat","gesture":"ctrl","part":"coat","direction":[0,1,0],"threshold":3,
-                     "requires_morphs":{"Loose":1},"requires_any_pose":["test:arm"],"set_morph":{"name":"Hide Coat"}}]}
+                     "requires_morphs":{"Loose":1},"requires_any_pose":["test:arm","test:other_arm"],"set_morph":{"name":"Hide Coat"}}]}
                 """);
         profiles.apply(Map.of(new ResourceLocation("test", "clothes"), json), null, null);
         assertTrue(ModelStateApi.applyTypeRuleState(entity, new ModelStateApi.State(MODEL, "", true), "test"));
         UUID actor = UUID.randomUUID(), other = UUID.randomUUID();
         var rules = BodyMorphProfiles.rules(MODEL);
         try {
-            assertEquals(List.of(rules.get(0)), BodyMorphTransitionApi.pullRules(actor, entity, MODEL, 10));
+            assertEquals("Loose", BodyMorphTransitionApi.pullRules(actor, entity, MODEL, 10).get(2).missingMorph());
             assertTrue(BodyMorphTransitionApi.setMorphWeight(entity, MODEL, "Loose", 1));
-            assertEquals(List.of(rules.get(0)), BodyMorphTransitionApi.pullRules(actor, entity, MODEL, 10));
+            assertTrue(BodyMorphTransitionApi.pullRules(actor, entity, MODEL, 10).get(2).missingPose());
             var lift = new Sample(id,"pull","release",MODEL,"Skin","Arm","",0,0,null,null,null,-1,new Point(0,2,0));
+            var liftOther = new Sample(id,"pull","release",MODEL,"Skin","OtherWrist","",0,0,null,null,null,-1,new Point(0,2,0));
             BodyMorphTransitionApi.complete(actor, entity, UUID.randomUUID(), lift, 10, rules);
-            assertEquals(rules, BodyMorphTransitionApi.pullRules(actor, entity, MODEL, 11));
-            assertTrue(BodyMorphTransitionApi.pullRules(other, entity, MODEL, 11).isEmpty());
-            assertEquals(List.of(rules.get(0)), BodyMorphTransitionApi.pullRules(actor, entity, MODEL, 35));
+            assertFalse(BodyMorphTransitionApi.pullRules(actor, entity, MODEL, 11).get(2).missingPose());
+            assertTrue(BodyMorphTransitionApi.pullRules(other, entity, MODEL, 11).get(1).missingPose());
+            assertTrue(BodyMorphTransitionApi.pullRules(actor, entity, MODEL, 35).get(2).missingPose());
+            UUID preview = UUID.randomUUID();
+            BodyMorphTransitionApi.preview(actor, entity, preview, liftOther, 11, rules);
+            assertEquals(List.of(true, false), sent.get(sent.size() - 1).arms().stream().map(BodyMorphTransitionApi.Arm::held).toList());
+            BodyMorphTransitionApi.endPreview(actor, entity, preview);
+            assertEquals(1, sent.get(sent.size() - 1).arms().size());
+
+            BodyMorphTransitionApi.complete(actor, entity, UUID.randomUUID(), liftOther, 12, rules);
+            var snapshot = sent.get(sent.size() - 1);
+            assertEquals(List.of("Arm", "OtherArm"), snapshot.arms().stream().map(BodyMorphTransitionApi.Arm::upper).toList());
+            assertTrue(snapshot.arms().stream().allMatch(BodyMorphTransitionApi.Arm::held));
+            UUID retry = UUID.randomUUID();
+            BodyMorphTransitionApi.preview(actor, entity, retry, lift, 12, rules);
+            assertEquals(List.of(false, true), sent.get(sent.size() - 1).arms().stream().map(BodyMorphTransitionApi.Arm::held).toList());
+            BodyMorphTransitionApi.endPreview(actor, entity, retry);
+            assertEquals(snapshot, sent.get(sent.size() - 1));
+            var wire = new FriendlyByteBuf(Unpooled.buffer());
+            try {
+                snapshot.write(wire);
+                assertEquals(snapshot, BodyMorphTransitionApi.Snapshot.read(wire));
+                assertFalse(wire.isReadable());
+            } finally {
+                wire.release();
+            }
             var coat = new Sample(id,"pull","release",MODEL,"Coat","","",0,0,null,null,new Point(0,12,0),7,new Point(0,3,0));
-            BodyMorphTransitionApi.complete(actor, entity, UUID.randomUUID(), coat, 12, rules);
-            BodyMorphTransitionApi.complete(actor, entity, UUID.randomUUID(), lift, 13, rules);
-            assertEquals(List.of(rules.get(0)), BodyMorphTransitionApi.pullRules(actor, entity, MODEL, 14));
+            BodyMorphTransitionApi.complete(actor, entity, UUID.randomUUID(), coat, 13, rules);
+            assertEquals(List.of("OtherArm"), sent.get(sent.size() - 1).arms().stream().map(BodyMorphTransitionApi.Arm::upper).toList());
+            assertEquals(2, BodyMorphTransitionApi.pullRules(actor, entity, MODEL, 14).size());
         } finally {
             ModelStateApi.clearTypeRuleState(entity);
             profiles.apply(Map.of(), null, null);
@@ -216,7 +243,8 @@ class BodyMorphTransitionApiTest {
     void pullGuidePacketPreservesTheRuleSelectorsAndAuthoredDirection() {
         var request = new BodyPullGuides.Request(42, id, MODEL);
         var guide = new BodyPullGuides.Guide("Sleeve", "Sleeve.*", "Arm", 2,
-                new Point(-1, 0, -1), new Point(1, 2, 1), new Point(0, -1, 0), 2f);
+                new Point(-1, 0, -1), new Point(1, 2, 1), new Point(0, -1, 0), 2f, "Loosen", false);
+        assertFalse(guide.ready());
         var reply = new BodyPullGuides.Reply(request, List.of(guide), java.util.Set.of("Locked"),
                 List.of(new BodyPullGuides.PartMask("Sleeve", "", 5, null, null)));
         var buffer = new FriendlyByteBuf(Unpooled.buffer());

@@ -189,15 +189,19 @@ final class ClientPullGuides {
         String bone = boneIndex >= 0 ? nativeFunc.GetBoneName(model, boneIndex) : "";
         if (target.blockedSurfaces.stream().anyMatch(mask -> mask.matches(hover.material(), material, bone, hover.restPosition())))
             return null;
+        Cue locked = null;
         for (Selector selector : target.selectors) {
             if (!selector.surface.matches(hover.material(), material, bone, hover.restPosition())) continue;
             Guide guide = selector.guide;
             var direction = guide.direction();
             float step = guide.threshold();
             var delta = surface.clipFromModel().transform(new Vector4f(direction.x()*step, direction.y()*step, direction.z()*step, 0));
-            if (delta.isFinite()) return new Cue(sampleX, sampleY, surface.clipPoint(), delta, guide, owner.width, owner.height);
+            if (!delta.isFinite()) continue;
+            var cue = new Cue(sampleX, sampleY, surface.clipPoint(), delta, guide, owner.width, owner.height);
+            if (guide.ready()) return cue;
+            if (locked == null) locked = cue;
         }
-        return null;
+        return locked;
     }
 
     void capture(long handle, int positions, int indexSize, ByteBuffer meshes, int meshCount,
@@ -370,6 +374,9 @@ final class ClientPullGuides {
         }
 
         String label() {
+            if (!guide.missingMorph().isEmpty()) return Component.translatable(
+                    "gui.mmdskin.body.pull_requires_morph", guide.label(), guide.missingMorph()).getString();
+            if (guide.missingPose()) return Component.translatable("gui.mmdskin.body.pull_requires_pose", guide.label()).getString();
             if (tangent.length() >= .8f || depth == 0) return guide.label();
             String direction = Component.translatable(depth > 0
                     ? "gui.mmdskin.body.pull_away" : "gui.mmdskin.body.pull_toward").getString();
@@ -377,9 +384,11 @@ final class ClientPullGuides {
         }
 
         void draw(GuiGraphics graphics, int alpha) {
-            int color = (COLOR & 0x00ffffff) | alpha << 24;
-            graphics.fill(x - 3, y - 3, x + 4, y + 4, (COLOR & 0x00ffffff) | (alpha / 5) << 24);
+            int rgb = (guide.ready() ? COLOR : 0xe7c085) & 0x00ffffff;
+            int color = rgb | alpha << 24;
+            graphics.fill(x - 3, y - 3, x + 4, y + 4, rgb | (alpha / 5) << 24);
             graphics.fill(x - 1, y - 1, x + 2, y + 2, color);
+            if (!guide.ready()) return;
             float distance = tangent.length();
             if (!(distance >= 0.8f) || !Float.isFinite(distance)) return;
             int length = Math.max(12, Math.min(34, Math.round(distance)));

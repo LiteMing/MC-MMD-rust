@@ -9,7 +9,7 @@ import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.LivingEntity;
 
-/** Read-only server snapshot of the pull rules currently available to one player. */
+/** Read-only server snapshot of authorized pull rules and their prerequisites. */
 public final class BodyPullGuides {
     private static final int LIMIT = 32;
 
@@ -25,8 +25,12 @@ public final class BodyPullGuides {
         }
     }
 
+    record Candidate(BodyMorphProfiles.Rule rule, String missingMorph, boolean missingPose) {}
+
     public record Guide(String label, String material, String bone, int materialIndex,
-                        Point min, Point max, Point direction, float threshold) {
+                        Point min, Point max, Point direction, float threshold, String missingMorph, boolean missingPose) {
+        public boolean ready() { return missingMorph.isEmpty() && !missingPose; }
+
         void write(FriendlyByteBuf out) {
             out.writeUtf(label, 128).writeUtf(material).writeUtf(bone).writeVarInt(materialIndex);
             out.writeBoolean(min != null);
@@ -36,6 +40,7 @@ public final class BodyPullGuides {
             }
             direction.write(out);
             out.writeFloat(threshold);
+            out.writeUtf(missingMorph, 128).writeBoolean(missingPose);
         }
 
         static Guide read(FriendlyByteBuf in) {
@@ -43,7 +48,7 @@ public final class BodyPullGuides {
             int index = in.readVarInt();
             boolean bounds = in.readBoolean();
             Point min = bounds ? Point.read(in) : null, max = bounds ? Point.read(in) : null;
-            return new Guide(label, material, bone, index, min, max, Point.read(in), in.readFloat());
+            return new Guide(label, material, bone, index, min, max, Point.read(in), in.readFloat(), in.readUtf(128), in.readBoolean());
         }
     }
 
@@ -96,13 +101,15 @@ public final class BodyPullGuides {
                 || !BodyInteractionApi.canReach(player, entity)) return null;
         int tick = player.serverLevel().getServer().getTickCount();
         var guides = BodyMorphTransitionApi.pullRules(player.getUUID(), entity, request.model, tick).stream().limit(LIMIT)
-                .map(rule -> {
+                .map(candidate -> {
+                    var rule = candidate.rule();
                     var part = rule.part();
-                    String label = rule.change() == null ? rule.pose().root() : rule.change().morph();
+                    String label = rule.guideLabel();
                     return new Guide(label, part == null || part.material() == null ? "" : part.material().pattern(),
                             part == null || part.bone() == null ? "" : part.bone().pattern(),
                             part == null ? -1 : part.materialIndex(), part == null ? null : part.min(),
-                            part == null ? null : part.max(), rule.direction(), rule.threshold());
+                            part == null ? null : part.max(), rule.direction(), rule.threshold(),
+                            candidate.missingMorph(), candidate.missingPose());
                 }).toList();
         return new Reply(request, guides, BodyManipulationApi.deniedAlt(player.getUUID(), request.target, request.model),
                 BodyManipulationApi.deniedPull(player.getUUID(), request.target, request.model));

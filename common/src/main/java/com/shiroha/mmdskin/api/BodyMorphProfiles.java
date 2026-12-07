@@ -120,7 +120,7 @@ public class BodyMorphProfiles extends SimpleJsonResourceReloadListener {
     record Pose(String root, String middle, String tip, int holdTicks) {}
     record Rule(ResourceLocation profile, ResourceLocation id, Part part, Point direction, String inputMorph,
                 ResourceLocation inputItem, float threshold, boolean atMost, Change change, Map<String, Float> requiredMorphs,
-                Set<ResourceLocation> requiredPoses, Pose pose) {
+                Set<ResourceLocation> requiredPoses, Pose pose, String guideLabel) {
         boolean matches(Sample sample) {
             if (inputItem != null || part != null && !part.matches(sample)) return false;
             return direction == null ? "adjust".equals(sample.gesture()) && inputMorph.equals(sample.morph())
@@ -239,8 +239,9 @@ public class BodyMorphProfiles extends SimpleJsonResourceReloadListener {
             pose = new Pose(name(GsonHelper.getAsString(spec, "root")), name(GsonHelper.getAsString(spec, "middle")),
                     name(GsonHelper.getAsString(spec, "tip")), ticks);
         }
+        String guideLabel = name(GsonHelper.getAsString(json, "guide_label", change == null ? pose.root() : change.morph()));
         return new Rule(profile, id, part, direction, inputMorph, inputItem, threshold, atMost, change,
-                Map.copyOf(requiredMorphs), Set.copyOf(requiredPoses), pose);
+                Map.copyOf(requiredMorphs), Set.copyOf(requiredPoses), pose, guideLabel);
     }
 
     private static Point direction(JsonObject json) {
