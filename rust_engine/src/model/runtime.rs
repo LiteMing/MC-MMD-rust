@@ -189,6 +189,7 @@ pub struct MmdModel {
     model_morph_overrides: Vec<(usize, f32)>,
     model_morph_preview: Vec<(usize, f32)>,
     pub(super) morph_centers: Option<super::morph_centers::MorphCenters>,
+    pub(super) alt_morphs: std::sync::OnceLock<Vec<bool>>,
     body_arm_target: Option<([usize; 3], Vec3)>,
     /// 离线构建的防穿模代理胶囊与顶点掩码数据
     anti_clipping: Option<AntiClippingData>,
@@ -376,6 +377,7 @@ impl MmdModel {
             model_morph_overrides: Vec::new(),
             model_morph_preview: Vec::new(),
             morph_centers: None,
+            alt_morphs: std::sync::OnceLock::new(),
             body_arm_target: None,
             anti_clipping: None,
             cloth_mesh: None,

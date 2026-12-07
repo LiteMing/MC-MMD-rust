@@ -4,7 +4,7 @@
 
 Press the middle mouse button (rebindable) to interact with visible PMX models within four blocks, including your own player, other players, armor stands and mobs. With the default bindings, aiming at a block or a non-PMX entity keeps vanilla pick. Middle-drag pans the camera, right-drag orbits, and Esc closes the screen. Hold Shift and drag across actors to stroke the frontmost visible surface. Crossing to another actor ends the old contact and begins a new one. Ctrl-drag pulls cloth and Alt-drag adjusts a morph on the initially selected actor until release.
 
-按住 Alt 时，模型上会标出形态键影响区域的中心。鼠标悬停在标记或模型表面时会显示形态键名称。
+按下 Alt 时，可拖动形态键的影响区域会短暂显示中心点、连线和名称框。提示约 2 秒后淡出，光标停在可拖动的表面时仍可查看名称。通过材质透明度切换显隐的形态键及包含它们的组合键由配置的切换规则触发。
 
 ## 服务端事件 / Server events
 

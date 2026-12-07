@@ -11,6 +11,72 @@ fn influences(weight: &VertexWeight) -> &[i32] {
 }
 
 impl MmdModel {
+    pub(super) fn alt_morphs(&self) -> &[bool] {
+        self.alt_morphs.get_or_init(|| {
+            let count = self.morph_manager.morph_count();
+            let mut parents = vec![Vec::new(); count];
+            let mut geometry = Vec::new();
+            let mut visibility = Vec::new();
+            for index in 0..count {
+                let morph = self.morph_manager.get_morph(index).unwrap();
+                if morph
+                    .vertex_offsets
+                    .iter()
+                    .any(|offset| offset.offset.length_squared() > 1e-10)
+                    || !morph.bone_offsets.is_empty()
+                {
+                    geometry.push(index);
+                }
+                if morph.material_offsets.iter().any(|offset| {
+                    let switches = |alpha: f32| {
+                        let end = if offset.operation == 0 {
+                            alpha * offset.diffuse.w
+                        } else {
+                            alpha + offset.diffuse.w
+                        };
+                        (alpha >= 0.02) != (end >= 0.02)
+                    };
+                    if offset.material_index == -1 {
+                        self.materials
+                            .iter()
+                            .any(|material| switches(material.diffuse.w))
+                    } else {
+                        self.materials
+                            .get(offset.material_index as usize)
+                            .is_some_and(|material| switches(material.diffuse.w))
+                    }
+                }) {
+                    visibility.push(index);
+                }
+                for child in morph
+                    .group_offsets
+                    .iter()
+                    .filter(|_| morph.morph_type == MorphType::Group)
+                {
+                    if child.influence.is_finite() && child.influence != 0.0 {
+                        if let Some(used_by) = parents.get_mut(child.morph_index as usize) {
+                            used_by.push(index);
+                        }
+                    }
+                }
+            }
+            let expand = |mut queue: Vec<usize>| {
+                let mut affected = vec![false; count];
+                while let Some(index) = queue.pop() {
+                    if !std::mem::replace(&mut affected[index], true) {
+                        queue.extend(&parents[index]);
+                    }
+                }
+                affected
+            };
+            expand(geometry)
+                .into_iter()
+                .zip(expand(visibility))
+                .map(|(geometric, switches_visibility)| geometric && !switches_visibility)
+                .collect()
+        })
+    }
+
     /// Tangent of the picked, skinned surface point per unit of authored weight.
     /// Sampled once on press without modifying the live pose or morph weights.
     pub fn triangle_morph_drag(&self, first: usize, material: i32, bary: [f32; 3]) -> Vec<f32> {
@@ -99,8 +165,12 @@ impl MmdModel {
         let mut cache = vec![None; count];
         let mut visiting = vec![false; count];
         let mut out = Vec::new();
+        let allowed = self.alt_morphs();
         for key in keys {
             let index = key as usize;
+            if !allowed[index] {
+                continue;
+            }
             let (delta, extent) = self.drag_group(index, &tangents, &mut cache, &mut visiting, 0);
             if delta.is_finite() && delta.length_squared() > 1e-10 {
                 let weight = self.morph_manager.get_morph_weight(index).clamp(0.0, 1.0);
@@ -189,9 +259,9 @@ impl MmdModel {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::{RuntimeVertex, SubMesh};
-    use crate::morph::{GroupMorphOffset, VertexMorphOffset};
-    use glam::Vec2;
+    use crate::model::{MmdMaterial, RuntimeVertex, SubMesh};
+    use crate::morph::{GroupMorphOffset, MaterialMorphOffset, VertexMorphOffset};
+    use glam::{Vec2, Vec4};
 
     #[test]
     fn uses_clicked_point_and_follows_geometric_groups_without_changing_weights() {
@@ -229,5 +299,54 @@ mod tests {
             .triangle_morph_drag(0, 1, [f32::NAN, 0.0, 1.0])
             .is_empty());
         assert_eq!(model.morph_manager.get_morph_weight(0), 0.3);
+    }
+
+    #[test]
+    fn an_alpha_switch_cannot_enter_alt_drag_through_geometric_group() {
+        let mut model = MmdModel::new();
+        model.indices = vec![0, 1, 2];
+        model.submeshes.push(SubMesh::new(0, 3, 0));
+        model.materials.push(MmdMaterial::default());
+        for position in [Vec3::ZERO, Vec3::X, Vec3::Y] {
+            model.vertices.push(RuntimeVertex {
+                position,
+                normal: Vec3::Z,
+                uv: Vec2::ZERO,
+            });
+            model.weights.push(VertexWeight::default());
+        }
+        let mut pull = Morph::new("Loosen".into(), MorphType::Vertex);
+        pull.vertex_offsets.push(VertexMorphOffset {
+            vertex_index: 1,
+            offset: Vec3::Y,
+        });
+        model.morph_manager.add_morph(pull);
+        let mut hide = Morph::new("Remove".into(), MorphType::Material);
+        hide.material_offsets.push(MaterialMorphOffset {
+            material_index: 0,
+            operation: 0,
+            diffuse: Vec4::new(1.0, 1.0, 1.0, 0.0),
+            specular: Vec3::ONE,
+            specular_strength: 1.0,
+            ambient: Vec3::ONE,
+            edge_color: Vec4::ONE,
+            edge_size: 1.0,
+            texture_tint: Vec4::ONE,
+            environment_tint: Vec4::ONE,
+            toon_tint: Vec4::ONE,
+        });
+        model.morph_manager.add_morph(hide);
+        let mut combined = Morph::new("Remove and loosen".into(), MorphType::Group);
+        combined
+            .group_offsets
+            .extend([0, 1].map(|morph_index| GroupMorphOffset {
+                morph_index,
+                influence: 1.0,
+            }));
+        model.morph_manager.add_morph(combined);
+
+        assert_eq!(model.alt_morphs(), &[true, false, false]);
+        assert_eq!(model.triangle_morph_drag(0, 0, [0.0, 1.0, 0.0]).len(), 6);
+        assert_eq!(model.posed_morph_centers().len(), 5);
     }
 }

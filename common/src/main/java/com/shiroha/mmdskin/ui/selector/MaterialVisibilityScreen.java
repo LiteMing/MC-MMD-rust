@@ -306,7 +306,7 @@ public class MaterialVisibilityScreen extends CursorOnlyScreen implements ModelG
             }
             ModelPartPicker.drawOutline(this);
             renderFallback(guiGraphics);
-            morphDrag.drawCenters(guiGraphics, showMorphs, context.modelHandle(), this::inViewport);
+            morphDrag.drawCenters(guiGraphics, font, showMorphs, context.modelHandle(), mouseX, mouseY, this::inViewport);
             if (clayPanel != null) {
                 clayPanel.render(guiGraphics, font, mouseX, mouseY);
             } else if (morphOpen) {

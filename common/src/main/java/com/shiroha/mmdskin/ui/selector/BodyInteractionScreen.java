@@ -490,7 +490,7 @@ public final class BodyInteractionScreen extends CursorOnlyScreen implements Mod
         if (released && !processedRelease) finishPhysicalGesture(false);
         processedRelease = false;
         boolean showMorphs = !cursorOnly() && minecraft.isWindowActive() && hasAltDown() && start == null;
-        morph.drawCenters(gui, showMorphs, 0, (left, top) -> true);
+        morph.drawCenters(gui, font, showMorphs, 0, x, y, (left, top) -> top >= 32);
         if (cursorOnly()) return;
         if (selection != null) gui.drawString(font, selection.displayName(), 10, 10, 0xffffff);
         else gui.drawString(font, Component.translatable("key.mmdskin.body_interaction"), 10, 10, 0xffffff);

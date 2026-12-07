@@ -29,9 +29,7 @@ impl MorphCenters {
         let mut offsets = HashMap::<u32, Vec<(usize, Vec3)>>::new();
         let mut triangles = Vec::with_capacity(model.indices.len() / 3);
         let mut vertex_triangles = vec![Vec::new(); model.vertices.len()];
-        let mut mesh_ranges = Vec::with_capacity(model.submeshes.len());
         for (mesh, submesh) in model.submeshes.iter().enumerate() {
-            let start = triangles.len();
             let first = submesh.begin_index as usize;
             let end = first + submesh.index_count as usize;
             for vertices in model
@@ -59,23 +57,21 @@ impl MorphCenters {
                     });
                 }
             }
-            mesh_ranges.push((submesh.material_id, start..triangles.len()));
         }
         let mut visited = vec![usize::MAX; triangles.len()];
         let mut affected = Vec::new();
-        for index in 0..model.morph_manager.morph_count() {
-            let (vertices, materials) = model.morph_selection_parts(index);
+        for (index, &allowed) in model.alt_morphs().iter().enumerate() {
+            if !allowed {
+                continue;
+            }
+            let (vertices, _) = model.morph_selection_parts(index, false);
             let vertex_faces = vertices
                 .iter()
                 .filter_map(|&v| vertex_triangles.get(v as usize))
                 .flatten()
                 .copied();
-            let material_faces = mesh_ranges
-                .iter()
-                .filter(|(material, _)| materials.contains(&-1) || materials.contains(material))
-                .flat_map(|(_, range)| range.clone());
             affected.clear();
-            for triangle in vertex_faces.chain(material_faces) {
+            for triangle in vertex_faces {
                 if visited[triangle] != index {
                     visited[triangle] = index;
                     affected.push(triangle);

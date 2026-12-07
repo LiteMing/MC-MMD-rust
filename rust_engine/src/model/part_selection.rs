@@ -6,7 +6,7 @@ impl MmdModel {
     /// Per-triangle selection footprint, computed only when the editor selects a morph.
     pub fn morph_triangle_mask(&self, index: usize) -> Vec<i32> {
         let mut mask = vec![0; self.indices.len() / 3];
-        let (vertices, materials) = self.morph_selection_parts(index);
+        let (vertices, materials) = self.morph_selection_parts(index, true);
         for mesh in &self.submeshes {
             let first = mesh.begin_index as usize;
             let end = first.saturating_add(mesh.index_count as usize);
@@ -20,7 +20,7 @@ impl MmdModel {
         mask
     }
 
-    pub(super) fn morph_selection_parts(&self, index: usize) -> (HashSet<u32>, HashSet<i32>) {
+    pub(super) fn morph_selection_parts(&self, index: usize, include_non_geometric: bool) -> (HashSet<u32>, HashSet<i32>) {
         let mut vertices = HashSet::new();
         let mut materials = HashSet::new();
         let mut bones = HashSet::new();
@@ -30,8 +30,10 @@ impl MmdModel {
             if !visited.insert(i) { continue; }
             let Some(m) = self.morph_manager.get_morph(i) else { continue };
             vertices.extend(m.vertex_offsets.iter().map(|v| v.vertex_index));
-            vertices.extend(m.uv_offsets.iter().map(|v| v.vertex_index));
-            materials.extend(m.material_offsets.iter().map(|v| v.material_index));
+            if include_non_geometric {
+                vertices.extend(m.uv_offsets.iter().map(|v| v.vertex_index));
+                materials.extend(m.material_offsets.iter().map(|v| v.material_index));
+            }
             bones.extend(m.bone_offsets.iter().map(|b| b.bone_index as usize));
             pending.extend(m.group_offsets.iter().filter(|g| g.influence != 0.0).map(|g| g.morph_index as usize));
         }

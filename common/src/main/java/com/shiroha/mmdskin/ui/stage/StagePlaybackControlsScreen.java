@@ -71,7 +71,7 @@ public final class StagePlaybackControlsScreen extends CursorOnlyScreen {
         ModelPartPicker.finishFrame(this);
         boolean showMorphs = !cursorOnly() && minecraft.isWindowActive() && hasAltDown() && stage.hasPlaybackControls()
                 && stage.isMouseReleased() && !isDragging() && pressPosition == null;
-        morphDrag.drawCenters(graphics, showMorphs, 0, (x, y) -> !overControls(x, y));
+        morphDrag.drawCenters(graphics, font, showMorphs, 0, mouseX, mouseY, (x, y) -> !overControls(x, y));
         if (cursorOnly()) return;
         if (morphDrag.active()) ModelPartPicker.drawOutline(this);
         if (arrangement != null) arrangement.render(graphics, font, mouseX, mouseY);

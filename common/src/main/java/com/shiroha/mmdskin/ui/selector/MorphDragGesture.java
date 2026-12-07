@@ -9,25 +9,33 @@ import com.shiroha.mmdskin.render.shader.MorphCenterOverlay.Marker;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.function.BiConsumer;
 import java.util.function.BiPredicate;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.Util;
 import net.minecraft.network.chat.Component;
 import net.minecraft.util.Mth;
 
 /** One visible surface and one weight per press. Shared by the editor and the stage. */
 public final class MorphDragGesture {
     private static final String LANG = "gui.mmdskin.model_morph.";
+    private static final long GUIDE_HOLD_MS = 1500;
+    private static final long GUIDE_FADE_MS = 500;
+    private static final int MAX_GUIDES = 6;
     private final Screen owner;
     public final MorphEditHistory history = new MorphEditHistory();
     private long nextHover, hoverGeneration;
     private double sampledX, sampledY;
     private List<Component> hoverNames = List.of();
     private List<Marker> centers = List.of();
+    private final Map<Long, Map<Integer, String>> guideNames = new HashMap<>();
+    private long guideStarted = -1;
     private final List<Direction> candidates = new ArrayList<>();
     private boolean active, pending, released, awaitingPermission;
     private double startX, startY, x, y;
@@ -88,19 +96,92 @@ public final class MorphDragGesture {
         return result;
     }
 
-    public void drawCenters(GuiGraphics graphics, boolean enabled, long model, BiPredicate<Integer, Integer> inViewport) {
-        centers = MorphCenterOverlay.nextFrame(owner, enabled, model).stream()
-                .filter(marker -> inViewport.test(marker.x(), marker.y())).toList();
-        for (Marker marker : centers) {
-            int left = marker.x(), top = marker.y();
-            graphics.fill(left - 2, top - 2, left + 3, top + 3, 0xdd132736);
-            graphics.fill(left - 1, top - 1, left + 2, top + 2, 0xff68ccff);
+    public void drawCenters(GuiGraphics graphics, Font font, boolean enabled, long model, int mouseX, int mouseY,
+                            BiPredicate<Integer, Integer> inViewport) {
+        if (!enabled) {
+            hideCenters();
+            return;
+        }
+        long now = Util.getMillis();
+        if (guideStarted < 0) guideStarted = now;
+        int alpha = guideAlpha(now - guideStarted);
+        var available = MorphCenterOverlay.nextFrame(owner, alpha >= 4, model);
+        if (available.isEmpty()) {
+            centers = List.of();
+            return;
+        }
+        var labels = new ArrayList<Guide>();
+        var candidates = available.stream()
+                .filter(marker -> inViewport.test(marker.x(), marker.y()))
+                .sorted(Comparator.comparingDouble((Marker marker) -> Math.hypot(marker.x() - mouseX, marker.y() - mouseY))
+                        .thenComparingDouble(Marker::depth)).toList();
+        for (Marker marker : candidates) {
+            if (labels.size() >= MAX_GUIDES) break;
+            if (labels.stream().anyMatch(guide -> Math.abs(guide.marker.x() - marker.x()) <= 5
+                    && Math.abs(guide.marker.y() - marker.y()) <= 5)) continue;
+            String name = guideNames.computeIfAbsent(marker.model(), key -> new HashMap<>())
+                    .computeIfAbsent(marker.morph(), key -> NativeFunc.GetInst().GetMorphName(marker.model(), key));
+            if (name == null || name.isBlank()) continue;
+            String text = font.plainSubstrByWidth(name, Math.max(0, Math.min(120, owner.width - 16)));
+            if (text.isBlank()) continue;
+            var guide = placeGuide(marker, text, font.width(text) + 8, font.lineHeight + 6, inViewport, labels);
+            if (guide != null) labels.add(guide);
+        }
+        centers = candidates.stream().filter(marker -> labels.stream().anyMatch(guide ->
+                guide.marker.model() == marker.model() && Math.abs(guide.marker.x() - marker.x()) <= 5
+                        && Math.abs(guide.marker.y() - marker.y()) <= 5)).toList();
+        for (Guide guide : labels) guide.draw(graphics, font, alpha);
+    }
+
+    static int guideAlpha(long age) {
+        return (int) (255 * Mth.clamp((GUIDE_HOLD_MS + GUIDE_FADE_MS - age) / (double) GUIDE_FADE_MS, 0, 1));
+    }
+
+    private Guide placeGuide(Marker marker, String text, int width, int height,
+                             BiPredicate<Integer, Integer> inViewport, List<Guide> occupied) {
+        boolean preferRight = marker.x() <= owner.width / 2;
+        for (boolean right : new boolean[]{preferRight, !preferRight}) {
+            int left = right ? marker.x() + 14 : marker.x() - 14 - width;
+            for (int offset : new int[]{-height - 5, 6, -2 * height - 7, height + 8}) {
+                int top = marker.y() + offset;
+                var guide = new Guide(marker, text, left, top, left + width, top + height);
+                if (left < 2 || top < 2 || guide.right >= owner.width - 2 || guide.bottom >= owner.height - 2
+                        || !inViewport.test(left, top) || !inViewport.test(guide.right, top)
+                        || !inViewport.test(left, guide.bottom) || !inViewport.test(guide.right, guide.bottom)
+                        || occupied.stream().anyMatch(guide::overlaps)) continue;
+                return guide;
+            }
+        }
+        return null;
+    }
+
+    private record Guide(Marker marker, String name, int left, int top, int right, int bottom) {
+        boolean overlaps(Guide other) {
+            return left < other.right + 3 && right + 3 > other.left
+                    && top < other.bottom + 3 && bottom + 3 > other.top;
+        }
+
+        void draw(GuiGraphics graphics, Font font, int alpha) {
+            int color = alpha << 24 | 0xa7deee;
+            int anchorX = marker.x(), anchorY = marker.y();
+            int edgeX = left > anchorX ? left : right;
+            int elbow = (anchorX + edgeX) / 2;
+            int centerY = (top + bottom) / 2;
+            graphics.hLine(anchorX, elbow, anchorY, color);
+            graphics.vLine(elbow, Math.min(anchorY, centerY), Math.max(anchorY, centerY), color);
+            graphics.hLine(elbow, edgeX, centerY, color);
+            graphics.fill(anchorX - 1, anchorY - 1, anchorX + 2, anchorY + 2, color);
+            graphics.fill(left, top, right, bottom, (alpha * 4 / 5) << 24 | 0x132736);
+            graphics.fill(left, top, left + 1, bottom, color);
+            graphics.drawString(font, name, left + 4, top + 3, alpha << 24 | 0xf0f8fb, false);
         }
     }
 
     public void hideCenters() {
         MorphCenterOverlay.cancel(owner);
         centers = List.of();
+        guideNames.clear();
+        guideStarted = -1;
     }
 
     public void hover(GuiGraphics graphics, Font font, boolean enabled, long model, int x, int y) {
@@ -136,10 +217,6 @@ public final class MorphDragGesture {
                 long handle = hit.surface().model();
                 var keys = new LinkedHashSet<Integer>();
                 options.forEach(option -> keys.add(option.index()));
-                if (keys.isEmpty()) {
-                    int[] affected = NativeFunc.GetInst().GetTriangleMorphs(handle, hit.firstIndex(), hit.material());
-                    if (affected != null) for (int key : affected) keys.add(key);
-                }
                 hoverNames = names(handle, keys);
             })) nextHover = now + 125_000_000L;
         }
@@ -280,7 +357,8 @@ public final class MorphDragGesture {
     }
 
     public void cancel() {
-        hideCenters();
+        MorphCenterOverlay.cancel(owner);
+        centers = List.of();
         clearHover();
         if (active && selected != null && !(owner instanceof BodyInteractionScreen))
             NativeFunc.GetInst().SetModelMorphOverride(handle, selected.index, previousOverride);

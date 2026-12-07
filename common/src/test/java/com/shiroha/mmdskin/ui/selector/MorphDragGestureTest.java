@@ -10,6 +10,15 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class MorphDragGestureTest {
     @Test
+    void guidesHoldForOneAndAHalfSecondsAndFadeOverTheNextHalfSecond() {
+        assertEquals(255, MorphDragGesture.guideAlpha(0));
+        assertEquals(255, MorphDragGesture.guideAlpha(1500));
+        assertEquals(127, MorphDragGesture.guideAlpha(1750));
+        assertEquals(0, MorphDragGesture.guideAlpha(2000));
+        assertEquals(0, MorphDragGesture.guideAlpha(8000));
+    }
+
+    @Test
     void picksOnlyFeasibleDirectionsAndPrefersLocalKeyOnOverlap() {
         var show = new Direction(165, 1, 0, 35, 228);
         var group = new Direction(207, 0, 0, 35, 160);
