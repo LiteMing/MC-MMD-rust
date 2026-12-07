@@ -24,7 +24,8 @@ public final class ModelPartPicker {
             this(material,firstIndex,position,surface,null);
         }
     }
-    private record Request(Screen owner, long model, double x, double y, boolean withPosition, boolean morph, Consumer<Hit> callback) {}
+    private record Request(Screen owner, long model, double x, double y, boolean withPosition,
+                           boolean morph, boolean passive, Consumer<Hit> callback) {}
     private static Request pending;
     private static Hit closestMorph;
     private static int program;
@@ -57,11 +58,11 @@ public final class ModelPartPicker {
     private static boolean unavailable;
 
     public static void request(Screen owner, long model, double x, double y, Consumer<Hit> callback) {
-        pending = new Request(owner, model, x / owner.width, y / owner.height, false, false, callback);
+        pending = new Request(owner, model, x / owner.width, y / owner.height, false, false, false, callback);
     }
 
     public static void requestFocus(Screen owner, long model, double x, double y, Consumer<Vec3> focus) {
-        pending = new Request(owner, model, x / owner.width, y / owner.height, true, false, hit -> {
+        pending = new Request(owner, model, x / owner.width, y / owner.height, true, false, false, hit -> {
             if (hit != null && hit.position() != null) focus.accept(hit.position());
         });
     }
@@ -69,7 +70,7 @@ public final class ModelPartPicker {
     /** Model zero picks the frontmost visible eligible actor under the cursor. */
     public static void requestMorph(Screen owner, long model, double x, double y, Consumer<Hit> callback) {
         closestMorph = null;
-        pending = new Request(owner, model, x / owner.width, y / owner.height, false, true, callback);
+        pending = new Request(owner, model, x / owner.width, y / owner.height, false, true, false, callback);
     }
 
     public static boolean requestMorphHover(Screen owner, long model, double x, double y, Consumer<Hit> callback) {
@@ -80,10 +81,24 @@ public final class ModelPartPicker {
 
     /** The visible triangle and its world position must come from the same pixel. */
     public static boolean requestSurface(Screen owner, double x, double y, Consumer<Hit> callback) {
-        if (pending != null) return false;
-        closestMorph = null;
-        pending = new Request(owner, 0, x / owner.width, y / owner.height, true, true, callback);
+        if (pending != null && !pending.passive) return false;
+        requestSurfaceClick(owner, x, y, callback);
         return true;
+    }
+
+    public static void requestSurfaceClick(Screen owner, double x, double y, Consumer<Hit> callback) {
+        requestSurface(owner, x, y, false, callback);
+    }
+
+    public static boolean requestPullHover(Screen owner, double x, double y, Consumer<Hit> callback) {
+        if (pending != null) return false;
+        requestSurface(owner, x, y, true, callback);
+        return true;
+    }
+
+    private static void requestSurface(Screen owner, double x, double y, boolean passive, Consumer<Hit> callback) {
+        closestMorph = null;
+        pending = new Request(owner, 0, x / owner.width, y / owner.height, true, true, passive, callback);
     }
 
     /** Called by the GUI after world rendering, also handles a culled/unloaded target. */
@@ -122,7 +137,7 @@ public final class ModelPartPicker {
         boolean sample = false;
         if (screen instanceof com.shiroha.mmdskin.ui.selector.BodyInteractionScreen body) {
             if (!body.canPick(model)) return false;
-            sample = body.observeDraw(model);
+            sample = body.observeDraw(model) || body.requestsPullGuides(model);
         }
         return sample || (pending != null && (pending.model == model || pending.model == 0) && pending.owner == screen)
                 || (selectionOwner != null && selectedModel == model && selectionOwner == screen);
@@ -161,6 +176,7 @@ public final class ModelPartPicker {
                 ? pending : null;
         if (screen instanceof com.shiroha.mmdskin.ui.selector.BodyInteractionScreen body) {
             body.sampleDraw(model, positions, indexSize);
+            body.capturePullGuides(model, positions, indexSize, meshes, meshCount, alpha, view, projection);
         }
         boolean full = selectionOwner != null && selectionOwner == screen && selectedModel == model;
         if (request == null && !full) return;

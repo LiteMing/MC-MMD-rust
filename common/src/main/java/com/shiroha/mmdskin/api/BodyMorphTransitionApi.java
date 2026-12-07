@@ -166,6 +166,16 @@ public final class BodyMorphTransitionApi {
         return new BodyInteractionApi.PullFeedback(sample.attempt(), rule.change().morph(), rule.pullProgress(sample));
     }
 
+    static List<Rule> pullRules(UUID player, LivingEntity target, String model, int tick) {
+        if (BodyMorphProfiles.rules(model).isEmpty() || !model.equals(effectiveModel(target))) return List.of();
+        var weights = weights(target, model);
+        var arm = ARMS.get(target);
+        return BodyMorphProfiles.rules(model).stream().filter(rule -> rule.direction() != null
+                && rule.prerequisites(weights) && (rule.change() != null
+                    ? rule.change().applies(weights) && hasRequiredPose(player, target, model, tick, rule)
+                    : arm == null || arm.pose.actor.equals(player))).toList();
+    }
+
     /** Apply a datapack item-use transition to a sampled part and consume one from the selected slot. Server thread. */
     public static boolean useItem(ServerPlayer player, UUID targetId, String model, int slot, String material,
                                   String bone, int materialIndex, Point rest, Vec3 world) {

@@ -4,6 +4,7 @@ import com.shiroha.mmdskin.MmdSkin;
 import com.shiroha.mmdskin.api.BodyContactWatch;
 import com.shiroha.mmdskin.api.BodyInteractionApi;
 import com.shiroha.mmdskin.api.BodyInteractionApi.PullFeedback;
+import com.shiroha.mmdskin.api.BodyPullGuides;
 import com.shiroha.mmdskin.player.sync.PresentationAssetPacket;
 import com.shiroha.mmdskin.player.sync.PresentationAssetServer;
 import com.shiroha.mmdskin.player.sync.PresentationClient;
@@ -26,6 +27,7 @@ import net.minecraftforge.network.simple.SimpleChannel;
 public final class PresentationNetwork {
     private static final SimpleChannel BODY = channel("body_interaction_v3");
     private static final SimpleChannel BODY_WATCH = channel("body_contact_watch");
+    private static final SimpleChannel PULL_GUIDES = channel("body_pull_guides");
     private static final SimpleChannel CONTROL = channel("presentation");
     private static final SimpleChannel ASSETS = channel("presentation_assets");
     private static final SimpleChannel SCENE = channel("scene_layout");
@@ -42,6 +44,24 @@ public final class PresentationNetwork {
 
     public static void register() {
         BodyInteractionApi.configureEntityReach(Player::getEntityReach);
+        PULL_GUIDES.registerMessage(0, BodyPullGuides.Request.class, BodyPullGuides.Request::write,
+                BodyPullGuides.Request::read, (request, supplier) -> {
+                    var ctx = supplier.get();
+                    var sender = ctx.getSender();
+                    ctx.enqueueWork(() -> {
+                        var reply = BodyPullGuides.receive(sender, request);
+                        if (reply != null && sender.connection.connection.isConnected()) {
+                            PULL_GUIDES.send(PacketDistributor.PLAYER.with(() -> sender), reply);
+                        }
+                    });
+                    ctx.setPacketHandled(true);
+                }, Optional.of(NetworkDirection.PLAY_TO_SERVER));
+        PULL_GUIDES.registerMessage(1, BodyPullGuides.Reply.class, BodyPullGuides.Reply::write,
+                BodyPullGuides.Reply::read, (reply, supplier) -> {
+                    var ctx = supplier.get();
+                    ctx.enqueueWork(() -> com.shiroha.mmdskin.ui.selector.BodyInteractionScreen.receivePullGuides(reply));
+                    ctx.setPacketHandled(true);
+                }, Optional.of(NetworkDirection.PLAY_TO_CLIENT));
         BODY_WATCH.registerMessage(0, BodyContactWatch.Request.class, BodyContactWatch.Request::write,
                 BodyContactWatch.Request::read, (request, supplier) -> {
                     var ctx = supplier.get();
@@ -147,6 +167,12 @@ public final class PresentationNetwork {
     }
 
     public static void bindClient() {
+        com.shiroha.mmdskin.ui.selector.BodyInteractionScreen.bindPullGuides(request -> {
+            var connection = net.minecraft.client.Minecraft.getInstance().getConnection();
+            if (connection == null || !PULL_GUIDES.isRemotePresent(connection.getConnection())) return false;
+            PULL_GUIDES.sendToServer(request);
+            return true;
+        });
         com.shiroha.mmdskin.ui.selector.BodyInteractionScreen.bindContactWatch(request -> {
             var connection = net.minecraft.client.Minecraft.getInstance().getConnection();
             if (connection == null || !BODY_WATCH.isRemotePresent(connection.getConnection())) return false;

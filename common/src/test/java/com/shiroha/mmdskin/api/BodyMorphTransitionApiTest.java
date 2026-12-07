@@ -1,5 +1,8 @@
 package com.shiroha.mmdskin.api;
 
+import com.google.gson.JsonParser;
+import com.shiroha.mmdskin.api.BodyInteractionApi.Point;
+import com.shiroha.mmdskin.api.BodyInteractionApi.Sample;
 import com.shiroha.mmdskin.render.pipeline.BodyMorphTransitionClient;
 import io.netty.buffer.Unpooled;
 import java.util.ArrayList;
@@ -10,6 +13,7 @@ import java.util.UUID;
 import net.minecraft.SharedConstants;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.FriendlyByteBuf;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.Bootstrap;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
@@ -63,6 +67,58 @@ class BodyMorphTransitionApiTest {
         when(target.level()).thenReturn(level);
         when(target.getUUID()).thenReturn(uuid);
         return target;
+    }
+
+    @Test
+    void pullGuidesFollowUnlocksHeldPoseOwnershipAndCommittedVisibility() {
+        var profiles = new BodyMorphProfiles();
+        var json = JsonParser.parseString("""
+                {"models":["test model"],
+                 "parts":{"arm":{"bone":"Arm"},"coat":{"material":"Coat","material_index":7,
+                           "rest_min":[-2,10,-1],"rest_max":[2,15,1]}},
+                 "transitions":[
+                    {"id":"test:arm","gesture":"ctrl","part":"arm","direction":[0,1,0],"threshold":2,
+                     "hold_pose":{"root":"Arm","middle":"Elbow","tip":"Wrist","ticks":25}},
+                    {"id":"test:coat","gesture":"ctrl","part":"coat","direction":[0,1,0],"threshold":3,
+                     "requires_morphs":{"Loose":1},"requires_any_pose":["test:arm"],"set_morph":{"name":"Hide Coat"}}]}
+                """);
+        profiles.apply(Map.of(new ResourceLocation("test", "clothes"), json), null, null);
+        assertTrue(ModelStateApi.applyTypeRuleState(entity, new ModelStateApi.State(MODEL, "", true), "test"));
+        UUID actor = UUID.randomUUID(), other = UUID.randomUUID();
+        var rules = BodyMorphProfiles.rules(MODEL);
+        try {
+            assertEquals(List.of(rules.get(0)), BodyMorphTransitionApi.pullRules(actor, entity, MODEL, 10));
+            assertTrue(BodyMorphTransitionApi.setMorphWeight(entity, MODEL, "Loose", 1));
+            assertEquals(List.of(rules.get(0)), BodyMorphTransitionApi.pullRules(actor, entity, MODEL, 10));
+            var lift = new Sample(id,"pull","release",MODEL,"Skin","Arm","",0,0,null,null,null,-1,new Point(0,2,0));
+            BodyMorphTransitionApi.complete(actor, entity, UUID.randomUUID(), lift, 10, rules);
+            assertEquals(rules, BodyMorphTransitionApi.pullRules(actor, entity, MODEL, 11));
+            assertTrue(BodyMorphTransitionApi.pullRules(other, entity, MODEL, 11).isEmpty());
+            assertEquals(List.of(rules.get(0)), BodyMorphTransitionApi.pullRules(actor, entity, MODEL, 35));
+            var coat = new Sample(id,"pull","release",MODEL,"Coat","","",0,0,null,null,new Point(0,12,0),7,new Point(0,3,0));
+            BodyMorphTransitionApi.complete(actor, entity, UUID.randomUUID(), coat, 12, rules);
+            BodyMorphTransitionApi.complete(actor, entity, UUID.randomUUID(), lift, 13, rules);
+            assertEquals(List.of(rules.get(0)), BodyMorphTransitionApi.pullRules(actor, entity, MODEL, 14));
+        } finally {
+            ModelStateApi.clearTypeRuleState(entity);
+            profiles.apply(Map.of(), null, null);
+        }
+    }
+
+    @Test
+    void pullGuidePacketPreservesTheRuleSelectorsAndAuthoredDirection() {
+        var request = new BodyPullGuides.Request(42, id, MODEL);
+        var guide = new BodyPullGuides.Guide("Sleeve", "Sleeve.*", "Arm", 2,
+                new Point(-1, 0, -1), new Point(1, 2, 1), new Point(0, -1, 0), 2f);
+        var reply = new BodyPullGuides.Reply(request, List.of(guide));
+        var buffer = new FriendlyByteBuf(Unpooled.buffer());
+        try {
+            reply.write(buffer);
+            assertEquals(reply, BodyPullGuides.Reply.read(buffer));
+            assertFalse(buffer.isReadable());
+        } finally {
+            buffer.release();
+        }
     }
 
     @Test

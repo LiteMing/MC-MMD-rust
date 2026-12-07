@@ -4,6 +4,7 @@ import com.mojang.blaze3d.platform.InputConstants;
 import com.shiroha.mmdskin.NativeFunc;
 import com.shiroha.mmdskin.api.BodyContactWatch;
 import com.shiroha.mmdskin.api.BodyInteractionApi;
+import com.shiroha.mmdskin.api.BodyPullGuides;
 import com.shiroha.mmdskin.config.ConfigManager;
 import com.shiroha.mmdskin.api.BodyInteractionApi.Point;
 import com.shiroha.mmdskin.api.BodyInteractionApi.PullFeedback;
@@ -12,6 +13,7 @@ import com.shiroha.mmdskin.entity.ModelEntityTarget;
 import com.shiroha.mmdskin.entity.NearbyMmdEntities;
 import com.shiroha.mmdskin.player.render.ModelGrabController;
 import com.shiroha.mmdskin.render.backend.BaseModelInstance;
+import com.shiroha.mmdskin.render.material.SubMeshDrawHelper.AlphaResolver;
 import com.shiroha.mmdskin.render.scene.RenderScene;
 import com.shiroha.mmdskin.render.shader.ModelPartPicker;
 import com.shiroha.mmdskin.ui.CursorOnlyScreen;
@@ -31,6 +33,8 @@ import org.joml.Matrix4f;
 import org.joml.Vector2d;
 import org.joml.Vector3f;
 import java.util.UUID;
+import java.nio.ByteBuffer;
+import java.nio.FloatBuffer;
 import java.util.HashSet;
 import java.util.Set;
 import java.util.Map;
@@ -57,6 +61,12 @@ public final class BodyInteractionScreen extends CursorOnlyScreen implements Mod
         if (Minecraft.getInstance().screen instanceof BodyInteractionScreen body) body.onPullFeedback(feedback);
     }
 
+    public static void bindPullGuides(Predicate<BodyPullGuides.Request> send) { ClientPullGuides.bind(send); }
+
+    public static void receivePullGuides(BodyPullGuides.Reply reply) {
+        if (Minecraft.getInstance().screen instanceof BodyInteractionScreen body) body.pullGuides.accept(reply);
+    }
+
     private final Map<Long, ModelEntityTarget> nearby = new LinkedHashMap<>();
     private long handle;
     private ModelEntityTarget selection;
@@ -65,6 +75,7 @@ public final class BodyInteractionScreen extends CursorOnlyScreen implements Mod
     private final ClientLevel level;
     private final SkinEditorCamera camera;
     private final MorphDragGesture morph = new MorphDragGesture(this);
+    private final ClientPullGuides pullGuides = new ClientPullGuides(this);
     private final ContactAttempt attempt = new ContactAttempt();
     private final float[] matrix = new float[16];
     private Vector2d start, cursor;
@@ -465,7 +476,7 @@ public final class BodyInteractionScreen extends CursorOnlyScreen implements Mod
             attempt.begin();
             pulling = hasControlDown();
             start = cursor = ndc(x,y);
-            if (pulling) ModelPartPicker.requestMorph(this, 0, x, y, this::pickGrab);
+            if (pulling) ModelPartPicker.requestSurfaceClick(this, x, y, this::pickGrab);
             else ModelPartPicker.requestSurface(this, x, y, this::pickGrab);
         }
         return true;
@@ -501,11 +512,26 @@ public final class BodyInteractionScreen extends CursorOnlyScreen implements Mod
         if (!cursorOnly() && pullFeedback != null) drawPullOutline();
         boolean showMorphs = !cursorOnly() && minecraft.isWindowActive() && hasAltDown() && start == null;
         morph.drawGuides(gui, font, showMorphs, 0, x, y, (left, top) -> top >= 32);
+        pullGuides.draw(gui, font, showPullGuides(), nearby, x, y);
         if (cursorOnly()) return;
         if (selection != null) gui.drawString(font, selection.displayName(), 10, 10, 0xffffff);
         else gui.drawString(font, Component.translatable("key.mmdskin.body_interaction"), 10, 10, 0xffffff);
         if (contact != null) gui.drawString(font, Component.literal(String.join("  ", material, bone, contact.morph()).strip()), 10, 22, 0xffffff);
         morph.draw(gui, font);
+    }
+
+    private boolean showPullGuides() {
+        return !cursorOnly() && minecraft.isWindowActive() && hasControlDown() && !hasAltDown()
+                && start == null && !morph.active();
+    }
+
+    public boolean requestsPullGuides(long model) {
+        return showPullGuides() && pullGuides.requested(model);
+    }
+
+    public void capturePullGuides(long model, int positions, int indexSize, ByteBuffer meshes, int meshCount,
+                                  AlphaResolver alpha, FloatBuffer view, FloatBuffer projection) {
+        if (showPullGuides()) pullGuides.capture(model, positions, indexSize, meshes, meshCount, alpha, view, projection);
     }
 
     private void pickGrab(ModelPartPicker.Hit hit) {
@@ -723,6 +749,7 @@ public final class BodyInteractionScreen extends CursorOnlyScreen implements Mod
         lostGrab();
     }
     private void cancelGesture() {
+        pullGuides.stop();
         restoreActiveMorph();
         morph.cancel();
         ModelPartPicker.cancel(this);

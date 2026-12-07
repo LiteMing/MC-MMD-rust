@@ -79,8 +79,12 @@ public record MorphSurface(long model, float depth, Vector3f barycentric, Matrix
 
     public Vector2f screenTangent(float x, float y, float z, int width, int height) {
         var d = clipFromModel.transform(new Vector4f(x, y, z, 0));
-        float w = clipPoint.w;
-        return new Vector2f((d.x - clipPoint.x / w * d.w) * width / (2 * w),
-                -(d.y - clipPoint.y / w * d.w) * height / (2 * w));
+        return screenTangent(clipPoint, d, width, height);
+    }
+
+    public static Vector2f screenTangent(Vector4f origin, Vector4f direction, int width, int height) {
+        float w = origin.w;
+        return new Vector2f((direction.x - origin.x / w * direction.w) * width / (2 * w),
+                -(direction.y - origin.y / w * direction.w) * height / (2 * w));
     }
 }

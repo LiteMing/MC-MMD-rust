@@ -115,6 +115,18 @@ public class MmdSkinRegisterClient {
             ClientPlayNetworking.send(assets, out);
         });
         NETWORK_BINDINGS.register(MCinstance);
+        var guideChannel = com.shiroha.mmdskin.fabric.network.PresentationNetwork.PULL_GUIDES;
+        ClientPlayNetworking.registerGlobalReceiver(guideChannel, (client, handler, in, response) -> {
+            var reply = com.shiroha.mmdskin.api.BodyPullGuides.Reply.read(in);
+            client.execute(() -> com.shiroha.mmdskin.ui.selector.BodyInteractionScreen.receivePullGuides(reply));
+        });
+        com.shiroha.mmdskin.ui.selector.BodyInteractionScreen.bindPullGuides(request -> {
+            if (!ClientPlayNetworking.canSend(guideChannel)) return false;
+            var out = net.fabricmc.fabric.api.networking.v1.PacketByteBufs.create();
+            request.write(out);
+            ClientPlayNetworking.send(guideChannel, out);
+            return true;
+        });
         var watchChannel = com.shiroha.mmdskin.fabric.network.PresentationNetwork.BODY_WATCH;
         ClientPlayNetworking.registerGlobalReceiver(watchChannel, (client, handler, in, response) -> {
             var decision = com.shiroha.mmdskin.api.BodyContactWatch.Decision.read(in);
