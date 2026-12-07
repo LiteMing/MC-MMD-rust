@@ -64,6 +64,8 @@ public final class BodyInteractionScreen extends CursorOnlyScreen implements Mod
     private final float[] matrix = new float[16];
     private Vector2d start, cursor;
     private boolean pulling, released, waitForReleasePose, processedRelease;
+    private Point pull;
+    private boolean sampledPull;
     private Sample contact;
     private int lastSend, lastDraw;
     private boolean newStrokePoint;
@@ -466,7 +468,7 @@ public final class BodyInteractionScreen extends CursorOnlyScreen implements Mod
     @Override public void render(GuiGraphics gui, int x, int y, float tick) {
         ModelPartPicker.finishFrame(this);
         // A release may arrive before the first hit or while the target is culled.
-        if (released && !processedRelease) finishPhysicalGesture();
+        if (released && !processedRelease) finishPhysicalGesture(false);
         processedRelease = false;
         if (cursorOnly()) return;
         if (selection != null) gui.drawString(font, selection.displayName(), 10, 10, 0xffffff);
@@ -502,6 +504,18 @@ public final class BodyInteractionScreen extends CursorOnlyScreen implements Mod
     }
 
     public GrabHit grabHit() { return grab; }
+
+    public void samplePull(Point input) {
+        pull = input;
+        sampledPull = true;
+    }
+
+    public boolean isArmPull() {
+        if (selection == null) return false;
+        var snapshot = com.shiroha.mmdskin.render.pipeline.BodyMorphTransitionClient.get(selection.uuid(), selection.modelName());
+        var arm = snapshot == null ? null : snapshot.arm();
+        return arm != null && !arm.held() && arm.actor().equals(minecraft.player.getUUID()) && bone.equals(arm.grip());
+    }
 
     public void rejectStrokeHit() {
         if (sliding() && newStrokePoint) leaveSurface();
@@ -539,6 +553,8 @@ public final class BodyInteractionScreen extends CursorOnlyScreen implements Mod
         surface = null;
         grab = null;
         released = pulling = false;
+        pull = null;
+        sampledPull = false;
         waitForReleasePose = false;
     }
 
@@ -553,7 +569,7 @@ public final class BodyInteractionScreen extends CursorOnlyScreen implements Mod
         if (morphIndex >= 0) {
             float evaluated = NativeFunc.GetInst().GetMorphWeight(handle, morphIndex);
             record("adjust", contact.morph(), contact.fromWeight(), evaluated, null);
-            if (endMorphOnDraw) { endContact(); return; }
+            if (endMorphOnDraw) { endContact("release"); return; }
         } else if (surface != null) {
             var p = surface.surface().samplePosition(surface.firstIndex(), indexSize, positions);
             if (p.isFinite()) record(contact.gesture(), "", 0, 0, new Point(p.x, p.y, p.z));
@@ -587,10 +603,10 @@ public final class BodyInteractionScreen extends CursorOnlyScreen implements Mod
         boolean first = contact == null;
         Point origin = first ? point : contact.from();
         Point latest = origin == null ? null : point != null ? point : contact.to();
-        Vec3 hit = "stroke".equals(gesture) && surface != null ? surface.restPosition() : null;
+        Vec3 hit = surface == null || "adjust".equals(gesture) ? null : surface.restPosition();
         Point rest = hit == null ? null : new Point((float)hit.x, (float)hit.y, (float)hit.z);
         contact = new Sample(selection.uuid(),gesture,first ? "begin" : "update",clean(selection.modelName(),240),
-                material,bone,key,before,current,origin,latest,rest,hit == null ? -1 : surface.material());
+                material,bone,key,before,current,origin,latest,rest,hit == null ? -1 : surface.material(),pull);
         if (first) send("begin");
     }
     private static String clean(String s, int max) {
@@ -601,16 +617,21 @@ public final class BodyInteractionScreen extends CursorOnlyScreen implements Mod
         var c = contact;
         if (c == null || minecraft.player == null || minecraft.getConnection() == null) return;
         transport.accept(new Sample(c.npc(),c.gesture(),phase,c.model(),c.material(),c.bone(),c.morph(),
-                c.fromWeight(),c.weight(),c.from(),c.to(),c.rest(),c.materialIndex()));
+                c.fromWeight(),c.weight(),c.from(),c.to(),c.rest(),c.materialIndex(),pull));
         lastSend = minecraft.player.tickCount;
     }
     private void endContact() {
-        send("end");
+        endContact("end");
+    }
+    private void endContact(String phase) {
+        send(phase);
         contact = null;
         morphIndex = -1;
         endMorphOnDraw = false;
     }
     @Override public void finishModelDrag() {
+        boolean sampled = sampledPull;
+        sampledPull = false;
         if (!released) return;
         processedRelease = true;
         // Let the renderer publish the last drag preview before detaching the cloth.
@@ -618,10 +639,11 @@ public final class BodyInteractionScreen extends CursorOnlyScreen implements Mod
             waitForReleasePose = false;
             return;
         }
-        finishPhysicalGesture();
+        finishPhysicalGesture(sampled);
     }
 
-    private void finishPhysicalGesture() {
+    private void finishPhysicalGesture(boolean sampled) {
+        if (pulling && sampled) endContact("release");
         if (pulling) ModelGrabController.finishClay(handle);
         else ModelGrabController.clear();
         lostGrab();
@@ -636,6 +658,8 @@ public final class BodyInteractionScreen extends CursorOnlyScreen implements Mod
         surface = null;
         grab = null;
         pulling = released = false;
+        pull = null;
+        sampledPull = false;
         waitForReleasePose = processedRelease = false;
         bone = material = "";
         selection = null;
@@ -644,7 +668,7 @@ public final class BodyInteractionScreen extends CursorOnlyScreen implements Mod
     }
 
     private void restoreActiveMorph() {
-        if (morphIndex >= 0 && !endMorphOnDraw) {
+        if (morphIndex >= 0) {
             NativeFunc.GetInst().SetModelMorphOverride(handle, morphIndex, previousMorphOverride);
         }
     }

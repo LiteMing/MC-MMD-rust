@@ -2570,6 +2570,28 @@ pub extern "system" fn Java_com_shiroha_mmdskin_NativeFunc_SetModelMorphPreview(
 }
 
 #[no_mangle]
+pub extern "system" fn Java_com_shiroha_mmdskin_NativeFunc_SetBodyArmTarget(
+    mut env: JNIEnv, _class: JClass, handle: jlong, upper: JString, elbow: JString, wrist: JString,
+    x: jfloat, y: jfloat, z: jfloat,
+) {
+    let Ok(upper) = env.get_string(&upper).map(|name| name.to_string_lossy().into_owned()) else { return };
+    let Ok(elbow) = env.get_string(&elbow).map(|name| name.to_string_lossy().into_owned()) else { return };
+    let Ok(wrist) = env.get_string(&wrist).map(|name| name.to_string_lossy().into_owned()) else { return };
+    if let Some(model) = MODELS.read().unwrap().get(&handle) {
+        model.lock().unwrap().set_body_arm_target(Some([&upper, &elbow, &wrist]), Vec3::new(x, y, z));
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_shiroha_mmdskin_NativeFunc_ClearBodyArmTarget(
+    _env: JNIEnv, _class: JClass, handle: jlong,
+) {
+    if let Some(model) = MODELS.read().unwrap().get(&handle) {
+        model.lock().unwrap().set_body_arm_target(None, Vec3::ZERO);
+    }
+}
+
+#[no_mangle]
 pub extern "system" fn Java_com_shiroha_mmdskin_NativeFunc_CopySdefData(
     env: JNIEnv, _class: JClass, handle: jlong, buffer: JByteBuffer,
 ) -> jint {

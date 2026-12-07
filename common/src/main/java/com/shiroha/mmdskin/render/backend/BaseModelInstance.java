@@ -6,6 +6,9 @@ import com.shiroha.mmdskin.model.runtime.ModelInstance;
 import com.shiroha.mmdskin.render.scene.RenderScene;
 import com.shiroha.mmdskin.render.pipeline.LivingEntityModelStateHelper;
 import com.shiroha.mmdskin.render.pipeline.ModelMorphPreview;
+import com.shiroha.mmdskin.render.pipeline.BodyMorphTransitionClient;
+import com.shiroha.mmdskin.api.BodyMorphTransitionApi;
+import com.shiroha.mmdskin.NativeFunc;
 import com.shiroha.mmdskin.render.pipeline.RenderPerformanceProfiler;
 import com.shiroha.mmdskin.render.policy.WorldRenderPolicy;
 import com.shiroha.mmdskin.render.policy.RenderPriorityService;
@@ -80,6 +83,7 @@ public abstract class BaseModelInstance implements ModelInstance {
     private boolean interactivePmx;
     private boolean playerBonePoseNeedsUpdate;
     private ModelMorphPreview.Frame appliedMorphPreview = ModelMorphPreview.EMPTY;
+    private BodyMorphTransitionApi.Snapshot appliedBodyMorphs;
 
     protected long lastUpdateTime = -1;
     private long lastUpdateFrame = Long.MIN_VALUE;
@@ -413,9 +417,30 @@ public abstract class BaseModelInstance implements ModelInstance {
 
     public final void syncModelMorphPreview(LivingEntity entity) {
         ModelMorphPreview.Frame preview = ModelMorphPreview.frame(entity);
-        if (appliedMorphPreview == preview) return;
-        backendPort().setModelMorphPreview(model, preview.names(), preview.weights());
+        String modelId = playerPmxModelId == null || playerPmxModelId.isBlank() ? getModelName() : playerPmxModelId;
+        var snapshot = BodyMorphTransitionClient.get(entity.getUUID(), modelId);
+        if (appliedMorphPreview == preview && appliedBodyMorphs == snapshot) return;
+        var weights = snapshot == null ? java.util.Map.<String, Float>of() : snapshot.weights();
+        if (weights.isEmpty()) {
+            backendPort().setModelMorphPreview(model, preview.names(), preview.weights());
+        } else {
+            var resolved = new java.util.LinkedHashMap<String, Float>();
+            for (int i = 0; i < preview.names().length; i++) resolved.put(preview.names()[i], preview.weights()[i]);
+            resolved.putAll(weights);
+            var names = resolved.keySet().toArray(String[]::new);
+            var values = new float[names.length];
+            for (int i = 0; i < names.length; i++) values[i] = resolved.get(names[i]);
+            backendPort().setModelMorphPreview(model, names, values);
+        }
+        var arm = snapshot == null ? null : snapshot.arm();
+        var previousArm = appliedBodyMorphs == null ? null : appliedBodyMorphs.arm();
+        if (!java.util.Objects.equals(arm, previousArm)) {
+            if (arm == null) NativeFunc.GetInst().ClearBodyArmTarget(model);
+            else NativeFunc.GetInst().SetBodyArmTarget(model, arm.upper(), arm.elbow(), arm.wrist(),
+                    arm.offset().x(), arm.offset().y(), arm.offset().z());
+        }
         appliedMorphPreview = preview;
+        appliedBodyMorphs = snapshot;
     }
 
     private static boolean shouldDedupFrame(RenderScene context) {

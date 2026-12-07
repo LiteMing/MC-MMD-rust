@@ -3,6 +3,8 @@ package com.shiroha.mmdskin.forge.network;
 import com.shiroha.mmdskin.MmdSkin;
 import com.shiroha.mmdskin.api.DigitalHumanApi;
 import com.shiroha.mmdskin.api.ModelStateApi;
+import com.shiroha.mmdskin.api.BodyMorphTransitionApi;
+import com.shiroha.mmdskin.render.pipeline.BodyMorphTransitionClient;
 import com.shiroha.mmdskin.digitalhuman.DigitalHumanAction;
 import com.shiroha.mmdskin.digitalhuman.DigitalHumanClientController;
 import com.shiroha.mmdskin.api.ModelStateApi.State;
@@ -33,6 +35,9 @@ import net.minecraftforge.network.simple.SimpleChannel;
 public final class ModelStateNetwork {
     private static final String VERSION = "1";
     private static SimpleChannel channel;
+    private static SimpleChannel bodyMorphs;
+    private static final java.util.Map<LivingEntity, java.util.Set<ServerPlayer>> BODY_OBSERVERS =
+            new java.util.WeakHashMap<>();
 
     private ModelStateNetwork() {}
 
@@ -47,9 +52,18 @@ public final class ModelStateNetwork {
         channel.registerMessage(2, EntityModelBindingRequest.class,
                 EntityModelBindingRequest::encode, EntityModelBindingRequest::decode,
                 EntityModelBindingRequest::handle, Optional.of(NetworkDirection.PLAY_TO_SERVER));
+        bodyMorphs = NetworkRegistry.newSimpleChannel(new ResourceLocation(MmdSkin.MOD_ID, "body_morphs"), () -> VERSION,
+                NetworkRegistry.acceptMissingOr(VERSION), NetworkRegistry.acceptMissingOr(VERSION));
+        bodyMorphs.registerMessage(0, BodyMorphTransitionApi.Snapshot.class, BodyMorphTransitionApi.Snapshot::write,
+                BodyMorphTransitionApi.Snapshot::read, (snapshot, supplier) -> {
+                    var context = supplier.get();
+                    context.enqueueWork(() -> BodyMorphTransitionClient.receive(snapshot));
+                    context.setPacketHandled(true);
+                }, Optional.of(NetworkDirection.PLAY_TO_CLIENT));
         EntityModelBindingRequestService.setSender(ModelStateNetwork::sendEntityModelBindingRequest);
         ModelStateApi.bindTransport(ModelStateNetwork::broadcast);
         DigitalHumanApi.bindTransport(ModelStateNetwork::broadcastDigitalHuman);
+        BodyMorphTransitionApi.bindTransport(ModelStateNetwork::broadcastBodyMorphs);
         MinecraftForge.EVENT_BUS.addListener(ModelStateNetwork::entityJoined);
         MinecraftForge.EVENT_BUS.addListener(ModelStateNetwork::startTracking);
         MinecraftForge.EVENT_BUS.addListener(ModelStateNetwork::stopTracking);
@@ -58,6 +72,7 @@ public final class ModelStateNetwork {
         MinecraftForge.EVENT_BUS.addListener(ModelStateNetwork::playerChangedDimension);
         MinecraftForge.EVENT_BUS.addListener(ModelStateNetwork::playerRespawn);
         MinecraftForge.EVENT_BUS.addListener(ModelStateNetwork::playerClone);
+        MinecraftForge.EVENT_BUS.addListener((net.minecraftforge.event.server.ServerStoppedEvent event) -> BODY_OBSERVERS.clear());
     }
 
     private static void entityJoined(EntityJoinLevelEvent event) {
@@ -74,10 +89,16 @@ public final class ModelStateNetwork {
             for (DigitalHumanAction action : DigitalHumanApi.snapshotForNewObserver(target)) {
                 sendDigitalHuman(player, action);
             }
+            if (player.connection != null && bodyMorphs.isRemotePresent(player.connection.connection)) {
+                BODY_OBSERVERS.computeIfAbsent(target, entity -> new java.util.HashSet<>()).add(player);
+                syncBodyMorphs(player, target);
+            }
         }
     }
 
     private static void stopTracking(PlayerEvent.StopTracking event) {
+        var observers = BODY_OBSERVERS.get(event.getTarget());
+        if (observers != null) observers.remove(event.getEntity());
         if (event.getEntity() instanceof ServerPlayer player && event.getTarget() instanceof LivingEntity target
                 && ModelStateApi.getState(target) != null) {
             send(player, new Snapshot(target.getUUID(), null));
@@ -85,10 +106,13 @@ public final class ModelStateNetwork {
     }
 
     private static void entityLeft(EntityLeaveLevelEvent event) {
-        if (event.getLevel().isClientSide() && event.getEntity() instanceof LivingEntity entity) {
+        if (!(event.getEntity() instanceof LivingEntity entity)) return;
+        if (event.getLevel().isClientSide()) {
             ScriptedModelStateClient.clear(entity.getUUID());
             NpcSpeechPresentationController.removeEntity(entity.getUUID());
             EyeTrackingHelper.removeEntity(entity.getUUID());
+        } else {
+            BODY_OBSERVERS.remove(entity);
         }
     }
 
@@ -117,6 +141,7 @@ public final class ModelStateNetwork {
     }
 
     private static void syncSelf(ServerPlayer player) {
+        syncBodyMorphs(player, player);
         State state = ModelStateApi.getState(player);
         if (state != null) {
             send(player, new Snapshot(player.getUUID(), state));
@@ -124,6 +149,20 @@ public final class ModelStateNetwork {
         for (DigitalHumanAction action : DigitalHumanApi.snapshotForNewObserver(player)) {
             sendDigitalHuman(player, action);
         }
+    }
+
+    private static void syncBodyMorphs(ServerPlayer player, LivingEntity target) {
+        for (var snapshot : BodyMorphTransitionApi.snapshots(target)) sendBodyMorphs(player, snapshot);
+    }
+
+    private static void broadcastBodyMorphs(LivingEntity entity, BodyMorphTransitionApi.Snapshot snapshot) {
+        for (var player : BODY_OBSERVERS.getOrDefault(entity, java.util.Set.of())) sendBodyMorphs(player, snapshot);
+        if (entity instanceof ServerPlayer player) sendBodyMorphs(player, snapshot);
+    }
+
+    private static void sendBodyMorphs(ServerPlayer player, BodyMorphTransitionApi.Snapshot snapshot) {
+        if (player.connection != null && bodyMorphs.isRemotePresent(player.connection.connection))
+            bodyMorphs.send(PacketDistributor.PLAYER.with(() -> player), snapshot);
     }
 
     private static void broadcast(LivingEntity entity, State state) {

@@ -3,6 +3,8 @@ package com.shiroha.mmdskin.fabric.network;
 import com.shiroha.mmdskin.MmdSkin;
 import com.shiroha.mmdskin.api.DigitalHumanApi;
 import com.shiroha.mmdskin.api.ModelStateApi;
+import com.shiroha.mmdskin.api.BodyMorphTransitionApi;
+import com.shiroha.mmdskin.render.pipeline.BodyMorphTransitionClient;
 import com.shiroha.mmdskin.digitalhuman.DigitalHumanAction;
 import com.shiroha.mmdskin.digitalhuman.DigitalHumanClientController;
 import com.shiroha.mmdskin.api.ModelStateApi.State;
@@ -36,12 +38,15 @@ public final class ModelStateNetwork {
     public static final ResourceLocation DIGITAL_HUMAN_CHANNEL = new ResourceLocation(MmdSkin.MOD_ID, "digital_human");
     public static final ResourceLocation BIND_REQUEST_CHANNEL = new ResourceLocation(MmdSkin.MOD_ID, "model_state_bind_request");
 
+    private static final ResourceLocation BODY_MORPHS = new ResourceLocation(MmdSkin.MOD_ID, "body_morphs");
+
     private ModelStateNetwork() {}
 
     public static void registerServer() {
         MmdSkinCommandSuggestions.register();
         ModelStateApi.bindTransport(ModelStateNetwork::broadcast);
         DigitalHumanApi.bindTransport(ModelStateNetwork::broadcastDigitalHuman);
+        BodyMorphTransitionApi.bindTransport(ModelStateNetwork::broadcastBodyMorphs);
         ServerPlayNetworking.registerGlobalReceiver(BIND_REQUEST_CHANNEL, (server, player, handler, buf, responseSender) -> {
             int entityId = buf.readInt();
             UUID entityUuid = buf.readUUID();
@@ -66,6 +71,7 @@ public final class ModelStateNetwork {
                 for (DigitalHumanAction action : DigitalHumanApi.snapshotForNewObserver(living)) {
                     sendDigitalHuman(player, action);
                 }
+                syncBodyMorphs(player, living);
             }
         });
 
@@ -83,6 +89,10 @@ public final class ModelStateNetwork {
 
     @Environment(EnvType.CLIENT)
     public static void registerClient() {
+        ClientPlayNetworking.registerGlobalReceiver(BODY_MORPHS, (client, handler, buf, responseSender) -> {
+            var snapshot = BodyMorphTransitionApi.Snapshot.read(buf);
+            client.execute(() -> BodyMorphTransitionClient.receive(snapshot));
+        });
         EntityModelBindingRequestService.setSender(ModelStateNetwork::sendEntityModelBindingRequest);
         ClientPlayNetworking.registerGlobalReceiver(CHANNEL, (client, handler, buf, responseSender) -> {
             UUID entityId = buf.readUUID();
@@ -136,6 +146,7 @@ public final class ModelStateNetwork {
     }
 
     private static void syncSelf(ServerPlayer player) {
+        syncBodyMorphs(player, player);
         State state = ModelStateApi.getState(player);
         if (state != null) {
             send(player, player.getUUID(), state);
@@ -143,6 +154,24 @@ public final class ModelStateNetwork {
         for (DigitalHumanAction action : DigitalHumanApi.snapshotForNewObserver(player)) {
             sendDigitalHuman(player, action);
         }
+    }
+
+    private static void syncBodyMorphs(ServerPlayer player, LivingEntity target) {
+        for (var snapshot : BodyMorphTransitionApi.snapshots(target)) sendBodyMorphs(player, snapshot);
+    }
+
+    private static void broadcastBodyMorphs(LivingEntity entity, BodyMorphTransitionApi.Snapshot snapshot) {
+        for (ServerPlayer player : PlayerLookup.tracking(entity)) {
+            if (player != entity) sendBodyMorphs(player, snapshot);
+        }
+        if (entity instanceof ServerPlayer player) sendBodyMorphs(player, snapshot);
+    }
+
+    private static void sendBodyMorphs(ServerPlayer player, BodyMorphTransitionApi.Snapshot snapshot) {
+        if (!ServerPlayNetworking.canSend(player, BODY_MORPHS)) return;
+        FriendlyByteBuf out = PacketByteBufs.create();
+        snapshot.write(out);
+        ServerPlayNetworking.send(player, BODY_MORPHS, out);
     }
 
     private static void broadcast(LivingEntity entity, State state) {

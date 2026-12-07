@@ -681,6 +681,48 @@ impl VrIkSolver {
         }
     }
 
+    pub(crate) fn apply_body_interaction_arm(
+        &self,
+        bones: &mut BoneManager,
+        arm: usize,
+        elbow: usize,
+        wrist: usize,
+        displacement: Vec3,
+    ) {
+        let chain = LowerArmChain::from_bones(bones, elbow, wrist);
+        let origin = mat4_translation(bones.get_global_transform(arm));
+        let elbow_pos = mat4_translation(bones.get_global_transform(elbow));
+        let wrist_transform = bones.get_global_transform(wrist);
+        let upper = (elbow_pos - origin).length();
+        let lower = chain.total_length;
+        let desired = mat4_translation(wrist_transform) + displacement - origin;
+        if upper < 0.001 || lower < 0.001 || desired.length_squared() < 0.000001 {
+            return;
+        }
+        let forward = desired.normalize();
+        let distance = desired.length().clamp((upper - lower).abs() + 0.0001, upper + lower - 0.0001);
+        let along = ((upper * upper + distance * distance - lower * lower) / (2.0 * distance))
+            .clamp(-upper, upper);
+        let mut bend = (elbow_pos - origin).reject_from_normalized(forward);
+        if bend.length_squared() < 0.000001 {
+            bend = Vec3::NEG_Z.reject_from_normalized(forward);
+            if bend.length_squared() < 0.000001 {
+                bend = Vec3::Y.reject_from_normalized(forward);
+            }
+        }
+        let new_elbow = origin + forward * along
+            + bend.normalize_or_zero() * (upper * upper - along * along).max(0.0).sqrt();
+        let new_wrist = origin + forward * distance;
+        let targets = chain.target_positions(new_elbow, new_wrist);
+        let target = WristTarget {
+            position: new_wrist,
+            rotation: mat4_rotation(wrist_transform),
+            auto_wrist_offset_model: Vec3::ZERO,
+        };
+        self.apply_arm_result(bones, arm, origin, new_elbow, &chain, &targets, &target, 0.0, 1.0);
+        bones.update_transforms(false);
+    }
+
     fn apply_arm_result(
         &self,
         bones: &mut BoneManager,

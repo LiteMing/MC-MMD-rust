@@ -204,6 +204,7 @@ public final class ModelStateApi {
         if (!isSupportedTarget(from) || !isSupportedTarget(to)) {
             return;
         }
+        BodyMorphTransitionApi.copyPersistentState(from, to);
         BindingInfo info;
         String suppressed;
         synchronized (STATES) {
@@ -224,6 +225,7 @@ public final class ModelStateApi {
         if (!(entity instanceof LivingEntity living) || !(entity.level() instanceof ServerLevel)) {
             return;
         }
+        BodyMorphTransitionApi.writeToTag(living, root);
         BindingInfo info;
         String suppressed;
         synchronized (STATES) {
@@ -248,6 +250,7 @@ public final class ModelStateApi {
         if (!(entity instanceof LivingEntity living) || !(entity.level() instanceof ServerLevel)) {
             return;
         }
+        BodyMorphTransitionApi.readFromTag(living, root);
         State loaded = null;
         if (root.contains(NBT_KEY, Tag.TAG_COMPOUND)) {
             loaded = decodeState(root.getCompound(NBT_KEY));

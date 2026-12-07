@@ -17,7 +17,7 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerPlayer;
 
 public final class PresentationNetwork {
-    public static final ResourceLocation BODY = new ResourceLocation(MmdSkin.MOD_ID, "body_interaction");
+    public static final ResourceLocation BODY = new ResourceLocation(MmdSkin.MOD_ID, "body_interaction_v2");
     public static final ResourceLocation BODY_WATCH = new ResourceLocation(MmdSkin.MOD_ID, "body_contact_watch");
     public static final ResourceLocation CONTROL = new ResourceLocation(MmdSkin.MOD_ID, "presentation");
     public static final ResourceLocation ASSETS = new ResourceLocation(MmdSkin.MOD_ID, "presentation_assets");

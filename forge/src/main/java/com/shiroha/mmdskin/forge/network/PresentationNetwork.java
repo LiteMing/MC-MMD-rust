@@ -23,7 +23,7 @@ import net.minecraftforge.network.PacketDistributor;
 import net.minecraftforge.network.simple.SimpleChannel;
 
 public final class PresentationNetwork {
-    private static final SimpleChannel BODY = channel("body_interaction");
+    private static final SimpleChannel BODY = channel("body_interaction_v2");
     private static final SimpleChannel BODY_WATCH = channel("body_contact_watch");
     private static final SimpleChannel CONTROL = channel("presentation");
     private static final SimpleChannel ASSETS = channel("presentation_assets");

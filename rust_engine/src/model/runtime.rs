@@ -188,6 +188,7 @@ pub struct MmdModel {
     breast_physics: Option<BreastPhysics>,
     model_morph_overrides: Vec<(usize, f32)>,
     model_morph_preview: Vec<(usize, f32)>,
+    body_arm_target: Option<([usize; 3], Vec3)>,
     /// 离线构建的防穿模代理胶囊与顶点掩码数据
     anti_clipping: Option<AntiClippingData>,
     /// 离线构建的动态布料网格拓扑（用于 GPU XPBD 布料解算）
@@ -373,6 +374,7 @@ impl MmdModel {
             breast_physics: None,
             model_morph_overrides: Vec::new(),
             model_morph_preview: Vec::new(),
+            body_arm_target: None,
             anti_clipping: None,
             cloth_mesh: None,
             mesh_cloth_excluded_bones: std::collections::HashSet::new(),
@@ -2800,6 +2802,16 @@ impl MmdModel {
         self.model_morph_preview = weights;
     }
 
+    pub(crate) fn set_body_arm_target(&mut self, names: Option<[&str; 3]>, offset: Vec3) {
+        self.body_arm_target = names.filter(|_| offset.is_finite()).and_then(|[upper, elbow, wrist]| {
+            let upper = self.bone_manager.find_bone_by_name(upper)?;
+            let elbow = self.bone_manager.find_bone_by_name(elbow)?;
+            let wrist = self.bone_manager.find_bone_by_name(wrist)?;
+            (upper != elbow && elbow != wrist && self.bone_manager.is_in_chain(elbow, upper)
+                && self.bone_manager.is_in_chain(wrist, elbow)).then_some(([upper, elbow, wrist], offset))
+        });
+    }
+
     fn apply_model_morph_preview(&mut self) {
         for &(index, weight) in &self.model_morph_preview {
             self.morph_manager.set_animation_weight(index, weight);
@@ -2848,6 +2860,13 @@ impl MmdModel {
         let slope_ankles = self.apply_foot_terrain(elapsed);
         self.update_node_animation(false);
         self.apply_ankle_slopes(slope_ankles);
+        if !self.vr_enabled && self.player_ragdoll.is_none() {
+            if let Some(([upper, elbow, wrist], offset)) = self.body_arm_target {
+                self.vr_ik_solver.apply_body_interaction_arm(
+                    &mut self.bone_manager, upper, elbow, wrist, offset,
+                );
+            }
+        }
         self.clear_sole_penetration(slope_ankles);
 
         if self.vr_enabled {

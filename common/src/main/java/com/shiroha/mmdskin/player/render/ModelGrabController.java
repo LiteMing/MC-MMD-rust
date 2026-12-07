@@ -2,6 +2,7 @@ package com.shiroha.mmdskin.player.render;
 
 import com.mojang.blaze3d.platform.InputConstants;
 import com.shiroha.mmdskin.NativeFunc;
+import com.shiroha.mmdskin.api.BodyInteractionApi.Point;
 import com.shiroha.mmdskin.config.ModelConfigData.ArrangementAnchor;
 import com.shiroha.mmdskin.config.ModelConfigData.ClayStroke;
 import com.mojang.blaze3d.vertex.PoseStack;
@@ -398,6 +399,15 @@ public final class ModelGrabController {
             if (!clayDrag.offset.isFinite()) {
                 clear();
                 return;
+            }
+            if (editor instanceof BodyInteractionScreen body) {
+                Vector3d pull = modelFromWorld.transformDirection(new Vector3d(delta.x, delta.y, delta.z));
+                body.samplePull(new Point((float) pull.x, (float) pull.y, (float) pull.z));
+                if (body.isArmPull()) {
+                    nativeFunc.SetModelArrangementPreview(candidate.handle(), -1, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+                    held = candidate;
+                    return;
+                }
             }
             Vec3 contact = clayDrag.grab.contact();
             nativeFunc.SetModelArrangementPreview(candidate.handle(), candidate.bone(),

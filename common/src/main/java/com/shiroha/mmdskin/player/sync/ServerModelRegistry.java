@@ -23,6 +23,11 @@ public final class ServerModelRegistry {
         return STATES.get(owner);
     }
 
+    public static String modelName(UUID owner) {
+        var state = state(owner);
+        return state == null ? "" : state.modelName();
+    }
+
     static boolean tracking(UUID observer, UUID owner) {
         var watchers = WATCHERS.get(owner);
         return observer.equals(owner) || watchers != null && watchers.contains(observer);

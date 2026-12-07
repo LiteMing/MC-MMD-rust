@@ -33,12 +33,14 @@ public final class ScriptedModelStateClient {
     }
 
     public static void clear() {
+        com.shiroha.mmdskin.render.pipeline.BodyMorphTransitionClient.clear();
         STATES.clear();
         RECEIVED_STATES.clear();
     }
 
     public static void clear(UUID entity) {
         if (entity == null) return;
+        com.shiroha.mmdskin.render.pipeline.BodyMorphTransitionClient.clear(entity);
         STATES.remove(entity);
         RECEIVED_STATES.remove(entity);
     }
