@@ -188,17 +188,29 @@ public final class BodyMorphTransitionApi {
     }
 
     static List<BodyPullGuides.Candidate> pullRules(UUID player, LivingEntity target, String model, int tick) {
-        if (BodyMorphProfiles.rules(model).isEmpty() || !model.equals(effectiveModel(target))) return List.of();
+        var rules = BodyMorphProfiles.rules(model);
+        if (rules.isEmpty() || !model.equals(effectiveModel(target))) return List.of();
         var weights = weights(target, model);
+        var available = rules.stream().filter(rule -> rule.direction() != null
+                && BodyManipulationApi.allowsRule(player, target.getUUID(), model, rule)
+                && (rule.change() != null ? rule.change().applies(weights) : canUseArm(player, target, rule))).toList();
         var result = new ArrayList<BodyPullGuides.Candidate>();
-        for (Rule rule : BodyMorphProfiles.rules(model)) {
-            if (rule.direction() == null || !BodyManipulationApi.allowsRule(player, target.getUUID(), model, rule)) continue;
-            if (rule.change() != null && !rule.change().applies(weights)) continue;
-            if (rule.pose() != null && !canUseArm(player, target, rule)) continue;
+        for (Rule rule : available) {
             var missingMorph = rule.requiredMorphs().entrySet().stream()
                     .filter(entry -> weights.getOrDefault(entry.getKey(), 0f) < entry.getValue())
                     .map(Map.Entry::getKey).min(String::compareTo).orElse("");
-            result.add(new BodyPullGuides.Candidate(rule, missingMorph, !hasRequiredPose(player, target, model, tick, rule)));
+            var missingAction = missingMorph.isEmpty() ? "" : available.stream()
+                    .filter(source -> source.profile().equals(rule.profile()) && source.change() != null
+                            && source.change().morph().equals(missingMorph)
+                            && source.change().after() >= rule.requiredMorphs().get(missingMorph))
+                    .map(Rule::guideLabel).findFirst().orElse("");
+            var held = heldPoses(player, target, model, tick, rule);
+            boolean missingPose = !hasRequiredPose(rule, held);
+            var poseGuides = missingPose && missingMorph.isEmpty() ? available.stream()
+                    .filter(source -> source.profile().equals(rule.profile()) && rule.requiredPoses().contains(source.id())
+                            && source.prerequisites(weights) && held.stream().noneMatch(arm -> arm.rule.equals(source)))
+                    .toList() : List.<Rule>of();
+            result.add(new BodyPullGuides.Candidate(rule, missingMorph, missingAction, missingPose, poseGuides));
         }
         return result;
     }
@@ -263,24 +275,32 @@ public final class BodyMorphTransitionApi {
     }
 
     private static boolean hasRequiredPose(UUID player, LivingEntity target, String model, int tick, Rule rule) {
-        return rule.requiredPoses().isEmpty() || requiredArm(player, target, model, tick, rule) != null;
+        return hasRequiredPose(rule, heldPoses(player, target, model, tick, rule));
     }
 
-    private static ArmLease requiredArm(UUID player, LivingEntity target, String model, int tick, Rule rule) {
+    private static boolean hasRequiredPose(Rule rule, List<ArmLease> held) {
+        return rule.requiredPoses().isEmpty()
+                || (rule.requireAllPoses() ? held.size() == rule.requiredPoses().size() : !held.isEmpty());
+    }
+
+    private static List<ArmLease> heldPoses(UUID player, LivingEntity target, String model, int tick, Rule rule) {
+        if (rule.requiredPoses().isEmpty()) return List.of();
+        var rules = BodyMorphProfiles.rules(model);
         return ARMS.getOrDefault(target, Map.of()).values().stream().map(ArmSlot::held)
                 .filter(arm -> arm != null && tick < arm.expires && arm.pose.actor.equals(player) && arm.model.equals(model)
-                        && rule.requiredPoses().contains(arm.rule.id()) && BodyMorphProfiles.rules(model).contains(arm.rule))
-                .findFirst().orElse(null);
+                        && arm.rule.profile().equals(rule.profile()) && rule.requiredPoses().contains(arm.rule.id())
+                        && rules.contains(arm.rule) && arm.rule.prerequisites(weights(target, model))
+                        && BodyManipulationApi.allowsRule(player, target.getUUID(), model, arm.rule))
+                .limit(rule.requireAllPoses() ? rule.requiredPoses().size() : 1)
+                .toList();
     }
 
     private static void commitMorph(UUID player, LivingEntity target, UUID gesture, String model,
                                     String input, String material, String bone, int tick, Rule rule, ItemStack spent) {
         var change = rule.change();
+        var consumed = heldPoses(player, target, model, tick, rule);
         updateWeights(target, model, Map.of(change.morph(), change.after()));
-        if (!rule.requiredPoses().isEmpty()) {
-            ArmLease consumed = requiredArm(player, target, model, tick, rule);
-            if (consumed != null) filterArms(target, arm -> arm != consumed);
-        }
+        if (!consumed.isEmpty()) filterArms(target, arm -> !consumed.contains(arm));
         if (!spent.isEmpty()) spent.shrink(1);
         publish(target, model);
 
@@ -357,6 +377,7 @@ public final class BodyMorphTransitionApi {
                 var actor = server.getPlayerList().getPlayer(arm.pose.actor);
                 return actor == null || target.isRemoved() || server.getTickCount() >= arm.expires
                         || !BodyMorphProfiles.rules(arm.model).contains(arm.rule)
+                        || !arm.rule.prerequisites(weights(target, arm.model))
                         || !arm.model.equals(effectiveModel(target)) || !BodyInteractionApi.canReach(actor, target)
                         || !BodyInteractionApi.allowsServerContact(arm.pose.actor, target.getUUID());
             });

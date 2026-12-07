@@ -150,7 +150,7 @@ public final class BodyManipulationApi {
     private static void notifyClient(ServerPlayer player, Scope scope) {
         var request = new BodyPullGuides.Request(0, scope.target, scope.model);
         invalidation.accept(player, new BodyPullGuides.Reply(request, List.of(), deniedAlt(scope.player, scope.target, scope.model),
-                deniedPull(scope.player, scope.target, scope.model)));
+                deniedPull(scope.player, scope.target, scope.model), List.of()));
     }
 
     static void clear() { DENIED.clear(); }

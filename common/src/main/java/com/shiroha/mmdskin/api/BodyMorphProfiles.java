@@ -120,7 +120,7 @@ public class BodyMorphProfiles extends SimpleJsonResourceReloadListener {
     record Pose(String root, String middle, String tip, int holdTicks) {}
     record Rule(ResourceLocation profile, ResourceLocation id, Part part, Point direction, String inputMorph,
                 ResourceLocation inputItem, float threshold, boolean atMost, Change change, Map<String, Float> requiredMorphs,
-                Set<ResourceLocation> requiredPoses, Pose pose, String guideLabel) {
+                Set<ResourceLocation> requiredPoses, boolean requireAllPoses, Pose pose, String guideLabel) {
         boolean matches(Sample sample) {
             if (inputItem != null || part != null && !part.matches(sample)) return false;
             return direction == null ? "adjust".equals(sample.gesture()) && inputMorph.equals(sample.morph())
@@ -177,9 +177,13 @@ public class BodyMorphProfiles extends SimpleJsonResourceReloadListener {
             if (transitions.putIfAbsent(rule.id, rule) != null) throw invalid("Duplicate transition " + rule.id);
         }
         for (Rule rule : transitions.values()) {
+            var roots = new HashSet<String>();
             for (var poseId : rule.requiredPoses) {
                 Rule source = transitions.get(poseId);
                 if (source == null || source.pose == null) throw invalid("Unknown pose " + poseId + " for " + rule.id);
+                if (rule.requireAllPoses && !roots.add(source.pose.root())) {
+                    throw invalid("Required poses share an arm root for " + rule.id);
+                }
             }
         }
         return new Profile(Set.copyOf(models), List.copyOf(transitions.values()), Map.copyOf(parts));
@@ -216,8 +220,11 @@ public class BodyMorphProfiles extends SimpleJsonResourceReloadListener {
         GsonHelper.getAsJsonObject(json, "requires_morphs", new JsonObject()).entrySet().forEach(entry ->
                 requiredMorphs.put(name(entry.getKey()), weight(GsonHelper.convertToFloat(entry.getValue(), "weight"))));
         var requiredPoses = new HashSet<ResourceLocation>();
-        if (json.has("requires_any_pose")) {
-            for (var value : GsonHelper.getAsJsonArray(json, "requires_any_pose")) {
+        boolean requireAllPoses = json.has("requires_all_poses");
+        if (requireAllPoses && json.has("requires_any_pose")) throw invalid("Choose one pose requirement for " + id);
+        String poseField = requireAllPoses ? "requires_all_poses" : "requires_any_pose";
+        if (json.has(poseField)) {
+            for (var value : GsonHelper.getAsJsonArray(json, poseField)) {
                 requiredPoses.add(new ResourceLocation(GsonHelper.convertToString(value, "pose ID")));
             }
             if (requiredPoses.isEmpty()) throw invalid("Expected a pose prerequisite for " + id);
@@ -241,7 +248,7 @@ public class BodyMorphProfiles extends SimpleJsonResourceReloadListener {
         }
         String guideLabel = name(GsonHelper.getAsString(json, "guide_label", change == null ? pose.root() : change.morph()));
         return new Rule(profile, id, part, direction, inputMorph, inputItem, threshold, atMost, change,
-                Map.copyOf(requiredMorphs), Set.copyOf(requiredPoses), pose, guideLabel);
+                Map.copyOf(requiredMorphs), Set.copyOf(requiredPoses), requireAllPoses, pose, guideLabel);
     }
 
     private static Point direction(JsonObject json) {

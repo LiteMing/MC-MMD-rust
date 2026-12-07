@@ -6,6 +6,7 @@
   "gui.mmdskin.body.pull_away": "Pull away from camera",
   "gui.mmdskin.body.pull_toward": "Pull toward camera",
   "gui.mmdskin.body.pull_requires_morph": "%s · Adjust %s first",
+  "gui.mmdskin.body.pull_requires_action": "%s · First, %s",
   "gui.mmdskin.body.pull_requires_pose": "%s · Hold the required pose first",
   "gui.mmdskin.stage.pause": "Pause",
   "gui.mmdskin.stage.resume": "Resume",
