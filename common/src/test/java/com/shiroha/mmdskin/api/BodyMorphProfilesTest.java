@@ -61,6 +61,28 @@ class BodyMorphProfilesTest {
                 () -> BodyMorphProfiles.parse(PROFILE, JsonParser.parseString(unknown).getAsJsonObject()));
     }
 
+    @Test void pullOutlineSharesReleaseDirectionAndPrerequisites() {
+        var rules = BodyMorphProfiles.load(Map.of(PROFILE, JsonParser.parseString(JSON))).get("Model A");
+        var slide = rules.get(0);
+        var rest = new Point(-1, 2, 1);
+        var near = pull(new Point(0.9f, 1, -1.2f), rest, 7);
+        var ready = pull(new Point(1.2f, 1, -1.6f), rest, 7);
+        var weights = Map.of("Clasp", 0.25f, "Latch", 0.75f);
+
+        assertNull(BodyMorphProfiles.matchingRule(near, rules, weights, rule -> true, false));
+        assertEquals(slide, BodyMorphProfiles.matchingRule(near, rules, weights, rule -> true, true));
+        assertEquals(0.75f, slide.pullProgress(near), 0.00001f);
+        assertEquals(slide, BodyMorphProfiles.matchingRule(ready, rules, weights, rule -> true, false));
+        assertEquals(slide, BodyMorphProfiles.matchingRule(ready, rules, weights, rule -> true, true));
+        assertEquals(1.0f, slide.pullProgress(ready));
+        assertEquals(1.0f, slide.pullProgress(pull(new Point(3, 0, -4), rest, 7)));
+        assertEquals(0.0f, slide.pullProgress(pull(new Point(-3, 0, 4), rest, 7)));
+        assertEquals(0.0f, slide.pullProgress(pull(new Point(0, 3, 0), rest, 7)));
+        assertNull(BodyMorphProfiles.matchingRule(ready, rules, Map.of("Clasp", 0.25f), rule -> true, true));
+        assertNull(BodyMorphProfiles.matchingRule(ready, rules, Map.of("Latch", 0.75f), rule -> true, true));
+        assertNull(BodyMorphProfiles.matchingRule(ready, rules, weights, rule -> false, true));
+    }
+
     @Test void itemUseRequiresAReceiverAndCanRestoreAnExplicitZero() {
         var json = """
                 {

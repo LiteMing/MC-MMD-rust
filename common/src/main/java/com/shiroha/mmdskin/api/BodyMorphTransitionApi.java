@@ -75,16 +75,23 @@ public final class BodyMorphTransitionApi {
     static void complete(UUID player, LivingEntity target, UUID gesture, Sample sample, int tick, List<Rule> rules) {
         String model = sample.model();
         if (rules != BodyMorphProfiles.rules(model) || !model.equals(effectiveModel(target))) return;
-        var weights = weights(target, model);
-        for (Rule rule : rules) {
-            if (!rule.matches(sample) || !rule.crossed(sample) || !rule.prerequisites(weights)) continue;
-            if (rule.pose() != null) {
-                updateArm(player, target, gesture, sample, tick, rule, true);
-                return;
-            }
-            if (commitMorph(player, target, gesture, model, sample.gesture(), sample.material(), sample.bone(),
-                    tick, rule, weights, ItemStack.EMPTY)) return;
-        }
+        Rule rule = BodyMorphProfiles.matchingRule(sample, rules, weights(target, model),
+                candidate -> hasRequiredPose(player, target, model, tick, candidate), false);
+        if (rule == null) return;
+        if (rule.pose() != null) updateArm(player, target, gesture, sample, tick, rule, true);
+        else commitMorph(player, target, gesture, model, sample.gesture(), sample.material(), sample.bone(),
+                rule, ItemStack.EMPTY);
+    }
+
+    static BodyInteractionApi.PullFeedback pullFeedback(UUID player, LivingEntity target, Sample sample,
+                                                        int tick, List<Rule> rules) {
+        String model = sample.model();
+        if (sample.pull() == null || rules.isEmpty() || rules != BodyMorphProfiles.rules(model)
+                || !model.equals(effectiveModel(target))) return BodyInteractionApi.PullFeedback.clear(sample.attempt());
+        Rule rule = BodyMorphProfiles.matchingRule(sample, rules, weights(target, model),
+                candidate -> hasRequiredPose(player, target, model, tick, candidate), true);
+        if (rule == null || rule.change() == null) return BodyInteractionApi.PullFeedback.clear(sample.attempt());
+        return new BodyInteractionApi.PullFeedback(sample.attempt(), rule.change().morph(), rule.pullProgress(sample));
     }
 
     /** Apply a datapack item-use transition to a sampled part and consume one from the selected slot. Server thread. */
@@ -113,8 +120,9 @@ public final class BodyMorphTransitionApi {
         for (Rule rule : BodyMorphProfiles.rules(model)) {
             if (item.equals(rule.inputItem()) && rule.part().matches(material, bone, materialIndex, rest)
                     && rule.prerequisites(weights)
-                    && commitMorph(player.getUUID(), target, UUID.randomUUID(), model, "item_use", material, bone,
-                        tick, rule, weights, stack)) {
+                    && rule.change().applies(weights)
+                    && hasRequiredPose(player.getUUID(), target, model, tick, rule)) {
+                commitMorph(player.getUUID(), target, UUID.randomUUID(), model, "item_use", material, bone, rule, stack);
                 player.inventoryMenu.broadcastChanges();
                 return true;
             }
@@ -122,21 +130,20 @@ public final class BodyMorphTransitionApi {
         return false;
     }
 
-    private static boolean commitMorph(UUID player, LivingEntity target, UUID gesture, String model,
-                                       String input, String material, String bone, int tick, Rule rule,
-                                       Map<String, Float> weights, ItemStack spent) {
-        var change = rule.change();
-        if (!change.applies(weights)) return false;
-        boolean needsPose = !rule.requiredPoses().isEmpty();
+    private static boolean hasRequiredPose(UUID player, LivingEntity target, String model, int tick, Rule rule) {
+        if (rule.requiredPoses().isEmpty()) return true;
         ArmLease arm = ARMS.get(target);
-        if (needsPose && (arm == null || !arm.pose.held || tick >= arm.expires
-                || !arm.pose.actor.equals(player) || !arm.model.equals(model)
-                || !rule.requiredPoses().contains(arm.rule.id()) || !BodyMorphProfiles.rules(model).contains(arm.rule)))
-            return false;
+        return arm != null && arm.pose.held && tick < arm.expires
+                && arm.pose.actor.equals(player) && arm.model.equals(model)
+                && rule.requiredPoses().contains(arm.rule.id()) && BodyMorphProfiles.rules(model).contains(arm.rule);
+    }
 
+    private static void commitMorph(UUID player, LivingEntity target, UUID gesture, String model,
+                                    String input, String material, String bone, Rule rule, ItemStack spent) {
+        var change = rule.change();
         MORPHS.computeIfAbsent(target, entity -> new HashMap<>())
                 .computeIfAbsent(model, key -> new LinkedHashMap<>()).put(change.morph(), change.after());
-        if (needsPose) ARMS.remove(target);
+        if (!rule.requiredPoses().isEmpty()) ARMS.remove(target);
         if (!spent.isEmpty()) spent.shrink(1);
         publish(target, model);
 
@@ -155,7 +162,6 @@ public final class BodyMorphTransitionApi {
             try { listener.accept(event); }
             catch (RuntimeException error) { LogManager.getLogger().warn("Body morph transition listener failed", error); }
         }
-        return true;
     }
 
     static void preview(UUID actor, LivingEntity target, UUID gesture, Sample sample, int tick, List<Rule> rules) {

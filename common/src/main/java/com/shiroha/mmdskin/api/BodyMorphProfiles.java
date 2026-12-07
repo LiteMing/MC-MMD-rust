@@ -12,6 +12,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Predicate;
 import java.util.regex.Pattern;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.packs.resources.ResourceManager;
@@ -36,6 +37,25 @@ public class BodyMorphProfiles extends SimpleJsonResourceReloadListener {
 
     static List<Rule> rules(String model) {
         return rules.getOrDefault(model, List.of());
+    }
+
+    static Rule matchingRule(Sample sample, List<Rule> rules, Map<String, Float> weights,
+                             Predicate<Rule> hasRequiredPose, boolean includeBelowThreshold) {
+        Rule nearest = null;
+        float progress = 0;
+        for (Rule rule : rules) {
+            if (!rule.matches(sample) || !rule.prerequisites(weights)
+                    || rule.change() != null && (!rule.change().applies(weights) || !hasRequiredPose.test(rule))) continue;
+            if (rule.crossed(sample)) return rule;
+            if (includeBelowThreshold && rule.change() != null) {
+                float candidate = rule.pullProgress(sample);
+                if (candidate > progress) {
+                    progress = candidate;
+                    nearest = rule;
+                }
+            }
+        }
+        return nearest;
     }
 
     static Map<String, List<Rule>> load(Map<ResourceLocation, JsonElement> data) {
@@ -90,8 +110,17 @@ public class BodyMorphProfiles extends SimpleJsonResourceReloadListener {
 
         boolean crossed(Sample sample) {
             if (direction == null) return atMost ? sample.weight() <= threshold : sample.weight() >= threshold;
-            Point pull = sample.pull();
-            return direction.x() * pull.x() + direction.y() * pull.y() + direction.z() * pull.z() >= threshold;
+            return pullDistance(sample.pull()) >= threshold;
+        }
+
+        private float pullDistance(Point pull) {
+            return direction.x() * pull.x() + direction.y() * pull.y() + direction.z() * pull.z();
+        }
+
+        float pullProgress(Sample sample) {
+            float distance = pullDistance(sample.pull());
+            if (distance >= threshold) return 1.0f;
+            return Math.max(0, Math.min(Math.nextDown(1.0f), distance / threshold));
         }
 
         boolean prerequisites(Map<String, Float> weights) {

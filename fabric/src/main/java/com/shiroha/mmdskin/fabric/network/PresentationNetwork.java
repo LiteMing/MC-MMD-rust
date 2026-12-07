@@ -17,7 +17,7 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerPlayer;
 
 public final class PresentationNetwork {
-    public static final ResourceLocation BODY = new ResourceLocation(MmdSkin.MOD_ID, "body_interaction_v2");
+    public static final ResourceLocation BODY = new ResourceLocation(MmdSkin.MOD_ID, "body_interaction_v3");
     public static final ResourceLocation BODY_WATCH = new ResourceLocation(MmdSkin.MOD_ID, "body_contact_watch");
     public static final ResourceLocation CONTROL = new ResourceLocation(MmdSkin.MOD_ID, "presentation");
     public static final ResourceLocation ASSETS = new ResourceLocation(MmdSkin.MOD_ID, "presentation_assets");
@@ -37,8 +37,13 @@ public final class PresentationNetwork {
             }
         });
         ServerPlayNetworking.registerGlobalReceiver(BODY, (server, player, handler, in, response) -> {
-            var sample = com.shiroha.mmdskin.api.BodyInteractionApi.Sample.read(in);
-            server.execute(() -> com.shiroha.mmdskin.api.BodyInteractionApi.receive(player, sample));
+            var sample = BodyInteractionApi.Sample.read(in);
+            server.execute(() -> BodyInteractionApi.receive(player, sample, feedback -> {
+                if (!handler.isAcceptingMessages() || !ServerPlayNetworking.canSend(player, BODY)) return;
+                var out = PacketByteBufs.create();
+                feedback.write(out);
+                ServerPlayNetworking.send(player, BODY, out);
+            }));
         });
         ServerTickEvents.END_SERVER_TICK.register(com.shiroha.mmdskin.api.BodyInteractionApi::tick);
         ServerLifecycleEvents.SERVER_STOPPED.register(server -> com.shiroha.mmdskin.api.BodyInteractionApi.clear());

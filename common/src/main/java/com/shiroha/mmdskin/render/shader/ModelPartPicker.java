@@ -31,9 +31,12 @@ public final class ModelPartPicker {
     private static Screen selectionOwner;
     private static long selectedModel;
     private static int selectedMaterial = -1, selectedMorph = -1;
-    private static int target, ids, depthBuffer, vao, widthPx, heightPx, depthFormat;
+    private static final PickBuffer PIXEL = new PickBuffer();
+    private static final PickBuffer OUTLINE = new PickBuffer();
+    private static int vao;
     private static int maskTexture, maskBuffer, outlineProgram;
     private static boolean captured;
+    private static boolean emptyMorphMask;
     private static int[] pendingMask;
 
     public static void select(Screen owner, long model, int material, int morph) {
@@ -43,6 +46,8 @@ public final class ModelPartPicker {
         }
         if (model != selectedModel || morph != selectedMorph || owner != selectionOwner) {
             pendingMask = morph < 0 ? null : com.shiroha.mmdskin.NativeFunc.GetInst().GetMorphTriangleMask(model, morph);
+            emptyMorphMask = pendingMask == null || java.util.Arrays.stream(pendingMask).noneMatch(value -> value != 0);
+            captured = false;
         }
         selectionOwner = owner;
         selectedModel = model;
@@ -104,7 +109,10 @@ public final class ModelPartPicker {
             selectedMaterial = selectedMorph = -1;
             pendingMask = null;
             captured = false;
-            releaseImages();
+            OUTLINE.release();
+            glDeleteTextures(maskTexture);
+            glDeleteBuffers(maskBuffer);
+            maskTexture = maskBuffer = 0;
         }
     }
 
@@ -148,11 +156,14 @@ public final class ModelPartPicker {
     public static void draw(long model, int positions, int reference, int uv, int indices, int indexSize, int indexType,
                             ModelMaterial[] materials, ByteBuffer meshes, int meshCount, AlphaResolver alpha,
                             FloatBuffer view, FloatBuffer projection) {
-        var request = pending != null && (pending.model == model || pending.model == 0) ? pending : null;
-        if (Minecraft.getInstance().screen instanceof com.shiroha.mmdskin.ui.selector.BodyInteractionScreen body) {
+        Screen screen = Minecraft.getInstance().screen;
+        var request = pending != null && pending.owner == screen && (pending.model == model || pending.model == 0)
+                ? pending : null;
+        if (screen instanceof com.shiroha.mmdskin.ui.selector.BodyInteractionScreen body) {
             body.sampleDraw(model, positions, indexSize);
-            if (request == null && selectionOwner == null) return;
         }
+        boolean full = selectionOwner != null && selectionOwner == screen && selectedModel == model;
+        if (request == null && !full) return;
         if (request != null && !request.morph) pending = null;
         Hit hit = null;
         if (program == 0 && !unavailable) {
@@ -160,7 +171,7 @@ public final class ModelPartPicker {
             unavailable = program == 0;
         }
         if (program != 0) {
-            hit = sample(request, model, positions, reference, uv, indices, indexSize, indexType,
+            hit = sample(request, full, model, positions, reference, uv, indices, indexSize, indexType,
                     materials, meshes, meshCount, alpha, view, projection);
         }
         if (request != null && request.morph) {
@@ -173,14 +184,14 @@ public final class ModelPartPicker {
         return current == null || hit.surface.depth() < current.surface.depth() ? hit : current;
     }
 
-    private static Hit sample(Request request, long model, int positions, int reference, int uv, int indices, int indexSize, int indexType,
+    private static Hit sample(Request request, boolean full, long model, int positions, int reference, int uv, int indices, int indexSize, int indexType,
                               ModelMaterial[] materials, ByteBuffer meshes, int meshCount, AlphaResolver alpha,
                               FloatBuffer view, FloatBuffer projection) {
         try (MemoryStack stack = MemoryStack.stackPush()) {
             var viewport = stack.mallocInt(4);
             glGetIntegerv(GL_VIEWPORT, viewport);
             int width = viewport.get(2), height = viewport.get(3);
-            boolean full = selectionOwner != null;
+            PickBuffer buffer = full ? OUTLINE : PIXEL;
             int px = request == null ? 0 : (int) Math.floor(request.x * width);
             int py = request == null ? 0 : height - 1 - (int) Math.floor(request.y * height);
             if (px < 0 || py < 0 || px >= width || py >= height) return null;
@@ -204,7 +215,7 @@ public final class ModelPartPicker {
                 packValues[i] = glGetInteger(packParams[i]);
                 glPixelStorei(packParams[i], 0);
             }
-            if (target == 0) { target = glGenFramebuffers(); vao = glGenVertexArrays(); }
+            if (vao == 0) vao = glGenVertexArrays();
             try {
                 glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
                 glBindFramebuffer(GL_READ_FRAMEBUFFER, draw);
@@ -217,8 +228,7 @@ public final class ModelPartPicker {
                     background = z.get(0);
                 }
                 int sourceFormat = full && draw != 0 ? sourceDepthFormat() : 0;
-                glBindFramebuffer(GL_FRAMEBUFFER, target);
-                resize(full ? width : 1, full ? height : 1, sourceFormat == 0 ? GL_DEPTH_COMPONENT32F : sourceFormat);
+                buffer.bind(full ? width : 1, full ? height : 1, sourceFormat == 0 ? GL_DEPTH_COMPONENT32F : sourceFormat);
                 if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) return null;
 
                 // Keep the original pixel footprint and derivatives, including for cutout textures.
@@ -237,7 +247,7 @@ public final class ModelPartPicker {
                     int x0 = viewport.get(0), y0 = viewport.get(1);
                     glBlitFramebuffer(x0, y0, x0 + width, y0 + height, 0, 0, width, height,
                             GL_DEPTH_BUFFER_BIT, GL_NEAREST);
-                    glBindFramebuffer(GL_READ_FRAMEBUFFER, target);
+                    glBindFramebuffer(GL_READ_FRAMEBUFFER, buffer.framebuffer);
                 }
                 glUseProgram(program);
                 glUniformMatrix4fv(glGetUniformLocation(program, "ModelView"), false, view);
@@ -265,7 +275,7 @@ public final class ModelPartPicker {
                     glUniform1i(indexLoc, first);
                     glDrawElements(GL_TRIANGLES, meshes.getInt(base + 8), indexType, (long) first * indexSize);
                 }
-                captured = full;
+                if (full) captured = true;
                 if (request == null) return null;
                 var id = stack.mallocInt(2);
                 glReadPixels(full ? px : 0, full ? py : 0, 1, 1, GL_RG_INTEGER, GL_INT, id);
@@ -344,29 +354,46 @@ public final class ModelPartPicker {
         return ToonMultisampleTarget.depthFormat(depth, type, stencil, bits);
     }
 
-    private static void resize(int w, int h, int format) {
-        if (w == widthPx && h == heightPx && depthFormat == format) return;
-        if (ids == 0) ids = glGenTextures();
-        glBindTexture(GL_TEXTURE_2D, ids);
-        int unpack = glGetInteger(GL_PIXEL_UNPACK_BUFFER_BINDING);
-        glBindBuffer(GL_PIXEL_UNPACK_BUFFER, 0);
-        glTexImage2D(GL_TEXTURE_2D, 0, GL_RG32I, w, h, 0, GL_RG_INTEGER, GL_INT, 0L);
-        glBindBuffer(GL_PIXEL_UNPACK_BUFFER, unpack);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, ids, 0);
-        if (depthBuffer == 0) depthBuffer = glGenRenderbuffers();
-        glBindRenderbuffer(GL_RENDERBUFFER, depthBuffer);
-        glRenderbufferStorage(GL_RENDERBUFFER, format, w, h);
-        depthFormat = format;
-        glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, depthBuffer);
-        widthPx = w;
-        heightPx = h;
+    private static final class PickBuffer {
+        int framebuffer, ids, depthBuffer, width, height, depthFormat;
+
+        void bind(int w, int h, int format) {
+            if (framebuffer == 0) framebuffer = glGenFramebuffers();
+            glBindFramebuffer(GL_FRAMEBUFFER, framebuffer);
+            if (w == width && h == height && depthFormat == format) return;
+            if (ids == 0) ids = glGenTextures();
+            glBindTexture(GL_TEXTURE_2D, ids);
+            int unpack = glGetInteger(GL_PIXEL_UNPACK_BUFFER_BINDING);
+            glBindBuffer(GL_PIXEL_UNPACK_BUFFER, 0);
+            glTexImage2D(GL_TEXTURE_2D, 0, GL_RG32I, w, h, 0, GL_RG_INTEGER, GL_INT, 0L);
+            glBindBuffer(GL_PIXEL_UNPACK_BUFFER, unpack);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+            glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, ids, 0);
+            if (depthBuffer == 0) depthBuffer = glGenRenderbuffers();
+            glBindRenderbuffer(GL_RENDERBUFFER, depthBuffer);
+            glRenderbufferStorage(GL_RENDERBUFFER, format, w, h);
+            glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, depthBuffer);
+            depthFormat = format;
+            width = w;
+            height = h;
+        }
+
+        void release() {
+            glDeleteTextures(ids);
+            glDeleteFramebuffers(framebuffer);
+            glDeleteRenderbuffers(depthBuffer);
+            framebuffer = ids = depthBuffer = width = height = depthFormat = 0;
+        }
     }
 
     // Draw in the GUI, after any shader pack's post-processing. The ID image includes
     // all visible layers of the model, so covered triangles cannot outline through it.
     public static void drawOutline(Screen owner) {
+        drawOutline(owner, 1.0f, 1.0f);
+    }
+
+    public static void drawOutline(Screen owner, float opacity, float radius) {
         if (!captured || owner != selectionOwner) return;
         captured = false;
         if (outlineProgram == 0) outlineProgram = ShaderCompiler.compileRenderProgram("""
@@ -383,6 +410,7 @@ public final class ModelPartPicker {
                 uniform isampler2D Ids;
                 uniform isamplerBuffer Mask;
                 uniform int Material, Morph, Radius;
+                uniform float Opacity;
                 bool selected(ivec2 p) {
                     if (any(lessThan(p,ivec2(0))) || any(greaterThanEqual(p,textureSize(Ids,0)))) return false;
                     ivec2 hit = texelFetch(Ids,p,0).rg;
@@ -396,13 +424,17 @@ public final class ModelPartPicker {
                     if (!selected(p)) discard;
                     ivec2 d = ivec2(Radius,0);
                     if (selected(p+d) && selected(p-d) && selected(p+d.yx) && selected(p-d.yx)) discard;
-                    color = vec4(0.18,0.62,1.0,1.0);
+                    color = vec4(0.18,0.62,1.0,Opacity);
                 }
                 """, "Model selection outline");
         if (outlineProgram == 0) return;
         int active = glGetInteger(GL_ACTIVE_TEXTURE), oldProgram = glGetInteger(GL_CURRENT_PROGRAM);
         int oldVao = glGetInteger(GL_VERTEX_ARRAY_BINDING);
         boolean depth = glIsEnabled(GL_DEPTH_TEST), cull = glIsEnabled(GL_CULL_FACE);
+        boolean blend = glIsEnabled(GL_BLEND);
+        int srcRgb = glGetInteger(GL_BLEND_SRC_RGB), dstRgb = glGetInteger(GL_BLEND_DST_RGB);
+        int srcAlpha = glGetInteger(GL_BLEND_SRC_ALPHA), dstAlpha = glGetInteger(GL_BLEND_DST_ALPHA);
+        int equationRgb = glGetInteger(GL_BLEND_EQUATION_RGB), equationAlpha = glGetInteger(GL_BLEND_EQUATION_ALPHA);
         glActiveTexture(GL_TEXTURE0);
         int oldIds = glGetInteger(GL_TEXTURE_BINDING_2D), sampler = glGetInteger(GL_SAMPLER_BINDING);
         glActiveTexture(GL_TEXTURE1);
@@ -421,22 +453,29 @@ public final class ModelPartPicker {
             }
             glBindTexture(GL_TEXTURE_BUFFER, maskTexture);
             glActiveTexture(GL_TEXTURE0);
-            glBindTexture(GL_TEXTURE_2D, ids);
+            glBindTexture(GL_TEXTURE_2D, OUTLINE.ids);
             glBindSampler(0,0);
             glUseProgram(outlineProgram);
             glUniform1i(glGetUniformLocation(outlineProgram,"Ids"),0);
             glUniform1i(glGetUniformLocation(outlineProgram,"Mask"),1);
-            glUniform1i(glGetUniformLocation(outlineProgram,"Morph"),selectedMorph);
+            glUniform1i(glGetUniformLocation(outlineProgram,"Morph"),emptyMorphMask && selectedMaterial >= 0 ? -1 : selectedMorph);
             glUniform1i(glGetUniformLocation(outlineProgram,"Material"),selectedMaterial);
-            glUniform1i(glGetUniformLocation(outlineProgram,"Radius"),Math.max(1, Math.round((float)widthPx / owner.width)));
+            glUniform1i(glGetUniformLocation(outlineProgram,"Radius"),Math.max(1, Math.round(radius * OUTLINE.width / owner.width)));
+            glUniform1f(glGetUniformLocation(outlineProgram,"Opacity"),opacity);
             glDisable(GL_DEPTH_TEST);
             glDisable(GL_CULL_FACE);
+            glEnable(GL_BLEND);
+            glBlendEquation(GL_FUNC_ADD);
+            glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
             glBindVertexArray(vao);
             glDrawArrays(GL_TRIANGLES,0,3);
         } finally {
             glBindVertexArray(oldVao);
             set(GL_DEPTH_TEST,depth);
             set(GL_CULL_FACE,cull);
+            glBlendEquationSeparate(equationRgb, equationAlpha);
+            glBlendFuncSeparate(srcRgb, dstRgb, srcAlpha, dstAlpha);
+            set(GL_BLEND, blend);
             glUseProgram(oldProgram);
             glActiveTexture(GL_TEXTURE1);
             glBindTexture(GL_TEXTURE_BUFFER,oldMask);
@@ -448,13 +487,12 @@ public final class ModelPartPicker {
     }
 
     private static void releaseImages() {
-        glDeleteTextures(ids);
+        PIXEL.release();
+        OUTLINE.release();
         glDeleteTextures(maskTexture);
         glDeleteBuffers(maskBuffer);
-        glDeleteFramebuffers(target);
-        glDeleteRenderbuffers(depthBuffer);
         glDeleteVertexArrays(vao);
-        ids = maskTexture = maskBuffer = target = depthBuffer = vao = widthPx = heightPx = 0;
+        maskTexture = maskBuffer = vao = 0;
     }
 
     private static void set(int cap, boolean enabled) {

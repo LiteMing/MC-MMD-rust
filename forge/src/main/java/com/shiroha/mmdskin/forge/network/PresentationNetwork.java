@@ -3,6 +3,7 @@ package com.shiroha.mmdskin.forge.network;
 import com.shiroha.mmdskin.MmdSkin;
 import com.shiroha.mmdskin.api.BodyContactWatch;
 import com.shiroha.mmdskin.api.BodyInteractionApi;
+import com.shiroha.mmdskin.api.BodyInteractionApi.PullFeedback;
 import com.shiroha.mmdskin.player.sync.PresentationAssetPacket;
 import com.shiroha.mmdskin.player.sync.PresentationAssetServer;
 import com.shiroha.mmdskin.player.sync.PresentationClient;
@@ -23,7 +24,7 @@ import net.minecraftforge.network.PacketDistributor;
 import net.minecraftforge.network.simple.SimpleChannel;
 
 public final class PresentationNetwork {
-    private static final SimpleChannel BODY = channel("body_interaction_v2");
+    private static final SimpleChannel BODY = channel("body_interaction_v3");
     private static final SimpleChannel BODY_WATCH = channel("body_contact_watch");
     private static final SimpleChannel CONTROL = channel("presentation");
     private static final SimpleChannel ASSETS = channel("presentation_assets");
@@ -59,9 +60,19 @@ public final class PresentationNetwork {
                 com.shiroha.mmdskin.api.BodyInteractionApi.Sample::write, com.shiroha.mmdskin.api.BodyInteractionApi.Sample::read,
                 (sample, supplier) -> {
                     var ctx = supplier.get();
-                    ctx.enqueueWork(() -> com.shiroha.mmdskin.api.BodyInteractionApi.receive(ctx.getSender(), sample));
+                    var sender = ctx.getSender();
+                    ctx.enqueueWork(() -> BodyInteractionApi.receive(sender, sample, feedback -> {
+                        if (sender.connection.connection.isConnected()) {
+                            BODY.send(PacketDistributor.PLAYER.with(() -> sender), feedback);
+                        }
+                    }));
                     ctx.setPacketHandled(true);
                 }, Optional.of(NetworkDirection.PLAY_TO_SERVER));
+        BODY.registerMessage(1, PullFeedback.class, PullFeedback::write, PullFeedback::read, (feedback, supplier) -> {
+            var ctx = supplier.get();
+            ctx.enqueueWork(() -> com.shiroha.mmdskin.ui.selector.BodyInteractionScreen.receivePullFeedback(feedback));
+            ctx.setPacketHandled(true);
+        }, Optional.of(NetworkDirection.PLAY_TO_CLIENT));
         SCENE.registerMessage(0, SceneEdit.class, (edit, out) -> out.writeUtf(edit.model(), 240),
                 in -> new SceneEdit(in.readUtf(240)), (edit, supplier) -> {
                     var ctx = supplier.get();

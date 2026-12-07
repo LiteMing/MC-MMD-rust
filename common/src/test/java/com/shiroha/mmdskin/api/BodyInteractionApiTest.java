@@ -1,6 +1,7 @@
 package com.shiroha.mmdskin.api;
 
 import com.shiroha.mmdskin.api.BodyInteractionApi.Point;
+import com.shiroha.mmdskin.api.BodyInteractionApi.PullFeedback;
 import com.shiroha.mmdskin.api.BodyInteractionApi.Sample;
 import io.netty.buffer.Unpooled;
 import java.util.UUID;
@@ -54,6 +55,31 @@ class BodyInteractionApiTest {
         assertEquals(18f, event.get("fromY"));
         assertEquals(17.75f, event.get("toY"));
         assertThrows(UnsupportedOperationException.class, () -> event.put("bone", "Other"));
+    }
+
+    @Test void pullFeedbackRoundTripsWithItsOwnContactAttempt() {
+        var begin = new Sample(npc, "pull", "begin", "Yuyuko", "Hat", "Head", "",
+                0, 0, hat, hat, null, -1, new Point(0, 0, 0), 29);
+        var update = new Sample(npc, "pull", "update", "Yuyuko", "Hat", "Head", "",
+                0, 0, hat, hat, null, -1, new Point(0, 1.5f, 0), 29);
+        var next = new Sample(npc, "pull", "begin", "Yuyuko", "Hat", "Head", "",
+                0, 0, hat, hat, null, -1, new Point(0, 0, 0), 30);
+        assertTrue(BodyInteractionApi.sameContact(begin, update));
+        assertFalse(BodyInteractionApi.sameContact(begin, next));
+        var progress = new PullFeedback(begin.attempt(), "Hidden", 0.75f);
+        var clear = PullFeedback.clear(begin.attempt());
+        var buffer = new FriendlyByteBuf(Unpooled.buffer());
+        try {
+            update.write(buffer);
+            progress.write(buffer);
+            clear.write(buffer);
+            assertEquals(update, Sample.read(buffer));
+            assertEquals(progress, PullFeedback.read(buffer));
+            assertEquals(clear, PullFeedback.read(buffer));
+            assertFalse(buffer.isReadable());
+        } finally {
+            buffer.release();
+        }
     }
 
     @Test void crossingActorsEndsTheOldGestureBeforeStartingTheNextEvenInOneServerTick() {

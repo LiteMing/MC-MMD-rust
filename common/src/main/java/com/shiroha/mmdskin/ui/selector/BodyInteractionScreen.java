@@ -6,6 +6,7 @@ import com.shiroha.mmdskin.api.BodyContactWatch;
 import com.shiroha.mmdskin.api.BodyInteractionApi;
 import com.shiroha.mmdskin.config.ConfigManager;
 import com.shiroha.mmdskin.api.BodyInteractionApi.Point;
+import com.shiroha.mmdskin.api.BodyInteractionApi.PullFeedback;
 import com.shiroha.mmdskin.api.BodyInteractionApi.Sample;
 import com.shiroha.mmdskin.entity.ModelEntityTarget;
 import com.shiroha.mmdskin.entity.NearbyMmdEntities;
@@ -52,6 +53,10 @@ public final class BodyInteractionScreen extends CursorOnlyScreen implements Mod
         if (Minecraft.getInstance().screen instanceof BodyInteractionScreen body) body.onContactWatch(decision);
     }
 
+    public static void receivePullFeedback(PullFeedback feedback) {
+        if (Minecraft.getInstance().screen instanceof BodyInteractionScreen body) body.onPullFeedback(feedback);
+    }
+
     private final Map<Long, ModelEntityTarget> nearby = new LinkedHashMap<>();
     private long handle;
     private ModelEntityTarget selection;
@@ -67,6 +72,9 @@ public final class BodyInteractionScreen extends CursorOnlyScreen implements Mod
     private Point pull;
     private boolean sampledPull;
     private Sample contact;
+    private PullFeedback pullFeedback;
+    private String outlinedMorph = "";
+    private int outlinedMorphIndex;
     private int lastSend, lastDraw;
     private boolean newStrokePoint;
     private ModelPartPicker.Hit surface;
@@ -479,6 +487,7 @@ public final class BodyInteractionScreen extends CursorOnlyScreen implements Mod
             }
             cursor = ndc(x,y);
             released = true;
+            clearPullOutline();
             waitForReleasePose = pulling;
         }
         return true;
@@ -489,6 +498,7 @@ public final class BodyInteractionScreen extends CursorOnlyScreen implements Mod
         // A release may arrive before the first hit or while the target is culled.
         if (released && !processedRelease) finishPhysicalGesture(false);
         processedRelease = false;
+        if (!cursorOnly() && pullFeedback != null) drawPullOutline();
         boolean showMorphs = !cursorOnly() && minecraft.isWindowActive() && hasAltDown() && start == null;
         morph.drawCenters(gui, font, showMorphs, 0, x, y, (left, top) -> top >= 32);
         if (cursorOnly()) return;
@@ -530,6 +540,42 @@ public final class BodyInteractionScreen extends CursorOnlyScreen implements Mod
     public void samplePull(Point input) {
         pull = input;
         sampledPull = true;
+    }
+
+    private void onPullFeedback(PullFeedback feedback) {
+        if (!pulling || released || contact == null || grab == null || feedback.attempt() != contact.attempt()) return;
+        float progress = feedback.progress();
+        if (feedback.morph().isEmpty() || !Float.isFinite(progress) || progress <= 0.5f) {
+            clearPullOutline();
+            return;
+        }
+        pullFeedback = feedback;
+    }
+
+    private void drawPullOutline() {
+        if (!pullFeedback.morph().equals(outlinedMorph)) {
+            outlinedMorph = pullFeedback.morph();
+            var nativeFunc = NativeFunc.GetInst();
+            long count = nativeFunc.GetMorphCount(handle);
+            outlinedMorphIndex = -1;
+            for (int i = 0; i < count; i++) {
+                if (outlinedMorph.equals(nativeFunc.GetMorphName(handle, i))) {
+                    outlinedMorphIndex = i;
+                    break;
+                }
+            }
+        }
+        ModelPartPicker.select(this, handle, grab.material(), outlinedMorphIndex);
+        boolean ready = pullFeedback.progress() >= 1.0f;
+        float strength = (Math.min(pullFeedback.progress(), 1.0f) - 0.5f) * 2.0f;
+        float opacity = strength * strength * (3.0f - 2.0f * strength);
+        ModelPartPicker.drawOutline(this, ready ? 1.0f : 0.8f * opacity, ready ? 2.0f : 1.0f);
+    }
+
+    private void clearPullOutline() {
+        if (pullFeedback != null) ModelPartPicker.clearSelection(this);
+        pullFeedback = null;
+        outlinedMorph = "";
     }
 
     public boolean isArmPull() {
@@ -633,7 +679,8 @@ public final class BodyInteractionScreen extends CursorOnlyScreen implements Mod
         Vec3 hit = surface == null ? null : surface.restPosition();
         Point rest = hit == null ? null : new Point((float)hit.x, (float)hit.y, (float)hit.z);
         contact = new Sample(selection.uuid(),gesture,first ? "begin" : "update",clean(selection.modelName(),240),
-                material,bone,key,before,current,origin,latest,rest,hit == null ? -1 : surface.material(),pull);
+                material,bone,key,before,current,origin,latest,rest,hit == null ? -1 : surface.material(),pull,
+                pulling ? contactAttempt() : 0);
         if (first) send("begin");
     }
     private static String clean(String s, int max) {
@@ -644,7 +691,7 @@ public final class BodyInteractionScreen extends CursorOnlyScreen implements Mod
         var c = contact;
         if (c == null || minecraft.player == null || minecraft.getConnection() == null) return;
         transport.accept(new Sample(c.npc(),c.gesture(),phase,c.model(),c.material(),c.bone(),c.morph(),
-                c.fromWeight(),c.weight(),c.from(),c.to(),c.rest(),c.materialIndex(),pull));
+                c.fromWeight(),c.weight(),c.from(),c.to(),c.rest(),c.materialIndex(),pull,c.attempt()));
         lastSend = minecraft.player.tickCount;
     }
     private void endContact() {
@@ -652,6 +699,7 @@ public final class BodyInteractionScreen extends CursorOnlyScreen implements Mod
     }
     private void endContact(String phase) {
         send(phase);
+        clearPullOutline();
         contact = null;
         morphIndex = -1;
         endMorphOnDraw = false;
