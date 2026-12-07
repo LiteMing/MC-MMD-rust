@@ -29,7 +29,7 @@ import net.minecraftforge.network.simple.SimpleChannel;
 public final class PresentationNetwork {
     private static final SimpleChannel BODY = channel("body_interaction_v5");
     private static final SimpleChannel BODY_WATCH = channel("body_contact_watch");
-    private static final SimpleChannel PULL_GUIDES = channel("body_pull_guides_v4");
+    private static final SimpleChannel PULL_GUIDES = channel("body_pull_guides_v5");
     private static final SimpleChannel CONTROL = channel("presentation");
     private static final SimpleChannel ASSETS = channel("presentation_assets");
     private static final SimpleChannel SCENE = channel("scene_layout");

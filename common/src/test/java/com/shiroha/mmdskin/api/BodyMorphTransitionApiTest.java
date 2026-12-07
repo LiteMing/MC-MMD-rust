@@ -344,13 +344,13 @@ class BodyMorphTransitionApiTest {
             when(entity.isAlive()).thenReturn(true);
             when(entity.getBoundingBox()).thenReturn(new AABB(0, 0, 0, 1, 2, 1));
             var request = new BodyPullGuides.Request(1, id, MODEL);
-            assertEquals(List.of("LeftWrist", "RightWrist"), BodyPullGuides.receive(observer, request)
-                    .poseGuides().stream().map(BodyPullGuides.PoseGuide::bone).toList());
+            var guides = BodyPullGuides.receive(observer, request).guides();
+            assertEquals(List.of("Hide Coat"), guides.stream().map(BodyPullGuides.Guide::label).toList());
+            assertEquals(List.of("LeftWrist", "RightWrist"), poseBones(guides));
             BodyMorphTransitionApi.complete(actor, entity, UUID.randomUUID(), left, 2, rules);
-            assertEquals(List.of("RightWrist"), BodyPullGuides.receive(observer, request)
-                    .poseGuides().stream().map(BodyPullGuides.PoseGuide::bone).toList());
+            assertEquals(List.of("RightWrist"), poseBones(BodyPullGuides.receive(observer, request).guides()));
             assertTrue(BodyManipulationApi.setPullAllowed("test:story", observer, entity, MODEL, "test:clothes", "right", false));
-            assertTrue(BodyPullGuides.receive(observer, request).poseGuides().isEmpty());
+            assertTrue(poseBones(BodyPullGuides.receive(observer, request).guides()).isEmpty());
             assertTrue(BodyManipulationApi.setPullAllowed("test:story", observer, entity, MODEL, "test:clothes", "right", true));
             UUID preview = UUID.randomUUID();
             BodyMorphTransitionApi.preview(actor, entity, preview, right, 3, rules);
@@ -362,30 +362,33 @@ class BodyMorphTransitionApiTest {
             assertFalse(BodyMorphTransitionApi.getMorphWeights(entity, MODEL).containsKey("Hide Coat"));
             BodyMorphTransitionApi.releaseArm(other, id);
             BodyMorphTransitionApi.complete(actor, entity, UUID.randomUUID(), right, 6, rules);
-            assertTrue(BodyPullGuides.receive(observer, request).poseGuides().isEmpty());
+            assertTrue(poseBones(BodyPullGuides.receive(observer, request).guides()).isEmpty());
             when(server.getTickCount()).thenReturn(27);
-            assertEquals(List.of("LeftWrist"), BodyPullGuides.receive(observer, request)
-                    .poseGuides().stream().map(BodyPullGuides.PoseGuide::bone).toList());
+            assertEquals(List.of("LeftWrist"), poseBones(BodyPullGuides.receive(observer, request).guides()));
             BodyMorphTransitionApi.complete(actor, entity, UUID.randomUUID(), left, 27, rules);
             BodyMorphTransitionApi.complete(actor, entity, UUID.randomUUID(), coat, 28, rules);
             assertEquals(1f, BodyMorphTransitionApi.getMorphWeights(entity, MODEL).get("Hide Coat"));
             assertTrue(sent.get(sent.size() - 1).arms().isEmpty());
-            assertTrue(BodyPullGuides.receive(observer, request).poseGuides().isEmpty());
+            assertTrue(BodyPullGuides.receive(observer, request).guides().isEmpty());
         } finally {
             ModelStateApi.clearTypeRuleState(entity);
             profiles.apply(Map.of(), null, null);
         }
     }
 
+    private static List<String> poseBones(List<BodyPullGuides.Guide> guides) {
+        return guides.stream().flatMap(guide -> guide.poseGuides().stream()).map(BodyPullGuides.PoseGuide::bone).toList();
+    }
+
     @Test
     void pullGuidePacketPreservesTheRuleSelectorsAndAuthoredDirection() {
         var request = new BodyPullGuides.Request(42, id, MODEL);
         var guide = new BodyPullGuides.Guide("Sleeve", "Sleeve.*", "Arm", 2,
-                new Point(-1, 0, -1), new Point(1, 2, 1), new Point(0, -1, 0), 2f, "Loosen", "Untie", false);
+                new Point(-1, 0, -1), new Point(1, 2, 1), new Point(0, -1, 0), 2f, "", "", true,
+                List.of(new BodyPullGuides.PoseGuide("RightWrist", new Point(0, 1, 0), 4.5f)));
         assertFalse(guide.ready());
         var reply = new BodyPullGuides.Reply(request, List.of(guide), java.util.Set.of("Locked"),
-                List.of(new BodyPullGuides.PartMask("Sleeve", "", 5, null, null)),
-                List.of(new BodyPullGuides.PoseGuide("Raise right hand", "RightWrist", new Point(0, 1, 0), 4.5f)));
+                List.of(new BodyPullGuides.PartMask("Sleeve", "", 5, null, null)));
         var buffer = new FriendlyByteBuf(Unpooled.buffer());
         try {
             reply.write(buffer);

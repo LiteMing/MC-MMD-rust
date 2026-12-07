@@ -40,7 +40,7 @@ import static org.lwjgl.opengl.GL33C.*;
 import static org.lwjgl.opengl.GL31C.GL_COPY_READ_BUFFER;
 import static org.lwjgl.opengl.GL42C.GL_COPY_READ_BUFFER_BINDING;
 
-/** Discovery anchors follow the posed mesh and prerequisite markers follow the live bones. */
+/** Discovery anchors follow the posed mesh. The hovered rule can also point to prerequisite bones. */
 final class ClientPullGuides {
     private static Predicate<Request> transport = request -> false;
     private static final long QUERY_INTERVAL = 350;
@@ -49,7 +49,6 @@ final class ClientPullGuides {
     private final BodyInteractionScreen owner;
     private final Map<Long, Target> targets = new LinkedHashMap<>();
     private final List<Cue> discovery = new ArrayList<>();
-    private final List<PoseCue> poses = new ArrayList<>();
     private long started, session, nextHover;
     private int sampleX, sampleY;
     private ModelPartPicker.Hit hover;
@@ -64,10 +63,6 @@ final class ClientPullGuides {
             if (!target.actor.uuid().equals(request.target()) || !target.actor.modelName().equals(request.model())) continue;
             if (request.session() != 0 && request.session() != target.request) continue;
             target.deniedAlt = reply.deniedAlt();
-            if (!target.poseGuides.equals(reply.poseGuides())) {
-                target.poseGuides = reply.poseGuides();
-                poses.clear();
-            }
             if (!target.rules.equals(reply.guides())) {
                 target.rules = reply.guides();
                 target.selectors = target.rules.stream().map(Selector::new).toList();
@@ -133,23 +128,14 @@ final class ClientPullGuides {
         });
     }
 
-    boolean requested(long handle, boolean showDiscovery) {
+    boolean requested(long handle) {
         var target = targets.get(handle);
-        return target != null && (showsPoses(target) || showDiscovery && discovers(target));
-    }
-
-    private boolean showsPoses(Target target) {
-        return !target.poseGuides.isEmpty() && owner.isPoseGuideTarget(target.actor);
-    }
-
-    private boolean discovers(Target target) {
-        return started != 0 && !target.selectors.isEmpty()
+        return started != 0 && target != null && !target.selectors.isEmpty()
                 && MorphDragGesture.guideAlpha(Util.getMillis() - started) >= 4;
     }
 
-    void draw(GuiGraphics graphics, Font font, boolean showDiscovery, boolean showPoses, int x, int y) {
-        if (!showDiscovery) {
-            if (showPoses) drawPoses(graphics);
+    void draw(GuiGraphics graphics, Font font, boolean enabled, int x, int y) {
+        if (!enabled) {
             stop();
             return;
         }
@@ -158,7 +144,8 @@ final class ClientPullGuides {
             started = now;
             session = BodyInteractionScreen.ContactAttempt.nextId();
         }
-        if (now >= nextHover || !near(x, y)) {
+        boolean atSample = x == sampleX && y == sampleY;
+        if (now >= nextHover || !atSample) {
             long expected = session;
             if (ModelPartPicker.requestPullHover(owner, x, y, hit -> {
                 if (session != expected) return;
@@ -172,34 +159,27 @@ final class ClientPullGuides {
         if (alpha >= 4) {
             for (Cue cue : discovery) {
                 if (current != null && current.arrow.near(cue.arrow.x, cue.arrow.y, 12)) continue;
-                if (poses.stream().anyMatch(pose -> pose.arrow.near(cue.arrow.x, cue.arrow.y, 12))) continue;
                 cue.arrow.draw(graphics, alpha, cue.guide.ready(), false);
             }
         }
         discovery.clear();
-        drawPoses(graphics);
-        var pose = poses.stream().filter(cue -> cue.arrow.near(x, y, 9)).findFirst().orElse(null);
-        if (current != null && pose == null) current.arrow.draw(graphics, 255, current.guide.ready(), false);
-        if (current != null || pose != null) {
-            String name = pose == null ? current.label() : pose.arrow.label(pose.label);
-            var at = pose == null ? current.arrow : pose.arrow;
-            long model = pose == null ? hover.surface().model() : pose.model;
-            var label = new MorphCallouts.Label(new Marker(model, 0, at.x, at.y, 0), name, font.width(name));
-            MorphCallouts.draw(graphics, font, MorphCallouts.layout(List.of(label), owner.width, owner.height,
-                    font.lineHeight + 6, (left, top) -> top >= 32));
+        if (current == null) return;
+        var surface = hover.surface();
+        if (atSample) {
+            for (Arrow arrow : poseArrows(surface, current.guide.poseGuides())) arrow.draw(graphics, 255, true, true);
         }
-        poses.clear();
-    }
-
-    private void drawPoses(GuiGraphics graphics) {
-        for (PoseCue cue : poses) cue.arrow.draw(graphics, 255, true, true);
+        var at = current.arrow;
+        at.draw(graphics, 255, current.guide.ready(), false);
+        String name = current.label();
+        var label = new MorphCallouts.Label(new Marker(surface.model(), 0, at.x, at.y, 0), name, font.width(name));
+        MorphCallouts.draw(graphics, font, MorphCallouts.layout(List.of(label), owner.width, owner.height,
+                font.lineHeight + 6, (left, top) -> top >= 32));
     }
 
     void stop() {
         started = session = nextHover = 0;
         hover = null;
         discovery.clear();
-        poses.clear();
     }
 
     private boolean near(int x, int y) {
@@ -234,22 +214,9 @@ final class ClientPullGuides {
     }
 
     void capture(long handle, int positions, int indexSize, ByteBuffer meshes, int meshCount,
-                 AlphaResolver alpha, FloatBuffer view, FloatBuffer projection, boolean showDiscovery) {
-        if (!requested(handle, showDiscovery)) return;
+                 AlphaResolver alpha, FloatBuffer view, FloatBuffer projection) {
+        if (!requested(handle) || positions == 0) return;
         Target target = targets.get(handle);
-        var clipFromModel = new Matrix4f().set(0, projection).mul(new Matrix4f().set(0, view));
-        var posedFromRest = BodyPullPose.posedFromRest(handle);
-        if (showsPoses(target)) {
-            var matrix = new float[16];
-            var nativeFunc = NativeFunc.GetInst();
-            for (PoseGuide guide : target.poseGuides) {
-                if (!nativeFunc.GetBoneTransform(handle, guide.bone(), matrix)) continue;
-                var point = new Vector4f(matrix[12], matrix[13], matrix[14], 1);
-                var marker = project(clipFromModel, point, posedDirection(guide.direction(), guide.threshold(), posedFromRest));
-                if (marker != null) poses.add(new PoseCue(handle, marker, guide.label()));
-            }
-        }
-        if (!showDiscovery || !discovers(target) || positions == 0) return;
         var visible = new ArrayList<Integer>();
         for (int mesh = 0; mesh < meshCount; mesh++) {
             int base = mesh * 20;
@@ -262,6 +229,8 @@ final class ClientPullGuides {
             target.meshes = visible;
         }
         if (target.anchors.isEmpty()) return;
+        var clipFromModel = new Matrix4f().set(0, projection).mul(new Matrix4f().set(0, view));
+        var posedFromRest = BodyPullPose.posedFromRest(handle);
         int previous = glGetInteger(GL_COPY_READ_BUFFER_BINDING);
         try (MemoryStack stack = MemoryStack.stackPush()) {
             glBindBuffer(GL_COPY_READ_BUFFER, positions);
@@ -279,6 +248,21 @@ final class ClientPullGuides {
         } finally {
             glBindBuffer(GL_COPY_READ_BUFFER, previous);
         }
+    }
+
+    private List<Arrow> poseArrows(MorphSurface surface, List<PoseGuide> guides) {
+        if (guides.isEmpty()) return List.of();
+        var nativeFunc = NativeFunc.GetInst();
+        var rotation = BodyPullPose.posedFromRest(surface.model());
+        var matrix = new float[16];
+        var arrows = new ArrayList<Arrow>(guides.size());
+        for (PoseGuide guide : guides) {
+            if (!nativeFunc.GetBoneTransform(surface.model(), guide.bone(), matrix)) continue;
+            var point = new Vector4f(matrix[12], matrix[13], matrix[14], 1);
+            var arrow = project(surface.clipFromModel(), point, posedDirection(guide.direction(), guide.threshold(), rotation));
+            if (arrow != null) arrows.add(arrow);
+        }
+        return arrows;
     }
 
     private Arrow project(Matrix4f clipFromModel, Vector4f point, Vector4f direction) {
@@ -337,7 +321,6 @@ final class ClientPullGuides {
         List<SurfaceSelector> blockedSurfaces = List.of();
         final Map<Integer, List<String>> morphInputs = new java.util.HashMap<>();
         List<Guide> rules = List.of();
-        List<PoseGuide> poseGuides = List.of();
         List<Selector> selectors = List.of();
         List<Integer> meshes;
         List<Anchor> anchors = List.of();
@@ -433,8 +416,6 @@ final class ClientPullGuides {
             return arrow.label(guide.label());
         }
     }
-
-    private record PoseCue(long model, Arrow arrow, String label) {}
 
     private record Arrow(int x, int y, org.joml.Vector2f tangent, float depth) {
         boolean near(int otherX, int otherY, int radius) {

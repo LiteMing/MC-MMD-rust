@@ -526,10 +526,9 @@ public final class BodyInteractionScreen extends CursorOnlyScreen implements Mod
         if (!cursorOnly() && pullFeedback != null) drawPullOutline();
         boolean showMorphs = !cursorOnly() && minecraft.isWindowActive() && hasAltDown() && start == null;
         boolean showPulls = showPullGuides();
-        boolean showPoses = showPoseGuides();
         if (showMorphs || showPulls || morph.active() || pulling) pullGuides.updatePolicies(nearby);
         morph.drawGuides(gui, font, showMorphs, 0, x, y, (left, top) -> top >= 32);
-        pullGuides.draw(gui, font, showPulls, showPoses, x, y);
+        pullGuides.draw(gui, font, showPulls, x, y);
         if (cursorOnly()) return;
         if (selection != null) gui.drawString(font, selection.displayName(), 10, 10, 0xffffff);
         else gui.drawString(font, Component.translatable("key.mmdskin.body_interaction"), 10, 10, 0xffffff);
@@ -540,24 +539,17 @@ public final class BodyInteractionScreen extends CursorOnlyScreen implements Mod
     }
 
     private boolean showPullGuides() {
-        return showPoseGuides() && start == null;
-    }
-
-    private boolean showPoseGuides() {
-        return !cursorOnly() && minecraft.isWindowActive() && hasControlDown() && !hasAltDown() && !morph.active();
-    }
-
-    boolean isPoseGuideTarget(ModelEntityTarget target) {
-        return sameActor(interactionTarget, target);
+        return !cursorOnly() && minecraft.isWindowActive() && hasControlDown() && !hasAltDown()
+                && start == null && !morph.active();
     }
 
     public boolean requestsPullGuides(long model) {
-        return showPoseGuides() && pullGuides.requested(model, showPullGuides());
+        return showPullGuides() && pullGuides.requested(model);
     }
 
     public void capturePullGuides(long model, int positions, int indexSize, ByteBuffer meshes, int meshCount,
                                   AlphaResolver alpha, FloatBuffer view, FloatBuffer projection) {
-        if (showPoseGuides()) pullGuides.capture(model, positions, indexSize, meshes, meshCount, alpha, view, projection, showPullGuides());
+        if (showPullGuides()) pullGuides.capture(model, positions, indexSize, meshes, meshCount, alpha, view, projection);
     }
 
     private void pickGrab(ModelPartPicker.Hit hit) {
