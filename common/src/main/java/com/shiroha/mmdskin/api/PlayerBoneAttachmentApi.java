@@ -14,7 +14,8 @@ public final class PlayerBoneAttachmentApi {
      * Returns a caller-owned matrix mapping bone-local coordinates in the PMX runtime basis
      * to absolute Minecraft world coordinates. Call on the render thread, after this player
      * has been drawn and before the same world render pass ends. Use the selected model ID
-     * and the exact bone name in that model. An unavailable draw, pose or bone returns empty.
+     * and a bone name. Exact names take precedence over supported aliases for the same joint.
+     * An unavailable draw, pose or bone returns empty.
      */
     public static Optional<Matrix4d> findWorldTransform(Player player, String modelId, String boneName) {
         return PlayerBoneRenderFrame.findWorldTransform(player, modelId, boneName);

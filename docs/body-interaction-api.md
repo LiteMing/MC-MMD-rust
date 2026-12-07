@@ -10,6 +10,8 @@ Press the middle mouse button (rebindable) to interact with visible PMX models w
 
 客户端互动界面扩展可调用当前 `BodyInteractionScreen.pickSurface(boneName, x, y, callback)` 请求可见表面。坐标为 GUI 像素。返回 `true` 表示已排队，回调收到命中实体、模型 ID、模型目录、指定骨骼局部点和世界点；没有命中或骨骼不可用时收到 `null`。已有拾取请求或正在进行内置手势时返回 `false`，调用方可在下一帧重试。
 
+客户端 `EntityBoneAttachmentApi` 挂点查询会先尝试骨骼原名，再尝试同一关节的别名。详见[骨骼挂点 API](player-bone-attachment-api.md)。
+
 `com.shiroha.mmdskin.api.BodyInteractionApi.register(id, listener)` 接收不可修改的 Java Map。同一 ID 重载时替换监听器，`unregister(id)` 取消监听。`contacts(npcUuid)` 在服务端线程返回进行中的接触。事件在服务端线程同步分发。发起者按实际连接确定，服务端检查视线、目标和四格距离，部位和数值由互动玩家的渲染客户端测量。
 
 - `player` is the initiating player's UUID. `target` and the compatible `npc` field contain the touched entity's UUID, including the player's own UUID for self-touch. `model`, `material`, `bone` and `morph` are model-specific names. Unavailable names are empty.

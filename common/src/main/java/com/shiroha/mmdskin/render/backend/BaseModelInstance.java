@@ -1,6 +1,8 @@
 package com.shiroha.mmdskin.render.backend;
 
 import com.shiroha.mmdskin.bridge.runtime.NativeRenderBackendPort;
+import com.shiroha.mmdskin.bridge.runtime.NativeBoneNames;
+import com.shiroha.mmdskin.bridge.runtime.NativeRuntimeBridgeHolder;
 import com.shiroha.mmdskin.config.RuntimeConfigPortHolder;
 import com.shiroha.mmdskin.model.runtime.ModelInstance;
 import com.shiroha.mmdskin.render.scene.RenderScene;
@@ -16,6 +18,7 @@ import com.shiroha.mmdskin.render.policy.RenderPriorityService;
 import com.shiroha.mmdskin.render.shader.EntityOutlineMask;
 import com.shiroha.mmdskin.compat.iris.IrisCompat;
 import com.shiroha.mmdskin.player.render.InventoryRenderHelper;
+import com.shiroha.mmdskin.player.render.HumanoidBoneAliases;
 import com.shiroha.mmdskin.player.render.PlayerBoneRenderFrame;
 import com.shiroha.mmdskin.stage.client.camera.MMDCameraController;
 import com.shiroha.mmdskin.texture.runtime.TextureRepository;
@@ -78,6 +81,8 @@ public abstract class BaseModelInstance implements ModelInstance {
     protected static final float MODEL_SCALE = 0.09f;
     protected NativeRenderBackendPort nativeRenderBackendPort;
     protected long model;
+    private long boneAliasesHandle;
+    private HumanoidBoneAliases boneAliases;
     protected String modelDir;
     private String cachedModelName;
     private String playerPmxModelId;
@@ -309,6 +314,17 @@ public abstract class BaseModelInstance implements ModelInstance {
 
     @Override
     public long getModelHandle() { return model; }
+
+    /** Render-thread fallback after a bone transform lookup by exact name misses. */
+    public final String findHumanoidBoneAlias(String boneName) {
+        long handle = getModelHandle();
+        if (handle == 0) return null;
+        if (boneAliases == null || boneAliasesHandle != handle) {
+            boneAliases = new HumanoidBoneAliases(NativeBoneNames.parse(NativeRuntimeBridgeHolder.get().getBoneNames(handle)));
+            boneAliasesHandle = handle;
+        }
+        return boneAliases.resolve(boneName);
+    }
 
     @Override
     public String getModelDir() { return modelDir; }
@@ -621,6 +637,8 @@ public abstract class BaseModelInstance implements ModelInstance {
     }
 
     protected void disposeModelHandle() {
+        boneAliases = null;
+        boneAliasesHandle = 0;
         if (firstPersonIndices > 0) GL46C.glDeleteBuffers(firstPersonIndices);
         firstPersonIndices = -1;
         if (model != 0) {

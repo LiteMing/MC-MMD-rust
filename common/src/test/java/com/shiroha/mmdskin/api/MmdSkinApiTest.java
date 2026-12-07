@@ -183,10 +183,4 @@ class MmdSkinApiTest {
 
         assertNull(MmdSkinApi.readRealtimeUvs(42L, queryPort));
     }
-
-    @Test
-    void shouldIgnoreMalformedBoneNamePayloads() {
-        assertEquals(0, MmdSkinApi.parseBoneNames("not-json").size());
-        assertEquals(2, MmdSkinApi.parseBoneNames("[\"Head\",\"Neck\"]").size());
-    }
 }

@@ -2,6 +2,7 @@
 package com.shiroha.mmdskin.api;
 
 import com.shiroha.mmdskin.bridge.runtime.NativeBoneOverridePort;
+import com.shiroha.mmdskin.bridge.runtime.NativeBoneNames;
 import com.shiroha.mmdskin.bridge.runtime.NativeModelQueryPort;
 import com.shiroha.mmdskin.bridge.runtime.NativeModelPort;
 import com.shiroha.mmdskin.player.model.PlayerModelResolver;
@@ -11,8 +12,6 @@ import org.apache.logging.log4j.Logger;
 
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
-import java.util.ArrayList;
-import java.util.Collections;
 import java.util.List;
 
 /** 文件职责：提供外部模组访问当前玩家模型信息的公共 API。 */
@@ -154,7 +153,7 @@ public final class MmdSkinApi {
             int vertexCount = sanitizeCount("vertex", queryPort.getVertexCount(handle), handle);
             int materialCount = sanitizeCount("material", queryPort.getMaterialCount(handle), handle);
 
-            List<String> boneNames = clampBoneNames(parseBoneNames(queryPort.getBoneNames(handle)), boneCount, handle);
+            List<String> boneNames = clampBoneNames(NativeBoneNames.parse(queryPort.getBoneNames(handle)), boneCount, handle);
 
             float[] bonePositions = readBonePositions(handle, boneCount, queryPort);
 
@@ -234,59 +233,9 @@ public final class MmdSkinApi {
         }
     }
 
-    static List<String> parseBoneNames(String json) {
-        if (json == null || json.length() <= 2) {
-            return Collections.emptyList();
-        }
-        if (json.charAt(0) != '[' || json.charAt(json.length() - 1) != ']') {
-            logger.debug("Ignored malformed bone-name payload: {}", json);
-            return Collections.emptyList();
-        }
-
-        String content = json.substring(1, json.length() - 1);
-        if (content.isEmpty()) {
-            return Collections.emptyList();
-        }
-
-        List<String> names = new ArrayList<>();
-
-        boolean inQuote = false;
-        boolean escaped = false;
-        StringBuilder sb = new StringBuilder();
-
-        for (int i = 0; i < content.length(); i++) {
-            char c = content.charAt(i);
-            if (escaped) {
-                sb.append(c);
-                escaped = false;
-                continue;
-            }
-            if (c == '\\') {
-                escaped = true;
-                continue;
-            }
-            if (c == '"') {
-                inQuote = !inQuote;
-                continue;
-            }
-            if (c == ',' && !inQuote) {
-                names.add(sb.toString());
-                sb.setLength(0);
-                continue;
-            }
-            if (inQuote) {
-                sb.append(c);
-            }
-        }
-        if (sb.length() > 0) {
-            names.add(sb.toString());
-        }
-        return Collections.unmodifiableList(names);
-    }
-
     private static List<String> clampBoneNames(List<String> boneNames, int boneCount, long handle) {
         if (boneCount <= 0 || boneNames.isEmpty()) {
-            return Collections.emptyList();
+            return List.of();
         }
         if (boneNames.size() <= boneCount) {
             return boneNames;

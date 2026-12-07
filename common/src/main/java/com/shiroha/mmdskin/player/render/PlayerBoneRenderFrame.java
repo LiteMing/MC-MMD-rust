@@ -13,6 +13,7 @@ import java.util.Deque;
 import java.util.IdentityHashMap;
 import java.util.Map;
 import java.util.Optional;
+import java.util.function.Function;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.Camera;
 import net.minecraft.world.entity.LivingEntity;
@@ -86,7 +87,7 @@ public final class PlayerBoneRenderFrame {
         Draw draw = currentDraw(entity, modelId);
         if (draw == null) return Optional.empty();
         return draw.pose().worldTransform(draw.model().getModelHandle(), draw.model().getNativeUpdateRevision(),
-                boneName, NativeRuntimeBridgeHolder.get()::getBoneTransform, BONE_MATRIX);
+                boneName, NativeRuntimeBridgeHolder.get()::getBoneTransform, draw.model()::findHumanoidBoneAlias, BONE_MATRIX);
     }
 
     /** Copy the inverse of this entity's actual model draw. The handle is valid for this pass. */
@@ -163,9 +164,15 @@ public final class PlayerBoneRenderFrame {
 
     record RenderedPose(long handle, long revision, Matrix4dc worldFromModel) {
         Optional<Matrix4d> worldTransform(long currentHandle, long currentRevision, String boneName,
-                                          BoneMatrixReader reader, float[] boneMatrix) {
-            if (handle == 0 || revision == 0 || handle != currentHandle || revision != currentRevision
-                    || !reader.read(handle, boneName, boneMatrix)) return Optional.empty();
+                                          BoneMatrixReader reader, Function<String, String> aliasResolver,
+                                          float[] boneMatrix) {
+            if (handle == 0 || revision == 0 || handle != currentHandle || revision != currentRevision) {
+                return Optional.empty();
+            }
+            if (!reader.read(handle, boneName, boneMatrix)) {
+                String alias = aliasResolver.apply(boneName);
+                if (alias == null || !reader.read(handle, alias, boneMatrix)) return Optional.empty();
+            }
             Matrix4d transform = new Matrix4d(worldFromModel).mul(new Matrix4f().set(boneMatrix));
             return transform.isFinite() ? Optional.of(transform) : Optional.empty();
         }

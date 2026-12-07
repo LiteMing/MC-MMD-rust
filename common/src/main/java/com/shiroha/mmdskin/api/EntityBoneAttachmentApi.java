@@ -10,6 +10,7 @@ import org.joml.Matrix4d;
 public final class EntityBoneAttachmentApi {
     private EntityBoneAttachmentApi() {}
 
+    /** Tries the exact model bone name first, then a supported alias for the same humanoid joint. */
     public static Optional<Matrix4d> findWorldTransform(LivingEntity entity, String modelId, String boneName) {
         return PlayerBoneRenderFrame.findWorldTransform(entity, modelId, boneName);
     }
