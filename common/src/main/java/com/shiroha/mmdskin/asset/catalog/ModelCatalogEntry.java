@@ -8,6 +8,7 @@ import java.io.File;
 import java.io.FileFilter;
 import java.io.IOException;
 import java.nio.file.Files;
+import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -26,6 +27,9 @@ import java.util.concurrent.atomic.AtomicBoolean;
 public class ModelCatalogEntry {
     private static final Logger logger = LogManager.getLogger();
     private static final String SIBLING_EQUIPMENT_PREFIX = "@sibling:";
+    private static final String PARTS_EQUIPMENT_PREFIX = "@parts:";
+    private static final Comparator<File> PARTS_FOLDER_ORDER = Comparator
+            .comparing(File::getName, String.CASE_INSENSITIVE_ORDER).thenComparing(File::getName);
     private static final String VARIANT_PREFIX = "@pmx_";
     private static final List<String> PROP_FILE_MARKERS = List.of(
             "prop", "option", "weapon", "accessory", "sword", "spear", "staff", "wand", "bow", "gun",
@@ -322,6 +326,9 @@ public class ModelCatalogEntry {
         if (folderName.startsWith(SIBLING_EQUIPMENT_PREFIX)) {
             return findSiblingEquipment(folderName);
         }
+        if (folderName.startsWith(PARTS_EQUIPMENT_PREFIX)) {
+            return findPartsEquipment(folderName, realPartsEquipmentRoot());
+        }
         if (folderName.isBlank() || folderName.equals(".") || folderName.equals("..")
                 || folderName.chars().anyMatch(ch -> Character.isISOControl(ch) || "/\\:*?\"<>|".indexOf(ch) >= 0)) return null;
         ModelCatalogEntry entry = scanModelFolder(new File(PathConstants.getEquipmentDir(), folderName));
@@ -373,7 +380,65 @@ public class ModelCatalogEntry {
                 }
             }
         }
+        Path partsRoot = realPartsEquipmentRoot();
+        File[] groups = partsRoot == null ? null : partsRoot.toFile().listFiles(File::isDirectory);
+        if (groups != null) {
+            Arrays.sort(groups, PARTS_FOLDER_ORDER);
+            for (File group : groups) {
+                Path groupDir = realPartsDirectory(partsRoot, group.getName());
+                if (groupDir == null) continue;
+                File[] parts = groupDir.toFile().listFiles(File::isDirectory);
+                if (parts == null) continue;
+                Arrays.sort(parts, PARTS_FOLDER_ORDER);
+                for (File part : parts) {
+                    String reference = group.getName() + "/" + part.getName();
+                    String key = PARTS_EQUIPMENT_PREFIX + reference;
+                    ModelCatalogEntry entry = findPartsEquipment(key, partsRoot);
+                    if (entry != null) {
+                        assets.putIfAbsent(key, new EquipmentAsset(key, reference + " / " + entry.getModelFileName()));
+                    }
+                }
+            }
+        }
         return List.copyOf(assets.values());
+    }
+
+    private static Path realPartsEquipmentRoot() {
+        try {
+            return PathConstants.getSkinRootDir().toPath().resolve("部件库").toRealPath();
+        } catch (IOException e) {
+            return null;
+        }
+    }
+
+    private static Path realPartsDirectory(Path realPartsRoot, String reference) {
+        if (realPartsRoot == null) return null;
+        try {
+            Path directory = realPartsRoot;
+            for (String segment : reference.split("/", -1)) {
+                if (!isSafePathSegment(segment)) return null;
+                directory = directory.resolve(segment);
+            }
+            Path realDir = directory.toRealPath();
+            return realDir.startsWith(realPartsRoot) && !realDir.equals(realPartsRoot) && Files.isDirectory(realDir)
+                    ? realDir : null;
+        } catch (IOException | InvalidPathException e) {
+            return null;
+        }
+    }
+
+    private static ModelCatalogEntry findPartsEquipment(String key, Path realPartsRoot) {
+        Path realDir = realPartsDirectory(realPartsRoot, key.substring(PARTS_EQUIPMENT_PREFIX.length()));
+        if (realDir == null) return null;
+        try {
+            ModelCatalogEntry entry = scanModelFolder(realDir.toFile());
+            if (entry == null || entry.isPMD() || entry.isVRM()
+                    || !Path.of(entry.modelFilePath).toRealPath().startsWith(realPartsRoot)) return null;
+            return new ModelCatalogEntry(key, entry.folderPath, entry.modelFilePath,
+                    entry.modelFileName, false, false, entry.fileSize);
+        } catch (IOException | InvalidPathException e) {
+            return null;
+        }
     }
 
     static String siblingEquipmentKey(String modelFolder, String fileName) {

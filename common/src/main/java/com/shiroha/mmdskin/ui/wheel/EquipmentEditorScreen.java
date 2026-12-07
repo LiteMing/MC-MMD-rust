@@ -44,6 +44,8 @@ public final class EquipmentEditorScreen extends Screen {
     private String bone = "";
     private String assetError = "";
     private boolean stow;
+    private boolean centerPivot;
+    private float handScale;
     private float scale = 1;
     private int dragging = -1;
     private float dragValue;
@@ -198,11 +200,13 @@ public final class EquipmentEditorScreen extends Screen {
         rotation[1] = value.yaw();
         rotation[2] = value.roll();
         scale = value.scale();
+        centerPivot = value.centerPivot();
+        handScale = value.handScale();
     }
 
     private Attachment attachment() {
         return new Attachment(asset, bone, stow, translation[0], translation[1], translation[2],
-                rotation[0], rotation[1], rotation[2], scale);
+                rotation[0], rotation[1], rotation[2], scale, centerPivot, handScale);
     }
 
     private void updatePreview() {
@@ -328,7 +332,7 @@ public final class EquipmentEditorScreen extends Screen {
             }
             if (isPaste(keyCode) && clipboard != null) {
                 load(new Attachment(asset, bone, stow, clipboard.x(), clipboard.y(), clipboard.z(),
-                        clipboard.pitch(), clipboard.yaw(), clipboard.roll(), clipboard.scale()));
+                        clipboard.pitch(), clipboard.yaw(), clipboard.roll(), clipboard.scale(), centerPivot, handScale));
                 refreshAxes();
                 return true;
             }
@@ -360,7 +364,7 @@ public final class EquipmentEditorScreen extends Screen {
         slot = other;
         key = targetKey;
         load(new Attachment(source.asset(), targetBone, source.stow(), -source.x(), source.y(), source.z(),
-                source.pitch(), -source.yaw(), -source.roll(), source.scale()));
+                source.pitch(), -source.yaw(), -source.roll(), source.scale(), source.centerPivot(), source.handScale()));
         rebuildWidgets();
     }
 

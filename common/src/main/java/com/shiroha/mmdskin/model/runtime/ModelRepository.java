@@ -8,6 +8,7 @@ import com.shiroha.mmdskin.model.port.ModelRepositoryPort;
 import com.shiroha.mmdskin.model.port.ModelRuntimeAccessPort;
 import com.shiroha.mmdskin.model.runtime.cache.ModelCache;
 import com.shiroha.mmdskin.model.runtime.loading.ModelLoadCoordinator;
+import com.shiroha.mmdskin.player.render.EquipmentAttachments;
 import com.shiroha.mmdskin.player.render.ModelClay;
 import com.shiroha.mmdskin.render.backend.BaseModelInstance;
 
@@ -290,6 +291,9 @@ public final class ModelRepository implements ModelRepositoryPort, ModelDiagnost
             logger.warn("Failed to notify model repository extension for {}", model != null ? model.modelName() : "unknown", e);
         }
         try {
+            if (model.requestKey().subjectKind() == ModelSubjectKind.EQUIPMENT) {
+                EquipmentAttachments.releasePivot(model.modelInstance().modelHandle());
+            }
             model.dispose();
         } catch (Exception e) {
             logger.error("Failed to dispose model {}", model != null ? model.modelName() : "unknown", e);

@@ -28,7 +28,7 @@ public class MmdSkinClient {
         ModelAnimConfig.invalidateAll();
         ModelConfigManager.invalidateAll();
         NativeFunc.GetInst().ClearFbxCache();
-        ClientRenderRuntime.get().modelRepository().reloadAll();
+        ClientRenderRuntime.get().reloadModels();
         logger.info("Reloaded local MmdSkin models and animations");
         return Component.translatable("commands.mmdskin.reload_local");
     }

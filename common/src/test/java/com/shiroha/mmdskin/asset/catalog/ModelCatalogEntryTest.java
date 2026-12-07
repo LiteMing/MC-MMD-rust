@@ -2,10 +2,15 @@ package com.shiroha.mmdskin.asset.catalog;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.mockStatic;
 
+import com.shiroha.mmdskin.config.PathConstants;
 import java.io.File;
 import java.nio.file.Files;
+import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -81,6 +86,73 @@ class ModelCatalogEntryTest {
                 .findFirst().orElseThrow().getFolderName());
         assertTrue(entries.stream().filter(entry -> !entry.getFolderName().equals("Marisa"))
                 .allMatch(entry -> entry.getFolderName().startsWith("@pmx_")));
+    }
+
+    @Test
+    void looksUpPartsPmxWithItsNamespacedKeyAndOriginalMetadata() throws Exception {
+        var folder = Files.createDirectories(temporaryDirectory.toPath().resolve("部件库/道具/御幣"));
+        var model = Files.write(folder.resolve("model.pmx"), new byte[36]);
+        Files.createFile(folder.resolve("other.pmd"));
+
+        try (var paths = mockStatic(PathConstants.class)) {
+            paths.when(PathConstants::getSkinRootDir).thenReturn(temporaryDirectory);
+            var entry = ModelCatalogEntry.findEquipment("@parts:道具/御幣");
+
+            assertNotNull(entry);
+            assertEquals("@parts:道具/御幣", entry.getFolderName());
+            assertEquals(folder.toRealPath().toString(), entry.getFolderPath());
+            assertEquals(model.toRealPath().toString(), entry.getModelFilePath());
+            assertEquals("model.pmx", entry.getModelFileName());
+            assertEquals("PMX", entry.getFormatDescription());
+            assertEquals(36, entry.getFileSize());
+        }
+    }
+
+    @Test
+    void rejectsInvalidPartsReferencesAndNonPmxFolders() throws Exception {
+        var root = temporaryDirectory.toPath();
+        Files.createFile(Files.createDirectories(root.resolve("Outside")).resolve("model.pmx"));
+        Files.createFile(Files.createDirectories(root.resolve("部件库/group/valid")).resolve("model.pmx"));
+        Files.createFile(Files.createDirectories(root.resolve("部件库/group/pmd")).resolve("model.pmd"));
+        Files.createFile(Files.createDirectories(root.resolve("部件库/group/vrm")).resolve("model.vrm"));
+        try (var paths = mockStatic(PathConstants.class)) {
+            paths.when(PathConstants::getSkinRootDir).thenReturn(temporaryDirectory);
+            for (String reference : List.of("", "/group/valid", "group/valid/", "group//valid", "group/./valid",
+                    "../Outside", "group/valid/../valid", "group\\valid", "group/\u0001valid", "C:/group/valid",
+                    "group/valid/model.pmx", "group/missing", "group/pmd", "group/vrm")) {
+                assertNull(ModelCatalogEntry.findEquipment("@parts:" + reference), reference);
+            }
+            for (char invalid : ":*?\"<>|".toCharArray()) {
+                assertNull(ModelCatalogEntry.findEquipment("@parts:group/val" + invalid + "id"));
+            }
+            assertNull(ModelCatalogEntry.findEquipment("@parts:" + root.resolve("Outside")));
+        }
+    }
+
+    @Test
+    void listsTwoLevelPartsInOrderAlongsideExistingEquipment() throws Exception {
+        var root = temporaryDirectory.toPath();
+        var equipment = Files.createDirectory(root.resolve("Equipment"));
+        Files.createFile(Files.createDirectory(equipment.resolve("Fan")).resolve("model.pmx"));
+        try (var paths = mockStatic(PathConstants.class)) {
+            paths.when(PathConstants::getSkinRootDir).thenReturn(temporaryDirectory);
+            paths.when(PathConstants::getEquipmentDir).thenReturn(equipment.toFile());
+            assertEquals(List.of(new ModelCatalogEntry.EquipmentAsset("Fan", "Fan / model.pmx")),
+                    ModelCatalogEntry.equipmentAssetsForModel(null));
+
+            var parts = Files.createDirectory(root.resolve("部件库"));
+            for (String name : List.of("Zebra/Blade", "Accessories/zFan", "Accessories/Apple", "Loose")) {
+                Files.createFile(Files.createDirectories(parts.resolve(name)).resolve("model.pmx"));
+            }
+            Files.createFile(Files.createDirectories(parts.resolve("Accessories/PMD")).resolve("model.pmd"));
+            Files.createFile(Files.createDirectories(parts.resolve("Accessories/Nested/Leaf")).resolve("model.pmx"));
+
+            var assets = ModelCatalogEntry.equipmentAssetsForModel(null);
+            assertEquals(List.of("Fan", "@parts:Accessories/Apple", "@parts:Accessories/zFan", "@parts:Zebra/Blade"),
+                    assets.stream().map(ModelCatalogEntry.EquipmentAsset::key).toList());
+            assertEquals("Accessories/Apple / model.pmx", assets.get(1).displayName());
+            assertTrue(assets.stream().allMatch(asset -> ModelCatalogEntry.findEquipment(asset.key()) != null));
+        }
     }
 
     private File createFile(String name, int length) throws Exception {

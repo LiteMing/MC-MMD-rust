@@ -601,7 +601,7 @@ public class ModConfigScreen {
         MmdSkinConfig.save();
 
         ClientRenderRuntime.get().renderBackendSettings().setGpuSkinningEnabled(data.gpuSkinningEnabled);
-        ClientRenderRuntime.get().modelRepository().reloadAll();
+        ClientRenderRuntime.get().reloadModels();
         ClientRenderRuntime.get().applyPhysicsConfig(PhysicsConfigSnapshot.from(data));
     }
 

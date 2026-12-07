@@ -13,9 +13,13 @@ import com.shiroha.mmdskin.model.runtime.ModelSubjectKind;
 import com.shiroha.mmdskin.render.bootstrap.ClientRenderRuntime;
 import com.shiroha.mmdskin.render.scene.RenderScene;
 import java.io.IOException;
+import java.nio.ByteOrder;
+import java.nio.FloatBuffer;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.nio.file.attribute.BasicFileAttributes;
+import java.nio.file.attribute.FileTime;
 import java.util.HashMap;
 import java.util.Map;
 import net.minecraft.client.player.AbstractClientPlayer;
@@ -26,19 +30,31 @@ import org.apache.logging.log4j.LogManager;
 import org.joml.Matrix4f;
 import org.joml.Quaternionf;
 import org.joml.Vector3f;
+import org.lwjgl.system.MemoryUtil;
 import com.mojang.blaze3d.systems.RenderSystem;
 
 public final class EquipmentAttachments {
     private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
     private static final Map<String, Map<String, Attachment>> CONFIGS = new HashMap<>();
+    private static final Map<Long, Vector3f> PIVOT_CENTERS = new HashMap<>();
+    private static final long DEFAULTS_CHECK_INTERVAL = 1_000_000_000L;
     private static final float[] BONE_MATRIX = new float[16];
     private static final Vector3f ZERO = new Vector3f();
     private static final float RAD = (float) Math.PI / 180;
+    private static Map<String, Attachment> defaults = Map.of();
+    private static FileTime defaultsModified;
+    private static long defaultsCheckedAt = System.nanoTime() - DEFAULTS_CHECK_INTERVAL;
     private static Preview preview;
     private static Matrix4f previewTransform;
 
     public record Attachment(String asset, String bone, boolean stow,
-                             float x, float y, float z, float pitch, float yaw, float roll, float scale) {
+                             float x, float y, float z, float pitch, float yaw, float roll, float scale,
+                             boolean centerPivot, float handScale) {
+        public Attachment(String asset, String bone, boolean stow,
+                          float x, float y, float z, float pitch, float yaw, float roll, float scale) {
+            this(asset, bone, stow, x, y, z, pitch, yaw, roll, scale, false, 0f);
+        }
+
         public Attachment {
             asset = asset == null ? "" : asset.strip();
             bone = bone == null ? "" : bone.strip();
@@ -49,6 +65,7 @@ public final class EquipmentAttachments {
             yaw = bounded(yaw, -360, 360, 0);
             roll = bounded(roll, -360, 360, 0);
             scale = bounded(scale, 0.01f, 20, 1);
+            handScale = bounded(handScale, 0, 20, 0);
         }
 
         private static float bounded(float value, float min, float max, float fallback) {
@@ -66,7 +83,51 @@ public final class EquipmentAttachments {
     }
 
     public static Attachment get(String model, String key) {
-        return CONFIGS.computeIfAbsent(model, EquipmentAttachments::load).get(key);
+        if (key == null || key.isEmpty()) return null;
+        if (model != null && !model.isBlank()) {
+            Attachment binding = CONFIGS.computeIfAbsent(model, EquipmentAttachments::load).get(key);
+            if (binding != null) return binding;
+        }
+        refreshDefaults();
+        Attachment binding = defaults.get(key);
+        if (binding != null || !(key.startsWith("mainhand/") || key.startsWith("offhand/"))) return binding;
+        String itemId = key.substring(key.indexOf('/') + 1);
+        binding = defaults.get("hand/" + itemId);
+        return binding != null ? binding : defaults.get(itemId);
+    }
+
+    private static void refreshDefaults() {
+        long now = System.nanoTime();
+        if (now - defaultsCheckedAt < DEFAULTS_CHECK_INTERVAL) return;
+        defaultsCheckedAt = now;
+
+        Path file = PathConstants.getEquipmentDir().toPath().resolve("defaults.json");
+        FileTime modified = null;
+        try {
+            var attributes = Files.readAttributes(file, BasicFileAttributes.class);
+            if (attributes.isRegularFile()) modified = attributes.lastModifiedTime();
+        } catch (IOException ignored) {
+            // The defaults file is optional and can disappear while being edited.
+        }
+        if (modified == null) {
+            defaultsModified = null;
+            defaults = Map.of();
+        } else if (!modified.equals(defaultsModified)) {
+            defaults = loadBindings(file);
+            defaultsModified = modified;
+        }
+    }
+
+    public static void clearCache() {
+        CONFIGS.clear();
+        PIVOT_CENTERS.clear();
+        defaults = Map.of();
+        defaultsModified = null;
+        defaultsCheckedAt = System.nanoTime() - DEFAULTS_CHECK_INTERVAL;
+    }
+
+    public static void releasePivot(long modelHandle) {
+        PIVOT_CENTERS.remove(modelHandle);
     }
 
     public static void setPreview(String model, String key, Attachment attachment) {
@@ -99,7 +160,10 @@ public final class EquipmentAttachments {
     }
 
     private static Map<String, Attachment> load(String model) {
-        Path file = file(model);
+        return loadBindings(file(model));
+    }
+
+    private static Map<String, Attachment> loadBindings(Path file) {
         if (Files.isRegularFile(file)) {
             try (var reader = Files.newBufferedReader(file)) {
                 Map<String, Attachment> loaded = GSON.fromJson(reader, new TypeToken<Map<String, Attachment>>() {});
@@ -118,8 +182,7 @@ public final class EquipmentAttachments {
     }
 
     public static boolean isStowed(AbstractClientPlayer player, String model, EquipmentSlot slot) {
-        Map<String, Attachment> bindings = CONFIGS.computeIfAbsent(model, EquipmentAttachments::load);
-        return !bindings.isEmpty() && shouldStow(player, bindings.get(key(player, slot)));
+        return shouldStow(player, get(model, key(player, slot)));
     }
 
     private static boolean shouldStow(AbstractClientPlayer player, Attachment attachment) {
@@ -189,14 +252,54 @@ public final class EquipmentAttachments {
                 previewTransform = new Matrix4f(RenderSystem.getProjectionMatrix()).mul(InventoryRenderHelper.modelView(stack.last().pose()));
             }
             if (equipment == null) return false;
-            stack.mulPose(new Quaternionf().rotationXYZ(attachment.pitch * RAD, attachment.yaw * RAD, attachment.roll * RAD));
-            float scale = attachment.scale / equipment.modelInstance().modelSpaceScale();
-            stack.scale(scale, scale, scale);
-            equipment.modelInstance().render(player, 0, 0, ZERO, tickDelta, stack, light, RenderScene.ITEM);
+            var modelInstance = equipment.modelInstance();
+            Vector3f center = attachment.centerPivot
+                    ? PIVOT_CENTERS.computeIfAbsent(modelInstance.modelHandle(), EquipmentAttachments::loadPivotCenter)
+                    : null;
+            applyAssetTransform(stack, attachment, modelInstance.modelSpaceScale(), center);
+            modelInstance.render(player, 0, 0, ZERO, tickDelta, stack, light, RenderScene.ITEM);
             return true;
         } finally {
             stack.popPose();
         }
+    }
+
+    static void applyAssetTransform(PoseStack stack, Attachment attachment, float equipSpace, Vector3f center) {
+        stack.mulPose(new Quaternionf().rotationXYZ(attachment.pitch * RAD, attachment.yaw * RAD, attachment.roll * RAD));
+        float displayScale = attachment.handScale > 0f ? attachment.handScale : attachment.scale;
+        float scale = displayScale / equipSpace;
+        stack.scale(scale, scale, scale);
+        if (center != null) {
+            stack.translate(-center.x * equipSpace, -center.y * equipSpace, -center.z * equipSpace);
+        }
+    }
+
+    private static Vector3f loadPivotCenter(long modelHandle) {
+        var nativeFunc = NativeFunc.GetInst();
+        long count = nativeFunc.GetVertexCount(modelHandle);
+        int vertexBytes = 3 * Float.BYTES;
+        if (count <= 0 || count > Integer.MAX_VALUE / vertexBytes) return ZERO;
+        var bytes = MemoryUtil.memAlloc((int) count * vertexBytes).order(ByteOrder.nativeOrder());
+        try {
+            if (nativeFunc.CopyOriginalPositionsToBuffer(modelHandle, bytes, (int) count) != count) return ZERO;
+            return restMeshCenter(bytes.asFloatBuffer());
+        } finally {
+            MemoryUtil.memFree(bytes);
+        }
+    }
+
+    static Vector3f restMeshCenter(FloatBuffer positions) {
+        Vector3f min = new Vector3f(Float.POSITIVE_INFINITY);
+        Vector3f max = new Vector3f(Float.NEGATIVE_INFINITY);
+        Vector3f vertex = new Vector3f();
+        while (positions.remaining() >= 3) {
+            vertex.set(positions.get(), positions.get(), positions.get());
+            if (vertex.isFinite()) {
+                min.min(vertex);
+                max.max(vertex);
+            }
+        }
+        return min.isFinite() ? min.mul(0.5f).fma(0.5f, max) : ZERO;
     }
 
     public static ManagedModel acquireAsset(Attachment attachment) {

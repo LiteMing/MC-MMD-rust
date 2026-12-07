@@ -21,7 +21,6 @@ public final class EquipmentDisplayApi {
 
     public static Display resolve(AbstractClientPlayer player, EquipmentSlot slot) {
         String avatar = NearbyMmdEntities.resolveModelName(player, player == Minecraft.getInstance().player);
-        if (avatar == null) return null;
         var binding = EquipmentAttachments.get(avatar, EquipmentAttachments.key(player, slot));
         if (binding == null || binding.asset().isEmpty()) return null;
         var model = EquipmentAttachments.acquireAsset(binding);
