@@ -83,7 +83,8 @@ ReSt's optional CreatureChat integration is a KubeJS server script, `cchat_pmx_t
 - Ctrl 把游标拖动投影到归一化的 `direction`，距离使用 PMX 模型单位。Alt 用形态键权重判断，可用 `at_most: true` 改为从高权重向低权重判定。Alt 规则可省略部位。
 - `set_morph` 支持 `0..1` 的起止权重，默认 `0 → 1`。起始权重和 `requires_morphs` 读取已提交的状态。满足规则的正常松手才保存并同步。各配置按资源 ID 排序，同一配置按数组顺序检查。
 - Ctrl 也可使用 `hold_pose: {"root":"UpperArm","middle":"Elbow","tip":"Wrist","ticks":200}` 作为结果。三个骨骼必须组成同一条链。正常松手后可在指定时长内继续交互。`requires_any_pose` 填写同一配置中的姿态规则 ID，后一步完成后解除姿态。
+- `gesture: "item_use"` 使用 `part` 指定可接受物品的部位，用 `item` 指定物品注册 ID。可通过 `set_morph: {"name":"ClaspHidden","from":1,"to":0}` 恢复已隐藏的部件。交互模组可在服务端线程调用 `BodyMorphTransitionApi.useItem`，传入玩家、目标、模型、选中槽位和采样表面。服务端只在切换成功时扣除一件物品。
 
-脚本用 `com.shiroha.mmdskin.api.BodyMorphTransitionApi.register(id, listener)` 订阅成功提交事件。同一监听 ID 覆盖旧监听，`unregister(id)` 取消监听。事件提供 `player`、`target`、`model`、`profileId`、`part`、`ruleId`、`morph`、`fromWeight`、`weight`、`gestureId`、`transitionId`、`gesture`、`material` 和 `bone`。取消、超时和相同状态的重复切换只结束接触。可按规则 ID 配置奖励或剧情动作。
+脚本用 `com.shiroha.mmdskin.api.BodyMorphTransitionApi.register(id, listener)` 订阅成功提交事件。同一监听 ID 覆盖旧监听，`unregister(id)` 取消监听。事件提供 `player`、`target`、`model`、`profileId`、`part`、`ruleId`、`morph`、`fromWeight`、`weight`、`gestureId`、`transitionId`、`gesture`、`material` 和 `bone`。物品操作通过 `item` 提供物品 ID。取消、超时和相同状态的重复切换只结束接触。可按规则 ID 配置奖励或剧情动作。
 
 服务端验证操作玩家、距离、目标、当前模型和规则的前置状态。数据包作者要为列出的模型确认相应形态键和骨骼确实存在。抓取位置、位移和 Alt 权重由操作客户端采集。

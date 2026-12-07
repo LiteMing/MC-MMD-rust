@@ -60,4 +60,28 @@ class BodyMorphProfilesTest {
         assertThrows(IllegalArgumentException.class,
                 () -> BodyMorphProfiles.parse(PROFILE, JsonParser.parseString(unknown).getAsJsonObject()));
     }
+
+    @Test void itemUseRequiresAReceiverAndCanRestoreAnExplicitZero() {
+        var json = """
+                {
+                  "models": ["Model A"],
+                  "parts": {"clasp": {"bone": "Neck"}},
+                  "transitions": [{
+                    "id": "test:restore_clasp", "gesture": "item_use", "part": "clasp",
+                    "item": "test:clasp", "set_morph": {"name": "Clasp", "from": 1, "to": 0}
+                  }]
+                }
+                """;
+        var rule = BodyMorphProfiles.parse(PROFILE, JsonParser.parseString(json).getAsJsonObject()).rules().get(0);
+        assertEquals(new ResourceLocation("test", "clasp"), rule.inputItem());
+        assertTrue(rule.part().matches("", "Neck", 0, null));
+        assertFalse(rule.part().matches("", "Hand", 0, null));
+        assertFalse(rule.matches(pull(new Point(3, 0, 0), null, 0)));
+        assertTrue(rule.change().applies(Map.of("Clasp", 1f)));
+        assertFalse(rule.change().applies(Map.of("Clasp", 0f)));
+        assertEquals(0f, rule.change().after());
+        var missingPart = json.replace("\"part\": \"clasp\",", "");
+        assertThrows(IllegalArgumentException.class,
+                () -> BodyMorphProfiles.parse(PROFILE, JsonParser.parseString(missingPart).getAsJsonObject()));
+    }
 }

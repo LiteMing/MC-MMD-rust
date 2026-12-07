@@ -16,9 +16,15 @@ import java.util.function.Consumer;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.Tag;
 import net.minecraft.network.FriendlyByteBuf;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.ClipContext;
+import net.minecraft.world.phys.HitResult;
+import net.minecraft.world.phys.Vec3;
 import org.apache.logging.log4j.LogManager;
 
 /** Completed PMX manipulation events and committed entity state. */
@@ -76,13 +82,49 @@ public final class BodyMorphTransitionApi {
                 updateArm(player, target, gesture, sample, tick, rule, true);
                 return;
             }
-            if (commitMorph(player, target, gesture, sample, tick, rule, weights)) return;
+            if (commitMorph(player, target, gesture, model, sample.gesture(), sample.material(), sample.bone(),
+                    tick, rule, weights, ItemStack.EMPTY)) return;
         }
     }
 
-    private static boolean commitMorph(UUID player, LivingEntity target, UUID gesture, Sample sample,
-                                       int tick, Rule rule, Map<String, Float> weights) {
-        String model = sample.model();
+    /** Apply a datapack item-use transition to a sampled part and consume one from the selected slot. Server thread. */
+    public static boolean useItem(ServerPlayer player, UUID targetId, String model, int slot, String material,
+                                  String bone, int materialIndex, Point rest, Vec3 world) {
+        if (!player.serverLevel().getServer().isSameThread() || !ModelStateApi.isValidId(model)
+                || player.getInventory().selected != slot || player.isUsingItem() || materialIndex < 0
+                || rest != null && !rest.valid() || world == null
+                || !Double.isFinite(world.x) || !Double.isFinite(world.y) || !Double.isFinite(world.z)
+                || !(player.serverLevel().getEntity(targetId) instanceof LivingEntity target)
+                || !BodyInteractionApi.canReach(player, target)
+                || !BodyInteractionApi.allowsServerContact(player.getUUID(), targetId)
+                || !model.equals(effectiveModel(target))) return false;
+        double reach = BodyInteractionApi.entityReach(player);
+        Vec3 eye = player.getEyePosition();
+        if (!target.getBoundingBox().inflate(0.75).contains(world)
+                || eye.distanceToSqr(world) > reach * reach
+                || player.serverLevel().clip(new ClipContext(eye, world, ClipContext.Block.COLLIDER,
+                    ClipContext.Fluid.NONE, player)).getType() != HitResult.Type.MISS) return false;
+
+        ItemStack stack = player.getMainHandItem();
+        if (stack.isEmpty()) return false;
+        var item = BuiltInRegistries.ITEM.getKey(stack.getItem());
+        var weights = weights(target, model);
+        int tick = player.serverLevel().getServer().getTickCount();
+        for (Rule rule : BodyMorphProfiles.rules(model)) {
+            if (item.equals(rule.inputItem()) && rule.part().matches(material, bone, materialIndex, rest)
+                    && rule.prerequisites(weights)
+                    && commitMorph(player.getUUID(), target, UUID.randomUUID(), model, "item_use", material, bone,
+                        tick, rule, weights, stack)) {
+                player.inventoryMenu.broadcastChanges();
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean commitMorph(UUID player, LivingEntity target, UUID gesture, String model,
+                                       String input, String material, String bone, int tick, Rule rule,
+                                       Map<String, Float> weights, ItemStack spent) {
         var change = rule.change();
         if (!change.applies(weights)) return false;
         boolean needsPose = !rule.requiredPoses().isEmpty();
@@ -95,6 +137,7 @@ public final class BodyMorphTransitionApi {
         MORPHS.computeIfAbsent(target, entity -> new HashMap<>())
                 .computeIfAbsent(model, key -> new LinkedHashMap<>()).put(change.morph(), change.after());
         if (needsPose) ARMS.remove(target);
+        if (!spent.isEmpty()) spent.shrink(1);
         publish(target, model);
 
         var event = Map.<String, Object>ofEntries(
@@ -104,7 +147,8 @@ public final class BodyMorphTransitionApi {
                 Map.entry("ruleId", rule.id().toString()), Map.entry("morph", change.morph()),
                 Map.entry("fromWeight", change.before()), Map.entry("weight", change.after()),
                 Map.entry("gestureId", gesture.toString()), Map.entry("transitionId", UUID.randomUUID().toString()),
-                Map.entry("gesture", sample.gesture()), Map.entry("material", sample.material()), Map.entry("bone", sample.bone()));
+                Map.entry("gesture", input), Map.entry("material", material), Map.entry("bone", bone),
+                Map.entry("item", rule.inputItem() == null ? "" : rule.inputItem().toString()));
         List<Consumer<Map<String, Object>>> listeners;
         synchronized (BodyMorphTransitionApi.class) { listeners = List.copyOf(LISTENERS.values()); }
         for (var listener : listeners) {

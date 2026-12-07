@@ -86,7 +86,12 @@ public final class BodyInteractionScreen extends CursorOnlyScreen implements Mod
     public record SurfacePoint(LivingEntity entity, String modelId, String modelFolder, Vec3 local, Vec3 world) {}
 
     /** Position on the deformed mesh in model units, and the same pixel in world coordinates. */
-    public record ModelSurface(LivingEntity entity, String modelId, Vec3 modelPosition, Vec3 world, int material, String materialName, Vec3 restPosition) {
+    public record ModelSurface(LivingEntity entity, String modelId, Vec3 modelPosition, Vec3 world, int material,
+                               String materialName, Vec3 restPosition, String boneName) {
+        public ModelSurface(LivingEntity entity, String modelId, Vec3 modelPosition, Vec3 world, int material,
+                            String materialName, Vec3 restPosition) {
+            this(entity, modelId, modelPosition, world, material, materialName, restPosition, "");
+        }
         public ModelSurface(LivingEntity entity, String modelId, Vec3 modelPosition, Vec3 world, int material, String materialName) {
             this(entity,modelId,modelPosition,world,material,materialName,null);
         }
@@ -96,9 +101,18 @@ public final class BodyInteractionScreen extends CursorOnlyScreen implements Mod
     }
 
     public boolean pickSurface(double x, double y, Consumer<ModelSurface> callback) {
-        return requestSurface(x, y, (entity, actor, hit) -> callback.accept(hit == null ? null :
-                new ModelSurface(entity, actor.modelName(), new Vec3(hit.surface().modelPosition()),
-                        hit.position(), hit.material(), NativeFunc.GetInst().GetMaterialName(hit.surface().model(), hit.material()), hit.restPosition())));
+        return requestSurface(x, y, (entity, actor, hit) -> {
+            if (hit == null) {
+                callback.accept(null);
+                return;
+            }
+            long model = hit.surface().model();
+            var nativeFunc = NativeFunc.GetInst();
+            int bone = contactBone(hit);
+            callback.accept(new ModelSurface(entity, actor.modelName(), new Vec3(hit.surface().modelPosition()),
+                    hit.position(), hit.material(), nativeFunc.GetMaterialName(model, hit.material()), hit.restPosition(),
+                    bone < 0 ? "" : nativeFunc.GetBoneName(model, bone)));
+        });
     }
 
     /** Asynchronous visible pixel, relative to an evaluated bone, and in Minecraft world coordinates. */
@@ -588,10 +602,14 @@ public final class BodyInteractionScreen extends CursorOnlyScreen implements Mod
     private int identify(ModelPartPicker.Hit hit) {
         var nf = NativeFunc.GetInst();
         material = clean(nf.GetMaterialName(handle, hit.material()), 128);
-        var b = hit.surface().barycentric();
-        int index = nf.GetTriangleContactBone(handle, hit.firstIndex(), b.x, b.y, b.z);
+        int index = contactBone(hit);
         bone = clean(index >= 0 ? nf.GetBoneName(handle,index) : "",128);
         return index;
+    }
+
+    private static int contactBone(ModelPartPicker.Hit hit) {
+        var b = hit.surface().barycentric();
+        return NativeFunc.GetInst().GetTriangleContactBone(hit.surface().model(), hit.firstIndex(), b.x, b.y, b.z);
     }
     String morphSurface(ModelPartPicker.Hit hit) {
         if (!selectHit(hit)) return null;

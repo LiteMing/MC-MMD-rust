@@ -62,10 +62,13 @@ public class BodyMorphProfiles extends SimpleJsonResourceReloadListener {
     record Profile(Set<String> models, List<Rule> rules) {}
     record Part(String id, Pattern material, Pattern bone, int materialIndex, Point min, Point max) {
         boolean matches(Sample sample) {
-            Point rest = sample.rest();
-            return (material == null || material.matcher(sample.material()).matches())
-                    && (bone == null || bone.matcher(sample.bone()).matches())
-                    && (materialIndex < 0 || materialIndex == sample.materialIndex())
+            return matches(sample.material(), sample.bone(), sample.materialIndex(), sample.rest());
+        }
+
+        boolean matches(String materialName, String boneName, int index, Point rest) {
+            return (material == null || material.matcher(materialName).matches())
+                    && (bone == null || bone.matcher(boneName).matches())
+                    && (materialIndex < 0 || materialIndex == index)
                     && (min == null || rest != null && min.x() <= rest.x() && rest.x() <= max.x()
                             && min.y() <= rest.y() && rest.y() <= max.y() && min.z() <= rest.z() && rest.z() <= max.z());
         }
@@ -77,10 +80,10 @@ public class BodyMorphProfiles extends SimpleJsonResourceReloadListener {
     }
     record Pose(String root, String middle, String tip, int holdTicks) {}
     record Rule(ResourceLocation profile, ResourceLocation id, Part part, Point direction, String inputMorph,
-                float threshold, boolean atMost, Change change, Map<String, Float> requiredMorphs,
+                ResourceLocation inputItem, float threshold, boolean atMost, Change change, Map<String, Float> requiredMorphs,
                 Set<ResourceLocation> requiredPoses, Pose pose) {
         boolean matches(Sample sample) {
-            if (part != null && !part.matches(sample)) return false;
+            if (inputItem != null || part != null && !part.matches(sample)) return false;
             return direction == null ? "adjust".equals(sample.gesture()) && inputMorph.equals(sample.morph())
                     : "pull".equals(sample.gesture()) && sample.pull() != null;
         }
@@ -142,16 +145,21 @@ public class BodyMorphProfiles extends SimpleJsonResourceReloadListener {
         String gesture = GsonHelper.getAsString(json, "gesture");
         Point direction = null;
         String inputMorph = "";
+        ResourceLocation inputItem = null;
         boolean atMost = false;
-        float threshold = GsonHelper.getAsFloat(json, "threshold");
+        float threshold = 0;
         if ("ctrl".equals(gesture)) {
             if (part == null) throw invalid("Ctrl requires a part for " + id);
             direction = direction(json);
+            threshold = GsonHelper.getAsFloat(json, "threshold");
             if (!(threshold > 0 && threshold <= 256)) throw invalid("Invalid drag threshold for " + id);
         } else if ("alt".equals(gesture)) {
             inputMorph = name(GsonHelper.getAsString(json, "input_morph"));
             atMost = GsonHelper.getAsBoolean(json, "at_most", false);
-            weight(threshold);
+            threshold = weight(GsonHelper.getAsFloat(json, "threshold"));
+        } else if ("item_use".equals(gesture)) {
+            if (part == null) throw invalid("Item use requires a part for " + id);
+            inputItem = new ResourceLocation(GsonHelper.getAsString(json, "item"));
         } else {
             throw invalid("Unknown gesture " + gesture + " for " + id);
         }
@@ -183,7 +191,7 @@ public class BodyMorphProfiles extends SimpleJsonResourceReloadListener {
             pose = new Pose(name(GsonHelper.getAsString(spec, "root")), name(GsonHelper.getAsString(spec, "middle")),
                     name(GsonHelper.getAsString(spec, "tip")), ticks);
         }
-        return new Rule(profile, id, part, direction, inputMorph, threshold, atMost, change,
+        return new Rule(profile, id, part, direction, inputMorph, inputItem, threshold, atMost, change,
                 Map.copyOf(requiredMorphs), Set.copyOf(requiredPoses), pose);
     }
 
