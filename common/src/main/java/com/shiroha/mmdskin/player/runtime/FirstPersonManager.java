@@ -3,6 +3,7 @@ package com.shiroha.mmdskin.player.runtime;
 import com.shiroha.mmdskin.bridge.runtime.NativeModelPort;
 import com.shiroha.mmdskin.config.RuntimeConfigPortHolder;
 import com.shiroha.mmdskin.model.runtime.ModelRenderProperties;
+import com.shiroha.mmdskin.model.runtime.ManagedModel;
 import com.shiroha.mmdskin.model.runtime.ModelInstance;
 import com.shiroha.mmdskin.model.runtime.ModelRequestKey;
 import com.shiroha.mmdskin.config.FirstPersonCameraMode;
@@ -15,6 +16,7 @@ import com.shiroha.mmdskin.render.backend.BaseModelInstance;
 import com.shiroha.mmdskin.render.bootstrap.ClientRenderRuntime;
 import com.shiroha.mmdskin.render.policy.RenderPriorityService;
 import com.shiroha.mmdskin.render.scene.MutableRenderPose;
+import com.shiroha.mmdskin.render.entity.SleepRenderPlacement;
 import com.shiroha.mmdskin.render.scene.RenderScene;
 import com.shiroha.mmdskin.stage.client.camera.MMDCameraController;
 import com.shiroha.mmdskin.ui.selector.ModelGrabView;
@@ -64,7 +66,7 @@ public final class FirstPersonManager {
     private static ModelRenderProperties cachedRenderProperties = ModelRenderProperties.DEFAULT;
     private static final Quaternionf cachedGlideRotation = new Quaternionf();
     private static boolean hasCachedGlideRotation = false;
-    private static float cachedSleepYawOffset = 180.0f;
+    private static ManagedModel cachedRenderModel;
     private static long trackedModelHandle = 0;
     private static boolean activeDesktopFirstPerson = false;
     private static boolean activeVrEyeCamera = false;
@@ -105,8 +107,9 @@ public final class FirstPersonManager {
     public static boolean shouldRenderFirstPerson() {
         if (isLocalVrMmdModelActive()) return false;
         if (!RuntimeConfigPortHolder.get().isFirstPersonModelEnabled()) return false;
-        return isLocalFirstPersonView()
-                && MmdSkinRendererPlayerHelper.isUsingMmdModel(Minecraft.getInstance().player);
+        var player = Minecraft.getInstance().player;
+        return player != null && !player.isSleeping() && isLocalFirstPersonView()
+                && MmdSkinRendererPlayerHelper.isUsingMmdModel(player);
     }
 
     public static boolean isLocalFirstPersonView() {
@@ -150,21 +153,13 @@ public final class FirstPersonManager {
 
     public static void syncRenderTransform(float outerScale,
                                            float configModelScale,
-                                           ModelRenderProperties renderProperties,
+                                           ManagedModel renderModel,
                                            Quaternionfc glideRotation) {
-        syncRenderTransform(outerScale, configModelScale, renderProperties, glideRotation, 180.0f);
-    }
-
-    public static void syncRenderTransform(float outerScale,
-                                           float configModelScale,
-                                           ModelRenderProperties renderProperties,
-                                           Quaternionfc glideRotation,
-                                           float sleepYawOffsetDegrees) {
-        cachedSleepYawOffset = Float.isFinite(sleepYawOffsetDegrees) ? sleepYawOffsetDegrees : 180.0f;
+        cachedRenderModel = renderModel;
         cachedOuterScale = Float.isFinite(outerScale) && outerScale > 0.0f ? outerScale : 1.0f;
         cachedConfigModelScale = Float.isFinite(configModelScale) && configModelScale > 0.0f ? configModelScale : 1.0f;
         cachedModelScale = cachedOuterScale * cachedConfigModelScale;
-        cachedRenderProperties = renderProperties != null ? renderProperties : ModelRenderProperties.DEFAULT;
+        cachedRenderProperties = renderModel.renderProperties();
         if (glideRotation != null) {
             cachedGlideRotation.set(glideRotation);
             hasCachedGlideRotation = true;
@@ -551,13 +546,13 @@ public final class FirstPersonManager {
             if (player.isFallFlying()) {
                 glideRotation = hasCachedGlideRotation ? cachedGlideRotation : null;
                 translation = props.flyingTranslation();
-            } else if (player.isSleeping()) {
-                var bedDir = player.getBedOrientation();
-                if (bedDir != null) {
-                    bodyYaw = bedDir.toYRot() + cachedSleepYawOffset;
-                }
-                bodyPitch = props.sleepingPitch();
-                translation = props.sleepingTranslation();
+            } else if (player.isSleeping() && cachedRenderModel != null) {
+                var sleep = new MutableRenderPose();
+                SleepRenderPlacement.resolve(player, cachedRenderModel, cachedRenderModel.animationLibrary().animation("sleep"),
+                        partialTick, cachedOuterScale, sleep);
+                bodyYaw = sleep.bodyYaw;
+                bodyPitch = sleep.bodyPitch;
+                translation = sleep.translation;
             } else if (player.isPassenger()) {
                 // 骑乘时与 PlayerRenderHelper 保持一致，不应用游泳/爬行俯仰
             } else if (AnimationStateManager.isSwimmingPose(player)) {
@@ -669,7 +664,7 @@ public final class FirstPersonManager {
         cachedConfigModelScale = 1.0f;
         cachedRenderProperties = ModelRenderProperties.DEFAULT;
         hasCachedGlideRotation = false;
-        cachedSleepYawOffset = 180.0f;
+        cachedRenderModel = null;
         clearEyeBoneState();
         clearVrModelRootOffset();
         lastCameraPos = Vec3.ZERO;

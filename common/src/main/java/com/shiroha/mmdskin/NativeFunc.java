@@ -180,6 +180,8 @@ public class NativeFunc {
 
     public native float GetAnimMaxFrame(long anim);
 
+    public native boolean SampleSleepBones(long model, long anim, String[] names, float[] positions);
+
     public native void GetCameraTransform(long anim, float frame, ByteBuffer buffer);
 
     public native boolean HasBoneData(long anim);
@@ -224,7 +226,7 @@ public class NativeFunc {
 
     public native void ResetPhysics(long model);
 
-    public native void SetBodyRefitting(long model, boolean refitting);
+    public native void SetBodyPhysicsSuspended(long model, boolean suspended);
 
     public native void SetPhysicsEnabled(long model, boolean enabled);
 

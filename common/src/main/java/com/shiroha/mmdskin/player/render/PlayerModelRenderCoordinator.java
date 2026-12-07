@@ -101,7 +101,7 @@ public final class PlayerModelRenderCoordinator {
             }
         }
         if (selection.isLocalPlayer()) {
-            FirstPersonManager.syncRenderTransform(size[0], modelConfig.modelScale, modelData.renderProperties(), params.rotation(), modelData.animationLibrary().sleepYawOffsetDegrees());
+            FirstPersonManager.syncRenderTransform(size[0], modelConfig.modelScale, modelData, params.rotation());
         }
         boolean needsPostRenderSync = selection.isLocalPlayer();
 
@@ -237,7 +237,7 @@ public final class PlayerModelRenderCoordinator {
                 !isVr && !isFirstPerson);
         PlayerRagdollRender.apply(player, modelData, params, size[0], tickDelta, !isVr && !isFirstPerson);
         if (isLocalPlayer) {
-            FirstPersonManager.syncRenderTransform(size[0], modelConfig.modelScale, modelData.renderProperties(), params.rotation(), modelData.animationLibrary().sleepYawOffsetDegrees());
+            FirstPersonManager.syncRenderTransform(size[0], modelConfig.modelScale, modelData, params.rotation());
         }
         if (isVr || isFirstPerson) {
             PlayerRenderHelper.clearFootTerrain(modelData);

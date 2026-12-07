@@ -132,17 +132,7 @@ public final class WorldModelBatchUpdater {
 
                 boolean stagePlaying = MMDCameraController.getInstance().isStagePlayingModel(modelHandle);
                 long syncTimer = RenderPerformanceProfiler.get().startTimer();
-                base.syncModelMorphPreview(living);
-                LivingEntityModelStateHelper.syncModelState(
-                        modelHandle,
-                        living,
-                        POSE_SCRATCH.bodyYaw,
-                        partialTick,
-                        scene,
-                        base.getModelName(),
-                        stagePlaying,
-                        base.isVrActive(),
-                        POSE_SCRATCH.rotation());
+                base.syncLivingState(living, POSE_SCRATCH.bodyYaw, partialTick, scene, stagePlaying, POSE_SCRATCH.rotation());
                 RenderPerformanceProfiler.get().endTimer(RenderPerformanceProfiler.SECTION_LIVING_STATE_SYNC, syncTimer);
 
                 float deltaTime = base.consumeBatchDeltaTime(frame);

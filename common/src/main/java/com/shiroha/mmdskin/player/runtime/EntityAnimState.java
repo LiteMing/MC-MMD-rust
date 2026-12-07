@@ -17,6 +17,8 @@ public class EntityAnimState {
     public boolean phasedSleep;
     public long sleepAnimation;
     public float sleepDuration;
+    public long sleepReferenceAnimation;
+    public com.shiroha.mmdskin.render.entity.SleepRenderPlacement.Reference sleepReference;
 
     private static final NativeMatrixPort NOOP_MATRIX_PORT = new NativeMatrixPort() {
         @Override

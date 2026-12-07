@@ -1216,6 +1216,42 @@ pub extern "system" fn Java_com_shiroha_mmdskin_NativeFunc_GetAnimMaxFrame(
     }
 }
 
+/// Sample the sleep reference without moving the bones or playback cursor of the live model.
+#[no_mangle]
+pub extern "system" fn Java_com_shiroha_mmdskin_NativeFunc_SampleSleepBones(
+    mut env: JNIEnv,
+    _class: JClass,
+    model: jlong,
+    anim: jlong,
+    names: JObjectArray,
+    output: JFloatArray,
+) -> jboolean {
+    let animation = ANIMATIONS.read().unwrap().get(&anim).cloned();
+    let Some(animation) = animation else { return 0 };
+    let models = MODELS.read().unwrap();
+    let Some(model) = models.get(&model) else { return 0 };
+    let mut bones = model.lock().unwrap().bone_manager.clone();
+    drop(models);
+    bones.begin_update();
+    bones.reset_all_ik_enabled();
+    bones.clear_physics_bone_indices();
+    animation.evaluate(0.0, &mut bones, &mut crate::morph::MorphManager::new());
+    bones.update_transforms(false);
+    bones.update_transforms(true);
+
+    let mut positions = [f32::NAN; 12];
+    for index in 0..4 {
+        let Ok(name) = env.get_object_array_element(&names, index as i32) else { return 0 };
+        let name = JString::from(name);
+        let Ok(name) = env.get_string(&name) else { return 0 };
+        if let Some(index_in_model) = bones.find_bone_by_name(&name.to_string_lossy()) {
+            let position = bones.get_global_transform(index_in_model).w_axis.truncate().to_array();
+            positions[index * 3..index * 3 + 3].copy_from_slice(&position);
+        }
+    }
+    env.set_float_array_region(&output, 0, &positions).is_ok() as jboolean
+}
+
 /// 获取相机变换数据，写入 ByteBuffer
 /// 布局: pos_x, pos_y, pos_z (3×f32) + rot_x, rot_y, rot_z (3×f32) + fov (f32) + is_perspective (i32) = 32 字节
 #[no_mangle]
@@ -2130,15 +2166,15 @@ pub extern "system" fn Java_com_shiroha_mmdskin_NativeFunc_ResetPhysics(
 }
 
 #[no_mangle]
-pub extern "system" fn Java_com_shiroha_mmdskin_NativeFunc_SetBodyRefitting(
+pub extern "system" fn Java_com_shiroha_mmdskin_NativeFunc_SetBodyPhysicsSuspended(
     _env: JNIEnv,
     _class: JClass,
     model: jlong,
-    refitting: jboolean,
+    suspended: jboolean,
 ) {
     let models = MODELS.read().unwrap();
     if let Some(model_arc) = models.get(&model) {
-        model_arc.lock().unwrap().set_body_refitting(refitting != 0);
+        model_arc.lock().unwrap().set_body_physics_suspended(suspended != 0);
     }
 }
 

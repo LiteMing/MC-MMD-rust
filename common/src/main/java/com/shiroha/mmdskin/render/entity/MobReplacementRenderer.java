@@ -48,7 +48,7 @@ public final class MobReplacementRenderer {
 
             poseStack.pushPose();
             try {
-                if (StageActorPlacement.origin(entity) == null)
+                if (!entity.isSleeping() && StageActorPlacement.origin(entity) == null)
                     poseStack.translate(0.0D, 0.01D, 0.0D);
 
                 if (entity.isBaby()) {

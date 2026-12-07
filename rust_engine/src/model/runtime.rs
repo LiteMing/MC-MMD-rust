@@ -193,7 +193,7 @@ pub struct MmdModel {
     pub(super) alt_morphs: std::sync::OnceLock<Vec<bool>>,
     body_arm_targets: Vec<([usize; 3], Vec3)>,
     body_sleep_phase: Option<(f32, f32)>,
-    body_refitting: bool,
+    body_physics_suspended: bool,
     /// 离线构建的防穿模代理胶囊与顶点掩码数据
     anti_clipping: Option<AntiClippingData>,
     /// 离线构建的动态布料网格拓扑（用于 GPU XPBD 布料解算）
@@ -384,7 +384,7 @@ impl MmdModel {
             alt_morphs: std::sync::OnceLock::new(),
             body_arm_targets: Vec::new(),
             body_sleep_phase: None,
-            body_refitting: false,
+            body_physics_suspended: false,
             anti_clipping: None,
             cloth_mesh: None,
             mesh_cloth_excluded_bones: std::collections::HashSet::new(),
@@ -1172,7 +1172,7 @@ impl MmdModel {
     pub fn update(&mut self) {
         // 准备 CPU 蒙皮轻量级防穿模数据（在借用 bone_matrices 前完成打包，与 GPU compute_skinning 保持一致）
         let run_anti_clip = !self.is_vrm
-            && !self.body_refitting
+            && !self.body_physics_suspended
             && self.physics_enabled
             && self.anti_clipping.is_some()
             && crate::physics::config::get_config().anti_clipping_enabled;
@@ -2940,7 +2940,7 @@ impl MmdModel {
             runtime_state.process_post_ik(model, elapsed);
         });
 
-        let physics_enabled = !self.is_vrm && !self.body_refitting && self.physics_enabled && self.physics.is_some();
+        let physics_enabled = !self.is_vrm && !self.body_physics_suspended && self.physics_enabled && self.physics.is_some();
         if self.player_ragdoll.is_some() {
             self.update_node_animation(true);
             if let Some(ragdoll) = &self.player_ragdoll {
@@ -2954,7 +2954,7 @@ impl MmdModel {
             if physics_enabled {
                 self.end_physics_update();
             }
-            if !self.body_refitting {
+            if !self.body_physics_suspended {
                 self.update_breast_physics(elapsed);
             }
         }
@@ -3785,9 +3785,9 @@ impl MmdModel {
         self.terrain_sdf.request_reset();
     }
 
-    pub(crate) fn set_body_refitting(&mut self, refitting: bool) {
-        if self.body_refitting != refitting {
-            self.body_refitting = refitting;
+    pub(crate) fn set_body_physics_suspended(&mut self, suspended: bool) {
+        if self.body_physics_suspended != suspended {
+            self.body_physics_suspended = suspended;
             self.reset_physics();
         }
     }

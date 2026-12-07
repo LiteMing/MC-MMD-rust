@@ -11,6 +11,7 @@ import com.shiroha.mmdskin.player.animation.AnimationStateManager;
 import com.shiroha.mmdskin.player.runtime.FirstPersonManager;
 import com.shiroha.mmdskin.player.runtime.EntityAnimState;
 import com.shiroha.mmdskin.render.scene.MutableRenderPose;
+import com.shiroha.mmdskin.render.entity.SleepRenderPlacement;
 import com.shiroha.mmdskin.render.terrain.VisualTerrainCache;
 import net.minecraft.client.player.AbstractClientPlayer;
 import net.minecraft.core.BlockPos;
@@ -75,12 +76,8 @@ public final class PlayerRenderHelper {
                     .rotateY(bank * Mth.DEG_TO_RAD);
             params.translation.set(renderProperties.flyingTranslation());
         } else if (player.isSleeping()) {
-            var bedDir = player.getBedOrientation();
-            if (bedDir != null) {
-                params.bodyYaw = bedDir.toYRot() + modelData.animationLibrary().sleepYawOffsetDegrees();
-            }
-            params.bodyPitch = renderProperties.sleepingPitch();
-            params.translation.set(renderProperties.sleepingTranslation());
+            SleepRenderPlacement.apply(player, modelData, modelData.animationLibrary().animation("sleep"),
+                    tickDelta, renderProperties.modelScale(), params);
         } else if (player.isPassenger()) {
             // 骑乘时保持直立姿态，与动画状态机优先级一致
         } else if (swimmingPose) {

@@ -92,6 +92,7 @@ ReSt's optional CreatureChat integration is a KubeJS server script, `cchat_pmx_t
 - 物品规则可指定 `refit_ticks`（1～40 个游戏刻）。成功穿回后，模型按当前动画姿态复位，在该时间窗内暂停布料模拟和防穿模修正，结束后从当前姿态重新开始计算。
 - 睡眠和爬行姿态按实际表面点验证距离和可见性。脚本控制的躺卧姿态可调用 `BodyMorphTransitionApi.useItem` 的末尾带 `scriptedProne` 参数的重载，由服务端脚本依据自身状态传入 `true`。所有调用仍检查当前模型、手持物品、规则和方块遮挡。
 - NPC 的睡眠动画按服务端入睡时刻播放。配置顶层的 `phased_default_sleep: true` 使用内置 `sleep.vmd` 的平躺、翻身和侧卧时间段。翻身期间暂停部位互动，前 8 个动画帧内将手臂逐步交回动画，侧卧稳定后可继续互动。
+- 睡姿用动画首帧的头、躯干和脚踝定位。原版床使用床垫碰撞面，Immersive Furniture 使用当前家具的睡姿标记。`sleepingPitch` 和 `sleepingTrans` 仍可用于单个模型的校准。进入或离开睡眠和爬行姿态后，布料物理经过 8 个游戏刻再从当前姿态恢复。
 - 服务端提交的形态键按目标实体和模型保存。观察者使用相同内容的玩家 PMX 时，即使本地目录名不同，也会应用同一份状态。
 
 脚本用 `com.shiroha.mmdskin.api.BodyMorphTransitionApi.register(id, listener)` 订阅成功提交事件。同一监听 ID 覆盖旧监听，`unregister(id)` 取消监听。事件提供 `player`、`target`、`model`、`profileId`、`part`、`ruleId`、`morph`、`fromWeight`、`weight`、`gestureId`、`transitionId`、`gesture`、`material` 和 `bone`。物品操作通过 `item` 提供物品 ID。取消、超时和相同状态的重复切换只结束接触。可按规则 ID 配置奖励或剧情动作。

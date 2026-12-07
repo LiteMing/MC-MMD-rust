@@ -9,6 +9,7 @@ import com.shiroha.mmdskin.render.scene.RenderScene;
 import com.shiroha.mmdskin.render.pipeline.LivingEntityModelStateHelper;
 import com.shiroha.mmdskin.render.pipeline.ModelMorphPreview;
 import com.shiroha.mmdskin.render.pipeline.BodyMorphTransitionClient;
+import com.shiroha.mmdskin.render.terrain.PosePhysicsRecovery;
 import com.shiroha.mmdskin.player.sync.PlayerModelSyncService;
 import com.shiroha.mmdskin.api.BodyMorphTransitionApi;
 import com.shiroha.mmdskin.NativeFunc;
@@ -89,7 +90,10 @@ public abstract class BaseModelInstance implements ModelInstance {
     private boolean interactivePmx;
     private boolean playerBonePoseNeedsUpdate;
     private ModelMorphPreview.Frame appliedMorphPreview = ModelMorphPreview.EMPTY;
-    private boolean bodyRefitting;
+    private boolean bodyPhysicsSuspended;
+    private final PosePhysicsRecovery physicsRecovery = new PosePhysicsRecovery();
+    private final Vector3f sleepOffset = new Vector3f();
+    private float sleepPitch;
     private BodyMorphTransitionApi.Snapshot appliedBodyMorphs;
 
     protected long lastUpdateTime = -1;
@@ -403,9 +407,7 @@ public abstract class BaseModelInstance implements ModelInstance {
         applyPhysicsState(decision.physicsEnabled());
         if (!decision.shouldUpdate()) return;
         long syncTimer = RenderPerformanceProfiler.get().startTimer();
-        syncModelMorphPreview(entity);
-        LivingEntityModelStateHelper.syncModelState(model, entity, yaw, tickDelta, scene, getModelName(),
-                MMDCameraController.getInstance().isStagePlayingModel(model), vrActive, rotation);
+        syncLivingState(entity, yaw, tickDelta, scene, MMDCameraController.getInstance().isStagePlayingModel(model), rotation);
         RenderPerformanceProfiler.get().endTimer(RenderPerformanceProfiler.SECTION_LIVING_STATE_SYNC, syncTimer);
         update(dedupFrame);
     }
@@ -433,14 +435,29 @@ public abstract class BaseModelInstance implements ModelInstance {
         return true;
     }
 
-    public final void syncModelMorphPreview(LivingEntity entity) {
+    public final void setSleepPlacement(Vector3f worldOffset, float pitch) {
+        sleepOffset.set(worldOffset);
+        sleepPitch = pitch;
+    }
+
+    public final void syncLivingState(LivingEntity entity, float yaw, float tickDelta, RenderScene scene,
+                                      boolean stagePlaying, Quaternionfc rotation) {
+        boolean world = scene.isWorldScene();
+        syncModelMorphPreview(entity, world, stagePlaying);
+        LivingEntityModelStateHelper.syncModelState(model, entity, yaw, tickDelta, scene, getModelName(),
+                stagePlaying, vrActive, rotation, world && !stagePlaying && entity.isSleeping() ? sleepOffset : null, sleepPitch);
+    }
+
+    private void syncModelMorphPreview(LivingEntity entity, boolean world, boolean stagePlaying) {
         ModelMorphPreview.Frame preview = ModelMorphPreview.frame(entity);
         String modelId = playerPmxModelId == null || playerPmxModelId.isBlank() ? getModelName() : playerPmxModelId;
         var snapshot = bodyMorphSnapshot(entity, modelId);
-        var refitting = snapshot != null && snapshot.refitUntil() > entity.level().getGameTime();
-        if (bodyRefitting != refitting) {
-            bodyRefitting = refitting;
-            NativeFunc.GetInst().SetBodyRefitting(model, refitting);
+        long tick = entity.level().getGameTime();
+        boolean recovering = !stagePlaying && (world ? physicsRecovery.update(entity.getPose(), tick) : physicsRecovery.active(tick));
+        boolean suspended = recovering || snapshot != null && snapshot.refitUntil() > tick;
+        if (bodyPhysicsSuspended != suspended) {
+            bodyPhysicsSuspended = suspended;
+            NativeFunc.GetInst().SetBodyPhysicsSuspended(model, suspended);
         }
         if (appliedMorphPreview == preview && appliedBodyMorphs == snapshot) return;
         var weights = snapshot == null ? java.util.Map.<String, Float>of() : snapshot.weights();
@@ -475,7 +492,7 @@ public abstract class BaseModelInstance implements ModelInstance {
         return modelId == null ? null : BodyMorphTransitionClient.get(entity.getUUID(), modelId);
     }
 
-    public final boolean bodyRefitting() { return bodyRefitting; }
+    public final boolean bodyPhysicsSuspended() { return bodyPhysicsSuspended; }
 
     private static boolean shouldDedupFrame(RenderScene context) {
         return context != null && context.isWorldScene()

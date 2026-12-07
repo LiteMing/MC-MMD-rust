@@ -11,6 +11,8 @@ import com.shiroha.mmdskin.compat.cchat.NpcSpeechPresentationController;
 import com.shiroha.mmdskin.compat.maid.runtime.MaidMMDModelManager;
 import com.shiroha.mmdskin.model.runtime.ManagedModel;
 import com.shiroha.mmdskin.player.runtime.EntityAnimState;
+import com.shiroha.mmdskin.render.entity.SleepRenderPlacement;
+import com.shiroha.mmdskin.render.scene.MutableRenderPose;
 import com.shiroha.mmdskin.render.scene.RenderScene;
 import java.util.UUID;
 import net.minecraft.client.renderer.GameRenderer;
@@ -48,6 +50,15 @@ public class MaidMMDRenderer {
             }
             Vector3f entityTrans = getEntityTranslation(modelData);
             float modelSize = modelData.renderProperties().modelScale();
+            float pitch = 0;
+            if (!onStage && entity.isAlive() && entity.isSleeping()) {
+                var pose = new MutableRenderPose();
+                SleepRenderPlacement.apply(entity, modelData, modelData.animationLibrary().animation("sleep"),
+                        partialTicks, modelSize, pose);
+                entityYaw = pose.bodyYaw;
+                pitch = pose.bodyPitch;
+                entityTrans = pose.translation;
+            }
             poseStack.scale(modelSize, modelSize, modelSize);
 
             float originalXRot = entity.getXRot();
@@ -61,7 +72,7 @@ public class MaidMMDRenderer {
             modelData.modelInstance().render(
                     entity,
                     entityYaw,
-                    0.0f,
+                    pitch,
                     entityTrans,
                     partialTicks,
                     poseStack,
