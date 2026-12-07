@@ -100,7 +100,7 @@ public final class BodyInteractionScreen extends CursorOnlyScreen implements Mod
     private ModelPartPicker.Hit surface;
     private GrabHit grab;
     private int morphIndex = -1;
-    private float previousMorphOverride;
+    private float morphPreview = Float.NaN;
     private boolean endMorphOnDraw;
     private String material = "", bone = "";
     private UUID checkedTarget;
@@ -514,7 +514,10 @@ public final class BodyInteractionScreen extends CursorOnlyScreen implements Mod
         }
         return true;
     }
-    @Override public boolean mouseScrolled(double x, double y, double delta) { camera.zoom(delta); return true; }
+    @Override public boolean mouseScrolled(double x, double y, double delta) {
+        if (!morph.scroll(delta)) camera.zoom(delta);
+        return true;
+    }
     @Override public void render(GuiGraphics gui, int x, int y, float tick) {
         ModelPartPicker.finishFrame(this);
         // A release may arrive before the first hit or while the target is culled.
@@ -601,6 +604,9 @@ public final class BodyInteractionScreen extends CursorOnlyScreen implements Mod
             morph.retryPermission();
         } else if (awaitingRelease) {
             if (pulling) ModelGrabController.finishClay(handle);
+            if (morphIndex >= 0 && Float.isFinite(morphPreview)) {
+                NativeFunc.GetInst().SetModelMorphOverride(handle, morphIndex, morphPreview);
+            }
             clearContact();
             if (pulling) lostGrab();
         }
@@ -730,17 +736,18 @@ public final class BodyInteractionScreen extends CursorOnlyScreen implements Mod
     }
     void startMorph(String name, int index, float before) {
         morphIndex = index;
-        previousMorphOverride = NativeFunc.GetInst().GetModelMorphOverride(handle, index);
         record("adjust",clean(name,128),before,before,null);
+    }
+
+    void previewMorph(float weight) {
+        morphPreview = weight;
+        NativeFunc.GetInst().SetModelMorphDragPreview(handle, morphIndex, weight);
     }
 
     void releaseMorph() {
         if (morphIndex < 0) return;
         if (manipulationAdmitted) endMorphOnDraw = true;
-        else {
-            restoreActiveMorph();
-            endContact();
-        }
+        else endContact();
     }
     private void record(String gesture, String key, float before, float current, Point point) {
         boolean first = contact == null;
@@ -776,7 +783,9 @@ public final class BodyInteractionScreen extends CursorOnlyScreen implements Mod
     private void clearContact() {
         clearPullOutline();
         contact = null;
+        if (morphIndex >= 0) NativeFunc.GetInst().SetModelMorphDragPreview(handle, -1, 0);
         morphIndex = -1;
+        morphPreview = Float.NaN;
         endMorphOnDraw = manipulationAdmitted = awaitingRelease = false;
     }
 
@@ -811,7 +820,6 @@ public final class BodyInteractionScreen extends CursorOnlyScreen implements Mod
     }
     private void cancelGesture() {
         pullGuides.stop();
-        restoreActiveMorph();
         morph.cancel();
         ModelPartPicker.cancel(this);
         ModelGrabController.clear();
@@ -827,12 +835,6 @@ public final class BodyInteractionScreen extends CursorOnlyScreen implements Mod
         selection = null;
         handle = 0;
         checkedTarget = null;
-    }
-
-    private void restoreActiveMorph() {
-        if (morphIndex >= 0) {
-            NativeFunc.GetInst().SetModelMorphOverride(handle, morphIndex, previousMorphOverride);
-        }
     }
 
     @Override public void removed() {

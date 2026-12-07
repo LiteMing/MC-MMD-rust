@@ -188,6 +188,7 @@ pub struct MmdModel {
     breast_physics: Option<BreastPhysics>,
     model_morph_overrides: Vec<(usize, f32)>,
     model_morph_preview: Vec<(usize, f32)>,
+    model_morph_drag_preview: Option<(usize, f32)>,
     pub(super) morph_centers: Option<super::morph_centers::MorphCenters>,
     pub(super) alt_morphs: std::sync::OnceLock<Vec<bool>>,
     body_arm_target: Option<([usize; 3], Vec3)>,
@@ -376,6 +377,7 @@ impl MmdModel {
             breast_physics: None,
             model_morph_overrides: Vec::new(),
             model_morph_preview: Vec::new(),
+            model_morph_drag_preview: None,
             morph_centers: None,
             alt_morphs: std::sync::OnceLock::new(),
             body_arm_target: None,
@@ -2806,6 +2808,12 @@ impl MmdModel {
         self.model_morph_preview = weights;
     }
 
+    pub(crate) fn set_model_morph_drag_preview(&mut self, index: i32, weight: f32) {
+        self.model_morph_drag_preview = usize::try_from(index).ok()
+            .filter(|&index| index < self.morph_manager.morph_count() && weight.is_finite())
+            .map(|index| (index, weight.clamp(0.0, 1.0)));
+    }
+
     pub(crate) fn set_body_arm_target(&mut self, names: Option<[&str; 3]>, offset: Vec3) {
         self.body_arm_target = names.filter(|_| offset.is_finite()).and_then(|[upper, elbow, wrist]| {
             let upper = self.bone_manager.find_bone_by_name(upper)?;
@@ -2818,6 +2826,9 @@ impl MmdModel {
 
     fn apply_model_morph_preview(&mut self) {
         for &(index, weight) in &self.model_morph_preview {
+            self.morph_manager.set_animation_weight(index, weight);
+        }
+        if let Some((index, weight)) = self.model_morph_drag_preview {
             self.morph_manager.set_animation_weight(index, weight);
         }
     }
@@ -4311,6 +4322,14 @@ mod tests {
             model.sync_gpu_morph_weights();
             assert_eq!(model.morph_manager.get_morph_weight(0), 0.8);
             assert_eq!(model.effective_weights_buf[0], 0.8);
+
+            model.set_model_morph_drag_preview(0, 0.0);
+            model.tick_animation_internal(0.0, cpu_skinning, 0.0);
+            assert_eq!(model.morph_manager.get_morph_weight(0), 0.0);
+            assert_eq!(model.model_morph_override(0), 0.60);
+            model.set_model_morph_drag_preview(-1, 0.0);
+            model.tick_animation_internal(0.0, cpu_skinning, 0.0);
+            assert_eq!(model.morph_manager.get_morph_weight(0), 0.8);
 
             model.set_model_morph_preview(vec![(0, 0.0)]);
             model.tick_animation_internal(0.0, cpu_skinning, 0.0);

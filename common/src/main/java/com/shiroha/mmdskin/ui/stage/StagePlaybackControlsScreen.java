@@ -161,7 +161,7 @@ public final class StagePlaybackControlsScreen extends CursorOnlyScreen {
 
     @Override
     public boolean mouseScrolled(double mouseX, double mouseY, double delta) {
-        return cursorOnly() || (arrangement != null && arrangement.scroll(mouseX, mouseY, delta))
+        return cursorOnly() || morphDrag.scroll(delta) || (arrangement != null && arrangement.scroll(mouseX, mouseY, delta))
                 || super.mouseScrolled(mouseX, mouseY, delta);
     }
 

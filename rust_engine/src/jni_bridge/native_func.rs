@@ -2540,6 +2540,15 @@ pub extern "system" fn Java_com_shiroha_mmdskin_NativeFunc_SetModelMorphOverride
 }
 
 #[no_mangle]
+pub extern "system" fn Java_com_shiroha_mmdskin_NativeFunc_SetModelMorphDragPreview(
+    _env: JNIEnv, _class: JClass, model: jlong, index: jint, weight: jfloat,
+) {
+    if let Some(instance) = MODELS.read().unwrap().get(&model) {
+        instance.lock().unwrap().set_model_morph_drag_preview(index, weight);
+    }
+}
+
+#[no_mangle]
 pub extern "system" fn Java_com_shiroha_mmdskin_NativeFunc_SetModelMorphPreview(
     mut env: JNIEnv,
     _class: JClass,

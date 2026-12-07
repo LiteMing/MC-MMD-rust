@@ -18,6 +18,8 @@ import org.joml.Matrix4f;
 
 import java.util.List;
 
+import static com.shiroha.mmdskin.ui.wheel.WheelGeometry.drawRing;
+
 /** 轮盘界面基类，负责原生 GuiGraphics 轮盘渲染与交互动画。 */
 public abstract class AbstractWheelScreen extends Screen {
 
@@ -355,29 +357,6 @@ public abstract class AbstractWheelScreen extends Screen {
         drawSeparator(guiGraphics, cx, cy, inner, outer, startDeg + sweepDeg, color);
     }
 
-    private void drawRing(GuiGraphics guiGraphics, float cx, float cy,
-                          float inner, float outer, float startDeg, float sweepDeg, int color) {
-        int segments = Math.max(12, Math.round(Math.abs(sweepDeg) / 5.5f));
-        float startRad = (float) Math.toRadians(startDeg);
-        float stepRad = (float) Math.toRadians(sweepDeg / segments);
-
-        RenderSystem.enableBlend();
-        RenderSystem.defaultBlendFunc();
-        RenderSystem.setShader(GameRenderer::getPositionColorShader);
-        PoseStack.Pose pose = guiGraphics.pose().last();
-        Matrix4f matrix = pose.pose();
-        BufferBuilder builder = Tesselator.getInstance().getBuilder();
-        builder.begin(VertexFormat.Mode.TRIANGLE_STRIP, DefaultVertexFormat.POSITION_COLOR);
-        for (int i = 0; i <= segments; i++) {
-            float angle = startRad + stepRad * i;
-            float cos = Mth.cos(angle);
-            float sin = Mth.sin(angle);
-            addVertex(builder, matrix, cx + cos * outer, cy + sin * outer, color);
-            addVertex(builder, matrix, cx + cos * inner, cy + sin * inner, color);
-        }
-        BufferUploader.drawWithShader(builder.end());
-    }
-
     private void drawQuad(GuiGraphics guiGraphics,
                           float ax, float ay,
                           float bx, float by,
@@ -391,17 +370,11 @@ public abstract class AbstractWheelScreen extends Screen {
         Matrix4f matrix = pose.pose();
         BufferBuilder builder = Tesselator.getInstance().getBuilder();
         builder.begin(VertexFormat.Mode.QUADS, DefaultVertexFormat.POSITION_COLOR);
-        addVertex(builder, matrix, ax, ay, color);
-        addVertex(builder, matrix, bx, by, color);
-        addVertex(builder, matrix, cx, cy, color);
-        addVertex(builder, matrix, dx, dy, color);
+        WheelGeometry.vertex(builder, matrix, ax, ay, color);
+        WheelGeometry.vertex(builder, matrix, bx, by, color);
+        WheelGeometry.vertex(builder, matrix, cx, cy, color);
+        WheelGeometry.vertex(builder, matrix, dx, dy, color);
         BufferUploader.drawWithShader(builder.end());
-    }
-
-    private void addVertex(BufferBuilder builder, Matrix4f matrix, float x, float y, int color) {
-        builder.vertex(matrix, x, y, 0.0f)
-                .color(red(color), green(color), blue(color), alpha(color))
-                .endVertex();
     }
 
     private int roundedInset(int radius, int row) {

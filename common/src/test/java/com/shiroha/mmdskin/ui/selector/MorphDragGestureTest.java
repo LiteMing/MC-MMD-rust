@@ -1,7 +1,6 @@
 package com.shiroha.mmdskin.ui.selector;
 
 import com.shiroha.mmdskin.expression.ModelMorphCatalog.MorphEntry;
-import com.shiroha.mmdskin.ui.selector.MorphDragGesture.Direction;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -19,27 +18,43 @@ class MorphDragGestureTest {
     }
 
     @Test
-    void picksOnlyFeasibleDirectionsAndPrefersLocalKeyOnOverlap() {
-        var show = new Direction(165, 1, 0, 35, 228);
-        var group = new Direction(207, 0, 0, 35, 160);
-        var edge = new Direction(168, 0, 0, 35, 138);
-        var sideways = new Direction(166, 0, 30, 0, 10);
-        var options = List.of(show, group, edge, sideways);
-        assertNull(MorphDragGesture.choose(options, 0, 2));
-        assertEquals(edge, MorphDragGesture.choose(options, 0, 10));
-        assertEquals(show, MorphDragGesture.choose(options, 0, -10));
-        assertEquals(sideways, MorphDragGesture.choose(options, 12, 0));
-        assertNull(MorphDragGesture.choose(options, -12, 0));
+    void singleMorphUsesRelativeVerticalTravelAndReachesBothEndpoints() {
+        assertEquals(.5f, MorphDragGesture.singleWeight(.5f, 0));
+        assertEquals(.5f, MorphDragGesture.singleWeight(.5f, 3));
+        assertEquals(.75f, MorphDragGesture.singleWeight(.5f, 19));
+        assertEquals(.25f, MorphDragGesture.singleWeight(.5f, -19));
+        assertEquals(0f, MorphDragGesture.singleWeight(.5f, -150));
+        assertEquals(1f, MorphDragGesture.singleWeight(.5f, 150));
     }
 
     @Test
-    void dragIsRelativeToStartingWeightAndCanReverseWithoutSwitchingKeys() {
-        var key = new Direction(177, 0.5f, 0, -60, 2);
-        assertEquals(0.75f, key.weight(0, -15));
-        assertEquals(0.25f, key.weight(0, 15));
-        assertEquals(0.5f, key.weight(30, 0));
-        assertEquals(0f, key.weight(0, 150));
-        assertEquals(1f, key.weight(0, -150));
+    void wheelSectorsMatchTheirRenderedAnglesAndWeightUsesRadius() {
+        var wheel = MorphWeightWheel.at(144, 120, 288, 240);
+        double radius = (wheel.outer() + wheel.inner()) * .5;
+        assertEquals(-1, wheel.choose(144, 120, 144, 120, 6));
+        assertEquals(0, wheel.choose(144, 120 - 200, 144, 120, 6));
+        for (int slot = 0; slot < 6; slot++) {
+            double angle = Math.toRadians(MorphWeightWheel.startAngle(slot, 6) + 30);
+            double x = wheel.x() + radius * Math.cos(angle), y = wheel.y() + radius * Math.sin(angle);
+            assertEquals(slot, wheel.choose(x, y, 144, 120, 6));
+            assertEquals(.5f, wheel.weight(x, y), 1e-5);
+        }
+        double gap = Math.toRadians(MorphWeightWheel.startAngle(0, 6) + .5);
+        assertEquals(-1, wheel.choose(wheel.x() + radius * Math.cos(gap), wheel.y() + radius * Math.sin(gap), 144, 120, 6));
+        assertEquals(0f, wheel.weight(wheel.x(), wheel.y() + wheel.inner()));
+        assertEquals(1f, wheel.weight(wheel.x() + wheel.outer(), wheel.y()));
+        assertEquals(1f, wheel.weight(wheel.x(), wheel.y() - 150));
+        assertEquals(2, MorphWeightWheel.pages(7));
+    }
+
+    @Test
+    void aClickNearTheWindowEdgeCannotPreselectARepositionedWheel() {
+        var wheel = MorphWeightWheel.at(2, 4, 225, 160);
+        assertTrue(wheel.x() - wheel.outer() > 0);
+        assertTrue(wheel.y() + wheel.outer() < 160);
+        assertEquals(-1, wheel.choose(2, 4, 2, 4, 4));
+        assertEquals(-1, wheel.choose(7, 7, 2, 4, 4));
+        assertEquals(0, wheel.choose(wheel.x(), wheel.y() - wheel.outer(), 2, 4, 4));
     }
 
     @Test

@@ -36,12 +36,15 @@ public final class MorphDragGesture {
     private int requestedX, requestedY;
     private Hover hover;
     private long guideStarted = -1, guideModel;
-    private final List<Direction> candidates = new ArrayList<>();
+    private List<Candidate> candidates = List.of();
+    private List<Candidate> choices = List.of();
+    private int page;
     private boolean active, pending, released, awaitingPermission;
     private double startX, startY, x, y;
     private long handle;
-    private String modelName, key;
-    private Direction selected;
+    private String modelName;
+    private Candidate selected;
+    private boolean previewStarted;
     private float value, previousOverride;
     private Component feedback;
     private BiConsumer<String, Float> onCommit;
@@ -63,6 +66,7 @@ public final class MorphDragGesture {
     private void picked(ModelPartPicker.Hit hit) {
         if (!active || !pending) return;
         pending = false;
+        if (released) { reset(); return; }
         if (hit != null && hit.surface() != null) {
             var surface = hit.surface();
             handle = surface.model();
@@ -73,29 +77,32 @@ public final class MorphDragGesture {
                         .filter(m -> m.modelInstance().getModelHandle() == handle)
                         .map(m -> m.modelName()).findFirst().orElse(null);
             }
-            if (modelName != null) candidates.addAll(directions(hit));
+            if (modelName != null) candidates = candidates(hit);
         }
-        if (!(owner instanceof BodyInteractionScreen)) {
-            feedback = Component.translatable(LANG + (candidates.isEmpty() ? "drag_empty" : "drag_direction"));
+        if (candidates.isEmpty() && !(owner instanceof BodyInteractionScreen)) {
+            feedback = Component.translatable(LANG + "drag_empty");
         }
         move(x, y);
-        if (released) finish();
     }
 
-    private List<Direction> directions(ModelPartPicker.Hit hit) {
+    private static List<Candidate> candidates(ModelPartPicker.Hit hit) {
         var surface = hit.surface();
-        var b = surface.barycentric();
-        float[] rows = NativeFunc.GetInst().GetTriangleMorphDragCandidates(surface.model(), hit.firstIndex(),
-                hit.material(), b.x, b.y, b.z);
-        var result = new ArrayList<Direction>();
+        var barycentric = surface.barycentric();
+        var nativeFunc = NativeFunc.GetInst();
+        float[] rows = nativeFunc.GetTriangleMorphDragCandidates(surface.model(), hit.firstIndex(),
+                hit.material(), barycentric.x, barycentric.y, barycentric.z);
+        var result = new ArrayList<Candidate>();
         if (rows != null) {
             for (int i = 0; i + 5 < rows.length; i += 6) {
-                var d = surface.screenTangent(rows[i+2], rows[i+3], rows[i+4], owner.width, owner.height);
-                if (d.isFinite() && d.length() >= 0.5f)
-                    result.add(new Direction((int)rows[i], rows[i+1], d.x, d.y, rows[i+5]));
+                int index = (int) rows[i];
+                String name = nativeFunc.GetMorphName(surface.model(), index);
+                if (name != null && !name.isBlank() && name.length() <= 128) {
+                    result.add(new Candidate(index, name, rows[i + 1], rows[i + 5]));
+                }
             }
         }
-        return result;
+        result.sort(Comparator.comparingDouble(Candidate::extent).thenComparingInt(Candidate::index));
+        return List.copyOf(result);
     }
 
     public void drawGuides(GuiGraphics graphics, Font font, boolean enabled, long model, int mouseX, int mouseY,
@@ -179,15 +186,13 @@ public final class MorphDragGesture {
             hover = null;
             if (hit == null || hit.surface() == null) return;
             long hoveredModel = hit.surface().model();
-            var options = directions(hit);
-            options.sort(Comparator.comparingDouble(Direction::extent).thenComparingInt(Direction::index));
+            var options = candidates(hit);
             var names = new LinkedHashSet<String>();
             var morphs = new ArrayList<HoveredMorph>();
-            for (Direction option : options) {
+            for (Candidate option : options) {
                 if (owner instanceof BodyInteractionScreen body && !body.allowsAlt(hoveredModel, option.index())) continue;
-                String name = NativeFunc.GetInst().GetMorphName(hoveredModel, option.index());
-                if (name != null && !name.isBlank() && names.add(name)) {
-                    morphs.add(new HoveredMorph(option.index(), name));
+                if (names.add(option.name)) {
+                    morphs.add(new HoveredMorph(option.index, option.name));
                     if (morphs.size() == MAX_CALLOUTS) break;
                 }
             }
@@ -242,78 +247,88 @@ public final class MorphDragGesture {
         return true;
     }
 
-    record Direction(int index, float start, float dx, float dy, float extent) {
-        double length() { return Math.hypot(dx, dy); }
-        double along(double x, double y) { return (x * dx + y * dy) / length(); }
-        float weight(double x, double y) {
-            // Keep very small projected movements controllable with a mouse.
-            return Mth.clamp((float)(start + along(x, y) / Math.max(32, length())), 0, 1);
-        }
+    private record Candidate(int index, String name, float start, float extent) {}
+
+    static float singleWeight(float start, double up) {
+        double travel = Math.copySign(Math.max(0, Math.abs(up) - 3), up);
+        return Mth.clamp((float)(start + travel / 64), 0, 1);
     }
 
-    static Direction choose(List<Direction> options, double x, double y) {
-        double distance = Math.hypot(x, y);
-        if (distance < 3) return null;
-        Direction best = null;
-        double max = 0;
-        for (var option : options) {
-            double along = option.along(x, y);
-            if (along > 0 ? option.start >= 1 : option.start <= 0) continue;
-            max = Math.max(max, Math.abs(along) / distance);
-        }
-        if (max < 0.6) return null;
-        for (var option : options) {
-            double along = option.along(x, y);
-            if (along > 0 ? option.start >= 1 : option.start <= 0) continue;
-            double fit = Math.abs(along) / distance;
-            if (fit < Math.max(0.6, max - 0.015)) continue;
-            if (best == null || option.extent < best.extent || option.extent == best.extent
-                    && Math.abs(along) > Math.abs(best.along(x, y))) best = option;
-        }
-        return best;
+    private void updateChoices(BodyInteractionScreen body) {
+        if (selected != null) return;
+        choices = body == null ? candidates : candidates.stream().filter(option -> body.allowsAlt(handle, option.index)).toList();
+        page = Math.min(page, MorphWeightWheel.pages(choices.size()) - 1);
+    }
+
+    private List<Candidate> currentPage() {
+        int first = page * MorphWeightWheel.PAGE_SIZE;
+        return choices.subList(first, Math.min(choices.size(), first + MorphWeightWheel.PAGE_SIZE));
+    }
+
+    private MorphWeightWheel wheel() {
+        return MorphWeightWheel.at(startX, startY, owner.width, owner.height);
+    }
+
+    public boolean scroll(double delta) {
+        if (!active || selected != null || com.shiroha.mmdskin.ui.CursorOnlyScreen.active(owner)) return false;
+        int pages = MorphWeightWheel.pages(choices.size());
+        if (pages <= 1 || delta == 0) return false;
+        page = Math.floorMod(page + (delta < 0 ? 1 : -1), pages);
+        return true;
     }
 
     public void move(double x, double y) {
         this.x = x;
         this.y = y;
-        if (!active || pending) return;
-        double dx = x - startX, dy = y - startY;
+        if (!active || pending || released || candidates.isEmpty()) return;
         BodyInteractionScreen body = owner instanceof BodyInteractionScreen screen ? screen : null;
-        List<Direction> options = candidates;
-        if (body != null) {
-            if (!body.knowsAltPolicy(handle) || !body.allowsSelectedDeformation()) {
-                awaitingPermission = active && !released;
-                return;
-            }
-            if (selected == null) {
-                options = candidates.stream().filter(option -> body.allowsAlt(handle, option.index())).toList();
-                if (!candidates.isEmpty() && options.isEmpty()) { cancel(); return; }
-            }
+        if (body != null && !body.knowsAltPolicy(handle)) {
+            awaitingPermission = true;
+            return;
         }
-        Direction direction = selected == null ? choose(options, dx, dy) : selected;
-        if (direction == null) {
-            if (body != null && !options.isEmpty()) feedback = Component.translatable(LANG + "drag_direction");
+        updateChoices(body);
+        if (choices.isEmpty()) { cancel(); return; }
+        boolean multiple = choices.size() > 1;
+        if (selected == null) {
+            if (multiple) {
+                var entries = currentPage();
+                int slot = wheel().choose(x, y, startX, startY, entries.size());
+                if (slot < 0) { awaitingPermission = false; return; }
+                selected = entries.get(slot);
+            } else {
+                if (Math.abs(startY - y) <= 3) {
+                    feedback = Component.translatable(LANG + "drag_vertical");
+                    awaitingPermission = false;
+                    return;
+                }
+                selected = choices.get(0);
+            }
+            value = selected.start;
+        }
+
+        float next = multiple ? wheel().weight(x, y) : singleWeight(selected.start, startY - y);
+        if (!previewStarted && next == selected.start) { awaitingPermission = false; return; }
+        if (body != null && (!body.allowsAlt(handle, selected.index) || !body.allowsSelectedDeformation())) {
+            awaitingPermission = active;
+            return;
+        }
+        if (!previewStarted) {
+            previewStarted = true;
+            if (body != null) body.startMorph(selected.name, selected.index, selected.start);
+            else previousOverride = ModelConfigManager.getConfig(modelName).morphWeights.getOrDefault(selected.name, 0f);
+        }
+        if (body != null && !body.allowsMorphPreview()) {
+            awaitingPermission = true;
             return;
         }
         awaitingPermission = false;
-        if (selected == null) {
-            selected = direction;
-            key = NativeFunc.GetInst().GetMorphName(handle, selected.index);
-            if (key == null || key.isBlank()) { cancel(); return; }
-            previousOverride = body != null ? selected.start()
-                    : ModelConfigManager.getConfig(modelName).morphWeights.getOrDefault(key, 0f);
-            if (body != null) body.startMorph(key, selected.index(), selected.start());
-        }
-        if (body != null && (!body.allowsMorphPreview() || !body.allowsAlt(handle, selected.index()))) {
-            awaitingPermission = !released;
-            return;
-        }
         if (!com.shiroha.mmdskin.ui.CursorOnlyScreen.active(owner)) {
             ModelPartPicker.select(owner, handle, -1, selected.index);
         }
-        value = selected.weight(dx, dy);
-        NativeFunc.GetInst().SetModelMorphOverride(handle, selected.index, value);
-        feedback = Component.literal(key + "  " + Math.round(value * 100) + "%");
+        value = next;
+        if (body != null) body.previewMorph(value);
+        else NativeFunc.GetInst().SetModelMorphDragPreview(handle, selected.index, value);
+        feedback = Component.literal(selected.name + "  " + Math.round(value * 100) + "%");
     }
 
     void retryPermission() {
@@ -328,23 +343,25 @@ public final class MorphDragGesture {
 
     private void finish() {
         if (owner instanceof BodyInteractionScreen) { reset(); return; }
-        if (selected != null) {
+        if (previewStarted) {
             if (ClientRenderRuntime.get().modelDiagnostics().loadedModels().stream()
                     .noneMatch(m -> m.modelInstance().getModelHandle() == handle)) {
                 cancel();
                 return;
             }
             try {
-                ModelConfigManager.saveMorphWeight(modelName, key, value);
+                ModelConfigManager.saveMorphWeight(modelName, selected.name, value);
+                NativeFunc.GetInst().SetModelMorphOverride(handle, selected.index, value);
             } catch (java.io.IOException error) {
-                org.apache.logging.log4j.LogManager.getLogger().warn("Could not save shape key {}", key, error);
+                org.apache.logging.log4j.LogManager.getLogger().warn("Could not save shape key {}", selected.name, error);
                 net.minecraft.client.Minecraft.getInstance().gui.setOverlayMessage(
                         Component.translatable(LANG + "save_failed"), false);
                 cancel();
                 return;
             }
-            history.record(modelName, handle, java.util.Map.of(key, previousOverride), java.util.Map.of(key, value));
-            if (onCommit != null) onCommit.accept(key, value);
+            history.record(modelName, handle, java.util.Map.of(selected.name, previousOverride),
+                    java.util.Map.of(selected.name, value));
+            if (onCommit != null) onCommit.accept(selected.name, value);
         }
         reset();
     }
@@ -352,23 +369,33 @@ public final class MorphDragGesture {
     public void cancel() {
         MorphCenterOverlay.cancel(owner);
         clearHover();
-        if (active && selected != null && !(owner instanceof BodyInteractionScreen))
-            NativeFunc.GetInst().SetModelMorphOverride(handle, selected.index, previousOverride);
         reset();
     }
 
     private void reset() {
         if (active && owner instanceof BodyInteractionScreen body) body.releaseMorph();
         if (active) ModelPartPicker.cancel(owner);
-        candidates.clear();
-        active = pending = released = awaitingPermission = false;
+        if (previewStarted && !(owner instanceof BodyInteractionScreen)) {
+            NativeFunc.GetInst().SetModelMorphDragPreview(handle, -1, 0);
+        }
+        candidates = choices = List.of();
+        page = 0;
+        active = pending = released = awaitingPermission = previewStarted = false;
         selected = null;
         feedback = null;
         onCommit = null;
     }
 
     public void draw(GuiGraphics graphics, Font font) {
-        if (active && feedback != null) {
+        if (!active) return;
+        if (owner instanceof BodyInteractionScreen body && body.knowsAltPolicy(handle)) updateChoices(body);
+        if (choices.size() > 1) {
+            var entries = currentPage();
+            var names = entries.stream().map(entry -> owner instanceof BodyInteractionScreen body && !body.allowsAlt(handle, entry.index)
+                    ? "" : entry.name).toList();
+            wheel().draw(graphics, font, names,
+                    selected == null ? -1 : entries.indexOf(selected), value, page, MorphWeightWheel.pages(choices.size()));
+        } else if (feedback != null) {
             int left = Mth.clamp((int)x + 10, 2, Math.max(2, owner.width - font.width(feedback) - 6));
             int top = Mth.clamp((int)y + 12, 2, Math.max(2, owner.height - 15));
             graphics.fill(left - 2, top - 2, left + font.width(feedback) + 2, top + font.lineHeight + 2, 0xcc171717);

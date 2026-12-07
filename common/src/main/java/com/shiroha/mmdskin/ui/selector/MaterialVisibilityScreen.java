@@ -495,6 +495,7 @@ public class MaterialVisibilityScreen extends CursorOnlyScreen implements ModelG
 
     @Override
     public boolean mouseScrolled(double mouseX, double mouseY, double delta) {
+        if (morphDrag.scroll(delta)) return true;
         if (inViewport(mouseX, mouseY)) {
             camera.zoom(delta);
             return true;
