@@ -403,6 +403,7 @@ public final class ModelGrabController {
             }
             if (editor instanceof BodyInteractionScreen body) {
                 Vector3d pull = modelFromWorld.transformDirection(new Vector3d(delta.x, delta.y, delta.z));
+                BodyPullPose.posedFromRest(candidate.handle()).transformInverse(pull);
                 body.samplePull(new Point((float) pull.x, (float) pull.y, (float) pull.z));
                 if (body.isArmPull()) {
                     nativeFunc.SetModelArrangementPreview(candidate.handle(), -1, 0, 0, 0, 0, 0, 0, 0, 0, 0);

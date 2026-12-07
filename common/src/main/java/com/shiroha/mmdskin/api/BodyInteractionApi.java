@@ -17,6 +17,7 @@ import org.apache.logging.log4j.LogManager;
 public final class BodyInteractionApi {
     private static final Map<String, Consumer<Map<String,Object>>> listeners = new LinkedHashMap<>();
     private static final Map<String, BiPredicate<UUID, UUID>> serverGuards = new LinkedHashMap<>();
+    private static final Map<String, BiPredicate<UUID, UUID>> serverItemUseGuards = new LinkedHashMap<>();
     private static final Map<String, Predicate<UUID>> clientGuards = new LinkedHashMap<>();
     private static final Map<UUID, Active> active = new HashMap<>();
     private static final Map<UUID, BeginWindow> starts = new HashMap<>();
@@ -272,6 +273,16 @@ public final class BodyInteractionApi {
     public static synchronized void unregisterServerContactGuard(String id) { serverGuards.remove(id); }
 
     /**
+     * Supplies this owner's policy for item-use transitions on the server thread.
+     * Other owners' guards continue to apply. Owners without an item-use guard use their contact guard.
+     */
+    public static synchronized void registerServerItemUseGuard(String id, BiPredicate<UUID, UUID> guard) {
+        serverItemUseGuards.put(Objects.requireNonNull(id), Objects.requireNonNull(guard));
+    }
+
+    public static synchronized void unregisterServerItemUseGuard(String id) { serverItemUseGuards.remove(id); }
+
+    /**
      * Runs on the client thread with the target UUID from the visible mesh hit.
      * Return false while waiting for any external authorization. The client retries a held gesture;
      * a false result during an active gesture ends it. All registered guards must allow contact.
@@ -295,7 +306,16 @@ public final class BodyInteractionApi {
         return allAllow(guards, guard -> guard.test(player, target));
     }
 
-    private static <T> boolean allAllow(List<T> guards, Predicate<T> test) {
+    static boolean allowsServerItemUse(UUID player, UUID target) {
+        Map<String, BiPredicate<UUID, UUID>> guards;
+        synchronized (BodyInteractionApi.class) {
+            guards = new LinkedHashMap<>(serverGuards);
+            guards.putAll(serverItemUseGuards);
+        }
+        return allAllow(guards.values(), guard -> guard.test(player, target));
+    }
+
+    private static <T> boolean allAllow(Iterable<T> guards, Predicate<T> test) {
         boolean allowed = true;
         for (T guard : guards) {
             try {
@@ -410,10 +430,14 @@ public final class BodyInteractionApi {
 
     public static boolean canReach(Player player, LivingEntity target) {
         double reach = entityReach(player);
-        return reach > 0 && player.isAlive() && !player.isSpectator() && target.isAlive() && !target.isRemoved()
-                && player.level() == target.level()
+        return reach > 0 && canContact(player, target)
                 && target.getBoundingBox().inflate(target.getPickRadius()).distanceToSqr(player.getEyePosition()) < reach * reach
                 && (player == target || player.hasLineOfSight(target));
+    }
+
+    static boolean canContact(Player player, LivingEntity target) {
+        return player.isAlive() && !player.isSpectator() && target.isAlive() && !target.isRemoved()
+                && player.level() == target.level();
     }
 
     /** @deprecated Use {@link #canReach} for physical eligibility. Scripts decide contact policy. */

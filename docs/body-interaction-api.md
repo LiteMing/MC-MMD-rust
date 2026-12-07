@@ -17,7 +17,7 @@ Press the middle mouse button (rebindable) to interact with visible PMX models w
 - `fresh` on an update means a new client sample arrived since the previous published event. A held sample retains its original `sampleTick` (server tick of receipt). Read `partChanged`, `previousMaterial` and `previousBone` for transitions. A snapshot read does not consume an update.
 - For Shift (`stroke`), the initial point and latest cursor hit describe a path across the visible mesh. For Ctrl (`pull`), the renderer tracks the original triangle and barycentric point. In both cases `fromX/Y/Z` and `toX/Y/Z` are optional PMX model-space coordinates. Animation can also move the surface.
 - For `adjust`, `fromWeight` and `weight` are the initial and latest evaluated morph weights. The endpoint is sampled from the model after evaluation. Other gestures carry zero weight placeholders.
-- For `pull`, `pullX/Y/Z` report the Ctrl drag input in PMX model units. This displacement comes from the cursor rays at the original depth. `restX/Y/Z` and `materialIndex` identify the original surface when available.
+- For `pull`, `pullX/Y/Z` report the Ctrl drag in resting PMX axes and model units. The displacement comes from the cursor rays at the original depth, then is rotated back from the current pose. `restX/Y/Z` and `materialIndex` identify the original surface when available.
 
 Shift 每个客户端 tick 重新拾取鼠标下的表面。跨材质或骨骼沿用同一手势 ID，移出模型结束接触，再次命中会开始新手势。Ctrl 保持原抓点，Alt 保持原形态键。服务端在每个仍接触的 tick 发出 update，渲染较慢时可用 fresh 区分沿用样本。脚本可在 begin 时响应，end 时清理。
 
@@ -80,11 +80,13 @@ ReSt's optional CreatureChat integration is a KubeJS server script, `cchat_pmx_t
 ```
 
 - `parts` 可按完整材质名或骨骼名正则、`material_index`、`rest_min` 和 `rest_max` 匹配 PMX 表面。组合多个条件时须同时满足。坐标范围使用静止模型空间。
-- Ctrl 把游标拖动投影到归一化的 `direction`，距离使用 PMX 模型单位。Alt 用形态键权重判断，可用 `at_most: true` 改为从高权重向低权重判定。Alt 规则可省略部位。
+- Ctrl 把游标拖动投影到归一化的 `direction`，距离使用 PMX 模型单位。`direction` 按静止模型编写，运行时提示方向和保持姿态跟随当前身体根骨的旋转。Alt 用形态键权重判断，可用 `at_most: true` 改为从高权重向低权重判定。Alt 规则可省略部位。
 - `set_morph` 支持 `0..1` 的起止权重，默认 `0 → 1`。起始权重和 `requires_morphs` 读取已提交的状态。满足规则的正常松手才保存并同步。各配置按资源 ID 排序，同一配置按数组顺序检查。
 - Ctrl 也可使用 `hold_pose: {"root":"UpperArm","middle":"Elbow","tip":"Wrist","ticks":200}` 作为结果。三个骨骼必须组成同一条链。正常松手后各条手臂链独立保持到期，拖动另一条链时可以同时保持前一条。`requires_any_pose` 填写同一配置中的姿态规则 ID，后一步完成后解除其中一条满足条件的姿态。
 - Ctrl 规则可用 `guide_label` 为互动点指定显示名称。已获得权限且处于起始状态的部件在前置条件未完成时显示琥珀色提示点，悬停会显示所需形态键或手臂姿态。前置条件满足后显示蓝色方向提示。
 - `gesture: "item_use"` 使用 `part` 指定可接受物品的部位，用 `item` 指定物品注册 ID。可通过 `set_morph: {"name":"ClaspHidden","from":1,"to":0}` 恢复已隐藏的部件。交互模组可在服务端线程调用 `BodyMorphTransitionApi.useItem`，传入玩家、目标、模型、选中槽位和采样表面。服务端只在切换成功时扣除一件物品。
+- `BodyInteractionApi.registerServerItemUseGuard(id, guard)` 可为同一个脚本 ID 给物品穿戴设置单独的准入条件。该检查仍收到操作人和目标 UUID，其他脚本的限制继续生效。未登记单独条件的脚本沿用普通接触守卫。卸载脚本时调用 `unregisterServerItemUseGuard(id)`。
+- 睡眠和爬行姿态按实际表面点验证距离和可见性。脚本控制的躺卧姿态可调用 `BodyMorphTransitionApi.useItem` 的末尾带 `scriptedProne` 参数的重载，由服务端脚本依据自身状态传入 `true`。所有调用仍检查当前模型、手持物品、规则和方块遮挡。
 
 脚本用 `com.shiroha.mmdskin.api.BodyMorphTransitionApi.register(id, listener)` 订阅成功提交事件。同一监听 ID 覆盖旧监听，`unregister(id)` 取消监听。事件提供 `player`、`target`、`model`、`profileId`、`part`、`ruleId`、`morph`、`fromWeight`、`weight`、`gestureId`、`transitionId`、`gesture`、`material` 和 `bone`。物品操作通过 `item` 提供物品 ID。取消、超时和相同状态的重复切换只结束接触。可按规则 ID 配置奖励或剧情动作。
 

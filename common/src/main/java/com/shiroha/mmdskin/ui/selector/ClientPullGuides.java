@@ -7,6 +7,7 @@ import com.shiroha.mmdskin.api.BodyPullGuides.PartMask;
 import com.shiroha.mmdskin.api.BodyPullGuides.Reply;
 import com.shiroha.mmdskin.api.BodyPullGuides.Request;
 import com.shiroha.mmdskin.entity.ModelEntityTarget;
+import com.shiroha.mmdskin.player.render.BodyPullPose;
 import com.shiroha.mmdskin.render.material.SubMeshDrawHelper.AlphaResolver;
 import com.shiroha.mmdskin.render.shader.ModelPartPicker;
 import com.shiroha.mmdskin.render.shader.MorphCenterOverlay.Marker;
@@ -27,6 +28,8 @@ import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.phys.Vec3;
 import org.joml.Matrix4f;
+import org.joml.Quaternionfc;
+import org.joml.Vector3f;
 import org.joml.Vector4f;
 import org.lwjgl.system.MemoryStack;
 import org.lwjgl.system.MemoryUtil;
@@ -190,12 +193,11 @@ final class ClientPullGuides {
         if (target.blockedSurfaces.stream().anyMatch(mask -> mask.matches(hover.material(), material, bone, hover.restPosition())))
             return null;
         Cue locked = null;
+        var posedFromRest = BodyPullPose.posedFromRest(model);
         for (Selector selector : target.selectors) {
             if (!selector.surface.matches(hover.material(), material, bone, hover.restPosition())) continue;
             Guide guide = selector.guide;
-            var direction = guide.direction();
-            float step = guide.threshold();
-            var delta = surface.clipFromModel().transform(new Vector4f(direction.x()*step, direction.y()*step, direction.z()*step, 0));
+            var delta = surface.clipFromModel().transform(posedDirection(guide, posedFromRest));
             if (!delta.isFinite()) continue;
             var cue = new Cue(sampleX, sampleY, surface.clipPoint(), delta, guide, owner.width, owner.height);
             if (guide.ready()) return cue;
@@ -221,6 +223,7 @@ final class ClientPullGuides {
         }
         if (target.anchors.isEmpty()) return;
         var clipFromModel = new Matrix4f().set(0, projection).mul(new Matrix4f().set(0, view));
+        var posedFromRest = BodyPullPose.posedFromRest(handle);
         int previous = glGetInteger(GL_COPY_READ_BUFFER_BINDING);
         try (MemoryStack stack = MemoryStack.stackPush()) {
             glBindBuffer(GL_COPY_READ_BUFFER, positions);
@@ -231,19 +234,23 @@ final class ClientPullGuides {
                     glGetBufferSubData(GL_COPY_READ_BUFFER, vertex * 12L, xyz);
                     point.add(xyz.get(0) / 3, xyz.get(1) / 3, xyz.get(2) / 3, 0);
                 }
-                var direction = anchor.guide.direction();
-                float step = anchor.guide.threshold();
                 var origin = clipFromModel.transform(point);
-                var delta = clipFromModel.transform(new Vector4f(direction.x(), direction.y(), direction.z(), 0));
+                var delta = clipFromModel.transform(posedDirection(anchor.guide, posedFromRest));
                 if (!origin.isFinite() || origin.w <= 1e-6f || Math.abs(origin.x) >= origin.w || Math.abs(origin.y) >= origin.w
                         || Math.abs(origin.z) > origin.w || !delta.isFinite()) continue;
                 int x = (int) ((1 + origin.x / origin.w) * owner.width * .5f);
                 int y = (int) ((1 - origin.y / origin.w) * owner.height * .5f);
-                if (y >= 32) discovery.add(new Cue(x, y, origin, delta.mul(step), anchor.guide, owner.width, owner.height));
+                if (y >= 32) discovery.add(new Cue(x, y, origin, delta, anchor.guide, owner.width, owner.height));
             }
         } finally {
             glBindBuffer(GL_COPY_READ_BUFFER, previous);
         }
+    }
+
+    private static Vector4f posedDirection(Guide guide, Quaternionfc posedFromRest) {
+        var direction = guide.direction();
+        var posed = posedFromRest.transform(new Vector3f(direction.x(), direction.y(), direction.z())).mul(guide.threshold());
+        return new Vector4f(posed.x, posed.y, posed.z, 0);
     }
 
     private record Selector(Guide guide, SurfaceSelector surface) {

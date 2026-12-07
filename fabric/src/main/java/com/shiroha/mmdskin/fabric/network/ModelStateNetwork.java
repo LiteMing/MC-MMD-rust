@@ -38,7 +38,7 @@ public final class ModelStateNetwork {
     public static final ResourceLocation DIGITAL_HUMAN_CHANNEL = new ResourceLocation(MmdSkin.MOD_ID, "digital_human");
     public static final ResourceLocation BIND_REQUEST_CHANNEL = new ResourceLocation(MmdSkin.MOD_ID, "model_state_bind_request");
 
-    private static final ResourceLocation BODY_MORPHS = new ResourceLocation(MmdSkin.MOD_ID, "body_morphs_v2");
+    private static final ResourceLocation BODY_MORPHS = new ResourceLocation(MmdSkin.MOD_ID, "body_morphs_v3");
 
     private ModelStateNetwork() {}
 

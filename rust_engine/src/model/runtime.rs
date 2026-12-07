@@ -2830,6 +2830,17 @@ impl MmdModel {
         self.body_arm_targets.clear();
     }
 
+    // The center inherits the master root and can also carry a pose when the master is stationary.
+    pub(crate) fn body_pull_rotation(&self) -> Quat {
+        let bone = ["センター", "グルーブ", "全ての親", "root", "Root"]
+            .iter()
+            .find_map(|name| self.bone_manager.find_bone_by_name(name))
+            .and_then(|index| self.bone_manager.get_bone(index));
+        let Some(bone) = bone else { return Quat::IDENTITY };
+        let (_, rotation, _) = bone.get_skinning_matrix().to_scale_rotation_translation();
+        if rotation.is_finite() { rotation.normalize() } else { Quat::IDENTITY }
+    }
+
     fn apply_model_morph_preview(&mut self) {
         for &(index, weight) in &self.model_morph_preview {
             self.morph_manager.set_animation_weight(index, weight);
@@ -2881,10 +2892,11 @@ impl MmdModel {
         let slope_ankles = self.apply_foot_terrain(elapsed);
         self.update_node_animation(false);
         self.apply_ankle_slopes(slope_ankles);
-        if !self.vr_enabled && self.player_ragdoll.is_none() {
+        if !self.body_arm_targets.is_empty() && !self.vr_enabled && self.player_ragdoll.is_none() {
+            let posed_from_rest = self.body_pull_rotation();
             for &([upper, elbow, wrist], offset) in &self.body_arm_targets {
                 self.vr_ik_solver.apply_body_interaction_arm(
-                    &mut self.bone_manager, upper, elbow, wrist, offset,
+                    &mut self.bone_manager, upper, elbow, wrist, posed_from_rest * offset,
                 );
             }
         }

@@ -13,13 +13,20 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import net.minecraft.SharedConstants;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.Bootstrap;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.level.ClipContext;
+import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.world.phys.Vec3;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
@@ -70,6 +77,56 @@ class BodyMorphTransitionApiTest {
         when(target.level()).thenReturn(level);
         when(target.getUUID()).thenReturn(uuid);
         return target;
+    }
+
+    @Test
+    void itemUsePolicyReplacesOnlyItsOwnContactPolicy() {
+        UUID player = UUID.randomUUID();
+        BodyInteractionApi.registerServerContactGuard("test:touch", (actor, target) -> false);
+        BodyInteractionApi.registerServerItemUseGuard("test:touch", (actor, target) -> id.equals(target));
+        BodyInteractionApi.registerServerContactGuard("test:other", (actor, target) -> player.equals(actor));
+        try {
+            assertFalse(BodyInteractionApi.allowsServerContact(player, id));
+            assertTrue(BodyInteractionApi.allowsServerItemUse(player, id));
+            assertFalse(BodyInteractionApi.allowsServerItemUse(UUID.randomUUID(), id));
+            assertFalse(BodyInteractionApi.allowsServerItemUse(player, UUID.randomUUID()));
+            BodyInteractionApi.unregisterServerItemUseGuard("test:touch");
+            assertFalse(BodyInteractionApi.allowsServerItemUse(player, id));
+        } finally {
+            BodyInteractionApi.unregisterServerContactGuard("test:touch");
+            BodyInteractionApi.unregisterServerContactGuard("test:other");
+            BodyInteractionApi.unregisterServerItemUseGuard("test:touch");
+        }
+    }
+
+    @Test
+    void proneItemUseReachesTheSurfaceAndAllowsOnlyEndpointCollisionTolerance() {
+        var level = (ServerLevel) entity.level();
+        var player = mock(ServerPlayer.class);
+        var eye = new Vec3(0, 0, -1);
+        var garment = new Vec3(1.3, 0, 0);
+        var endpoints = new ArrayList<Vec3>();
+        when(player.level()).thenReturn(level);
+        when(player.serverLevel()).thenReturn(level);
+        when(player.isAlive()).thenReturn(true);
+        when(player.getEyePosition()).thenReturn(eye);
+        when(entity.isAlive()).thenReturn(true);
+        when(entity.getBoundingBox()).thenReturn(new AABB(-.1, 0, -.1, .1, .2, .1));
+        when(level.clip(any(ClipContext.class))).thenAnswer(call -> {
+            Vec3 end = call.<ClipContext>getArgument(0).getTo();
+            endpoints.add(end);
+            return BlockHitResult.miss(end, Direction.UP, BlockPos.ZERO);
+        });
+        assertFalse(BodyMorphTransitionApi.canReachItemSurface(player, entity, garment, false));
+        assertTrue(BodyMorphTransitionApi.canReachItemSurface(player, entity, garment, true));
+        assertEquals(.05, garment.distanceTo(endpoints.get(0)), 1e-9);
+        assertEquals(eye.distanceTo(garment) - .05, eye.distanceTo(endpoints.get(0)), 1e-9);
+        assertFalse(BodyMorphTransitionApi.canReachItemSurface(player, entity, new Vec3(1.7, 0, 0), true));
+        when(player.getEyePosition()).thenReturn(new Vec3(0, 0, -4));
+        assertFalse(BodyMorphTransitionApi.canReachItemSurface(player, entity, garment, true));
+        when(player.getEyePosition()).thenReturn(eye);
+        when(level.clip(any(ClipContext.class))).thenReturn(new BlockHitResult(Vec3.ZERO, Direction.NORTH, BlockPos.ZERO, false));
+        assertFalse(BodyMorphTransitionApi.canReachItemSurface(player, entity, garment, true));
     }
 
     @Test

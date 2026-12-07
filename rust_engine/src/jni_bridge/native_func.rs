@@ -4337,6 +4337,16 @@ pub extern "system" fn Java_com_shiroha_mmdskin_NativeFunc_GetTriangleContactBon
 }
 
 #[no_mangle]
+pub extern "system" fn Java_com_shiroha_mmdskin_NativeFunc_GetBodyPullRotation(
+    env: JNIEnv, _class: JClass, model: jlong, rotation: JFloatArray,
+) -> jboolean {
+    let models = MODELS.read().unwrap();
+    let Some(slot) = models.get(&model) else { return 0 };
+    let pose = slot.lock().unwrap().body_pull_rotation();
+    env.set_float_array_region(&rotation, 0, &pose.to_array()).is_ok() as jboolean
+}
+
+#[no_mangle]
 pub extern "system" fn Java_com_shiroha_mmdskin_NativeFunc_GetBoneTransformByIndex(
     env: JNIEnv, _class: JClass, model: jlong, index: jint, matrix: JFloatArray,
 ) -> jboolean {

@@ -27,6 +27,7 @@ import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.ClipContext;
+import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 import org.apache.logging.log4j.LogManager;
@@ -34,6 +35,9 @@ import org.apache.logging.log4j.LogManager;
 /** Completed PMX manipulation events and committed entity state. */
 public final class BodyMorphTransitionApi {
     private static final String NBT_KEY = "MmdSkinBodyMorphs";
+    private static final double PRONE_SURFACE_MARGIN = 1.5;
+    private static final double ITEM_SURFACE_MARGIN = 0.75;
+    private static final double PRONE_RAY_TOLERANCE = 0.05;
     private static final Map<String, Consumer<Map<String, Object>>> LISTENERS = new LinkedHashMap<>();
     // Entity NBT can load on an asynchronous chunk-storage worker. Stored values are immutable.
     private static final Map<LivingEntity, Map<String, Map<String, Float>>> MORPHS =
@@ -202,20 +206,21 @@ public final class BodyMorphTransitionApi {
     /** Apply a datapack item-use transition to a sampled part and consume one from the selected slot. Server thread. */
     public static boolean useItem(ServerPlayer player, UUID targetId, String model, int slot, String material,
                                   String bone, int materialIndex, Point rest, Vec3 world) {
+        return useItem(player, targetId, model, slot, material, bone, materialIndex, rest, world, false);
+    }
+
+    /** The server script may indicate a prone scripted pose independently of the vanilla entity pose. */
+    public static boolean useItem(ServerPlayer player, UUID targetId, String model, int slot, String material,
+                                  String bone, int materialIndex, Point rest, Vec3 world, boolean scriptedProne) {
         if (!player.serverLevel().getServer().isSameThread() || !ModelStateApi.isValidId(model)
                 || player.getInventory().selected != slot || player.isUsingItem() || materialIndex < 0
                 || rest != null && !rest.valid() || world == null
                 || !Double.isFinite(world.x) || !Double.isFinite(world.y) || !Double.isFinite(world.z)
                 || !(player.serverLevel().getEntity(targetId) instanceof LivingEntity target)
-                || !BodyInteractionApi.canReach(player, target)
-                || !BodyInteractionApi.allowsServerContact(player.getUUID(), targetId)
                 || !model.equals(effectiveModel(target))) return false;
-        double reach = BodyInteractionApi.entityReach(player);
-        Vec3 eye = player.getEyePosition();
-        if (!target.getBoundingBox().inflate(0.75).contains(world)
-                || eye.distanceToSqr(world) > reach * reach
-                || player.serverLevel().clip(new ClipContext(eye, world, ClipContext.Block.COLLIDER,
-                    ClipContext.Fluid.NONE, player)).getType() != HitResult.Type.MISS) return false;
+        boolean prone = scriptedProne || isProne(target);
+        if (!canReachItemSurface(player, target, world, prone)
+                || !BodyInteractionApi.allowsServerItemUse(player.getUUID(), targetId)) return false;
 
         ItemStack stack = player.getMainHandItem();
         if (stack.isEmpty()) return false;
@@ -233,6 +238,28 @@ public final class BodyMorphTransitionApi {
             }
         }
         return false;
+    }
+
+    static boolean canReachItemSurface(ServerPlayer player, LivingEntity target, Vec3 world, boolean prone) {
+        if (prone ? !BodyInteractionApi.canContact(player, target) : !BodyInteractionApi.canReach(player, target)) {
+            return false;
+        }
+        double reach = BodyInteractionApi.entityReach(player);
+        Vec3 eye = player.getEyePosition();
+        double horizontalMargin = prone ? PRONE_SURFACE_MARGIN : ITEM_SURFACE_MARGIN;
+        AABB bounds = target.getBoundingBox().inflate(horizontalMargin, ITEM_SURFACE_MARGIN, horizontalMargin);
+        double distance = eye.distanceTo(world);
+        if (reach <= 0 || distance > reach || !bounds.contains(world)) return false;
+        // Allow a posed vertex to touch a bed or floor collider at the end of an otherwise clear ray.
+        Vec3 end = prone && distance > 0 ? world.lerp(eye, Math.min(1, PRONE_RAY_TOLERANCE / distance)) : world;
+        return player.serverLevel().clip(new ClipContext(eye, end, ClipContext.Block.COLLIDER,
+                ClipContext.Fluid.NONE, player)).getType() == HitResult.Type.MISS;
+    }
+
+    private static boolean isProne(LivingEntity target) {
+        if (target.isSleeping() || target.hasPose(net.minecraft.world.entity.Pose.SWIMMING)) return true;
+        var binding = ModelStateApi.getState(target);
+        return binding != null && ("sleep".equals(binding.animationId()) || "lieDown".equals(binding.animationId()));
     }
 
     private static boolean hasRequiredPose(UUID player, LivingEntity target, String model, int tick, Rule rule) {

@@ -340,6 +340,7 @@ public class NativeFunc {
     public native float GetModelMorphOverride(long model, int index);
     public native void SetModelMorphPreview(long model, String[] names, float[] weights);
     public native void SetModelMorphDragPreview(long model, int index, float weight);
+    public native boolean GetBodyPullRotation(long model, float[] rotation);
     public native void AddBodyArmTarget(long model, String upper, String elbow, String wrist, float x, float y, float z);
     public native void ClearBodyArmTargets(long model);
 
