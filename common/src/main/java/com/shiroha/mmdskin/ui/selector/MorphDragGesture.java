@@ -1,5 +1,6 @@
 package com.shiroha.mmdskin.ui.selector;
 
+import com.mojang.blaze3d.systems.RenderSystem;
 import com.shiroha.mmdskin.NativeFunc;
 import com.shiroha.mmdskin.config.ModelConfigManager;
 import com.shiroha.mmdskin.render.bootstrap.ClientRenderRuntime;
@@ -7,12 +8,9 @@ import com.shiroha.mmdskin.render.shader.ModelPartPicker;
 import com.shiroha.mmdskin.render.shader.MorphCenterOverlay;
 import com.shiroha.mmdskin.render.shader.MorphCenterOverlay.Marker;
 import java.util.ArrayList;
-import java.util.Collection;
 import java.util.Comparator;
-import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Map;
 import java.util.function.BiConsumer;
 import java.util.function.BiPredicate;
 import net.minecraft.client.gui.Font;
@@ -20,6 +18,7 @@ import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.Util;
 import net.minecraft.network.chat.Component;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.util.Mth;
 
 /** One visible surface and one weight per press. Shared by the editor and the stage. */
@@ -27,15 +26,16 @@ public final class MorphDragGesture {
     private static final String LANG = "gui.mmdskin.model_morph.";
     private static final long GUIDE_HOLD_MS = 1500;
     private static final long GUIDE_FADE_MS = 500;
-    private static final int MAX_GUIDES = 6;
+    private static final int MAX_CALLOUTS = 6;
+    private static final int HOVER_TOLERANCE = 4;
+    private static final long HOVER_INTERVAL_MS = 80;
+    private static final ResourceLocation GLOW = new ResourceLocation("textures/particle/glow.png");
     private final Screen owner;
     public final MorphEditHistory history = new MorphEditHistory();
     private long nextHover, hoverGeneration;
-    private double sampledX, sampledY;
-    private List<Component> hoverNames = List.of();
-    private List<Marker> centers = List.of();
-    private final Map<Long, Map<Integer, String>> guideNames = new HashMap<>();
-    private long guideStarted = -1;
+    private int requestedX, requestedY;
+    private Hover hover;
+    private long guideStarted = -1, guideModel;
     private final List<Direction> candidates = new ArrayList<>();
     private boolean active, pending, released, awaitingPermission;
     private double startX, startY, x, y;
@@ -96,149 +96,120 @@ public final class MorphDragGesture {
         return result;
     }
 
-    public void drawCenters(GuiGraphics graphics, Font font, boolean enabled, long model, int mouseX, int mouseY,
-                            BiPredicate<Integer, Integer> inViewport) {
+    public void drawGuides(GuiGraphics graphics, Font font, boolean enabled, long model, int mouseX, int mouseY,
+                           BiPredicate<Integer, Integer> inViewport) {
         if (!enabled) {
-            hideCenters();
+            stopGuides();
+            if (!Screen.hasAltDown()) guideStarted = -1;
             return;
+        }
+        if (guideModel != model) {
+            hideGuides();
+            guideModel = model;
         }
         long now = Util.getMillis();
         if (guideStarted < 0) guideStarted = now;
-        int alpha = guideAlpha(now - guideStarted);
-        var available = MorphCenterOverlay.nextFrame(owner, alpha >= 4, model);
-        if (available.isEmpty()) {
-            centers = List.of();
+        if (active) {
+            MorphCenterOverlay.cancel(owner);
+            clearHover();
             return;
         }
-        var labels = new ArrayList<Guide>();
-        var candidates = available.stream()
-                .filter(marker -> inViewport.test(marker.x(), marker.y()))
-                .sorted(Comparator.comparingDouble((Marker marker) -> Math.hypot(marker.x() - mouseX, marker.y() - mouseY))
-                        .thenComparingDouble(Marker::depth)).toList();
-        for (Marker marker : candidates) {
-            if (labels.size() >= MAX_GUIDES) break;
-            if (labels.stream().anyMatch(guide -> Math.abs(guide.marker.x() - marker.x()) <= 5
-                    && Math.abs(guide.marker.y() - marker.y()) <= 5)) continue;
-            String name = guideNames.computeIfAbsent(marker.model(), key -> new HashMap<>())
-                    .computeIfAbsent(marker.morph(), key -> NativeFunc.GetInst().GetMorphName(marker.model(), key));
-            if (name == null || name.isBlank()) continue;
-            String text = font.plainSubstrByWidth(name, Math.max(0, Math.min(120, owner.width - 16)));
-            if (text.isBlank()) continue;
-            var guide = placeGuide(marker, text, font.width(text) + 8, font.lineHeight + 6, inViewport, labels);
-            if (guide != null) labels.add(guide);
+        if (inViewport.test(mouseX, mouseY)) sampleHover(model, mouseX, mouseY, now);
+        else clearHover();
+
+        Hover current = hover != null && near(mouseX, mouseY, hover.x, hover.y) ? hover : null;
+        int alpha = guideAlpha(now - guideStarted);
+        boolean glow = alpha >= 4;
+        var centers = MorphCenterOverlay.nextFrame(owner, glow || current != null,
+                glow || current == null ? model : current.model);
+        if (glow) drawParticles(graphics, centers, alpha, inViewport);
+        if (current != null) {
+            var labels = new ArrayList<MorphCallouts.Label>();
+            for (HoveredMorph morph : current.morphs) {
+                Marker anchor = centers.stream().filter(marker -> marker.model() == current.model
+                                && marker.morph() == morph.index && inViewport.test(marker.x(), marker.y()))
+                        .findFirst().orElseGet(() -> new Marker(current.model, morph.index, current.x, current.y, 0));
+                labels.add(new MorphCallouts.Label(anchor, morph.name, font.width(morph.name)));
+            }
+            MorphCallouts.draw(graphics, font,
+                    MorphCallouts.layout(labels, owner.width, owner.height, font.lineHeight + 6, inViewport));
         }
-        centers = candidates.stream().filter(marker -> labels.stream().anyMatch(guide ->
-                guide.marker.model() == marker.model() && Math.abs(guide.marker.x() - marker.x()) <= 5
-                        && Math.abs(guide.marker.y() - marker.y()) <= 5)).toList();
-        for (Guide guide : labels) guide.draw(graphics, font, alpha);
+    }
+
+    private static void drawParticles(GuiGraphics graphics, List<Marker> centers, int alpha,
+                                      BiPredicate<Integer, Integer> inViewport) {
+        var visible = new ArrayList<Marker>();
+        for (Marker marker : centers.stream().sorted(Comparator.comparingDouble(Marker::depth)).toList()) {
+            if (inViewport.test(marker.x(), marker.y()) && visible.stream()
+                    .noneMatch(other -> near(marker.x(), marker.y(), other.x(), other.y()))) visible.add(marker);
+        }
+        if (visible.isEmpty()) return;
+        graphics.flush();
+        RenderSystem.enableBlend();
+        RenderSystem.defaultBlendFunc();
+        graphics.setColor(0.65f, 0.87f, 0.96f, alpha / 255.0f);
+        try {
+            for (Marker marker : visible) {
+                graphics.blit(GLOW, marker.x() - 4, marker.y() - 4, 0, 0, 9, 9, 9, 9);
+            }
+        } finally {
+            graphics.setColor(1, 1, 1, 1);
+            RenderSystem.disableBlend();
+        }
     }
 
     static int guideAlpha(long age) {
         return (int) (255 * Mth.clamp((GUIDE_HOLD_MS + GUIDE_FADE_MS - age) / (double) GUIDE_FADE_MS, 0, 1));
     }
 
-    private Guide placeGuide(Marker marker, String text, int width, int height,
-                             BiPredicate<Integer, Integer> inViewport, List<Guide> occupied) {
-        boolean preferRight = marker.x() <= owner.width / 2;
-        for (boolean right : new boolean[]{preferRight, !preferRight}) {
-            int left = right ? marker.x() + 14 : marker.x() - 14 - width;
-            for (int offset : new int[]{-height - 5, 6, -2 * height - 7, height + 8}) {
-                int top = marker.y() + offset;
-                var guide = new Guide(marker, text, left, top, left + width, top + height);
-                if (left < 2 || top < 2 || guide.right >= owner.width - 2 || guide.bottom >= owner.height - 2
-                        || !inViewport.test(left, top) || !inViewport.test(guide.right, top)
-                        || !inViewport.test(left, guide.bottom) || !inViewport.test(guide.right, guide.bottom)
-                        || occupied.stream().anyMatch(guide::overlaps)) continue;
-                return guide;
+    private record HoveredMorph(int index, String name) {}
+    private record Hover(long model, int x, int y, List<HoveredMorph> morphs) {}
+
+    private void sampleHover(long model, int x, int y, long now) {
+        if (now < nextHover && near(x, y, requestedX, requestedY)) return;
+        long generation = hoverGeneration;
+        if (ModelPartPicker.requestMorphHover(owner, model, x, y, hit -> {
+            if (generation != hoverGeneration || active) return;
+            hover = null;
+            if (hit == null || hit.surface() == null) return;
+            long hoveredModel = hit.surface().model();
+            var options = directions(hit);
+            options.sort(Comparator.comparingDouble(Direction::extent).thenComparingInt(Direction::index));
+            var names = new LinkedHashSet<String>();
+            var morphs = new ArrayList<HoveredMorph>();
+            for (Direction option : options) {
+                String name = NativeFunc.GetInst().GetMorphName(hoveredModel, option.index());
+                if (name != null && !name.isBlank() && names.add(name)) {
+                    morphs.add(new HoveredMorph(option.index(), name));
+                    if (morphs.size() == MAX_CALLOUTS) break;
+                }
             }
-        }
-        return null;
-    }
-
-    private record Guide(Marker marker, String name, int left, int top, int right, int bottom) {
-        boolean overlaps(Guide other) {
-            return left < other.right + 3 && right + 3 > other.left
-                    && top < other.bottom + 3 && bottom + 3 > other.top;
-        }
-
-        void draw(GuiGraphics graphics, Font font, int alpha) {
-            int color = alpha << 24 | 0xa7deee;
-            int anchorX = marker.x(), anchorY = marker.y();
-            int edgeX = left > anchorX ? left : right;
-            int elbow = (anchorX + edgeX) / 2;
-            int centerY = (top + bottom) / 2;
-            graphics.hLine(anchorX, elbow, anchorY, color);
-            graphics.vLine(elbow, Math.min(anchorY, centerY), Math.max(anchorY, centerY), color);
-            graphics.hLine(elbow, edgeX, centerY, color);
-            graphics.fill(anchorX - 1, anchorY - 1, anchorX + 2, anchorY + 2, color);
-            graphics.fill(left, top, right, bottom, (alpha * 4 / 5) << 24 | 0x132736);
-            graphics.fill(left, top, left + 1, bottom, color);
-            graphics.drawString(font, name, left + 4, top + 3, alpha << 24 | 0xf0f8fb, false);
+            if (!morphs.isEmpty()) hover = new Hover(hoveredModel, x, y, morphs);
+        })) {
+            requestedX = x;
+            requestedY = y;
+            nextHover = now + HOVER_INTERVAL_MS;
         }
     }
 
-    public void hideCenters() {
-        MorphCenterOverlay.cancel(owner);
-        centers = List.of();
-        guideNames.clear();
+    private static boolean near(int x, int y, int otherX, int otherY) {
+        return Math.abs(x - otherX) <= HOVER_TOLERANCE && Math.abs(y - otherY) <= HOVER_TOLERANCE;
+    }
+
+    public void hideGuides() {
+        stopGuides();
         guideStarted = -1;
     }
 
-    public void hover(GuiGraphics graphics, Font font, boolean enabled, long model, int x, int y) {
-        if (!enabled || active) {
-            clearHover();
-            return;
-        }
-        var hovered = centers.stream()
-                .filter(marker -> Math.abs(marker.x() - x) <= 5 && Math.abs(marker.y() - y) <= 5)
-                .sorted(Comparator.comparingDouble((Marker marker) -> Math.hypot(marker.x() - x, marker.y() - y))
-                        .thenComparingDouble(Marker::depth)).toList();
-        if (!hovered.isEmpty()) {
-            clearHover();
-            var nearest = hovered.get(0);
-            var keys = new LinkedHashSet<Integer>();
-            for (Marker marker : hovered) {
-                if (marker.model() == nearest.model()) keys.add(marker.morph());
-            }
-            var labels = names(nearest.model(), keys);
-            if (!labels.isEmpty()) graphics.renderComponentTooltip(font, labels, x, y);
-            return;
-        }
-        long now = System.nanoTime();
-        if (now >= nextHover) {
-            long generation = hoverGeneration;
-            if (ModelPartPicker.requestMorphHover(owner, model, x, y, hit -> {
-                if (generation != hoverGeneration || active) return;
-                sampledX = x;
-                sampledY = y;
-                if (hit == null || hit.surface() == null) { hoverNames = List.of(); return; }
-                var options = directions(hit);
-                options.sort(Comparator.comparingDouble(Direction::extent));
-                long handle = hit.surface().model();
-                var keys = new LinkedHashSet<Integer>();
-                options.forEach(option -> keys.add(option.index()));
-                hoverNames = names(handle, keys);
-            })) nextHover = now + 125_000_000L;
-        }
-        if (!hoverNames.isEmpty() && Math.abs(x - sampledX) <= 5 && Math.abs(y - sampledY) <= 5)
-            graphics.renderComponentTooltip(font, hoverNames, x, y);
-    }
-
-    private static List<Component> names(long model, Collection<Integer> keys) {
-        var labels = new ArrayList<Component>();
-        for (int key : keys) {
-            if (labels.size() == 4) break;
-            String name = NativeFunc.GetInst().GetMorphName(model, key);
-            if (name != null && !name.isBlank()) labels.add(Component.literal(name));
-        }
-        if (keys.size() > 4) labels.add(Component.literal("+" + (keys.size() - 4)));
-        return labels;
+    private void stopGuides() {
+        MorphCenterOverlay.cancel(owner);
+        clearHover();
     }
 
     private void clearHover() {
         if (nextHover != 0) hoverGeneration++;
         nextHover = 0;
-        hoverNames = List.of();
+        hover = null;
     }
 
     public boolean historyShortcut(int keyCode, int modifiers, String currentModel, long currentHandle,
@@ -358,7 +329,6 @@ public final class MorphDragGesture {
 
     public void cancel() {
         MorphCenterOverlay.cancel(owner);
-        centers = List.of();
         clearHover();
         if (active && selected != null && !(owner instanceof BodyInteractionScreen))
             NativeFunc.GetInst().SetModelMorphOverride(handle, selected.index, previousOverride);

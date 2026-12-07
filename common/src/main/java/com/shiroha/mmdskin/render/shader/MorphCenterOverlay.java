@@ -25,7 +25,7 @@ public final class MorphCenterOverlay {
     private MorphCenterOverlay() {}
 
     public static List<Marker> nextFrame(Screen screen, boolean enabled, long model) {
-        List<Marker> rendered = enabled && screen == owner && model == requestedModel ? List.copyOf(markers) : List.of();
+        List<Marker> rendered = enabled && screen == owner ? List.copyOf(markers) : List.of();
         markers.clear();
         owner = enabled ? screen : null;
         requestedModel = model;

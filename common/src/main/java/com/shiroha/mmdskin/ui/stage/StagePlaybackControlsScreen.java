@@ -71,7 +71,7 @@ public final class StagePlaybackControlsScreen extends CursorOnlyScreen {
         ModelPartPicker.finishFrame(this);
         boolean showMorphs = !cursorOnly() && minecraft.isWindowActive() && hasAltDown() && stage.hasPlaybackControls()
                 && stage.isMouseReleased() && !isDragging() && pressPosition == null;
-        morphDrag.drawCenters(graphics, font, showMorphs, 0, mouseX, mouseY, (x, y) -> !overControls(x, y));
+        morphDrag.drawGuides(graphics, font, showMorphs, 0, mouseX, mouseY, (x, y) -> !overControls(x, y));
         if (cursorOnly()) return;
         if (morphDrag.active()) ModelPartPicker.drawOutline(this);
         if (arrangement != null) arrangement.render(graphics, font, mouseX, mouseY);
@@ -86,7 +86,6 @@ public final class StagePlaybackControlsScreen extends CursorOnlyScreen {
         pauseButton.active = stage.canControlTimeline();
         super.render(graphics, mouseX, mouseY, partialTick);
         morphDrag.draw(graphics, font);
-        morphDrag.hover(graphics, font, showMorphs && !overControls(mouseX, mouseY), 0, mouseX, mouseY);
         graphics.drawCenteredString(font, Component.translatable("gui.mmdskin.stage.model_interaction"),
                 width / 2, top - 12, TranslucentTrayChrome.BODY_TEXT);
         if (stage.isFreeCamera()) {

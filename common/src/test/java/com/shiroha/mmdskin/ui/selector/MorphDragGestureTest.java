@@ -10,7 +10,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class MorphDragGestureTest {
     @Test
-    void guidesHoldForOneAndAHalfSecondsAndFadeOverTheNextHalfSecond() {
+    void discoveryParticlesHoldForOneAndAHalfSecondsAndFadeOverTheNextHalfSecond() {
         assertEquals(255, MorphDragGesture.guideAlpha(0));
         assertEquals(255, MorphDragGesture.guideAlpha(1500));
         assertEquals(127, MorphDragGesture.guideAlpha(1750));

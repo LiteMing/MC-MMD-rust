@@ -500,13 +500,12 @@ public final class BodyInteractionScreen extends CursorOnlyScreen implements Mod
         processedRelease = false;
         if (!cursorOnly() && pullFeedback != null) drawPullOutline();
         boolean showMorphs = !cursorOnly() && minecraft.isWindowActive() && hasAltDown() && start == null;
-        morph.drawCenters(gui, font, showMorphs, 0, x, y, (left, top) -> top >= 32);
+        morph.drawGuides(gui, font, showMorphs, 0, x, y, (left, top) -> top >= 32);
         if (cursorOnly()) return;
         if (selection != null) gui.drawString(font, selection.displayName(), 10, 10, 0xffffff);
         else gui.drawString(font, Component.translatable("key.mmdskin.body_interaction"), 10, 10, 0xffffff);
         if (contact != null) gui.drawString(font, Component.literal(String.join("  ", material, bone, contact.morph()).strip()), 10, 22, 0xffffff);
         morph.draw(gui, font);
-        morph.hover(gui, font, showMorphs, 0, x, y);
     }
 
     private void pickGrab(ModelPartPicker.Hit hit) {

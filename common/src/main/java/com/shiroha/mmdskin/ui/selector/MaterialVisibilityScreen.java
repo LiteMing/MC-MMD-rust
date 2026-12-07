@@ -288,7 +288,7 @@ public class MaterialVisibilityScreen extends CursorOnlyScreen implements ModelG
                 updateSelection();
             }
             if (cursorOnly()) {
-                morphDrag.hideCenters();
+                morphDrag.hideGuides();
                 return;
             }
             updateLayout();
@@ -297,7 +297,7 @@ public class MaterialVisibilityScreen extends CursorOnlyScreen implements ModelG
             boolean showMorphs = !modelLoading && minecraft.isWindowActive() && (hasAltDown() || dragMorphMode)
                     && supportsPmxInteraction() && cameraButton < 0 && !grabbingModel;
             if (modelLoading) {
-                morphDrag.hideCenters();
+                morphDrag.hideGuides();
                 TranslucentTrayChrome.drawPanel(guiGraphics, layout.panel.x, layout.panel.y, layout.panel.w, layout.panel.h);
                 guiGraphics.drawString(font, Component.translatable("gui.mmdskin.material_visibility.loading"),
                         layout.header.x, layout.header.y, TranslucentTrayChrome.BODY_TEXT);
@@ -306,7 +306,7 @@ public class MaterialVisibilityScreen extends CursorOnlyScreen implements ModelG
             }
             ModelPartPicker.drawOutline(this);
             renderFallback(guiGraphics);
-            morphDrag.drawCenters(guiGraphics, font, showMorphs, context.modelHandle(), mouseX, mouseY, this::inViewport);
+            morphDrag.drawGuides(guiGraphics, font, showMorphs, context.modelHandle(), mouseX, mouseY, this::inViewport);
             if (clayPanel != null) {
                 clayPanel.render(guiGraphics, font, mouseX, mouseY);
             } else if (morphOpen) {
@@ -317,8 +317,6 @@ public class MaterialVisibilityScreen extends CursorOnlyScreen implements ModelG
             renderLeftTabs(guiGraphics, mouseX, mouseY);
             super.render(guiGraphics, mouseX, mouseY, partialTick);
             morphDrag.draw(guiGraphics, font);
-            morphDrag.hover(guiGraphics, font, showMorphs && inViewport(mouseX, mouseY),
-                    context.modelHandle(), mouseX, mouseY);
             if (layout.header.contains(mouseX, mouseY)) {
                 guiGraphics.renderComponentTooltip(font, List.of(Component.translatable("gui.mmdskin.skin.orbit"),
                         Component.translatable("gui.mmdskin.skin.pan"), Component.translatable("gui.mmdskin.skin.zoom"),
