@@ -2630,13 +2630,13 @@ pub extern "system" fn Java_com_shiroha_mmdskin_NativeFunc_SetModelMorphPreview(
 #[no_mangle]
 pub extern "system" fn Java_com_shiroha_mmdskin_NativeFunc_AddBodyArmTarget(
     mut env: JNIEnv, _class: JClass, handle: jlong, upper: JString, elbow: JString, wrist: JString,
-    x: jfloat, y: jfloat, z: jfloat,
+    x: jfloat, y: jfloat, z: jfloat, weight: jfloat,
 ) {
     let Ok(upper) = env.get_string(&upper).map(|name| name.to_string_lossy().into_owned()) else { return };
     let Ok(elbow) = env.get_string(&elbow).map(|name| name.to_string_lossy().into_owned()) else { return };
     let Ok(wrist) = env.get_string(&wrist).map(|name| name.to_string_lossy().into_owned()) else { return };
     if let Some(model) = MODELS.read().unwrap().get(&handle) {
-        model.lock().unwrap().add_body_arm_target([&upper, &elbow, &wrist], Vec3::new(x, y, z));
+        model.lock().unwrap().add_body_arm_target([&upper, &elbow, &wrist], Vec3::new(x, y, z), weight);
     }
 }
 
@@ -2646,6 +2646,32 @@ pub extern "system" fn Java_com_shiroha_mmdskin_NativeFunc_ClearBodyArmTargets(
 ) {
     if let Some(model) = MODELS.read().unwrap().get(&handle) {
         model.lock().unwrap().clear_body_arm_targets();
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_shiroha_mmdskin_NativeFunc_SetBodyInteractionArrangementPreview(
+    _env: JNIEnv, _class: JClass, handle: jlong, bone: jint, x: jfloat, y: jfloat, z: jfloat,
+    flags: jint, patch_radius: jfloat, sphere_radius: jfloat, hit_x: jfloat, hit_y: jfloat, hit_z: jfloat,
+) {
+    let models = MODELS.read().unwrap();
+    let Some(slot) = models.get(&handle) else { return };
+    let mut model = slot.lock().unwrap();
+    let Some(bone) = usize::try_from(bone).ok().filter(|&bone| model.bone_manager.get_bone(bone).is_some()) else {
+        model.clear_body_interaction_arrangement_preview(false);
+        return;
+    };
+    let values = [x, y, z, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, patch_radius, sphere_radius, hit_x, hit_y, hit_z];
+    model.set_body_interaction_arrangement_preview(bone, &values, flags);
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_shiroha_mmdskin_NativeFunc_ClearBodyInteractionArrangementPreview(
+    _env: JNIEnv, _class: JClass, handle: jlong, smooth: jboolean,
+) {
+    let models = MODELS.read().unwrap();
+    if let Some(model) = models.get(&handle) {
+        model.lock().unwrap().clear_body_interaction_arrangement_preview(smooth != 0);
     }
 }
 

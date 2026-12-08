@@ -479,7 +479,7 @@ public abstract class BaseModelInstance implements ModelInstance {
             nativeFunc.ClearBodyArmTargets(model);
             for (var arm : arms) {
                 nativeFunc.AddBodyArmTarget(model, arm.upper(), arm.elbow(), arm.wrist(),
-                        arm.offset().x(), arm.offset().y(), arm.offset().z());
+                        arm.offset().x(), arm.offset().y(), arm.offset().z(), arm.weight());
             }
         }
         appliedMorphPreview = preview;

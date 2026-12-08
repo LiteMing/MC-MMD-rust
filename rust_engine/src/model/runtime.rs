@@ -191,7 +191,9 @@ pub struct MmdModel {
     model_morph_drag_preview: Option<(usize, f32)>,
     pub(super) morph_centers: Option<super::morph_centers::MorphCenters>,
     pub(super) alt_morphs: std::sync::OnceLock<Vec<bool>>,
-    body_arm_targets: Vec<([usize; 3], Vec3)>,
+    body_arm_targets: Vec<([usize; 3], Vec3, f32)>,
+    body_interaction_preview: Option<Arrangement>,
+    body_interaction_recovery: Option<(Arrangement, f32)>,
     body_sleep_phase: Option<(f32, f32)>,
     body_physics_suspended: bool,
     /// 离线构建的防穿模代理胶囊与顶点掩码数据
@@ -383,6 +385,8 @@ impl MmdModel {
             morph_centers: None,
             alt_morphs: std::sync::OnceLock::new(),
             body_arm_targets: Vec::new(),
+            body_interaction_preview: None,
+            body_interaction_recovery: None,
             body_sleep_phase: None,
             body_physics_suspended: false,
             anti_clipping: None,
@@ -2819,20 +2823,38 @@ impl MmdModel {
             .map(|index| (index, weight.clamp(0.0, 1.0)));
     }
 
-    pub(crate) fn add_body_arm_target(&mut self, [upper, elbow, wrist]: [&str; 3], offset: Vec3) {
-        if !offset.is_finite() { return; }
+    pub(crate) fn add_body_arm_target(&mut self, [upper, elbow, wrist]: [&str; 3], offset: Vec3, weight: f32) {
+        if !offset.is_finite() || !weight.is_finite() { return; }
         let chain = (|| {
             let upper = self.bone_manager.find_bone_by_name(upper)?;
             let elbow = self.bone_manager.find_bone_by_name(elbow)?;
             let wrist = self.bone_manager.find_bone_by_name(wrist)?;
             (upper != elbow && elbow != wrist && self.bone_manager.is_in_chain(elbow, upper)
-                && self.bone_manager.is_in_chain(wrist, elbow)).then_some(([upper, elbow, wrist], offset))
+                && self.bone_manager.is_in_chain(wrist, elbow))
+                .then_some(([upper, elbow, wrist], offset, weight.clamp(0.0, 1.0)))
         })();
         self.body_arm_targets.extend(chain);
     }
 
     pub(crate) fn clear_body_arm_targets(&mut self) {
         self.body_arm_targets.clear();
+    }
+
+    pub(crate) fn set_body_interaction_arrangement_preview(
+        &mut self, bone: usize, values: &[f32; Arrangement::STRIDE], flags: i32,
+    ) {
+        self.body_interaction_preview = Arrangement::new(bone, values, flags & (1 | 8 | 16));
+        self.body_interaction_recovery = None;
+    }
+
+    pub(crate) fn clear_body_interaction_arrangement_preview(&mut self, smooth: bool) {
+        let preview = self.body_interaction_preview.take();
+        self.body_interaction_recovery = if smooth {
+            preview.filter(|arrangement| arrangement.offset_length_squared() > 1e-8)
+                .map(|arrangement| (arrangement, 0.18))
+        } else {
+            None
+        };
     }
 
     pub(crate) fn set_body_sleep_phase(&mut self, frame: f32, arm_weight: f32) {
@@ -2861,6 +2883,10 @@ impl MmdModel {
     }
 
     fn tick_animation_internal(&mut self, elapsed: f32, cpu_skinning: bool, physics_fps_cap: f32) {
+        if let Some((preview, remaining)) = self.body_interaction_recovery {
+            let remaining = remaining - elapsed.max(0.0);
+            self.body_interaction_recovery = (remaining > 0.0).then_some((preview, remaining));
+        }
         self.with_vrm_runtime_state(|model, runtime_state| {
             runtime_state.apply_inputs(model);
         });
@@ -2910,9 +2936,10 @@ impl MmdModel {
         self.apply_ankle_slopes(slope_ankles);
         if arm_weight > 0.0 && !self.body_arm_targets.is_empty() && !self.vr_enabled && self.player_ragdoll.is_none() {
             let posed_from_rest = self.body_pull_rotation();
-            for &([upper, elbow, wrist], offset) in &self.body_arm_targets {
+            for &([upper, elbow, wrist], offset, weight) in &self.body_arm_targets {
                 self.vr_ik_solver.apply_body_interaction_arm(
-                    &mut self.bone_manager, upper, elbow, wrist, posed_from_rest * offset * arm_weight,
+                    &mut self.bone_manager, upper, elbow, wrist,
+                    posed_from_rest * offset * arm_weight, weight * arm_weight,
                 );
             }
         }
@@ -3006,7 +3033,8 @@ impl MmdModel {
 
     fn apply_arrangements(&mut self, physics_enabled: bool) {
         self.arrangement_preview_base.clear();
-        if self.is_vrm || self.arrangements.is_empty() && self.arrangement_preview.is_none() { return; }
+        if self.is_vrm || self.arrangements.is_empty() && self.arrangement_preview.is_none()
+            && self.body_interaction_preview.is_none() && self.body_interaction_recovery.is_none() { return; }
         self.arrangement_pose.clear();
         self.arrangement_pose.extend((0..self.bone_manager.bone_count())
             .map(|bone| self.bone_manager.get_global_transform(bone)));
@@ -3019,6 +3047,19 @@ impl MmdModel {
         }
         if let Some(preview) = self.arrangement_preview {
             self.arrangement_preview_base.extend_from_slice(&self.arrangement_pose);
+            preview.apply_to_rig(
+                &self.bone_manager, &mut self.arrangement_pose, &mut self.arrangement_affected,
+                self.physics.as_ref(), physics_enabled && preview.collision, &self.arrangement_rig, &self.arrangements,
+            );
+        }
+        let body_preview = self.body_interaction_preview.or_else(|| {
+            self.body_interaction_recovery.map(|(preview, remaining)| {
+                let progress = (remaining / 0.18).clamp(0.0, 1.0);
+                let eased = progress * progress * (3.0 - 2.0 * progress);
+                preview.scaled_offset(eased)
+            })
+        });
+        if let Some(preview) = body_preview {
             preview.apply_to_rig(
                 &self.bone_manager, &mut self.arrangement_pose, &mut self.arrangement_affected,
                 self.physics.as_ref(), physics_enabled && preview.collision, &self.arrangement_rig, &self.arrangements,
@@ -4910,6 +4951,35 @@ mod tests {
         assert_eq!(other.get_angular_velocity(), Vec3::new(0.0, 0.0, 3.0));
         for _ in 0..3 { model.tick_animation_no_skinning(1.0 / 60.0); }
         assert!(model.bone_manager.get_global_transform(1).w_axis.y < -1e-5);
+    }
+
+    #[test]
+    fn body_interaction_preview_recovers_without_creating_a_saved_arrangement() {
+        let mut model = MmdModel::new();
+        model.bone_manager.add_bone(BoneLink::new("root".into()));
+        let mut sleeve = BoneLink::new("sleeve".into());
+        sleeve.parent_index = 0;
+        sleeve.initial_position = Vec3::X;
+        model.bone_manager.add_bone(sleeve);
+        model.bone_manager.build_hierarchy();
+
+        let mut values = [0.0; Arrangement::STRIDE];
+        values[1] = 1.0;
+        model.set_body_interaction_arrangement_preview(1, &values, 16);
+        model.tick_animation_no_skinning(0.0);
+        let moved = model.bone_manager.get_global_transform(1).w_axis.truncate();
+        assert!(moved.abs_diff_eq(Vec3::new(1.0, 1.0, 0.0).normalize(), 1e-5));
+
+        model.clear_body_interaction_arrangement_preview(true);
+        model.tick_animation_no_skinning(0.09);
+        let recovering = model.bone_manager.get_global_transform(1).w_axis.truncate();
+        assert!(recovering.distance(Vec3::X) > 0.1);
+        assert!(recovering.distance(moved) > 0.05);
+        assert!(model.arrangements.is_empty());
+        assert!(model.arrangement_preview.is_none());
+
+        model.tick_animation_no_skinning(0.09);
+        assert!(model.bone_manager.get_global_transform(1).w_axis.truncate().abs_diff_eq(Vec3::X, 1e-5));
     }
 
     #[test]

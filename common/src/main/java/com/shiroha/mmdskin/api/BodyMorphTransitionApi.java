@@ -53,21 +53,32 @@ public final class BodyMorphTransitionApi {
 
     private BodyMorphTransitionApi() {}
 
-    private record ArmLease(String model, UUID gesture, Arm pose, long expires, Rule rule) {}
+    private static final int ARM_RELEASE_TICKS = 8;
+    private record ArmLease(String model, UUID gesture, Arm pose, long expires, Rule rule, int fadeStart) {
+        float weightAt(int tick) {
+            if (fadeStart < 0) return 1.0f;
+            return Math.max(0.0f, 1.0f - (tick - fadeStart) / (float) ARM_RELEASE_TICKS);
+        }
+    }
     private record ArmSlot(ArmLease held, ArmLease preview) {
         ArmLease displayed() { return preview == null ? held : preview; }
     }
 
-    public record Arm(UUID actor, String upper, String elbow, String wrist, String grip, Point offset, boolean held) {
+    public record Arm(UUID actor, String upper, String elbow, String wrist, String grip, Point offset,
+                      boolean held, float weight) {
+        public Arm(UUID actor, String upper, String elbow, String wrist, String grip, Point offset, boolean held) {
+            this(actor, upper, elbow, wrist, grip, offset, held, 1.0f);
+        }
+
         void write(FriendlyByteBuf out) {
             out.writeUUID(actor).writeUtf(upper, 128).writeUtf(elbow, 128).writeUtf(wrist, 128).writeUtf(grip, 128);
             offset.write(out);
-            out.writeBoolean(held);
+            out.writeBoolean(held).writeFloat(weight);
         }
 
         static Arm read(FriendlyByteBuf in) {
             return new Arm(in.readUUID(), in.readUtf(128), in.readUtf(128), in.readUtf(128), in.readUtf(128),
-                    Point.read(in), in.readBoolean());
+                    Point.read(in), in.readBoolean(), in.readFloat());
         }
     }
 
@@ -371,7 +382,7 @@ public final class BodyMorphTransitionApi {
         var arms = ARMS.computeIfAbsent(target, unused -> new LinkedHashMap<>());
         ArmSlot slot = arms.get(chain.root());
         ArmLease existing = slot == null ? null : slot.displayed();
-        var next = new ArmLease(model, gesture, pose, expires, rule);
+        var next = new ArmLease(model, gesture, pose, expires, rule, -1);
         arms.put(chain.root(), held ? new ArmSlot(next, null) : new ArmSlot(slot == null ? null : slot.held, next));
         if (existing == null || !existing.model.equals(model) || !existing.pose.equals(pose)) publish(target, model);
     }
@@ -382,7 +393,27 @@ public final class BodyMorphTransitionApi {
     }
 
     static void endPreview(UUID actor, LivingEntity target, UUID gesture) {
-        removeArms(target, arm -> !arm.pose.held && arm.pose.actor.equals(actor) && arm.gesture.equals(gesture));
+        if (!(target.level() instanceof ServerLevel level) || !level.getServer().isSameThread()) return;
+        var arms = ARMS.get(target);
+        if (arms == null) return;
+        boolean changed = false;
+        for (var entry : new LinkedHashMap<>(arms).entrySet()) {
+            var slot = entry.getValue();
+            var preview = slot.preview;
+            if (preview == null || preview.pose.held || !preview.pose.actor.equals(actor)
+                    || !preview.gesture.equals(gesture)) continue;
+            if (slot.held != null) {
+                arms.replace(entry.getKey(), slot, new ArmSlot(slot.held, null));
+            } else {
+                int now = level.getServer().getTickCount();
+                arms.replace(entry.getKey(), slot,
+                        new ArmSlot(null, new ArmLease(preview.model, preview.gesture, preview.pose,
+                                now + ARM_RELEASE_TICKS, preview.rule, now)));
+            }
+            changed = true;
+        }
+        if (changed) publish(target, effectiveModel(target));
+        if (arms.isEmpty()) ARMS.remove(target);
     }
 
     static void recheckArm(UUID actor, LivingEntity target, String model) {
@@ -410,14 +441,20 @@ public final class BodyMorphTransitionApi {
         }
         if (ARMS.isEmpty()) return;
         for (var target : List.copyOf(ARMS.keySet())) {
+            int now = server.getTickCount();
+            if (ARMS.getOrDefault(target, Map.of()).values().stream()
+                    .map(ArmSlot::displayed).anyMatch(arm -> arm.fadeStart >= 0 && now < arm.expires)) {
+                publish(target, effectiveModel(target));
+            }
             removeArms(target, arm -> {
                 var actor = server.getPlayerList().getPlayer(arm.pose.actor);
-                return actor == null || target.isRemoved() || server.getTickCount() >= arm.expires
+                return actor == null || target.isRemoved() || now >= arm.expires
                         || !BodyMorphProfiles.rules(arm.model).contains(arm.rule)
                         || !arm.rule.prerequisites(weights(target, arm.model))
                         || !arm.model.equals(effectiveModel(target)) || !BodyInteractionApi.canReach(actor, target)
                         || sleepTurning(target, arm.model)
-                        || !(arm.pose.held ? BodyInteractionApi.allowsServerHeldPose(arm.pose.actor, target.getUUID())
+                        || arm.fadeStart < 0 && !(arm.pose.held
+                                ? BodyInteractionApi.allowsServerHeldPose(arm.pose.actor, target.getUUID())
                                 : BodyInteractionApi.allowsServerContact(arm.pose.actor, target.getUUID()));
             });
         }
@@ -488,8 +525,11 @@ public final class BodyMorphTransitionApi {
     private static void publish(LivingEntity entity, String model) { transport.accept(entity, snapshot(entity, model)); }
 
     private static Snapshot snapshot(LivingEntity entity, String model) {
+        int tick = entity.level() instanceof ServerLevel level ? level.getServer().getTickCount() : 0;
         var arms = ARMS.getOrDefault(entity, Map.of()).values().stream().map(ArmSlot::displayed)
-                .filter(arm -> arm.model.equals(model)).map(ArmLease::pose).toList();
+                .filter(arm -> arm.model.equals(model))
+                .map(arm -> new Arm(arm.pose.actor(), arm.pose.upper(), arm.pose.elbow(), arm.pose.wrist(),
+                        arm.pose.grip(), arm.pose.offset(), arm.pose.held(), arm.weightAt(tick))).toList();
         boolean carriesClock = !(entity instanceof Player) && model.equals(effectiveModel(entity));
         long start = carriesClock ? sleepStart(entity) : Snapshot.NO_SLEEP_UPDATE;
         var refit = REFITS.get(entity);

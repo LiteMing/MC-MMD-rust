@@ -345,8 +345,13 @@ public class NativeFunc {
     public native void SetModelMorphPreview(long model, String[] names, float[] weights);
     public native void SetModelMorphDragPreview(long model, int index, float weight);
     public native boolean GetBodyPullRotation(long model, float[] rotation);
-    public native void AddBodyArmTarget(long model, String upper, String elbow, String wrist, float x, float y, float z);
+    public native void AddBodyArmTarget(long model, String upper, String elbow, String wrist,
+                                        float x, float y, float z, float weight);
     public native void ClearBodyArmTargets(long model);
+    public native void SetBodyInteractionArrangementPreview(long model, int bone, float x, float y, float z,
+                                                            int flags, float patchRadius, float sphereRadius,
+                                                            float hitX, float hitY, float hitZ);
+    public native void ClearBodyInteractionArrangementPreview(long model, boolean smooth);
     public native void SetBodySleepPhase(long model, float frame, float armWeight);
 
     public native void SetMorphWeight(long model, int index, float weight);

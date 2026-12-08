@@ -688,6 +688,7 @@ impl VrIkSolver {
         elbow: usize,
         wrist: usize,
         displacement: Vec3,
+        strength: f32,
     ) {
         let chain = LowerArmChain::from_bones(bones, elbow, wrist);
         let origin = mat4_translation(bones.get_global_transform(arm));
@@ -719,7 +720,9 @@ impl VrIkSolver {
             rotation: mat4_rotation(wrist_transform),
             auto_wrist_offset_model: Vec3::ZERO,
         };
-        self.apply_arm_result(bones, arm, origin, new_elbow, &chain, &targets, &target, 0.0, 1.0);
+        self.apply_arm_result(
+            bones, arm, origin, new_elbow, &chain, &targets, &target, 0.0, strength.clamp(0.0, 1.0),
+        );
         bones.update_transforms(false);
     }
 

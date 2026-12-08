@@ -268,7 +268,8 @@ class BodyMorphTransitionApiTest {
             BodyMorphTransitionApi.preview(actor, entity, preview, liftOther, 11, rules);
             assertEquals(List.of(true, false), sent.get(sent.size() - 1).arms().stream().map(BodyMorphTransitionApi.Arm::held).toList());
             BodyMorphTransitionApi.endPreview(actor, entity, preview);
-            assertEquals(1, sent.get(sent.size() - 1).arms().size());
+            assertEquals(2, sent.get(sent.size() - 1).arms().size());
+            assertEquals(1.0f, sent.get(sent.size() - 1).arms().get(1).weight());
 
             BodyMorphTransitionApi.complete(actor, entity, UUID.randomUUID(), liftOther, 12, rules);
             var snapshot = sent.get(sent.size() - 1);
@@ -291,6 +292,72 @@ class BodyMorphTransitionApiTest {
             BodyMorphTransitionApi.complete(actor, entity, UUID.randomUUID(), coat, 13, rules);
             assertEquals(List.of("OtherArm"), sent.get(sent.size() - 1).arms().stream().map(BodyMorphTransitionApi.Arm::upper).toList());
             assertEquals(2, BodyMorphTransitionApi.pullRules(actor, entity, MODEL, 14).size());
+        } finally {
+            ModelStateApi.clearTypeRuleState(entity);
+            profiles.apply(Map.of(), null, null);
+        }
+    }
+
+    @Test
+    void reimuHandAndForearmHitsUseOneArmIkChainAndFadeOnRelease() {
+        final String model = "Reimu";
+        var profiles = new BodyMorphProfiles();
+        var json = JsonParser.parseString("""
+                {
+                  "models": ["Reimu"],
+                  "parts": {
+                    "left_arm": {
+                      "material": "肌|身体",
+                      "bone": "(?:\\\\+)?左(?:腕.*|ひじ.*|手首.*|手捩.*|親指.*|人指.*|中指.*|薬指.*|小指.*)"
+                    }
+                  },
+                  "transitions": [{
+                    "id": "test:reimu_arm",
+                    "gesture": "ctrl",
+                    "part": "left_arm",
+                    "direction": [0, 1, 0],
+                    "threshold": 4.5,
+                    "hold_pose": {"root": "左腕", "middle": "左ひじ", "tip": "左手首", "ticks": 200}
+                  }]
+                }
+                """);
+        profiles.apply(Map.of(new ResourceLocation("test", "reimu_clothes"), json), null, null);
+        assertTrue(ModelStateApi.applyTypeRuleState(entity, new ModelStateApi.State(model, "", true), "test"));
+        UUID actor = UUID.randomUUID(), gesture = UUID.randomUUID();
+        var rules = BodyMorphProfiles.rules(model);
+        try {
+            for (var hit : List.of(
+                    new String[]{"身体", "左腕"}, new String[]{"身体", "左腕捩"},
+                    new String[]{"身体", "左ひじ"}, new String[]{"身体", "+左ひじ補助"},
+                    new String[]{"身体", "左手捩2"}, new String[]{"身体", "左手首"},
+                    new String[]{"身体", "左親指２"}, new String[]{"肌", "左人指３"})) {
+                var sample = new Sample(id, "pull", "update", model, hit[0], hit[1], "", 0, 0,
+                        null, null, null, -1, new Point(0, 1, 0));
+                BodyMorphTransitionApi.preview(actor, entity, gesture, sample, 10, rules);
+                var snapshot = sent.get(sent.size() - 1);
+                assertEquals(1, snapshot.arms().size());
+                assertEquals(List.of("左腕", "左ひじ", "左手首"), List.of(
+                        snapshot.arms().get(0).upper(), snapshot.arms().get(0).elbow(), snapshot.arms().get(0).wrist()));
+                assertEquals(hit[1], snapshot.arms().get(0).grip());
+                assertEquals(1.0f, snapshot.arms().get(0).weight());
+            }
+
+            when(server.getTickCount()).thenReturn(20);
+            BodyMorphTransitionApi.endPreview(actor, entity, gesture);
+            assertEquals(1.0f, sent.get(sent.size() - 1).arms().get(0).weight());
+            when(server.getTickCount()).thenReturn(24);
+            assertEquals(0.5f, BodyMorphTransitionApi.snapshots(entity).get(0).arms().get(0).weight());
+            var wire = new FriendlyByteBuf(Unpooled.buffer());
+            try {
+                var snapshot = BodyMorphTransitionApi.snapshots(entity).get(0);
+                snapshot.write(wire);
+                assertEquals(snapshot, BodyMorphTransitionApi.Snapshot.read(wire));
+                assertFalse(wire.isReadable());
+            } finally {
+                wire.release();
+            }
+            when(server.getTickCount()).thenReturn(28);
+            assertEquals(0.0f, BodyMorphTransitionApi.snapshots(entity).get(0).arms().get(0).weight());
         } finally {
             ModelStateApi.clearTypeRuleState(entity);
             profiles.apply(Map.of(), null, null);

@@ -3,6 +3,7 @@ package com.shiroha.mmdskin.api;
 import com.google.gson.JsonParser;
 import com.shiroha.mmdskin.api.BodyInteractionApi.Point;
 import com.shiroha.mmdskin.api.BodyInteractionApi.Sample;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import net.minecraft.resources.ResourceLocation;
@@ -105,5 +106,44 @@ class BodyMorphProfilesTest {
         var missingPart = json.replace("\"part\": \"clasp\",", "");
         assertThrows(IllegalArgumentException.class,
                 () -> BodyMorphProfiles.parse(PROFILE, JsonParser.parseString(missingPart).getAsJsonObject()));
+    }
+
+    @Test void reimuArmProfileMatchesUpperArmForearmWristAndPalmSurfaces() {
+        var json = """
+                {
+                  "models": ["Reimu"],
+                  "parts": {
+                    "left_arm": {
+                      "material": "肌|身体",
+                      "bone": "(?:\\\\+)?左(?:腕.*|ひじ.*|手首.*|手捩.*|親指.*|人指.*|中指.*|薬指.*|小指.*)"
+                    }
+                  },
+                  "transitions": [{
+                    "id": "test:reimu_arm",
+                    "gesture": "ctrl",
+                    "part": "left_arm",
+                    "direction": [0, 1, 0],
+                    "threshold": 4.5,
+                    "hold_pose": {"root": "左腕", "middle": "左ひじ", "tip": "左手首", "ticks": 200}
+                  }]
+                }
+                """;
+        var rule = BodyMorphProfiles.parse(PROFILE, JsonParser.parseString(json).getAsJsonObject()).rules().get(0);
+        var surfaces = List.of(
+                pullSurface("身体", "左腕"),
+                pullSurface("身体", "左腕捩"),
+                pullSurface("身体", "左ひじ"),
+                pullSurface("身体", "+左ひじ補助"),
+                pullSurface("身体", "左手捩2"),
+                pullSurface("身体", "左手首"),
+                pullSurface("身体", "左親指２"),
+                pullSurface("肌", "左人指３"));
+
+        assertTrue(surfaces.stream().allMatch(rule::matches));
+    }
+
+    private static Sample pullSurface(String material, String bone) {
+        return new Sample(UUID.randomUUID(), "pull", "update", "Reimu", material, bone,
+                "", 0, 0, null, null, null, -1, new Point(0, 0.5f, 0));
     }
 }

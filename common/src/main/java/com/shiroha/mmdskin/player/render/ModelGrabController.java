@@ -64,22 +64,32 @@ public final class ModelGrabController {
         final float patchRadius;
         final float sphereRadius;
         final Matrix4d boneFromWorld;
+        final boolean bodyInteraction;
+        final HeadDragConstraint headConstraint;
         final Vector3d offset = new Vector3d();
 
         ClayDrag(Grab grab, String bone, int flags, float patchRadius, float sphereRadius,
-                 Matrix4d boneFromWorld) {
+                 Matrix4d boneFromWorld, boolean bodyInteraction, HeadDragConstraint headConstraint) {
             this.grab = grab;
             this.bone = bone;
             this.flags = flags;
             this.patchRadius = patchRadius;
             this.sphereRadius = sphereRadius;
             this.boneFromWorld = boneFromWorld;
+            this.bodyInteraction = bodyInteraction;
+            this.headConstraint = headConstraint;
         }
     }
 
     public static ClayStroke finishClay(long handle) {
         ClayDrag drag = clayDrag;
         if (drag == null || drag.grab.handle() != handle || drag.offset.lengthSquared() < 0.0004) {
+            clear();
+            return null;
+        }
+        if (drag.bodyInteraction) {
+            NativeFunc.GetInst().ClearBodyInteractionArrangementPreview(handle, true);
+            clayDrag = null;
             clear();
             return null;
         }
@@ -205,8 +215,12 @@ public final class ModelGrabController {
             held = null;
         }
         if (clayDrag != null) {
-            NativeFunc.GetInst().SetModelArrangementPreview(clayDrag.grab.handle(), -1, 0, 0, 0, 0,
-                    0, 0, 0, 0, 0);
+            if (clayDrag.bodyInteraction) {
+                NativeFunc.GetInst().ClearBodyInteractionArrangementPreview(clayDrag.grab.handle(), true);
+            } else {
+                NativeFunc.GetInst().SetModelArrangementPreview(clayDrag.grab.handle(), -1, 0, 0, 0, 0,
+                        0, 0, 0, 0, 0);
+            }
             clayDrag = null;
         }
         previousInput = null;
@@ -387,10 +401,16 @@ public final class ModelGrabController {
                 float patchRadius = stage != null ? stage.patchRadius() : editor.patchRadius();
                 float sphereRadius = stage != null ? stage.sphereRadius() : editor.sphereRadius();
                 int flags = (stage != null ? stage.arrangementFlags() : editor.arrangementFlags()) | ClayStroke.LINKED_PULL;
+                boolean bodyInteraction = editor instanceof BodyInteractionScreen;
+                HeadDragConstraint headConstraint = bodyInteraction
+                        ? HeadDragConstraint.create(nativeFunc, candidate.handle(), bone,
+                                new Matrix4d(new org.joml.Matrix4f().set(BONE_BUFFER)), System.nanoTime())
+                        : null;
                 Vec3 direction = ray.direction();
                 double scale = modelFromWorld.transformDirection(new Vector3d(direction.x, direction.y, direction.z)).length();
                 clayDrag = new ClayDrag(candidate, bone, flags,
-                        (float) (patchRadius * scale), (float) (sphereRadius * scale), boneFromWorld);
+                        (float) (patchRadius * scale), (float) (sphereRadius * scale), boneFromWorld,
+                        bodyInteraction, headConstraint);
             }
             // Stage motion can move the camera while the left button is down.
             Vec3 delta = point.subtract(ray.at(depth));
@@ -403,18 +423,29 @@ public final class ModelGrabController {
             }
             if (editor instanceof BodyInteractionScreen body) {
                 Vector3d pull = modelFromWorld.transformDirection(new Vector3d(delta.x, delta.y, delta.z));
+                if (clayDrag.headConstraint != null) {
+                    clayDrag.offset.set(clayDrag.headConstraint.constrainLocalOffset(clayDrag.offset, System.nanoTime()));
+                    pull = clayDrag.headConstraint.toModelDirection(clayDrag.offset);
+                }
                 BodyPullPose.posedFromRest(candidate.handle()).transformInverse(pull);
                 body.samplePull(new Point((float) pull.x, (float) pull.y, (float) pull.z));
                 if (body.isArmPull()) {
-                    nativeFunc.SetModelArrangementPreview(candidate.handle(), -1, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+                    if (clayDrag.bodyInteraction) nativeFunc.ClearBodyInteractionArrangementPreview(candidate.handle(), false);
+                    else nativeFunc.SetModelArrangementPreview(candidate.handle(), -1, 0, 0, 0, 0, 0, 0, 0, 0, 0);
                     held = candidate;
                     return;
                 }
             }
             Vec3 contact = clayDrag.grab.contact();
-            nativeFunc.SetModelArrangementPreview(candidate.handle(), candidate.bone(),
-                    (float) clayDrag.offset.x, (float) clayDrag.offset.y, (float) clayDrag.offset.z, clayDrag.flags,
-                    clayDrag.patchRadius, clayDrag.sphereRadius, (float) contact.x, (float) contact.y, (float) contact.z);
+            if (clayDrag.bodyInteraction) {
+                nativeFunc.SetBodyInteractionArrangementPreview(candidate.handle(), candidate.bone(),
+                        (float) clayDrag.offset.x, (float) clayDrag.offset.y, (float) clayDrag.offset.z, clayDrag.flags,
+                        clayDrag.patchRadius, clayDrag.sphereRadius, (float) contact.x, (float) contact.y, (float) contact.z);
+            } else {
+                nativeFunc.SetModelArrangementPreview(candidate.handle(), candidate.bone(),
+                        (float) clayDrag.offset.x, (float) clayDrag.offset.y, (float) clayDrag.offset.z, clayDrag.flags,
+                        clayDrag.patchRadius, clayDrag.sphereRadius, (float) contact.x, (float) contact.y, (float) contact.z);
+            }
             held = candidate;
         }
 

@@ -9,6 +9,7 @@ import com.shiroha.mmdskin.api.BodyContactWatch;
 import com.shiroha.mmdskin.api.BodyInteractionApi;
 import com.shiroha.mmdskin.api.BodyPullGuides;
 import com.shiroha.mmdskin.config.ConfigManager;
+import com.shiroha.mmdskin.config.ModelConfigData.ClayStroke;
 import com.shiroha.mmdskin.api.BodyInteractionApi.Point;
 import com.shiroha.mmdskin.api.BodyInteractionApi.GestureDecision;
 import com.shiroha.mmdskin.api.BodyInteractionApi.GestureStatus;
@@ -51,6 +52,8 @@ import java.util.function.Predicate;
 
 public final class BodyInteractionScreen extends CursorOnlyScreen implements ModelGrabView {
     private static final double BROWSE_RANGE = 4.0;
+    private static final float BODY_PULL_PATCH_RADIUS = 0.06f;
+    private static final float BODY_PULL_COLLISION_RADIUS = 0.025f;
     public static final KeyMapping OPEN = new KeyMapping("key.mmdskin.body_interaction",
             InputConstants.Type.MOUSE, org.lwjgl.glfw.GLFW.GLFW_MOUSE_BUTTON_MIDDLE, "key.categories.mmdskin");
     private static final HotkeyPress HOTKEY = new HotkeyPress();
@@ -397,6 +400,9 @@ public final class BodyInteractionScreen extends CursorOnlyScreen implements Mod
     }
     @Override public boolean isClayMode() { return pulling; }
     @Override public boolean grabsModel(long model) { return model == handle && start != null; }
+    @Override public float patchRadius() { return BODY_PULL_PATCH_RADIUS; }
+    @Override public float sphereRadius() { return BODY_PULL_COLLISION_RADIUS; }
+    @Override public int arrangementFlags() { return ClayStroke.COLLISION; }
     public boolean canPick(long model) { return nearby.containsKey(model); }
 
     public boolean canShowMorphCenters(long model) {
