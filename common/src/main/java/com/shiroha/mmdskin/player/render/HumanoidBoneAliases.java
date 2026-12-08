@@ -48,6 +48,18 @@ public final class HumanoidBoneAliases {
         return null;
     }
 
+    /** Returns the model's raw bone name for a joint, including exact alias spellings. */
+    public String findJointBone(HumanoidJoint joint) {
+        if (joint == null) return null;
+        String override = semanticOverrides.get(joint);
+        if (override != null && rawBoneNames.contains(override)) return override;
+        for (String alias : JOINTS.get(joint)) {
+            String modelName = boneNames.get(alias);
+            if (modelName != null) return modelName;
+        }
+        return null;
+    }
+
     private static String normalize(String name) {
         String folded = Normalizer.normalize(name, Normalizer.Form.NFKC).toLowerCase(Locale.ROOT);
         return SEPARATORS.matcher(folded).replaceAll("");

@@ -9,8 +9,6 @@ import com.shiroha.mmdskin.semantics.ModelSemanticsStore;
 import com.shiroha.mmdskin.semantics.PmxSemanticSummaryExtractor;
 import java.io.IOException;
 import java.nio.file.Path;
-import java.util.ArrayList;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executors;
@@ -48,7 +46,7 @@ public final class ModelSemanticsApi {
     }
     public static boolean clearCached(String pmxSha256) { try{store().clear(pmxSha256);ModelSemanticsRuntime.onSemanticsChanged(pmxSha256);return true;}catch(IOException e){return false;} }
     public static String getModelIdForEntity(int entityId) { Minecraft mc=Minecraft.getInstance();if(mc.level==null)return "";Entity entity=mc.level.getEntity(entityId);if(!(entity instanceof net.minecraft.world.entity.LivingEntity living))return "";String id=NearbyMmdEntities.resolveModelName(living,entity==mc.player);return id==null?"":id; }
-    public static List<String> listLoadedModelIds() { LinkedHashSet<String> ids=new LinkedHashSet<>();for(var target:NearbyMmdEntities.scan(false))if(target.modelName()!=null)ids.add(target.modelName());if(ids.isEmpty())for(var entry:ModelCatalogEntry.scanModels())if(!entry.isPMD()&&!entry.isVRM())ids.add(entry.getFolderName());return List.copyOf(ids); }
+    public static List<String> listLoadedModelIds() { return NearbyMmdEntities.scan(false).stream().map(target -> target.modelName()).filter(java.util.Objects::nonNull).distinct().toList(); }
 
     private static ModelCatalogEntry entry(String id) { return id==null?null:ModelCatalogEntry.findByFolderName(id); }
     private static ModelSemanticsStore store() {
