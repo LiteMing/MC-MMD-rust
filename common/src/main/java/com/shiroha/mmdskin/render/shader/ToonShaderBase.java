@@ -286,7 +286,7 @@ public abstract class ToonShaderBase {
     }
 
     public void bindMaterial(ModelMaterial material, float alpha) {
-        SurfaceCanvasBindings.bind(canvasEntity, canvasModel, surfaceCanvasSampler, surfaceCanvasFlags);
+        SurfaceCanvasBindings.bind(canvasEntity, canvasModel, material.name, surfaceCanvasSampler, surfaceCanvasFlags);
         weatherMasks.bind(material.materialIndex);
         mainCutouts.bind(material.name);
         GL46C.glUniform1i(faceShadingLocation, material.faceShading());
@@ -362,6 +362,10 @@ public abstract class ToonShaderBase {
     public void restoreSurfaceCanvas() { SurfaceCanvasBindings.restore(); }
     public void bindSurfaceCanvas(UUID entity, String model) {
         SurfaceCanvasBindings.bind(entity, model, surfaceCanvasSampler, surfaceCanvasFlags);
+    }
+
+    public void bindSurfaceCanvas(UUID entity, String model, String materialName) {
+        SurfaceCanvasBindings.bind(entity, model, materialName, surfaceCanvasSampler, surfaceCanvasFlags);
     }
 
     public void setFaceDecalPass() {

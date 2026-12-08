@@ -9,14 +9,22 @@ public final class SurfaceCanvasBindings {
     private SurfaceCanvasBindings() {}
 
     public static void bind(UUID entity, String model, int samplerLocation, int flagsLocation) {
-        bind(entity, model, TOON_TEXTURE_UNIT, samplerLocation, flagsLocation);
+        bind(entity, model, "*", TOON_TEXTURE_UNIT, samplerLocation, flagsLocation);
     }
 
     public static void bind(UUID entity, String model, int unit, int samplerLocation, int flagsLocation) {
+        bind(entity, model, "*", unit, samplerLocation, flagsLocation);
+    }
+
+    public static void bind(UUID entity, String model, String materialName, int samplerLocation, int flagsLocation) {
+        bind(entity, model, materialName, TOON_TEXTURE_UNIT, samplerLocation, flagsLocation);
+    }
+
+    public static void bind(UUID entity, String model, String materialName, int unit, int samplerLocation, int flagsLocation) {
         int active = GL33C.glGetInteger(GL33C.GL_ACTIVE_TEXTURE);
-        SurfaceCanvasClient.bind(entity, model, unit);
+        SurfaceCanvasClient.bind(entity, model, materialName, unit);
         GL33C.glUniform1i(samplerLocation, unit);
-        GL33C.glUniform1i(flagsLocation, SurfaceCanvasClient.flags(entity, model));
+        GL33C.glUniform1i(flagsLocation, SurfaceCanvasClient.flags(entity, model, materialName));
         GL33C.glActiveTexture(active);
     }
 

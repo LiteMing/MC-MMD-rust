@@ -5,6 +5,7 @@ import com.shiroha.mmdskin.api.DigitalHumanApi;
 import com.shiroha.mmdskin.api.ModelStateApi;
 import com.shiroha.mmdskin.api.BodyMorphTransitionApi;
 import com.shiroha.mmdskin.api.SurfaceCanvasApi;
+import com.shiroha.mmdskin.surface.SurfaceCanvasPacket;
 import com.shiroha.mmdskin.render.shader.SurfaceCanvasClient;
 import com.shiroha.mmdskin.render.pipeline.BodyMorphTransitionClient;
 import com.shiroha.mmdskin.digitalhuman.DigitalHumanAction;
@@ -100,9 +101,8 @@ public final class ModelStateNetwork {
             client.execute(() -> BodyMorphTransitionClient.receive(snapshot));
         });
         ClientPlayNetworking.registerGlobalReceiver(SURFACE_CANVAS, (client, handler, buf, responseSender) -> {
-            int kind=buf.readVarInt(); UUID entity=buf.readUUID(); String model=buf.readUtf(256);
-            net.minecraft.nbt.CompoundTag snapshot=buf.readNbt();
-            client.execute(() -> SurfaceCanvasClient.receive(entity,model,snapshot));
+            SurfaceCanvasPacket packet = SurfaceCanvasPacket.decode(buf);
+            client.execute(() -> SurfaceCanvasClient.receivePacket(packet));
         });
         EntityModelBindingRequestService.setSender(ModelStateNetwork::sendEntityModelBindingRequest);
         ClientPlayNetworking.registerGlobalReceiver(CHANNEL, (client, handler, buf, responseSender) -> {
@@ -144,8 +144,18 @@ public final class ModelStateNetwork {
 
     private static void sendSurfaceCanvas(ServerPlayer player, LivingEntity entity, SurfaceCanvasApi.Update update) {
         if (!ServerPlayNetworking.canSend(player, SURFACE_CANVAS)) return;
-        FriendlyByteBuf out=PacketByteBufs.create(); out.writeVarInt(update.kind()); out.writeUUID(entity.getUUID());
-        out.writeUtf(update.model(),256); out.writeNbt(update.snapshot()); ServerPlayNetworking.send(player,SURFACE_CANVAS,out);
+        var data = update.snapshot() == null ? new net.minecraft.nbt.CompoundTag() : update.snapshot().copy();
+        if (update.kind() == SurfaceCanvasApi.Update.STROKE) {
+            if (!data.contains("m")) {
+                var strokes = data.getList("strokes", 10);
+                data = strokes.isEmpty() ? new net.minecraft.nbt.CompoundTag() : strokes.getCompound(strokes.size() - 1).copy();
+            }
+        } else if (update.kind() == SurfaceCanvasApi.Update.CLEAR) {
+            data = new net.minecraft.nbt.CompoundTag(); data.putInt("mask", (int) update.x());
+        }
+        SurfaceCanvasPacket packet = new SurfaceCanvasPacket(update.kind(), entity.getUUID(), update.model(), update.material(), data,
+                (float) update.x(), (float) update.y(), (float) update.z(), (float) update.radius(), (float) update.strength());
+        FriendlyByteBuf out=PacketByteBufs.create(); packet.encode(out); ServerPlayNetworking.send(player,SURFACE_CANVAS,out);
     }
 
     private static boolean sendEntityModelBindingRequest(int entityId, UUID entityUuid, String modelName, boolean resetToDefault) {

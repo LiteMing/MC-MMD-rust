@@ -58,6 +58,21 @@ final class OpenGlModelRenderer {
         prepareMaterials(target);
 
         boolean hasCanvas = SurfaceCanvasClient.hasCanvas(entityIn.getUUID(), target.surfaceModelId());
+        if (scene != RenderScene.ITEM && !IrisCompat.isRenderingShadows() && hasCanvas) {
+            int reference = target.surfaceRain.ensureReferenceBuffer(target.nativeBackendPort(), target.nativeModelHandle(), target.vertexCount, 0);
+            java.util.ArrayList<com.shiroha.mmdskin.render.material.SubMeshSpan> spans = new java.util.ArrayList<>();
+            for (int i = 0; i < target.subMeshCount; i++) {
+                int base = i * 20;
+                spans.add(new com.shiroha.mmdskin.render.material.SubMeshSpan(target.subMeshDataBuf.getInt(base),
+                        target.subMeshDataBuf.getInt(base + 4), target.subMeshDataBuf.getInt(base + 8)));
+            }
+            for (var material : target.mats) {
+                SurfaceCanvasClient.texture(entityIn.getUUID(), target.surfaceModelId(), material.name);
+                SurfaceCanvasClient.flush(entityIn.getUUID(), target.surfaceModelId(), reference, target.texcoordBufferObject,
+                        target.indexBufferObject, target.indexType, target.indexElementSize, spans, target.mats,
+                        entityIn.level().getGameTime());
+            }
+        }
         boolean useToon = !IrisCompat.isIrisShaderActive() && initializeToonShaderIfNeeded(hasCanvas || light.glowing()
                 || SurfaceCutoutApi.forDraw(entityIn).stream().anyMatch(patch -> patch.model().equals(target.surfaceModelId())));
         if (useToon) {
@@ -468,8 +483,8 @@ final class OpenGlModelRenderer {
         }
         SubMeshDrawHelper.MaterialBinder binder = null;
         if (shadowCutouts != null) binder = (id, alpha) -> shadowCutouts.bind(target.mats[id].name);
-        if (irisMaterial != null) binder = (id, alpha) -> { irisMaterial.bindMaterial(target.mats[id], alpha); SurfaceCanvasBindings.bind(entity.getUUID(), target.surfaceModelId(), irisMaterial.canvasTextureUnit(), irisMaterial.canvasSamplerLocation(), irisMaterial.canvasFlagsLocation()); };
-        else binder = (id, alpha) -> OpenGlModelInstance.toonShaderCpu.bindSurfaceCanvas(entity.getUUID(), target.surfaceModelId());
+        if (irisMaterial != null) binder = (id, alpha) -> { irisMaterial.bindMaterial(target.mats[id], alpha); SurfaceCanvasBindings.bind(entity.getUUID(), target.surfaceModelId(), target.mats[id].name, irisMaterial.canvasTextureUnit(), irisMaterial.canvasSamplerLocation(), irisMaterial.canvasFlagsLocation()); };
+        else binder = (id, alpha) -> OpenGlModelInstance.toonShaderCpu.bindSurfaceCanvas(entity.getUUID(), target.surfaceModelId(), target.mats[id].name);
         if (irisMaterial != null) {
             SubMeshDrawHelper.drawFaceLayers(target.mats, target.subMeshDataBuf, target.subMeshCount,
                     target.indexElementSize, target.indexType, textures, target::effectiveMaterialAlpha, binder, null, binder);

@@ -19,14 +19,36 @@ class SurfaceCutoutShaderTest {
     }
 
     @Test void stampShaderStagesUseCore330() throws Exception {
+        String geometry = read("surface_canvas_stamp.geom.glsl");
+        String fragment = read("surface_canvas_stamp.frag.glsl");
+        assertTrue(geometry.contains("emitTriangle(vec2(-1.0, 0.0)"));
+        assertTrue(geometry.contains("emitTriangle(vec2(0.0, -1.0)"));
+        assertFalse(geometry.contains("gl_Layer"));
+        assertFalse(geometry.contains("uniform int uLayer"));
+        assertTrue(geometry.contains("uGutterPass"));
+        assertTrue(geometry.contains("1.5 / 256.0"));
+        assertFalse(fragment.contains("uniform float uGutterPass"));
+        assertFalse(fragment.contains("if (uGutterPass"));
+        assertTrue(fragment.contains("/* MMD_SURFACE_NOISE */"));
+        assertTrue(fragment.contains("vec3 delta = (canvasRest - strokeA) / radii"));
+        assertTrue(fragment.contains("uniform vec3 uDecalRadii"));
+        assertTrue(fragment.contains("uniform float uDecalJagged"));
+        assertTrue(fragment.contains("canvasRest.x > 0.08"));
+        assertTrue(fragment.contains("canvasRest.x < -0.08"));
+        assertTrue(SurfaceShaderSource.load("surface_canvas.glsl").contains("uniform sampler2DArray mmdSurfaceCanvas"));
         for (String resource : new String[]{"surface_canvas_stamp.vert.glsl", "surface_canvas_stamp.geom.glsl", "surface_canvas_stamp.frag.glsl"}) {
-            try (InputStream input = getClass().getClassLoader().getResourceAsStream("assets/mmdskin/shader/" + resource)) {
-                assertNotNull(input, resource);
-                String source = new String(input.readAllBytes(), StandardCharsets.UTF_8);
-                assertTrue(source.startsWith("#version 330 core"), resource);
-                assertFalse(source.contains("glTexStorage"), resource);
-                assertFalse(source.contains("glVertexAttribFormat"), resource);
-            }
+            String source = read(resource);
+            assertTrue(source.startsWith("#version 330 core"), resource);
+            assertFalse(source.contains("glTexStorage"), resource);
+            assertFalse(source.contains("glVertexAttribFormat"), resource);
+        }
+        assertTrue(SurfaceShaderSource.load("surface_canvas_stamp.frag.glsl").contains("float mmdSurfaceNoise(vec3 p)"));
+    }
+
+    private String read(String resource) throws Exception {
+        try (InputStream input = getClass().getClassLoader().getResourceAsStream("assets/mmdskin/shader/" + resource)) {
+            assertNotNull(input, resource);
+            return new String(input.readAllBytes(), StandardCharsets.UTF_8);
         }
     }
 }

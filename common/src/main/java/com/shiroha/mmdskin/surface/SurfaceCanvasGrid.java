@@ -23,7 +23,7 @@ public final class SurfaceCanvasGrid {
         double effectiveRadius = Math.min(radius, .45);
         if (!(effectiveRadius > 0) || !(strength > 0)) return result(false, 0, 0, 0);
         int cap = channel == 1 ? DIRT_CAP : channel == 2 ? BLOOD_CAP : channel == 16 ? PAINT_CAP : 128;
-        Stroke incoming = new Stroke(material, channel, brush, ax, ay, az, bx, by, bz, effectiveRadius, strength, rgb, seed);
+        Stroke incoming = new Stroke(material, channel, brush, ax, ay, az, bx, by, bz, effectiveRadius, strength, rgb, seed, 0);
         if (!mergeOrAppend(incoming, cap)) return result(false, 0, 0, 0);
         for (int x = floorCell(Math.min(ax, bx) - effectiveRadius); x <= floorCell(Math.max(ax, bx) + effectiveRadius); x++)
             for (int y = floorCell(Math.min(ay, by) - effectiveRadius); y <= floorCell(Math.max(ay, by) + effectiveRadius); y++)
@@ -113,6 +113,7 @@ public final class SurfaceCanvasGrid {
     public synchronized List<Decal> decals() { return decals; }
     public synchronized float[] ambientBands() { return ambient.clone(); }
     public synchronized List<Stroke> strokes() { return List.copyOf(strokes); }
+    public synchronized void recordOperation(Stroke stroke) { strokes.add(stroke); }
     public synchronized boolean hasContent() {
         if (!cells.isEmpty() || !strokes.isEmpty() || !decals.isEmpty()) return true;
         for (float value : ambient) if (value > 0) return true;
@@ -138,7 +139,7 @@ public final class SurfaceCanvasGrid {
             tag.putInt("b", stroke.brush); tag.putDouble("ax", stroke.ax); tag.putDouble("ay", stroke.ay); tag.putDouble("az", stroke.az);
             tag.putDouble("bx", stroke.bx); tag.putDouble("by", stroke.by); tag.putDouble("bz", stroke.bz);
             tag.putDouble("r", stroke.radius); tag.putDouble("s", stroke.strength); tag.putInt("rgb", stroke.rgb);
-            tag.putInt("seed", stroke.seed); strokeList.add(tag);
+            tag.putInt("seed", stroke.seed); tag.putInt("op", stroke.operation); strokeList.add(tag);
         }
         root.put("strokes", strokeList);
         ListTag decalList = new ListTag();
@@ -167,7 +168,7 @@ public final class SurfaceCanvasGrid {
         for (int i = 0; i < strokeList.size(); i++) {
             CompoundTag t = strokeList.getCompound(i);
             grid.strokes.add(new Stroke(t.getString("m"),t.getInt("c"),t.getInt("b"),t.getDouble("ax"),t.getDouble("ay"),t.getDouble("az"),
-                    t.getDouble("bx"),t.getDouble("by"),t.getDouble("bz"),t.getDouble("r"),t.getDouble("s"),t.getInt("rgb"),t.getInt("seed")));
+                    t.getDouble("bx"),t.getDouble("by"),t.getDouble("bz"),t.getDouble("r"),t.getDouble("s"),t.getInt("rgb"),t.getInt("seed"),t.getInt("op")));
         }
         ListTag decalList = root.getList("decals", 10);
         grid.decals = new ArrayList<>();
@@ -193,7 +194,7 @@ public final class SurfaceCanvasGrid {
     private boolean mergeOrAppend(Stroke stroke, int cap) {
         for (int i = strokes.size() - 1; i >= 0; i--) {
             Stroke prior = strokes.get(i);
-            if (prior.channel != stroke.channel || prior.brush != stroke.brush || prior.rgb != stroke.rgb
+            if (prior.operation != 0 || stroke.operation != 0 || prior.channel != stroke.channel || prior.brush != stroke.brush || prior.rgb != stroke.rgb
                     || !prior.material.equals(stroke.material) || prior.radius != stroke.radius) continue;
             double len = distance(prior.ax, prior.ay, prior.az, stroke.bx, stroke.by, stroke.bz);
             double ux = prior.bx - prior.ax, uy = prior.by - prior.ay, uz = prior.bz - prior.az;
@@ -203,7 +204,7 @@ public final class SurfaceCanvasGrid {
                     && ux * vx + uy * vy + uz * vz >= 0 && crossX * crossX + crossY * crossY + crossZ * crossZ <= .0016
                     && len <= 2.5) {
                 strokes.set(i, new Stroke(stroke.material, stroke.channel, stroke.brush, prior.ax, prior.ay, prior.az,
-                        stroke.bx, stroke.by, stroke.bz, stroke.radius, stroke.strength, stroke.rgb, stroke.seed));
+                        stroke.bx, stroke.by, stroke.bz, stroke.radius, stroke.strength, stroke.rgb, stroke.seed, stroke.operation));
                 return true;
             }
         }
@@ -233,7 +234,12 @@ public final class SurfaceCanvasGrid {
         return new StrokeResult(hit, dirt, blood, paint, coverage(1), coverage(2), coverage(16));
     }
     public record Stroke(String material,int channel,int brush,double ax,double ay,double az,double bx,double by,double bz,
-                         double radius,double strength,int rgb,int seed) {}
+                         double radius,double strength,int rgb,int seed,int operation) {
+        public Stroke(String material,int channel,int brush,double ax,double ay,double az,double bx,double by,double bz,
+                      double radius,double strength,int rgb,int seed) {
+            this(material,channel,brush,ax,ay,az,bx,by,bz,radius,strength,rgb,seed,0);
+        }
+    }
     private record CellKey(String material,int x,int y,int z) {}
     private static final class Cell {
         float dirt,blood,soot,paint; int rgb;

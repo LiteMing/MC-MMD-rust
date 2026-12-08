@@ -3,15 +3,23 @@ package com.shiroha.mmdskin.render.shader;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.List;
+import com.shiroha.mmdskin.render.material.ModelMaterial;
+import com.shiroha.mmdskin.render.material.SubMeshSpan;
+import com.shiroha.mmdskin.surface.SurfaceCanvasPacket;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.ListTag;
+import org.lwjgl.BufferUtils;
 import org.lwjgl.opengl.GL33C;
 
-/** Client RAM cache and lazy GL_TEXTURE_2D_ARRAY owner for synchronized canvas snapshots. */
+/** Client RAM cache and render-thread owner for material-local six-layer canvases. */
 public final class SurfaceCanvasClient {
     private static final int SIZE = 256;
-    private static final Map<Key, Canvas> CANVASES = new HashMap<>();
+    private static final Map<ModelKey, CompoundTag> SNAPSHOTS = new HashMap<>();
+    private static final Map<CanvasKey, Canvas> CANVASES = new HashMap<>();
+    private static final ConcurrentLinkedQueue<Integer> pendingDeletes = new ConcurrentLinkedQueue<>();
     private static int emptyTexture;
-    private static int boundTexture;
     private static int previousTexture;
     private static int previousActive;
     private static int boundUnit = -1;
@@ -19,35 +27,117 @@ public final class SurfaceCanvasClient {
     private SurfaceCanvasClient() {}
 
     public static synchronized void receive(UUID entity, String model, CompoundTag snapshot) {
-        Key key = new Key(entity, model);
-        if (snapshot == null || snapshot.isEmpty()) { dispose(CANVASES.remove(key)); return; }
-        Canvas canvas = CANVASES.computeIfAbsent(key, ignored -> new Canvas());
-        canvas.snapshot = snapshot.copy();
-        canvas.flags = flags(snapshot);
-        canvas.dirty = true;
+        receiveFullSync(entity, model, snapshot);
+    }
+
+    public static synchronized void receivePacket(SurfaceCanvasPacket packet) {
+        switch (packet.kind()) {
+            case SurfaceCanvasPacket.KIND_FULL_SYNC -> receiveFullSync(packet.entity(), packet.model(), packet.data());
+            case SurfaceCanvasPacket.KIND_STROKE -> receiveStroke(packet.entity(), packet.model(), packet.data());
+            case SurfaceCanvasPacket.KIND_SET_DECALS -> receiveSetDecals(packet.entity(), packet.model(), packet.data().getList("decals", 10));
+            case SurfaceCanvasPacket.KIND_CLEAR -> receiveClear(packet.entity(), packet.model(), packet.data().getInt("mask"));
+            case SurfaceCanvasPacket.KIND_HEAT -> receiveHeat(packet.entity(), packet.model(), packet.material(), packet.x(), packet.y(), packet.z(), packet.radius(), packet.strength());
+            default -> throw new IllegalArgumentException("Unknown surface canvas packet kind " + packet.kind());
+        }
+    }
+
+    public static synchronized void receiveFullSync(UUID entity, String model, CompoundTag snapshot) {
+        ModelKey key = new ModelKey(entity, model);
+        if (snapshot == null || snapshot.isEmpty()) SNAPSHOTS.remove(key);
+        else SNAPSHOTS.put(key, snapshot.copy());
+        for (var entry : CANVASES.entrySet()) {
+            if (entry.getKey().model.equals(key)) entry.getValue().dirty = true;
+        }
+        if (snapshot == null || snapshot.isEmpty()) removeCanvases(key);
+    }
+
+    /** Appends one canonical stroke to RAM and queues it for a single GPU stamp. */
+    public static synchronized void receiveStroke(UUID entity, String model, CompoundTag strokeTag) {
+        CompoundTag snapshot = SNAPSHOTS.computeIfAbsent(new ModelKey(entity, model), ignored -> new CompoundTag());
+        ListTag strokes = snapshot.getList("strokes", 10);
+        strokes.add(strokeTag.copy());
+        snapshot.put("strokes", strokes);
+        String material = strokeTag.getString("m");
+        Canvas canvas = CANVASES.computeIfAbsent(new CanvasKey(new ModelKey(entity, model), material), ignored -> new Canvas());
+        canvas.pending.add(strokeTag.copy());
+        canvas.flags = flags(snapshot, material);
+    }
+
+    public static synchronized void receiveSetDecals(UUID entity, String model, ListTag decals) {
+        ModelKey key = new ModelKey(entity, model);
+        CompoundTag snapshot = SNAPSHOTS.computeIfAbsent(key, ignored -> new CompoundTag());
+        snapshot.put("decals", decals.copy());
+        for (var entry : CANVASES.entrySet()) {
+            if (!entry.getKey().model.equals(key)) continue;
+            entry.getValue().decalsDirty = true;
+            entry.getValue().flags = flags(snapshot, entry.getKey().material);
+        }
+    }
+
+    public static synchronized void receiveHeat(UUID entity, String model, String material, float x, float y, float z,
+                                                 float radius, float strength) {
+        Canvas canvas = CANVASES.computeIfAbsent(new CanvasKey(new ModelKey(entity, model), material), ignored -> new Canvas());
+        canvas.heat = new Heat(x, y, z, radius, strength);
+        canvas.heatActive = true;
+        canvas.heatTick = Long.MIN_VALUE;
+        CompoundTag pulse = new CompoundTag(); pulse.putString("m", material); pulse.putInt("c", 4); pulse.putInt("b", 0);
+        pulse.putInt("op", 0); pulse.putDouble("ax", x); pulse.putDouble("ay", y); pulse.putDouble("az", z);
+        pulse.putDouble("bx", x); pulse.putDouble("by", y); pulse.putDouble("bz", z);
+        pulse.putDouble("r", radius); pulse.putDouble("s", strength); pulse.putFloat("strength", strength);
+        canvas.pending.add(pulse);
+    }
+
+    public static synchronized void receiveClear(UUID entity, String model, int channelMask) {
+        ModelKey key = new ModelKey(entity, model);
+        CompoundTag snapshot = SNAPSHOTS.get(key);
+        if (snapshot == null) return;
+        clearSnapshot(snapshot, channelMask);
+        for (var entry : CANVASES.entrySet()) {
+            if (entry.getKey().model.equals(key)) {
+                entry.getValue().clearMask |= channelMask;
+                entry.getValue().pending.clear();
+                entry.getValue().flags = flags(snapshot, entry.getKey().material);
+            }
+        }
     }
 
     public static synchronized boolean hasCanvas(UUID entity, String model) {
-        Canvas canvas = CANVASES.get(new Key(entity, model));
-        return canvas != null && canvas.flags != 0;
+        CompoundTag snapshot = SNAPSHOTS.get(new ModelKey(entity, model));
+        return snapshot != null && flags(snapshot, "*") != 0;
     }
 
-    public static synchronized int texture(UUID entity, String model) {
-        Canvas canvas = CANVASES.get(new Key(entity, model));
-        if (canvas == null || canvas.flags == 0) return emptyTexture();
+    /** Headless state view used by client cache regression tests. */
+    public static synchronized CanvasState state(UUID entity, String model, String material) {
+        Canvas canvas = CANVASES.get(new CanvasKey(new ModelKey(entity, model), material));
+        return canvas == null ? new CanvasState(false, false, 0, 0, false)
+                : new CanvasState(canvas.dirty, canvas.decalsDirty, canvas.pending.size(), canvas.clearMask, canvas.heatActive);
+    }
+    public record CanvasState(boolean fullRebuild, boolean decalsDirty, int queuedStrokes, int clearMask, boolean heatActive) {}
+
+    public static synchronized int texture(UUID entity, String model) { return texture(entity, model, "*"); }
+
+    public static synchronized int texture(UUID entity, String model, String material) {
+        drainDeletes();
+        CanvasKey key = new CanvasKey(new ModelKey(entity, model), material == null ? "" : material);
+        CompoundTag snapshot = SNAPSHOTS.get(key.model);
+        int flags = snapshot == null ? 0 : flags(snapshot, key.material);
+        if (flags == 0) return emptyTexture();
+        Canvas canvas = CANVASES.computeIfAbsent(key, ignored -> new Canvas());
+        canvas.flags = flags;
         if (canvas.texture == 0) canvas.texture = allocate(SIZE, SIZE);
-        canvas.dirty = false;
         return canvas.texture;
     }
 
-    public static synchronized int flags(UUID entity, String model) {
-        Canvas canvas = CANVASES.get(new Key(entity, model));
-        return canvas == null ? 0 : canvas.flags;
+    public static synchronized int flags(UUID entity, String model) { return flags(entity, model, "*"); }
+    public static synchronized int flags(UUID entity, String model, String material) {
+        CompoundTag snapshot = SNAPSHOTS.get(new ModelKey(entity, model));
+        return snapshot == null ? 0 : flags(snapshot, material == null ? "" : material);
     }
 
-    public static synchronized void bind(UUID entity, String model, int unit) {
+    public static synchronized void bind(UUID entity, String model, int unit) { bind(entity, model, "*", unit); }
+    public static synchronized void bind(UUID entity, String model, String material, int unit) {
         int currentActive = GL33C.glGetInteger(GL33C.GL_ACTIVE_TEXTURE);
-        if (boundTexture == 0) {
+        if (boundUnit < 0) {
             previousActive = currentActive;
             boundUnit = unit;
             GL33C.glActiveTexture(GL33C.GL_TEXTURE0 + unit);
@@ -59,61 +149,153 @@ public final class SurfaceCanvasClient {
             previousTexture = GL33C.glGetInteger(GL33C.GL_TEXTURE_BINDING_2D_ARRAY);
             boundUnit = unit;
         } else GL33C.glActiveTexture(GL33C.GL_TEXTURE0 + unit);
-        boundTexture = texture(entity, model);
-        GL33C.glBindTexture(GL33C.GL_TEXTURE_2D_ARRAY, boundTexture);
+        GL33C.glBindTexture(GL33C.GL_TEXTURE_2D_ARRAY, texture(entity, model, material));
         GL33C.glActiveTexture(currentActive);
     }
 
     public static synchronized void restoreBinding(int unit) {
-        if (boundTexture == 0) return;
+        if (boundUnit < 0) return;
         int active = GL33C.glGetInteger(GL33C.GL_ACTIVE_TEXTURE);
         GL33C.glActiveTexture(GL33C.GL_TEXTURE0 + boundUnit);
         GL33C.glBindTexture(GL33C.GL_TEXTURE_2D_ARRAY, previousTexture);
-        GL33C.glActiveTexture(active);
-        boundTexture = 0;
+        GL33C.glActiveTexture(previousActive == 0 ? active : previousActive);
         boundUnit = -1;
     }
 
     public static synchronized void remove(UUID entity) {
+        SNAPSHOTS.keySet().removeIf(key -> key.entity.equals(entity));
         CANVASES.entrySet().removeIf(entry -> {
-            if (!entry.getKey().entity.equals(entity)) return false;
-            dispose(entry.getValue()); return true;
+            if (!entry.getKey().model.entity.equals(entity)) return false;
+            queueDelete(entry.getValue().texture);
+            return true;
         });
     }
 
-    /** Drops only GPU objects. Snapshots remain available for lazy reconstruction after resource reload. */
+    /** Queues GL deletion and preserves authoritative RAM snapshots for resource reload. */
     public static synchronized void disposeTextures() {
-        CANVASES.values().forEach(canvas -> { if (canvas.texture != 0) GL33C.glDeleteTextures(canvas.texture); canvas.texture = 0; canvas.dirty = true; });
-        if (emptyTexture != 0) GL33C.glDeleteTextures(emptyTexture);
+        CANVASES.values().forEach(canvas -> { queueDelete(canvas.texture); canvas.texture = 0; canvas.dirty = true; });
+        queueDelete(emptyTexture);
         emptyTexture = 0;
+        drainDeletes();
+        SurfaceCanvasStamper.dispose();
+    }
+
+    public static synchronized void flush(UUID entity, String model, int restPosVbo, int uv0Vbo, int indexVbo,
+            int indexType, int indexElementSize, List<SubMeshSpan> subMeshes, ModelMaterial[] materials, long gameTick) {
+        drainDeletes();
+        ModelKey modelKey = new ModelKey(entity, model);
+        CompoundTag snapshot = SNAPSHOTS.get(modelKey);
+        if (snapshot == null || subMeshes == null || materials == null) return;
+        for (var entry : CANVASES.entrySet()) {
+            CanvasKey key = entry.getKey(); Canvas canvas = entry.getValue();
+            if (!key.model.equals(modelKey) || canvas.texture == 0 || canvas.flags == 0) continue;
+            if (canvas.dirty) {
+                SurfaceCanvasStamper.clearLayers(canvas.texture, 0, 6);
+                SurfaceCanvasStamper.stampBands(canvas.texture, key.material, materials, subMeshes,
+                        restPosVbo, uv0Vbo, indexVbo, indexType, indexElementSize, snapshot);
+                ListTag strokes = snapshot.getList("strokes", 10);
+                for (int i = 0; i < strokes.size(); i++) SurfaceCanvasStamper.stamp(canvas.texture, key.material,
+                        materials, subMeshes, restPosVbo, uv0Vbo, indexVbo, indexType, indexElementSize, strokes.getCompound(i), false);
+                SurfaceCanvasStamper.stampDecals(canvas.texture, key.material, materials, subMeshes,
+                        restPosVbo, uv0Vbo, indexVbo, indexType, indexElementSize, snapshot.getList("decals", 10));
+                canvas.dirty = false; canvas.decalsDirty = false; canvas.pending.clear(); canvas.clearMask = 0;
+            } else {
+                if (canvas.clearMask != 0) {
+                    if ((canvas.clearMask & 32) != 0) SurfaceCanvasStamper.clearLayers(canvas.texture, 4, 2);
+                    else SurfaceCanvasStamper.clearChannels(canvas.texture, canvas.clearMask);
+                    canvas.clearMask = 0;
+                }
+                for (CompoundTag stroke : canvas.pending) SurfaceCanvasStamper.stamp(canvas.texture, key.material,
+                        materials, subMeshes, restPosVbo, uv0Vbo, indexVbo, indexType, indexElementSize, stroke, false);
+                canvas.pending.clear();
+                if (canvas.decalsDirty) {
+                    SurfaceCanvasStamper.clearLayers(canvas.texture, 4, 2);
+                    SurfaceCanvasStamper.stampDecals(canvas.texture, key.material, materials, subMeshes,
+                            restPosVbo, uv0Vbo, indexVbo, indexType, indexElementSize, snapshot.getList("decals", 10));
+                    canvas.decalsDirty = false;
+                }
+            }
+            if (canvas.heatActive && (canvas.heatTick == Long.MIN_VALUE || gameTick - canvas.heatTick >= 2)) {
+                SurfaceCanvasStamper.decayHeat(canvas.texture);
+                canvas.heatTick = gameTick;
+                canvas.heat = new Heat(canvas.heat.x, canvas.heat.y, canvas.heat.z, canvas.heat.radius,
+                        canvas.heat.strength - (2.0f / 255.0f));
+                if (canvas.heat.strength <= 0) canvas.heatActive = false;
+            }
+        }
     }
 
     public static synchronized void clear() {
-        disposeTextures(); CANVASES.clear();
+        disposeTextures();
+        SNAPSHOTS.clear();
+        CANVASES.clear();
     }
 
-    private static int flags(CompoundTag snapshot) {
-        boolean mask = !snapshot.getList("cells", 10).isEmpty();
-        var bands = snapshot.getList("bands", 5);
-        for (int i = 0; i < bands.size(); i++) if (bands.getFloat(i) > 0) mask = true;
-        boolean paint = false;
-        var strokes = snapshot.getList("strokes", 10);
-        for (int i = 0; i < strokes.size(); i++) if (strokes.getCompound(i).getInt("c") == 16) paint = true;
-        return (mask ? 1 : 0) | (paint ? 2 : 0) | (!snapshot.getList("decals", 10).isEmpty() ? 4 : 0);
+    private static void removeCanvases(ModelKey key) {
+        CANVASES.entrySet().removeIf(entry -> {
+            if (!entry.getKey().model.equals(key)) return false;
+            queueDelete(entry.getValue().texture);
+            return true;
+        });
     }
 
-    private static int emptyTexture() {
-        if (emptyTexture == 0) emptyTexture = allocate(1, 1);
-        return emptyTexture;
+    private static void queueDelete(int texture) { if (texture != 0) pendingDeletes.add(texture); }
+    private static void drainDeletes() { Integer texture; while ((texture = pendingDeletes.poll()) != null) GL33C.glDeleteTextures(texture); }
+
+    private static int flags(CompoundTag snapshot, String material) {
+        boolean mask = false, paint = false;
+        ListTag cells = snapshot.getList("cells", 10);
+        for (int i = 0; i < cells.size(); i++) {
+            CompoundTag cell = cells.getCompound(i);
+            if (!matches(material, cell.getString("m"))) continue;
+            mask |= cell.getFloat("d") > 0 || cell.getFloat("b") > 0 || cell.getFloat("s") > 0;
+            paint |= cell.getFloat("p") > 0;
+        }
+        ListTag bands = snapshot.getList("bands", 5);
+        for (int i = 0; i < bands.size(); i++) mask |= bands.getFloat(i) > 0;
+        ListTag strokes = snapshot.getList("strokes", 10);
+        for (int i = 0; i < strokes.size(); i++) {
+            CompoundTag stroke = strokes.getCompound(i);
+            if (matches(material, stroke.getString("m"))) {
+                if (stroke.getInt("c") == 16) paint = true; else mask = true;
+            }
+        }
+        ListTag decals = snapshot.getList("decals", 10);
+        for (int i = 0; i < decals.size(); i++) if (matches(material, decals.getCompound(i).getString("m"))) paint = true;
+        return (mask ? 1 : 0) | (paint ? 2 : 0);
     }
 
+    private static boolean matches(String requested, String stored) { return requested.equals("*") || stored.equals("*") || requested.equals(stored); }
+
+    private static void clearSnapshot(CompoundTag snapshot, int mask) {
+        ListTag cells = snapshot.getList("cells", 10), kept = new ListTag();
+        for (int i = 0; i < cells.size(); i++) {
+            CompoundTag cell = cells.getCompound(i).copy();
+            if ((mask & 1) != 0) cell.putFloat("d", 0);
+            if ((mask & 2) != 0) cell.putFloat("b", 0);
+            if ((mask & 8) != 0) cell.putFloat("s", 0);
+            if ((mask & 16) != 0) cell.putFloat("p", 0);
+            if (cell.getFloat("d") + cell.getFloat("b") + cell.getFloat("s") + cell.getFloat("p") > 0) kept.add(cell);
+        }
+        snapshot.put("cells", kept);
+        if ((mask & 1) != 0) snapshot.put("bands", new ListTag());
+        if ((mask & 32) != 0) snapshot.put("decals", new ListTag());
+        ListTag strokes = snapshot.getList("strokes", 10), remaining = new ListTag();
+        for (int i = 0; i < strokes.size(); i++) {
+            CompoundTag stroke = strokes.getCompound(i);
+            int channel = stroke.getInt("c");
+            if ((mask & channel) == 0) remaining.add(stroke.copy());
+        }
+        snapshot.put("strokes", remaining);
+    }
+
+    private static int emptyTexture() { if (emptyTexture == 0) emptyTexture = allocate(1, 1); return emptyTexture; }
     private static int allocate(int width, int height) {
         int active = GL33C.glGetInteger(GL33C.GL_ACTIVE_TEXTURE);
         int texture = GL33C.glGenTextures();
         GL33C.glBindTexture(GL33C.GL_TEXTURE_2D_ARRAY, texture);
-        java.nio.ByteBuffer zeroPixels = org.lwjgl.BufferUtils.createByteBuffer(width * height * 6 * 4);
         GL33C.glTexImage3D(GL33C.GL_TEXTURE_2D_ARRAY, 0, GL33C.GL_RGBA8, width, height, 6, 0,
-                GL33C.GL_RGBA, GL33C.GL_UNSIGNED_BYTE, zeroPixels);
+                GL33C.GL_RGBA, GL33C.GL_UNSIGNED_BYTE, BufferUtils.createByteBuffer(width * height * 6 * 4));
         GL33C.glTexParameteri(GL33C.GL_TEXTURE_2D_ARRAY, GL33C.GL_TEXTURE_MIN_FILTER, GL33C.GL_LINEAR);
         GL33C.glTexParameteri(GL33C.GL_TEXTURE_2D_ARRAY, GL33C.GL_TEXTURE_MAG_FILTER, GL33C.GL_LINEAR);
         GL33C.glTexParameteri(GL33C.GL_TEXTURE_2D_ARRAY, GL33C.GL_TEXTURE_WRAP_S, GL33C.GL_REPEAT);
@@ -122,7 +304,11 @@ public final class SurfaceCanvasClient {
         return texture;
     }
 
-    private static void dispose(Canvas canvas) { if (canvas != null && canvas.texture != 0) GL33C.glDeleteTextures(canvas.texture); }
-    private record Key(UUID entity, String model) {}
-    private static final class Canvas { CompoundTag snapshot; int flags, texture; boolean dirty; }
+    private record ModelKey(UUID entity, String model) {}
+    private record CanvasKey(ModelKey model, String material) {}
+    private record Heat(float x, float y, float z, float radius, float strength) {}
+    private static final class Canvas {
+        int texture, flags, clearMask; boolean dirty = true, decalsDirty, heatActive; long heatTick;
+        Heat heat; final java.util.ArrayList<CompoundTag> pending = new java.util.ArrayList<>();
+    }
 }

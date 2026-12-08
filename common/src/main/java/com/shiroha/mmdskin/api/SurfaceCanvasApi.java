@@ -35,27 +35,32 @@ public final class SurfaceCanvasApi {
             double ax,double ay,double az,double bx,double by,double bz,double radius,double strength,int seed) {
         if (!valid(entity,model,material) || channel == CHANNEL_HEAT) return empty();
         var result = grid(entity,model,true).stamp(material,channel,brush,ax,ay,az,bx,by,bz,radius,strength,0,seed);
-        changed(entity,model,Update.STROKE); return convert(result);
+        strokeUpdate(entity,model,stroke(material,channel,brush,ax,ay,az,bx,by,bz,radius,strength,0,seed)); return convert(result);
     }
     public static StrokeResult eraseMask(LivingEntity entity,String model,String material,int channelMask,int brush,
             double ax,double ay,double az,double bx,double by,double bz,double radius,double strength,int seed) {
         if (!valid(entity,model,material)) return empty();
         var result=grid(entity,model,true).erase(material,channelMask,brush,ax,ay,az,bx,by,bz,radius,strength,seed);
-        if(result.hitAny()) changed(entity,model,Update.STROKE); return convert(result);
+        if(result.hitAny()) for(int channel:new int[]{1,2,4,8,16}) if((channelMask&channel)!=0) {
+            CompoundTag erase=stroke(material,channel,brush,ax,ay,az,bx,by,bz,radius,strength,0,seed);
+            erase.putInt("op",channel==CHANNEL_PAINT?3:4); strokeUpdate(entity,model,erase);
+            grid(entity,model,false).recordOperation(new SurfaceCanvasGrid.Stroke(material,channel,brush,ax,ay,az,bx,by,bz,radius,strength,0,seed,erase.getInt("op")));
+        }
+        return convert(result);
     }
     public static StrokeResult stampPaint(LivingEntity entity,String model,String material,int brush,
             double ax,double ay,double az,double bx,double by,double bz,double radius,double strength,int rgb,int seed) {
         if(!valid(entity,model,material))return empty();
         var result=grid(entity,model,true).stamp(material,CHANNEL_PAINT,brush,ax,ay,az,bx,by,bz,radius,strength,rgb,seed);
-        changed(entity,model,Update.STROKE); return convert(result);
+        strokeUpdate(entity,model,stroke(material,CHANNEL_PAINT,brush,ax,ay,az,bx,by,bz,radius,strength,rgb,seed)); return convert(result);
     }
     public static StrokeResult depositAmbientDirt(LivingEntity entity,String model,double yMin,double yMax,double amount,int seed) {
         if(!valid(entity,model,"*"))return empty(); var grid=grid(entity,model,true); grid.deposit(yMin,yMax,amount,false);
-        changed(entity,model,Update.STROKE); return new StrokeResult(true,0,0,0,grid.coverage(1),grid.coverage(2),grid.coverage(16));
+        ambientUpdate(entity,model,yMin,yMax,amount,seed); return new StrokeResult(true,0,0,0,grid.coverage(1),grid.coverage(2),grid.coverage(16));
     }
     public static StrokeResult setAmbientDirt(LivingEntity entity,String model,double yMin,double yMax,double amount,int seed) {
         if(!valid(entity,model,"*"))return empty(); var grid=grid(entity,model,true); grid.deposit(yMin,yMax,amount,true);
-        changed(entity,model,Update.STROKE); return new StrokeResult(true,0,0,0,grid.coverage(1),grid.coverage(2),grid.coverage(16));
+        ambientUpdate(entity,model,yMin,yMax,amount,seed); return new StrokeResult(true,0,0,0,grid.coverage(1),grid.coverage(2),grid.coverage(16));
     }
     public static void setDecals(LivingEntity entity,String model,List<Decal> decals) {
         if(!valid(entity,model,"*"))return; grid(entity,model,true).setDecals(decals == null ? List.of() : decals.stream().limit(24).toList());
@@ -79,7 +84,8 @@ public final class SurfaceCanvasApi {
     }
     public static void clearChannels(LivingEntity entity,String model,int channelMask) {
         if(!valid(entity,model,"*"))return; var grid=grid(entity,model,false); if(grid==null)return;
-        grid.clear(channelMask); changed(entity,model,Update.CLEAR);
+        grid.clear(channelMask); SurfaceCanvasSavedData data=SurfaceCanvasSavedData.get(entity.getServer()); data.setDirty();
+        transport.accept(entity,new Update(Update.CLEAR,model,"*",data.snapshot(entity.getUUID(),model),channelMask,0,0,0,0));
     }
     public static float channelCoverage(LivingEntity entity,String model,int channel) {
         var grid=grid(entity,model,false); return grid==null?0:grid.coverage(channel);
@@ -100,6 +106,22 @@ public final class SurfaceCanvasApi {
     private static void changed(LivingEntity e,String model,int kind) {
         SurfaceCanvasSavedData data=SurfaceCanvasSavedData.get(e.getServer()); data.setDirty();
         transport.accept(e,new Update(kind,model,"*",data.snapshot(e.getUUID(),model),0,0,0,0,0));
+    }
+    private static void ambientUpdate(LivingEntity e,String model,double yMin,double yMax,double amount,int seed) {
+        SurfaceCanvasSavedData data=SurfaceCanvasSavedData.get(e.getServer()); data.setDirty();
+        CompoundTag stamp=new CompoundTag(); stamp.putString("m","*"); stamp.putInt("c",CHANNEL_DIRT); stamp.putInt("op",1);
+        stamp.putDouble("y0",yMin); stamp.putDouble("y1",yMax); stamp.putDouble("s",amount); stamp.putFloat("strength",(float)amount); stamp.putInt("seed",seed);
+        data.grid(e.getUUID(),model,true).recordOperation(new SurfaceCanvasGrid.Stroke("*",CHANNEL_DIRT,BRUSH_SOFT,0,yMin,0,0,yMax,0,1,amount,0,seed,1)); data.setDirty();
+        transport.accept(e,new Update(Update.STROKE,model,"*",stamp,0,0,0,0,0));
+    }
+    private static CompoundTag stroke(String material,int channel,int brush,double ax,double ay,double az,double bx,double by,double bz,double radius,double strength,int rgb,int seed) {
+        CompoundTag tag=new CompoundTag();tag.putString("m",material);tag.putInt("c",channel);tag.putInt("b",brush);
+        tag.putDouble("ax",ax);tag.putDouble("ay",ay);tag.putDouble("az",az);tag.putDouble("bx",bx);tag.putDouble("by",by);tag.putDouble("bz",bz);
+        tag.putDouble("r",radius);tag.putDouble("s",strength);tag.putFloat("strength",(float)strength);tag.putInt("rgb",rgb);tag.putInt("seed",seed);return tag;
+    }
+    private static void strokeUpdate(LivingEntity e,String model,CompoundTag stamp) {
+        SurfaceCanvasSavedData data=SurfaceCanvasSavedData.get(e.getServer());data.setDirty();
+        transport.accept(e,new Update(Update.STROKE,model,stamp.getString("m"),stamp,0,0,0,0,0));
     }
     private static StrokeResult convert(SurfaceCanvasGrid.StrokeResult r) {
         return new StrokeResult(r.hitAny(),r.removedDirt(),r.removedBlood(),r.removedPaint(),r.dirtCoverage(),r.bloodCoverage(),r.paintCoverage());

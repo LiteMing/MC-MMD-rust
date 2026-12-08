@@ -1,0 +1,43 @@
+package com.shiroha.mmdskin.surface;
+
+import static org.junit.jupiter.api.Assertions.*;
+import com.shiroha.mmdskin.render.material.ModelMaterial;
+import com.shiroha.mmdskin.render.shader.SurfaceCanvasClient;
+import com.shiroha.mmdskin.render.shader.SurfaceCanvasStamper;
+import java.util.UUID;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.ListTag;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Test;
+
+class SurfaceCanvasClientTest {
+    private final UUID entity = UUID.randomUUID();
+    @AfterEach void cleanup() { SurfaceCanvasClient.clear(); }
+
+    @Test void tracksIncrementalStrokeDecalHeatAndRamAcrossDispose() {
+        CompoundTag full = new CompoundTag(); ListTag strokes = new ListTag(); strokes.add(stroke("coat")); full.put("strokes", strokes);
+        SurfaceCanvasClient.receiveFullSync(entity,"m",full);
+        SurfaceCanvasClient.receiveStroke(entity,"m",stroke("coat"));
+        assertEquals(1, SurfaceCanvasClient.state(entity,"m","coat").queuedStrokes());
+        ListTag decals = new ListTag(); decals.add(new CompoundTag()); SurfaceCanvasClient.receiveSetDecals(entity,"m",decals);
+        assertTrue(SurfaceCanvasClient.state(entity,"m","coat").decalsDirty());
+        SurfaceCanvasClient.receiveHeat(entity,"m","coat",0,0,0,1,1);
+        assertTrue(SurfaceCanvasClient.state(entity,"m","coat").heatActive());
+        SurfaceCanvasClient.disposeTextures();
+        assertTrue(SurfaceCanvasClient.hasCanvas(entity,"m"));
+        assertTrue(SurfaceCanvasClient.state(entity,"m","coat").fullRebuild());
+    }
+
+    @Test void wildcardHeightBandsSkipFacialFeatureMaterials() {
+        ModelMaterial face = new ModelMaterial(); face.name = "eyes";
+        ModelMaterial body = new ModelMaterial(); body.name = "body";
+        assertFalse(SurfaceCanvasStamper.includesMaterial("*",face,true));
+        assertTrue(SurfaceCanvasStamper.includesMaterial("*",body,true));
+        assertTrue(SurfaceCanvasStamper.includesMaterial("eyes",face,true));
+    }
+
+    private static CompoundTag stroke(String material) {
+        CompoundTag stroke = new CompoundTag(); stroke.putString("m",material); stroke.putInt("c",2);
+        stroke.putDouble("r",.2); stroke.putDouble("s",1); return stroke;
+    }
+}

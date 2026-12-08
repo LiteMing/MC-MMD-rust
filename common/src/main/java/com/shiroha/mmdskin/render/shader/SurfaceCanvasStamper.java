@@ -1,17 +1,162 @@
 package com.shiroha.mmdskin.render.shader;
 
+import com.shiroha.mmdskin.render.material.ModelMaterial;
+import com.shiroha.mmdskin.render.material.SubMeshSpan;
+import com.shiroha.mmdskin.util.AssetsUtil;
+import java.nio.FloatBuffer;
+import java.util.List;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.ListTag;
+import org.lwjgl.BufferUtils;
 import org.lwjgl.opengl.GL33C;
 
-/** OpenGL 3.3 canvas-rasterizer limits and shader source locations. */
+/** OpenGL 3.3 rest-space rasterizer for six-layer material canvases. */
 public final class SurfaceCanvasStamper {
-    public static final int WIDTH = 256;
-    public static final int HEIGHT = 256;
+    public static final int WIDTH = 256, HEIGHT = 256;
     public static final String VERTEX_SHADER = "shader/surface_canvas_stamp.vert.glsl";
     public static final String GEOMETRY_SHADER = "shader/surface_canvas_stamp.geom.glsl";
     public static final String FRAGMENT_SHADER = "shader/surface_canvas_stamp.frag.glsl";
+    private static int program, decayProgram, framebuffer, depthBuffer, vao;
+    private static SurfaceCanvasStamper instance;
 
     private SurfaceCanvasStamper() {}
+    public static int glVersion() { return GL33C.glGetInteger(GL33C.GL_MAJOR_VERSION) * 100 + GL33C.glGetInteger(GL33C.GL_MINOR_VERSION); }
+    public static boolean includesMaterial(String requested, ModelMaterial material, boolean heightBand) {
+        return (requested.equals("*") || material.name.equals(requested)) && !(heightBand && requested.equals("*") && material.faceShading() == 2);
+    }
 
-    public static int glVersion() { return GL33C.glGetInteger(GL33C.GL_MAJOR_VERSION) * 100
-            + GL33C.glGetInteger(GL33C.GL_MINOR_VERSION); }
+    public static void clearLayers(int texId, int firstLayer, int count) {
+        withState(() -> {
+            ensureObjects(); GL33C.glBindFramebuffer(GL33C.GL_FRAMEBUFFER, framebuffer);
+            GL33C.glViewport(0, 0, WIDTH, HEIGHT);
+            GL33C.glColorMask(true, true, true, true);
+            FloatBuffer zero = BufferUtils.createFloatBuffer(4).put(new float[]{0,0,0,0}).flip();
+            for (int layer = firstLayer; layer < firstLayer + count; layer++) {
+                GL33C.glFramebufferTextureLayer(GL33C.GL_FRAMEBUFFER, GL33C.GL_COLOR_ATTACHMENT0, texId, 0, layer);
+                GL33C.glClearBufferfv(GL33C.GL_COLOR, 0, zero);
+            }
+        });
+    }
+
+    public static void clearChannels(int texId, int channelMask) {
+        int clearBits = channelMask & 15;
+        for (int channel = 0; channel < 4; channel++) if ((clearBits & (1 << channel)) != 0) {
+            int layer = channel < 2 ? 0 : 0;
+            clearChannel(texId, layer, channel);
+            clearChannel(texId, 1, channel);
+        }
+        if ((channelMask & 16) != 0) clearLayers(texId, 2, 2);
+        if ((channelMask & 32) != 0) clearLayers(texId, 4, 2);
+    }
+
+    private static void clearChannel(int texId, int layer, int channel) {
+        withState(() -> {
+            ensureObjects(); GL33C.glBindFramebuffer(GL33C.GL_FRAMEBUFFER, framebuffer);
+            GL33C.glFramebufferTextureLayer(GL33C.GL_FRAMEBUFFER, GL33C.GL_COLOR_ATTACHMENT0, texId, 0, layer);
+            GL33C.glColorMask(channel == 0, channel == 1, channel == 2, channel == 3);
+            GL33C.glClearBufferfv(GL33C.GL_COLOR, 0, BufferUtils.createFloatBuffer(4).put(new float[]{0,0,0,0}).flip());
+        });
+    }
+
+    public static void stampBands(int tex, String material, ModelMaterial[] mats, List<SubMeshSpan> spans,
+            int rest, int uv, int indices, int indexType, int indexSize, CompoundTag snapshot) {
+        ListTag bands = snapshot.getList("bands", 5);
+        float[] edges = {0,3,6,9,12,15,19};
+        for (int band=0; band<Math.min(6,bands.size()); band++) if (bands.getFloat(band)>0) {
+            CompoundTag stroke = new CompoundTag(); stroke.putInt("c",1); stroke.putInt("op",1);
+            stroke.putFloat("strength", bands.getFloat(band)); stroke.putFloat("y0", edges[band]); stroke.putFloat("y1",edges[band+1]);
+            stamp(tex, material,mats,spans,rest,uv,indices,indexType,indexSize,stroke,true);
+        }
+    }
+
+    public static void stamp(int tex, String material, ModelMaterial[] mats, List<SubMeshSpan> spans,
+            int rest, int uv, int indices, int indexType, int indexSize, CompoundTag stroke, boolean bands) {
+        int channel = stroke.getInt("c"), op = bands ? 1 : stroke.getInt("op");
+        int layer = channel == 16 ? 2 : channel == 2 ? 0 : 0;
+        int component = channel == 2 ? 1 : channel == 4 ? 2 : channel == 8 ? 3 : 0;
+        int decal = stroke.getInt("style");
+        if (decal != 0) { layer=4; op=2; }
+        int sideLayer = layer;
+        final int stampOperation = op;
+        withState(() -> {
+            ensureObjects(); GL33C.glBindFramebuffer(GL33C.GL_FRAMEBUFFER, framebuffer);
+            GL33C.glViewport(0,0,WIDTH,HEIGHT); GL33C.glDisable(GL33C.GL_SCISSOR_TEST);
+            GL33C.glDisable(GL33C.GL_BLEND); GL33C.glDisable(GL33C.GL_CULL_FACE); GL33C.glDisable(GL33C.GL_STENCIL_TEST);
+            GL33C.glEnable(GL33C.GL_DEPTH_TEST); GL33C.glClearBufferfv(GL33C.GL_DEPTH,0,BufferUtils.createFloatBuffer(1).put(1f).flip());
+            GL33C.glUseProgram(program); GL33C.glBindVertexArray(vao);
+            GL33C.glBindBuffer(GL33C.GL_ARRAY_BUFFER,rest); GL33C.glEnableVertexAttribArray(0); GL33C.glVertexAttribPointer(0,3,GL33C.GL_FLOAT,false,0,0L);
+            GL33C.glBindBuffer(GL33C.GL_ARRAY_BUFFER,uv); GL33C.glEnableVertexAttribArray(1); GL33C.glVertexAttribPointer(1,2,GL33C.GL_FLOAT,false,0,0L);
+            GL33C.glBindBuffer(GL33C.GL_ELEMENT_ARRAY_BUFFER,indices);
+            set1i("uSide",0); set1i("uOperation",stampOperation); set1i("uDecalStyle",decal);
+            set1i("strokeBrush",stroke.getInt("b")); set1i("strokeSeed",stroke.getInt("seed")); set1i("strokeChannel",channel);
+            set1f("strokeRadius",(float)stroke.getDouble("r")); set1f("strokeStrength",stroke.contains("strength")?stroke.getFloat("strength"):(float)stroke.getDouble("s"));
+            float ax=(float)stroke.getDouble("ax"), ay=(float)stroke.getDouble("ay"), az=(float)stroke.getDouble("az");
+            if(decal!=0){ax=(float)stroke.getDouble("x");ay=(float)stroke.getDouble("y");az=(float)stroke.getDouble("z");}
+            set3f("strokeA",ax,ay,az); set3f("strokeB",(float)stroke.getDouble("bx"),(float)stroke.getDouble("by"),(float)stroke.getDouble("bz"));
+            set3f("uDecalRadii",(float)stroke.getDouble("rx"),(float)stroke.getDouble("ry"),(float)stroke.getDouble("rz"));
+            set1f("uDecalJagged",(float)stroke.getDouble("jagged"));
+            set2f("uBandRange",stroke.getFloat("y0"),stroke.getFloat("y1"));
+            int rgb=stroke.getInt("rgb"); float alpha=stroke.contains("opacity")?(float)stroke.getDouble("opacity"):1f;
+            set4f("uStampColor",((rgb>>16)&255)/255f,((rgb>>8)&255)/255f,(rgb&255)/255f,alpha);
+            GL33C.glBlendEquation(GL33C.GL_FUNC_ADD);
+            if(stampOperation==3){GL33C.glBlendFunc(GL33C.GL_ZERO,GL33C.GL_ONE_MINUS_SRC_ALPHA);GL33C.glColorMask(true,true,true,true);}
+            else if(stampOperation==4){GL33C.glBlendEquation(GL33C.GL_FUNC_REVERSE_SUBTRACT);GL33C.glBlendFunc(GL33C.GL_ONE,GL33C.GL_ONE);GL33C.glColorMask(component==0,component==1,component==2,component==3);}
+            else if(channel==16 || decal!=0){GL33C.glBlendFunc(GL33C.GL_ONE,GL33C.GL_ONE_MINUS_SRC_ALPHA);GL33C.glColorMask(true,true,true,true);}
+            else {GL33C.glBlendFunc(GL33C.GL_ONE_MINUS_DST_COLOR,GL33C.GL_ONE);GL33C.glColorMask(component==0,component==1,component==2,component==3);}
+            GL33C.glEnable(GL33C.GL_BLEND);
+            for (int side=0;side<2;side++) {
+                GL33C.glFramebufferTextureLayer(GL33C.GL_FRAMEBUFFER,GL33C.GL_COLOR_ATTACHMENT0,tex,0,sideLayer+side);
+                set1i("uSide",side);
+                for(SubMeshSpan span:spans) {
+                    if(span.materialIndex()<0||span.materialIndex()>=mats.length) continue;
+                    ModelMaterial mat=mats[span.materialIndex()];
+                    if(!includesMaterial(material,mat,bands)) continue;
+                    GL33C.glDepthFunc(GL33C.GL_ALWAYS); GL33C.glDepthMask(true); set1i("uGutterPass",0);
+                    GL33C.glDrawElements(GL33C.GL_TRIANGLES,span.indexCount(),indexType,(long)span.beginIndex()*indexSize);
+                    GL33C.glDepthFunc(GL33C.GL_LESS); GL33C.glDepthMask(false); set1i("uGutterPass",1);
+                    GL33C.glDrawElements(GL33C.GL_TRIANGLES,span.indexCount(),indexType,(long)span.beginIndex()*indexSize);
+                }
+            }
+            GL33C.glBindBuffer(GL33C.GL_ARRAY_BUFFER,0); GL33C.glBindBuffer(GL33C.GL_ELEMENT_ARRAY_BUFFER,0);
+        });
+    }
+
+    public static void stampDecals(int tex,String material,ModelMaterial[] mats,List<SubMeshSpan> spans,int rest,int uv,int indices,int type,int size,ListTag decals) {
+        for(int i=0;i<decals.size();i++){ CompoundTag decal=decals.getCompound(i); if(!material.equals("*")&&!material.equals(decal.getString("m")))continue;
+            CompoundTag data=decal.copy(); data.putInt("style",decal.getInt("style")); data.putInt("rgb",decal.getInt("rgb"));
+            data.putDouble("strength",decal.getDouble("opacity")); data.putDouble("ax",decal.getDouble("x"));data.putDouble("ay",decal.getDouble("y"));data.putDouble("az",decal.getDouble("z"));
+            data.putDouble("bx",0); data.putDouble("by",0); data.putDouble("bz",decal.getDouble("rz"));
+            stamp(tex,decal.getString("m"),mats,spans,rest,uv,indices,type,size,data,false);
+        }
+    }
+    public static void decayHeat(int texture) {
+        withState(() -> {
+            ensureObjects(); ensureDecayProgram();
+            GL33C.glBindFramebuffer(GL33C.GL_FRAMEBUFFER, framebuffer); GL33C.glViewport(0,0,WIDTH,HEIGHT);
+            GL33C.glDisable(GL33C.GL_DEPTH_TEST); GL33C.glDisable(GL33C.GL_BLEND);
+            GL33C.glColorMask(false,false,true,false); GL33C.glUseProgram(decayProgram); GL33C.glBindVertexArray(vao);
+            GL33C.glBlendEquation(GL33C.GL_FUNC_REVERSE_SUBTRACT); GL33C.glBlendFunc(GL33C.GL_ONE,GL33C.GL_ONE); GL33C.glEnable(GL33C.GL_BLEND);
+            for (int layer=0;layer<2;layer++) {
+                GL33C.glFramebufferTextureLayer(GL33C.GL_FRAMEBUFFER,GL33C.GL_COLOR_ATTACHMENT0,texture,0,layer);
+                GL33C.glDrawArrays(GL33C.GL_TRIANGLES,0,3);
+            }
+        });
+    }
+
+    public static void dispose() { if(framebuffer!=0)GL33C.glDeleteFramebuffers(framebuffer);if(depthBuffer!=0)GL33C.glDeleteRenderbuffers(depthBuffer);if(vao!=0)GL33C.glDeleteVertexArrays(vao);if(program!=0)GL33C.glDeleteProgram(program);if(decayProgram!=0)GL33C.glDeleteProgram(decayProgram);framebuffer=depthBuffer=vao=program=decayProgram=0;instance=null; }
+    private static void ensureObjects(){if(program!=0)return;program=link();framebuffer=GL33C.glGenFramebuffers();depthBuffer=GL33C.glGenRenderbuffers();GL33C.glBindRenderbuffer(GL33C.GL_RENDERBUFFER,depthBuffer);GL33C.glRenderbufferStorage(GL33C.GL_RENDERBUFFER,GL33C.GL_DEPTH_COMPONENT24,WIDTH,HEIGHT);GL33C.glBindFramebuffer(GL33C.GL_FRAMEBUFFER,framebuffer);GL33C.glFramebufferRenderbuffer(GL33C.GL_FRAMEBUFFER,GL33C.GL_DEPTH_ATTACHMENT,GL33C.GL_RENDERBUFFER,depthBuffer);vao=GL33C.glGenVertexArrays();}
+    private static int link(){int v=compile(GL33C.GL_VERTEX_SHADER,VERTEX_SHADER),g=compile(GL33C.GL_GEOMETRY_SHADER,GEOMETRY_SHADER),f=compile(GL33C.GL_FRAGMENT_SHADER,FRAGMENT_SHADER);int p=GL33C.glCreateProgram();GL33C.glAttachShader(p,v);GL33C.glAttachShader(p,g);GL33C.glAttachShader(p,f);GL33C.glLinkProgram(p);GL33C.glDeleteShader(v);GL33C.glDeleteShader(g);GL33C.glDeleteShader(f);if(GL33C.glGetProgrami(p,GL33C.GL_LINK_STATUS)==0)throw new IllegalStateException(GL33C.glGetProgramInfoLog(p));return p;}
+    private static int compile(int type,String path){String source=SurfaceShaderSource.load(path);int shader=GL33C.glCreateShader(type);GL33C.glShaderSource(shader,source);GL33C.glCompileShader(shader);if(GL33C.glGetShaderi(shader,GL33C.GL_COMPILE_STATUS)==0)throw new IllegalStateException(path+": "+GL33C.glGetShaderInfoLog(shader));return shader;}
+    private static void ensureDecayProgram(){if(decayProgram!=0)return;int v=compileSource(GL33C.GL_VERTEX_SHADER,"#version 330 core\nvoid main(){ vec2 p=gl_VertexID==0?vec2(-1,-1):gl_VertexID==1?vec2(3,-1):vec2(-1,3); gl_Position=vec4(p,0,1); }");int f=compileSource(GL33C.GL_FRAGMENT_SHADER,"#version 330 core\nout vec4 color; void main(){ color=vec4(0,0,2.0/255.0,0); }");decayProgram=GL33C.glCreateProgram();GL33C.glAttachShader(decayProgram,v);GL33C.glAttachShader(decayProgram,f);GL33C.glLinkProgram(decayProgram);GL33C.glDeleteShader(v);GL33C.glDeleteShader(f);if(GL33C.glGetProgrami(decayProgram,GL33C.GL_LINK_STATUS)==0)throw new IllegalStateException(GL33C.glGetProgramInfoLog(decayProgram));}
+    private static int compileSource(int type,String source){int shader=GL33C.glCreateShader(type);GL33C.glShaderSource(shader,source);GL33C.glCompileShader(shader);if(GL33C.glGetShaderi(shader,GL33C.GL_COMPILE_STATUS)==0)throw new IllegalStateException(GL33C.glGetShaderInfoLog(shader));return shader;}
+    private static int loc(String n){return GL33C.glGetUniformLocation(program,n);} private static void set1i(String n,int v){int l=loc(n);if(l>=0)GL33C.glUniform1i(l,v);} private static void set1f(String n,float v){int l=loc(n);if(l>=0)GL33C.glUniform1f(l,v);} private static void set2f(String n,float a,float b){int l=loc(n);if(l>=0)GL33C.glUniform2f(l,a,b);} private static void set3f(String n,float a,float b,float c){int l=loc(n);if(l>=0)GL33C.glUniform3f(l,a,b,c);} private static void set4f(String n,float a,float b,float c,float d){int l=loc(n);if(l>=0)GL33C.glUniform4f(l,a,b,c,d);}
+
+    private static void withState(Runnable work){State s=new State();try{work.run();}finally{s.restore();}}
+    private static final class State {
+        final int draw=GL33C.glGetInteger(GL33C.GL_DRAW_FRAMEBUFFER_BINDING),read=GL33C.glGetInteger(GL33C.GL_READ_FRAMEBUFFER_BINDING),program=GL33C.glGetInteger(GL33C.GL_CURRENT_PROGRAM),vao=GL33C.glGetInteger(GL33C.GL_VERTEX_ARRAY_BINDING),array=GL33C.glGetInteger(GL33C.GL_ARRAY_BUFFER_BINDING),active=GL33C.glGetInteger(GL33C.GL_ACTIVE_TEXTURE),tex;
+        final int[] viewport=new int[4],scissor=new int[4],blend=new int[6],mask=new int[4]; final boolean scissorOn=GL33C.glIsEnabled(GL33C.GL_SCISSOR_TEST),blendOn=GL33C.glIsEnabled(GL33C.GL_BLEND),depth=GL33C.glIsEnabled(GL33C.GL_DEPTH_TEST),cull=GL33C.glIsEnabled(GL33C.GL_CULL_FACE),stencil=GL33C.glIsEnabled(GL33C.GL_STENCIL_TEST);final int depthFunc=GL33C.glGetInteger(GL33C.GL_DEPTH_FUNC);final boolean depthMask=GL33C.glGetBoolean(GL33C.GL_DEPTH_WRITEMASK);final int ebo;
+        State(){GL33C.glGetIntegerv(GL33C.GL_VIEWPORT,viewport);GL33C.glGetIntegerv(GL33C.GL_SCISSOR_BOX,scissor);GL33C.glGetIntegerv(GL33C.GL_COLOR_WRITEMASK,mask);blend[0]=GL33C.glGetInteger(GL33C.GL_BLEND_EQUATION_RGB);blend[1]=GL33C.glGetInteger(GL33C.GL_BLEND_EQUATION_ALPHA);blend[2]=GL33C.glGetInteger(GL33C.GL_BLEND_SRC_RGB);blend[3]=GL33C.glGetInteger(GL33C.GL_BLEND_DST_RGB);blend[4]=GL33C.glGetInteger(GL33C.GL_BLEND_SRC_ALPHA);blend[5]=GL33C.glGetInteger(GL33C.GL_BLEND_DST_ALPHA);ebo=GL33C.glGetInteger(GL33C.GL_ELEMENT_ARRAY_BUFFER_BINDING);GL33C.glActiveTexture(active);tex=GL33C.glGetInteger(GL33C.GL_TEXTURE_BINDING_2D_ARRAY);}
+        void restore(){GL33C.glBindFramebuffer(GL33C.GL_DRAW_FRAMEBUFFER,draw);GL33C.glBindFramebuffer(GL33C.GL_READ_FRAMEBUFFER,read);GL33C.glViewport(viewport[0],viewport[1],viewport[2],viewport[3]);GL33C.glScissor(scissor[0],scissor[1],scissor[2],scissor[3]);toggle(GL33C.GL_SCISSOR_TEST,scissorOn);toggle(GL33C.GL_BLEND,blendOn);GL33C.glBlendEquationSeparate(blend[0],blend[1]);GL33C.glBlendFuncSeparate(blend[2],blend[3],blend[4],blend[5]);GL33C.glColorMask(mask[0]!=0,mask[1]!=0,mask[2]!=0,mask[3]!=0);toggle(GL33C.GL_DEPTH_TEST,depth);GL33C.glDepthFunc(depthFunc);GL33C.glDepthMask(depthMask);toggle(GL33C.GL_CULL_FACE,cull);toggle(GL33C.GL_STENCIL_TEST,stencil);GL33C.glUseProgram(program);GL33C.glBindVertexArray(vao);GL33C.glBindBuffer(GL33C.GL_ARRAY_BUFFER,array);GL33C.glBindBuffer(GL33C.GL_ELEMENT_ARRAY_BUFFER,ebo);GL33C.glActiveTexture(active);GL33C.glBindTexture(GL33C.GL_TEXTURE_2D_ARRAY,tex);}
+    }
+    private static void toggle(int cap,boolean on){if(on)GL33C.glEnable(cap);else GL33C.glDisable(cap);}
 }
