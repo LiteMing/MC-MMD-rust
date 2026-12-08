@@ -332,6 +332,7 @@ public final class BodyMorphTransitionApi {
                                     String input, String material, String bone, int tick, Rule rule, ItemStack spent) {
         var change = rule.change();
         var consumed = heldPoses(player, target, model, tick, rule);
+        var itemTag = spent.getTag() == null ? new CompoundTag() : spent.getTag().copy();
         updateWeights(target, model, Map.of(change.morph(), change.after()));
         if (!consumed.isEmpty()) filterArms(target, arm -> !consumed.contains(arm));
         if (!spent.isEmpty()) spent.shrink(1);
@@ -350,7 +351,8 @@ public final class BodyMorphTransitionApi {
                 Map.entry("fromWeight", change.before()), Map.entry("weight", change.after()),
                 Map.entry("gestureId", gesture.toString()), Map.entry("transitionId", UUID.randomUUID().toString()),
                 Map.entry("gesture", input), Map.entry("material", material), Map.entry("bone", bone),
-                Map.entry("item", rule.inputItem() == null ? "" : rule.inputItem().toString()));
+                Map.entry("item", rule.inputItem() == null ? "" : rule.inputItem().toString()),
+                Map.entry("itemTag", itemTag));
         List<Consumer<Map<String, Object>>> listeners;
         synchronized (BodyMorphTransitionApi.class) { listeners = List.copyOf(LISTENERS.values()); }
         for (var listener : listeners) {

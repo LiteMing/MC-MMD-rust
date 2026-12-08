@@ -227,6 +227,7 @@ class BodyMorphTransitionApiTest {
             BodyInteractionApi.receiveReachable(actorId, entity, id, ctrl.apply(6L,"release"), 19, feedback::add, decisions::add);
             assertEquals(1, rewards.size());
             assertEquals(actorId.toString(), rewards.get(0).get("player"));
+            assertInstanceOf(CompoundTag.class, rewards.get(0).get("itemTag"));
             assertEquals(1f, BodyMorphTransitionApi.getMorphWeights(entity, model).get(hide));
         } finally {
             BodyMorphTransitionApi.unregister("test:rewards");
