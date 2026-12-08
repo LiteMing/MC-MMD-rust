@@ -14,7 +14,11 @@ public record ModelSemantics(int schemaVersion, String pmxSha256, String modelId
         boneParts = boneParts == null ? Map.of() : Map.copyOf(boneParts);
         garmentMorphs = garmentMorphs == null ? List.of() : List.copyOf(garmentMorphs);
     }
-    public record MaterialSemantic(String role, String part, String side, String layer, Boolean sensitive) {}
+    public record MaterialSemantic(String role, String part, String side, String layer, Boolean sensitive, Boolean hideSafe) {
+        public MaterialSemantic(String role, String part, String side, String layer, Boolean sensitive) {
+            this(role, part, side, layer, sensitive, null);
+        }
+    }
     public record BonePartSemantic(String part, String side, Boolean sensitive) {}
     public record Overrides(Map<HumanoidJoint, String> bones, Map<MorphChannel, String> morphs,
                             Map<String, MaterialSemantic> materials, Map<String, BonePartSemantic> boneParts) {

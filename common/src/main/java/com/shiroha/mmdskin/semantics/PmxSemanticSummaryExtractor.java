@@ -108,10 +108,13 @@ public final class PmxSemanticSummaryExtractor {
 
             JsonArray materials = new JsonArray();
             List<Map<Integer, Double>> materialBoneWeights = new ArrayList<>();
+            List<String> materialNames = new ArrayList<>();
+            List<Integer> materialFaceCounts = new ArrayList<>();
             int materialCount = in.count(8192), faceOffset = 0;
             Map<String, Integer> duplicateNames = new HashMap<>();
             for (int i = 0; i < materialCount; i++) {
                 String name = clean(in.string()), en = clean(in.string());
+                materialNames.add(name);
                 int duplicate = duplicateNames.merge(name, 1, Integer::sum);
                 in.skip(65);
                 int texture = in.index(in.textureWidth); in.index(in.textureWidth);
@@ -120,6 +123,7 @@ public final class PmxSemanticSummaryExtractor {
                 if (sharedToon == 0) in.index(in.textureWidth); else in.u8();
                 in.string();
                 int count = in.count(12_000_000);
+                materialFaceCounts.add(count);
                 JsonObject material = new JsonObject();
                 material.addProperty("index", i); material.addProperty("name", name); material.addProperty("nameEn", en);
                 material.addProperty("texture", texture >= 0 && texture < textures.size() ? textures.get(texture) : "");
@@ -151,6 +155,16 @@ public final class PmxSemanticSummaryExtractor {
                 materials.add(material);
                 materialBoneWeights.add(boneWeights);
                 faceOffset += count;
+            }
+            var underlay = PmxUnderlayAnalyzer.analyze(positions, faces, materialNames, materialFaceCounts, java.util.Set.of());
+            for (int i = 0; i < materials.size(); i++) {
+                var result = underlay.get(materialNames.get(i));
+                if (result != null) {
+                    var material = materials.get(i).getAsJsonObject();
+                    material.addProperty("skinCov", result.skinCov());
+                    material.addProperty("inwardCov", result.inwardCov());
+                    material.addProperty("hideSafe", result.hideSafe());
+                }
             }
 
             List<String> boneNames = new ArrayList<>();
