@@ -5,6 +5,7 @@ import com.shiroha.mmdskin.api.BodyInteractionApi.Point;
 import com.shiroha.mmdskin.api.BodyInteractionApi.Sample;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.resources.ResourceLocation;
@@ -182,6 +183,27 @@ class BodyMorphProfilesTest {
                 pullSurface("肌", "左人指３"));
 
         assertTrue(surfaces.stream().allMatch(rule::matches));
+    }
+
+    @Test void parsesMaterialChangesAndHiddenVisiblePrerequisites() {
+        var json = JsonParser.parseString("""
+                {"models":["Model A"],"parts":{"coat":{"material":"Coat"}},"transitions":[
+                  {"id":"test:hide_coat","gesture":"ctrl","part":"coat","direction":[0,1,0],"threshold":2,
+                   "guide_label":"Remove coat","set_materials":{"hide":["coat"],"show":["lining"]}},
+                  {"id":"test:wear_lining","gesture":"ctrl","part":"coat","direction":[0,1,0],"threshold":2,
+                   "requires_hidden_materials":["coat"],"requires_visible_materials":["lining"],
+                   "set_materials":{"hide":["lining"]}}]}
+                """).getAsJsonObject();
+        var rules = BodyMorphProfiles.parse(PROFILE, json).rules();
+        assertTrue(rules.get(0).isStateChange());
+        assertEquals(Set.of("coat"), rules.get(0).materialChange().hide());
+        assertEquals(Set.of("lining"), rules.get(0).materialChange().show());
+        var dependent = rules.get(1);
+        assertEquals(Set.of("coat"), dependent.requiredHiddenMaterials());
+        assertEquals(Set.of("lining"), dependent.requiredVisibleMaterials());
+        assertFalse(dependent.prerequisites(Map.of(), Set.of()));
+        assertTrue(dependent.prerequisites(Map.of(), Set.of("coat")));
+        assertFalse(dependent.prerequisites(Map.of(), Set.of("coat", "lining")));
     }
 
     private static Sample pullSurface(String material, String bone) {

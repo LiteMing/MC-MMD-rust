@@ -1,114 +1,227 @@
 package com.shiroha.mmdskin.semantics;
 
 import java.util.ArrayList;
-import java.util.HashMap;
-import java.util.HashSet;
+import java.util.Arrays;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.regex.Pattern;
 
-/** Headless geometric estimate of whether a PMX material has surface beneath it. */
+/** Deterministic estimate of whether PMX materials have skin or another surface beneath them. */
 public final class PmxUnderlayAnalyzer {
-    private static final float STEP = 0.40f;
+    public static final float SLICE_Y = 0.40f;
+    public static final int SECTORS = 16;
     private static final Pattern SKIN = Pattern.compile("(?i)(肌|身体|素体|^体$|^首$|^脚$|\\bbody\\b|\\bskin\\b)");
     private static final Pattern EXCLUDED = Pattern.compile("(?i)(目|眉|口|歯|舌|涙|汗|照れ|青ざめ|顔|絆創膏|ニプレス|eye|brow|mouth|tooth|teeth|tongue|blush|tear|sweat|face)");
 
     private PmxUnderlayAnalyzer() {}
 
     public record Result(float skinCov, float inwardCov, float hollowGap, float hollowCoreSliceRatio, boolean hideSafe) {}
-    private record Point(float x, float y, float z, float radius, int material) {}
+    private record Sample(float x, float y, float z, float radius, int slice, int sector, int material) {}
 
-    public static Map<String, Result> analyze(List<float[]> vertices, List<Integer> indices,
-                                               List<String> materialNames, Set<String> skinMaterialNames) {
-        var counts = new ArrayList<Integer>();
-        for (int i = 0; i < materialNames.size(); i++) counts.add(indices.size() / Math.max(1, materialNames.size()));
-        return analyze(vertices, indices, materialNames, counts, skinMaterialNames);
-    }
-
-    public static Map<String, Result> analyze(List<float[]> vertices, List<Integer> indices,
-                                               List<String> materialNames, List<Integer> faceCounts,
-                                               Set<String> skinMaterialNames) {
-        if (vertices == null || indices == null || materialNames == null) return Map.of();
+    public static List<Result> analyzeByIndex(List<float[]> vertices, List<Integer> indices,
+            List<String> materialNames, List<Integer> faceCounts, Set<String> skinMaterialNames, Float headBoneY) {
+        if (vertices == null || indices == null || materialNames == null || materialNames.isEmpty()) return List.of();
+        int materials = materialNames.size();
+        boolean[] skin = new boolean[materials];
         Set<String> explicit = skinMaterialNames == null ? Set.of() : skinMaterialNames;
-        float cx = 0, cz = 0, minY = Float.POSITIVE_INFINITY, maxY = Float.NEGATIVE_INFINITY;
-        for (float[] v : vertices) { cx += v[0]; cz += v[2]; minY = Math.min(minY, v[1]); maxY = Math.max(maxY, v[1]); }
-        if (!vertices.isEmpty()) { cx /= vertices.size(); cz /= vertices.size(); }
-        float headBaseY = minY + (maxY - minY) * 0.82f;
-        float torsoHalfWidth = Math.max(0.4f, (maxY - minY) * 0.08f);
-        var samples = new ArrayList<List<Point>>(materialNames.size());
-        var seenSamples = new ArrayList<Set<Long>>(materialNames.size());
-        for (int m = 0; m < materialNames.size(); m++) { samples.add(new ArrayList<>()); seenSamples.add(new HashSet<>()); }
-        int material = 0, currentEnd = faceCounts.isEmpty() ? 0 : faceCounts.get(0);
-        for (int offset = 0; offset + 2 < indices.size(); offset += 3) {
-            while (material + 1 < materialNames.size() && offset >= currentEnd) { material++; currentEnd += faceCounts.get(material); }
-            int a = indices.get(offset), b = indices.get(offset + 1), c = indices.get(offset + 2);
-            if (a < 0 || b < 0 || c < 0 || a >= vertices.size() || b >= vertices.size() || c >= vertices.size()) continue;
-            float[] va = vertices.get(a), vb = vertices.get(b), vc = vertices.get(c);
-            var target = samples.get(material);
-            var seen = seenSamples.get(material);
-            add(target, seen, va, cx, cz, material); add(target, seen, vb, cx, cz, material); add(target, seen, vc, cx, cz, material);
-            add(target, seen, new float[]{(va[0]+vb[0]+vc[0])/3, (va[1]+vb[1]+vc[1])/3, (va[2]+vb[2]+vc[2])/3}, cx, cz, material);
-            edge(target, seen, va, vb, cx, cz, material); edge(target, seen, vb, vc, cx, cz, material); edge(target, seen, vc, va, cx, cz, material);
+        for (int m = 0; m < materials; m++) {
+            String name = materialNames.get(m) == null ? "" : materialNames.get(m);
+            skin[m] = explicit.contains(name) || SKIN.matcher(name).find() && !EXCLUDED.matcher(name).find();
         }
-        boolean[] isSkin = new boolean[materialNames.size()];
-        var bins = new HashMap<Long, List<Point>>();
-        for (var group : samples) for (Point p : group) bins.computeIfAbsent(cell(p.x, p.z), unused -> new ArrayList<>()).add(p);
-        for (int i = 0; i < isSkin.length; i++) isSkin[i] = explicit.contains(materialNames.get(i))
-                || SKIN.matcher(materialNames.get(i)).find() && !EXCLUDED.matcher(materialNames.get(i)).find();
-        var result = new HashMap<String, Result>();
-        for (int i = 0; i < materialNames.size(); i++) {
-            List<Point> own = samples.get(i);
-            if (isSkin[i] || own.isEmpty()) continue;
-            // Strictly inward backing is evaluated against all other material samples.
-            int skinHit = 0, inwardHit = 0, core = 0, hollow = 0;
-            float low = Float.POSITIVE_INFINITY, high = Float.NEGATIVE_INFINITY;
-            for (Point p : own) {
-                boolean backedSkin = backed(p, bins, isSkin, i, true);
-                boolean backedInward = backed(p, bins, isSkin, i, false);
-                if (backedSkin) skinHit++;
-                if (backedInward) inwardHit++;
-                if (Math.abs(p.x-cx) <= torsoHalfWidth && p.y < headBaseY && p.y > minY + (maxY-minY)*0.35f) {
-                    core++; low = Math.min(low, p.y); high = Math.max(high, p.y); if (!backedInward) hollow++;
+        float minY = Float.POSITIVE_INFINITY, maxY = Float.NEGATIVE_INFINITY;
+        double sumX = 0, sumZ = 0, skinX = 0, skinZ = 0;
+        int vertexCount = 0, skinVertexCount = 0;
+        for (float[] v : vertices) {
+            if (v == null || v.length < 3) continue;
+            minY = Math.min(minY, v[1]); maxY = Math.max(maxY, v[1]);
+            sumX += v[0]; sumZ += v[2]; vertexCount++;
+        }
+        if (vertexCount == 0) return List.of();
+        int[] vertexMaterial = new int[vertices.size()]; Arrays.fill(vertexMaterial, -1);
+        int faceOffset = 0;
+        for (int m = 0; m < materials; m++) {
+            int count = m < faceCounts.size() ? Math.max(0, faceCounts.get(m)) : 0;
+            int end = Math.min(indices.size(), faceOffset + count);
+            if (skin[m]) for (int i = faceOffset; i < end; i++) {
+                int v = indices.get(i);
+                if (v >= 0 && v < vertexMaterial.length) vertexMaterial[v] = m;
+            }
+            faceOffset = end;
+        }
+        for (int i = 0; i < vertexMaterial.length; i++) {
+            float[] v = vertices.get(i);
+            if (vertexMaterial[i] >= 0 && v != null && v.length >= 3
+                    && v[1] <= minY + 0.75f * (maxY - minY)) {
+                skinX += v[0]; skinZ += v[2]; skinVertexCount++;
+            }
+        }
+        float cx = skinVertexCount == 0 ? (float)(sumX / vertexCount) : (float)(skinX / skinVertexCount);
+        float cz = skinVertexCount == 0 ? (float)(sumZ / vertexCount) : (float)(skinZ / skinVertexCount);
+        int sliceCount = Math.max(1, (int)Math.ceil((maxY - minY) / SLICE_Y) + 1);
+        float headBaseY = headBoneY == null || !Float.isFinite(headBoneY)
+                ? minY + 0.80f * (maxY - minY) : headBoneY;
+        float torsoHalfWidth = Math.max(1.8f, 0.11f * (maxY - minY));
+        var samplesByMaterial = new ArrayList<List<Sample>>(materials);
+        for (int m = 0; m < materials; m++) samplesByMaterial.add(new ArrayList<>());
+        faceOffset = 0;
+        for (int m = 0; m < materials; m++) {
+            int count = m < faceCounts.size() ? Math.max(0, faceCounts.get(m)) : 0;
+            int end = Math.min(indices.size(), faceOffset + count);
+            List<Sample> out = samplesByMaterial.get(m);
+            for (int i = faceOffset; i + 2 < end; i += 3) {
+                int ai = indices.get(i), bi = indices.get(i + 1), ci = indices.get(i + 2);
+                if (!valid(ai, vertices) || !valid(bi, vertices) || !valid(ci, vertices)) continue;
+                float[] a = vertices.get(ai), b = vertices.get(bi), c = vertices.get(ci);
+                sample(out, a[0], a[1], a[2], cx, cz, minY, sliceCount, m);
+                sample(out, b[0], b[1], b[2], cx, cz, minY, sliceCount, m);
+                sample(out, c[0], c[1], c[2], cx, cz, minY, sliceCount, m);
+                sample(out, (a[0]+b[0]+c[0])/3, (a[1]+b[1]+c[1])/3, (a[2]+b[2]+c[2])/3, cx, cz, minY, sliceCount, m);
+                edge(out, a, b, cx, cz, minY, sliceCount, m);
+                edge(out, b, c, cx, cz, minY, sliceCount, m);
+                edge(out, c, a, cx, cz, minY, sliceCount, m);
+            }
+            faceOffset = end;
+        }
+
+        float[][] skinMin = new float[sliceCount][SECTORS];
+        float[][] skinMax = new float[sliceCount][SECTORS];
+        float[][] firstR = new float[sliceCount][SECTORS], secondR = new float[sliceCount][SECTORS];
+        int[][] firstM = new int[sliceCount][SECTORS], secondM = new int[sliceCount][SECTORS];
+        for (int s = 0; s < sliceCount; s++) {
+            Arrays.fill(skinMin[s], Float.POSITIVE_INFINITY); Arrays.fill(skinMax[s], Float.NEGATIVE_INFINITY);
+            Arrays.fill(firstR[s], Float.POSITIVE_INFINITY); Arrays.fill(secondR[s], Float.POSITIVE_INFINITY);
+            Arrays.fill(firstM[s], -1); Arrays.fill(secondM[s], -1);
+        }
+        for (List<Sample> group : samplesByMaterial) for (Sample p : group) {
+            int s = p.slice, a = p.sector;
+            if (skin[p.material]) {
+                skinMin[s][a] = Math.min(skinMin[s][a], p.radius);
+                skinMax[s][a] = Math.max(skinMax[s][a], p.radius);
+            }
+            if (p.material == firstM[s][a] || p.material == secondM[s][a]) continue;
+            if (p.radius < firstR[s][a]) {
+                secondR[s][a] = firstR[s][a]; secondM[s][a] = firstM[s][a];
+                firstR[s][a] = p.radius; firstM[s][a] = p.material;
+            } else if (p.radius < secondR[s][a]) {
+                secondR[s][a] = p.radius; secondM[s][a] = p.material;
+            }
+        }
+        var results = new ArrayList<Result>(materials);
+        for (int m = 0; m < materials; m++) {
+            List<Sample> own = samplesByMaterial.get(m);
+            if (skin[m] || own.isEmpty()) { results.add(null); continue; }
+            int skinHits = 0, inwardHits = 0;
+            int[][] coreBySlice = new int[sliceCount][2];
+            boolean[] coreSlicePresent = new boolean[sliceCount];
+            for (Sample p : own) {
+                if (hasSkin(p, skinMin, minY) || adjacentSkin(p, skinMin, minY)) skinHits++;
+                if (hasInward(p, firstR, firstM, secondR, secondM) || adjacentInward(p, firstR, firstM, secondR, secondM)) inwardHits++;
+                if (p.y >= minY + 0.42f * (maxY - minY) && p.y <= headBaseY - 0.2f
+                        && Math.abs(p.x - cx) <= torsoHalfWidth) {
+                    int[] counts = coreBySlice[p.slice];
+                    coreSlicePresent[p.slice] = true;
+                    counts[0]++;
+                    if (hasSkin(p, skinMin, minY) || adjacentSkin(p, skinMin, minY)
+                            || hasInward(p, firstR, firstM, secondR, secondM)
+                            || adjacentInward(p, firstR, firstM, secondR, secondM)) counts[1]++;
                 }
             }
-            float gap = core > 0 && hollow > 0 ? Math.min(high-low, hollow * STEP) : 0;
-            float skinCov = round((float)skinHit/own.size()), inwardCov = round((float)inwardHit/own.size());
-            float ratio = core == 0 ? 0 : (float)hollow/core;
-            float min = own.stream().map(Point::y).min(Float::compare).orElse(0f);
-            boolean safe = min >= headBaseY ? inwardCov >= .50f : gap >= .80f || ratio > .15f ? false : skinCov >= .60f || inwardCov >= .72f;
-            result.put(materialNames.get(i), new Result(skinCov, inwardCov, round(gap), round(ratio), safe));
+            int totalCoreSlices = 0, hollowSlices = 0, longest = 0, run = 0;
+            for (int s = 0; s < sliceCount; s++) {
+                if (!coreSlicePresent[s]) { run = 0; continue; }
+                totalCoreSlices++;
+                int[] counts = coreBySlice[s];
+                boolean hollow = counts[1] * 2 < counts[0];
+                if (hollow) {
+                    hollowSlices++;
+                    run++;
+                    longest = Math.max(longest, run);
+                } else run = 0;
+            }
+            float skinCov = (float)skinHits / own.size();
+            float inwardCov = (float)inwardHits / own.size();
+            float hollowGap = longest * SLICE_Y;
+            float hollowRatio = totalCoreSlices == 0 ? 0 : (float)hollowSlices / totalCoreSlices;
+            float matMinY = Float.POSITIVE_INFINITY;
+            for (Sample p : own) matMinY = Math.min(matMinY, p.y);
+            boolean head = matMinY >= headBaseY - 0.6f;
+            boolean safe = head ? inwardCov >= 0.45f
+                    : hollowGap >= 0.80f || hollowRatio > 0.15f ? false
+                    : skinCov >= 0.55f || inwardCov >= 0.70f;
+            results.add(new Result(round(skinCov), round(inwardCov), round(hollowGap), round(hollowRatio), safe));
         }
-        return Map.copyOf(result);
+        return java.util.Collections.unmodifiableList(results);
     }
 
-    private static void add(List<Point> out, Set<Long> seen, float[] v, float cx, float cz, int material) {
-        long x=Math.round(v[0]*5), y=Math.round(v[1]*5), z=Math.round(v[2]*5);
-        long key=(x & 0x1fffffL)<<42 | (y & 0x1fffffL)<<21 | (z & 0x1fffffL);
-        if (seen.add(key)) out.add(new Point(v[0],v[1],v[2],(float)Math.hypot(v[0]-cx,v[2]-cz),material));
+    /** Conservative name aggregation for consumers that do not need material-slot identity. */
+    public static Map<String, Result> analyze(List<float[]> vertices, List<Integer> indices,
+            List<String> materialNames, List<Integer> faceCounts, Set<String> skinMaterialNames, Float headBoneY) {
+        List<Result> indexed = analyzeByIndex(vertices, indices, materialNames, faceCounts, skinMaterialNames, headBoneY);
+        Map<String, Result> merged = new LinkedHashMap<>();
+        for (int i = 0; i < indexed.size(); i++) {
+            Result next = indexed.get(i);
+            if (next == null) continue;
+            String name = materialNames.get(i);
+            Result old = merged.get(name);
+            merged.put(name, old == null ? next : new Result(Math.min(old.skinCov, next.skinCov),
+                    Math.min(old.inwardCov, next.inwardCov), Math.max(old.hollowGap, next.hollowGap),
+                    Math.max(old.hollowCoreSliceRatio, next.hollowCoreSliceRatio), old.hideSafe && next.hideSafe));
+        }
+        return Map.copyOf(merged);
     }
-    private static void edge(List<Point> out, Set<Long> seen, float[] a, float[] b, float cx, float cz, int material) {
-        int n = Math.min(64, Math.max(1, (int)Math.ceil(Math.sqrt(sq(a[0]-b[0])+sq(a[1]-b[1])+sq(a[2]-b[2]))/STEP)));
-        for (int i=1;i<n;i++) add(out,seen,new float[]{a[0]+(b[0]-a[0])*i/n,a[1]+(b[1]-a[1])*i/n,a[2]+(b[2]-a[2])*i/n},cx,cz,material);
+
+    public static Map<String, Result> analyze(List<float[]> vertices, List<Integer> indices,
+            List<String> materialNames, List<Integer> faceCounts, Set<String> skinMaterialNames) {
+        return analyze(vertices, indices, materialNames, faceCounts, skinMaterialNames, null);
     }
-    private static boolean backed(Point p, Map<Long, List<Point>> bins, boolean[] skin, int ownMaterial, boolean allowNear) {
-        int bx = (int)Math.floor(p.x/.45f), bz = (int)Math.floor(p.z/.45f);
-        for (int x=bx-1;x<=bx+1;x++) for (int z=bz-1;z<=bz+1;z++)
-            for (Point q : bins.getOrDefault(cell(x,z), List.of())) {
-                if (q.material == ownMaterial || allowNear && !skin[q.material] || !allowNear && q.radius > p.radius - .05f
-                        || Math.abs(p.y-q.y)>STEP) continue;
-                if (allowNear && sq(p.x-q.x)+sq(p.y-q.y)+sq(p.z-q.z)<=.45f*.45f
-                        || q.radius<=p.radius-.05f && sq(p.x-q.x)+sq(p.z-q.z)<=.45f*.45f) return true;
-            }
+
+    public static Map<String, Result> analyze(List<float[]> vertices, List<Integer> indices,
+            List<String> materialNames, Set<String> skinMaterialNames) {
+        int perMaterial = materialNames == null || materialNames.isEmpty() ? 0 : indices.size() / materialNames.size();
+        var counts = new ArrayList<Integer>();
+        if (materialNames != null) for (int i = 0; i < materialNames.size(); i++) counts.add(perMaterial);
+        return analyze(vertices, indices, materialNames, counts, skinMaterialNames, null);
+    }
+
+    private static boolean valid(int i, List<float[]> vertices) { return i >= 0 && i < vertices.size() && vertices.get(i) != null && vertices.get(i).length >= 3; }
+    private static void sample(List<Sample> out, float x, float y, float z, float cx, float cz, float minY, int slices, int material) {
+        int slice = Math.max(0, Math.min(slices - 1, (int)Math.floor((y - minY) / SLICE_Y)));
+        double angle = Math.atan2(z - cz, x - cx);
+        int sector = ((int)Math.floor((angle + Math.PI) * SECTORS / (2 * Math.PI))) & (SECTORS - 1);
+        out.add(new Sample(x, y, z, (float)Math.hypot(x - cx, z - cz), slice, sector, material));
+    }
+    private static void edge(List<Sample> out, float[] a, float[] b, float cx, float cz, float minY, int slices, int material) {
+        int n = Math.min(32, Math.max(1, (int)Math.ceil(Math.sqrt(sq(a[0]-b[0])+sq(a[1]-b[1])+sq(a[2]-b[2])) / SLICE_Y)));
+        for (int i = 1; i < n; i++) sample(out, a[0]+(b[0]-a[0])*i/n, a[1]+(b[1]-a[1])*i/n,
+                a[2]+(b[2]-a[2])*i/n, cx, cz, minY, slices, material);
+    }
+    private static boolean hasSkin(Sample p, float[][] min, float minY) { return min[p.slice][p.sector] <= p.radius - 0.05f; }
+    private static boolean adjacentSkin(Sample p, float[][] min, float minY) {
+        for (int ds = -1; ds <= 1; ds++) for (int da = -1; da <= 1; da++) {
+            if (ds == 0 && da == 0) continue;
+            int s = p.slice + ds; if (s < 0 || s >= min.length) continue;
+            if (min[s][(p.sector + da + SECTORS) % SECTORS] <= p.radius + 0.30f) return true;
+        }
         return false;
     }
-    private static long cell(float x, float z) {
-        return cell((int)Math.floor(x/.45f), (int)Math.floor(z/.45f));
+    private static boolean hasInward(Sample p, float[][] r1, int[][] m1, float[][] r2, int[][] m2) {
+        int s = p.slice, a = p.sector;
+        return m1[s][a] >= 0 && m1[s][a] != p.material && r1[s][a] <= p.radius - 0.05f
+                || m2[s][a] >= 0 && m2[s][a] != p.material && r2[s][a] <= p.radius - 0.05f;
     }
-    private static long cell(int x, int z) {
-        long a = x, b = z;
-        return (a << 32) ^ (b & 0xffffffffL);
+    private static boolean adjacentInward(Sample p, float[][] r1, int[][] m1, float[][] r2, int[][] m2) {
+        for (int ds = -1; ds <= 1; ds++) for (int da = -1; da <= 1; da++) {
+            if (ds == 0 && da == 0) continue;
+            int s = p.slice + ds; if (s < 0 || s >= r1.length) continue;
+            int a = (p.sector + da + SECTORS) % SECTORS;
+            if (m1[s][a] >= 0 && m1[s][a] != p.material && r1[s][a] <= p.radius - 0.05f
+                    || m2[s][a] >= 0 && m2[s][a] != p.material && r2[s][a] <= p.radius - 0.05f) return true;
+        }
+        return false;
     }
-    private static float sq(float x) { return x*x; }
-    private static float round(float x) { return Math.round(x*100f)/100f; }
+    private static float sq(float value) { return value * value; }
+    private static float round(float value) { return Math.round(value * 100f) / 100f; }
 }

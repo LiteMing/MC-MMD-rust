@@ -156,17 +156,6 @@ public final class PmxSemanticSummaryExtractor {
                 materialBoneWeights.add(boneWeights);
                 faceOffset += count;
             }
-            var underlay = PmxUnderlayAnalyzer.analyze(positions, faces, materialNames, materialFaceCounts, java.util.Set.of());
-            for (int i = 0; i < materials.size(); i++) {
-                var result = underlay.get(materialNames.get(i));
-                if (result != null) {
-                    var material = materials.get(i).getAsJsonObject();
-                    material.addProperty("skinCov", result.skinCov());
-                    material.addProperty("inwardCov", result.inwardCov());
-                    material.addProperty("hideSafe", result.hideSafe());
-                }
-            }
-
             List<String> boneNames = new ArrayList<>();
             List<Integer> parents = new ArrayList<>();
             List<float[]> bonePositions = new ArrayList<>();
@@ -193,6 +182,25 @@ public final class PmxSemanticSummaryExtractor {
             }
 
             HumanoidBoneAliases aliases = new HumanoidBoneAliases(boneNames);
+            String headBone = aliases.findJointBone(HumanoidJoint.HEAD);
+            Float headBoneY = null;
+            if (headBone != null) {
+                int headIndex = boneNames.indexOf(headBone);
+                if (headIndex >= 0) headBoneY = bonePositions.get(headIndex)[1];
+            }
+            var underlay = PmxUnderlayAnalyzer.analyzeByIndex(positions, faces, materialNames, materialFaceCounts,
+                    java.util.Set.of(), headBoneY);
+            for (int i = 0; i < materials.size(); i++) {
+                var result = underlay.get(i);
+                if (result != null) {
+                    var material = materials.get(i).getAsJsonObject();
+                    material.addProperty("skinCov", result.skinCov());
+                    material.addProperty("inwardCov", result.inwardCov());
+                    material.addProperty("hollowGap", result.hollowGap());
+                    material.addProperty("hollowCoreSliceRatio", result.hollowCoreSliceRatio());
+                    material.addProperty("hideSafe", result.hideSafe());
+                }
+            }
             JsonObject humanoid = new JsonObject(); JsonArray unresolved = new JsonArray();
             java.util.Set<String> standardNames = new java.util.HashSet<>();
             for (HumanoidJoint joint : HumanoidJoint.values()) {
@@ -298,7 +306,7 @@ public final class PmxSemanticSummaryExtractor {
     }
 
     private static void trimToLimit(JsonObject root) {
-        for (String key : List.of("morphs", "boneChains", "materials")) {
+        for (String key : List.of("morphs", "boneChains")) {
             JsonArray array = root.getAsJsonArray(key);
             while (jsonBytes(root) > MAX_JSON && !array.isEmpty()) {
                 if (key.equals("morphs")) {
@@ -312,10 +320,28 @@ public final class PmxSemanticSummaryExtractor {
                 } else array.remove(array.size() - 1);
             }
         }
+        compactMaterials(root);
         if (jsonBytes(root) > MAX_JSON) {
-            root.add("morphs", new JsonArray()); root.add("boneChains", new JsonArray()); root.add("materials", new JsonArray());
+            root.add("morphs", new JsonArray()); root.add("boneChains", new JsonArray());
         }
         if (jsonBytes(root) > MAX_JSON) throw new IllegalStateException("Unable to fit PMX summary within byte limit");
+    }
+
+    private static void compactMaterials(JsonObject root) {
+        JsonArray materials = root.getAsJsonArray("materials");
+        for (int pass = 0; pass < 5 && jsonBytes(root) > MAX_JSON; pass++) {
+            for (int i = 0; i < materials.size(); i++) {
+                JsonObject material = materials.get(i).getAsJsonObject();
+                switch (pass) {
+                    case 0 -> { material.remove("nameEn"); material.remove("texture"); material.remove("duplicate"); }
+                    case 1 -> { material.remove("minY"); material.remove("maxY"); material.remove("cx"); material.remove("cz"); }
+                    case 2 -> material.remove("faceVertexCount");
+                    case 3 -> { if (i > 0) material.remove("topBones"); }
+                    default -> material.remove("topBones");
+                }
+                if (jsonBytes(root) <= MAX_JSON) return;
+            }
+        }
     }
 
     private static int jsonBytes(JsonObject root) { return GSON.toJson(root).getBytes(StandardCharsets.UTF_8).length; }

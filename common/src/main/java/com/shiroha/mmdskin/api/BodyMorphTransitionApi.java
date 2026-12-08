@@ -93,7 +93,13 @@ public final class BodyMorphTransitionApi {
                         long sleepStart, boolean phasedSleep, long refitUntil) {
             this(entity, model, weights, arms, sleepStart, phasedSleep, refitUntil, Set.of());
         }
-        public Snapshot { hiddenMaterials = hiddenMaterials == null ? Set.of() : Set.copyOf(hiddenMaterials); }
+        public Snapshot {
+            hiddenMaterials = hiddenMaterials == null ? Set.of() : Set.copyOf(hiddenMaterials);
+            if (hiddenMaterials.size() > MAX_HIDDEN_MATERIALS
+                    || hiddenMaterials.stream().anyMatch(name -> !validMaterialName(name))) {
+                throw new IllegalArgumentException("Invalid hidden material snapshot");
+            }
+        }
 
         public void write(FriendlyByteBuf out) {
             out.writeUUID(entity).writeUtf(model, 240);
@@ -287,9 +293,10 @@ public final class BodyMorphTransitionApi {
         var rules = BodyMorphProfiles.rules(model);
         if (rules.isEmpty() || !model.equals(effectiveModel(target)) || sleepTurning(target, model)) return List.of();
         var weights = weights(target, model);
+        var hiddenMaterials = getHiddenMaterials(target, model);
         var available = rules.stream().filter(rule -> rule.direction() != null
                 && BodyManipulationApi.allowsRule(player, target.getUUID(), model, rule)
-                && (rule.isStateChange() ? rule.applies(weights, getHiddenMaterials(target, model)) : canUseArm(player, target, rule))).toList();
+                && (rule.isStateChange() ? rule.applies(weights, hiddenMaterials) : canUseArm(player, target, rule))).toList();
         var result = new ArrayList<BodyPullGuides.Candidate>();
         for (Rule rule : available) {
             var missingMorph = rule.requiredMorphs().entrySet().stream()
@@ -298,8 +305,23 @@ public final class BodyMorphTransitionApi {
             if (missingMorph.isEmpty()) missingMorph = rule.maxMorphs().entrySet().stream()
                     .filter(entry -> weights.getOrDefault(entry.getKey(), 0f) > entry.getValue())
                     .map(Map.Entry::getKey).min(String::compareTo).orElse("");
+            String missingMaterial = "";
+            boolean requireHidden = false;
+            if (missingMorph.isEmpty()) {
+                missingMaterial = rule.requiredHiddenMaterials().stream().sorted()
+                        .filter(name -> !hiddenMaterials.contains(name)).findFirst().orElse("");
+                requireHidden = !missingMaterial.isEmpty();
+                if (missingMaterial.isEmpty()) missingMaterial = rule.requiredVisibleMaterials().stream().sorted()
+                        .filter(hiddenMaterials::contains).findFirst().orElse("");
+                if (!missingMaterial.isEmpty()) missingMorph = "material:" + missingMaterial;
+            }
             String prerequisite = missingMorph;
-            var missingAction = missingMorph.isEmpty() ? "" : available.stream()
+            final boolean materialHidden = requireHidden;
+            final String prerequisiteMaterial = missingMaterial;
+            var missingAction = missingMorph.isEmpty() ? "" : !prerequisiteMaterial.isEmpty() ? available.stream()
+                    .filter(source -> source.profile().equals(rule.profile()) && source.materialChange() != null
+                            && (materialHidden ? source.materialChange().hide() : source.materialChange().show()).contains(prerequisiteMaterial))
+                    .map(Rule::guideLabel).findFirst().orElse("") : available.stream()
                     .filter(source -> source.profile().equals(rule.profile()) && source.change() != null
                             && source.change().morph().equals(prerequisite)
                             && source.change().after() >= rule.requiredMorphs().getOrDefault(prerequisite, 0f)
@@ -309,7 +331,7 @@ public final class BodyMorphTransitionApi {
             boolean missingPose = !hasRequiredPose(rule, held);
             var poseGuides = missingPose && missingMorph.isEmpty() ? available.stream()
                     .filter(source -> source.profile().equals(rule.profile()) && rule.requiredPoses().contains(source.id())
-                            && source.prerequisites(weights) && held.stream().noneMatch(arm -> arm.rule.equals(source)))
+                            && source.prerequisites(weights, hiddenMaterials) && held.stream().noneMatch(arm -> arm.rule.equals(source)))
                     .toList() : List.<Rule>of();
             result.add(new BodyPullGuides.Candidate(rule, missingMorph, missingAction, missingPose, poseGuides));
         }
@@ -425,8 +447,7 @@ public final class BodyMorphTransitionApi {
                 Map.entry("player", player.toString()), Map.entry("target", target.getUUID().toString()),
                 Map.entry("model", model), Map.entry("profileId", rule.profile().toString()),
                 Map.entry("part", rule.part() == null ? "" : rule.part().id()),
-                Map.entry("ruleId", rule.id().toString()), Map.entry("morph", change.morph()),
-                Map.entry("fromWeight", change.before()), Map.entry("weight", change.after()),
+                Map.entry("ruleId", rule.id().toString()),
                 Map.entry("gestureId", gesture.toString()), Map.entry("transitionId", UUID.randomUUID().toString()),
                 Map.entry("gesture", input), Map.entry("material", material), Map.entry("bone", bone),
                 Map.entry("item", rule.inputItem() == null ? "" : rule.inputItem().toString()),

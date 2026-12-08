@@ -66,6 +66,34 @@ class MaterialVisibilityApplicationServiceTest {
         assertEquals(0, gateway.saveCount);
     }
 
+    @Test
+    void userVisibilityOperationsNeverRevealOrPersistServerHiddenMaterials() {
+        var gateway = new ServerHiddenGateway();
+        var service = new MaterialVisibilityApplicationService(gateway);
+        var context = new MaterialScreenContext(11, "server-model", "server-model");
+        gateway.setServerHidden("帯フリル2", true);
+        var materials = service.loadMaterials(context);
+
+        service.setAllVisible(context, materials, true);
+        assertEquals(Set.of(1, 2), gateway.effectiveHiddenIndexes());
+        service.toggleMaterial(context, materials, 1);
+        service.invertSelection(context, materials);
+        service.setAllVisible(context, materials, true);
+        assertEquals(Set.of(1, 2), gateway.effectiveHiddenIndexes());
+        service.save(context, materials);
+        assertEquals(0, gateway.saveCount);
+    }
+
+    @Test
+    void duplicatePmxNamesFollowServerHideAndShowTogether() {
+        var gateway = new ServerHiddenGateway();
+        var context = new MaterialScreenContext(11, "server-model", "server-model");
+        gateway.setServerHidden("帯フリル2", true);
+        assertEquals(Set.of(1, 2), gateway.serverHiddenIndexes());
+        gateway.setServerHidden("帯フリル2", false);
+        assertTrue(gateway.serverHiddenIndexes().isEmpty());
+    }
+
     private static final class FakeMaterialGateway implements MaterialVisibilityGateway {
         private final List<MaterialEntryState> materials = List.of(
                 new MaterialEntryState(0, "body", true),
@@ -113,5 +141,48 @@ class MaterialVisibilityApplicationServiceTest {
             saveCount++;
             savedHiddenMaterials = hiddenMaterials;
         }
+    }
+
+    private static final class ServerHiddenGateway implements MaterialVisibilityGateway {
+        private final List<MaterialEntryState> materials = List.of(
+                new MaterialEntryState(0, "body", true),
+                new MaterialEntryState(1, "帯フリル2", true),
+                new MaterialEntryState(2, "帯フリル2", true));
+        private final Set<String> serverHidden = new java.util.HashSet<>();
+        private final Set<Integer> effectiveHidden = new java.util.HashSet<>();
+        private int saveCount;
+
+        @Override public Optional<MaterialScreenContext> createPlayerContext() { return Optional.empty(); }
+        @Override public Optional<MaterialScreenContext> createMaidContext(UUID maidUuid, String maidName) { return Optional.empty(); }
+        @Override public Optional<MaterialScreenContext> createEntityContext(ModelEntityTarget target) { return Optional.empty(); }
+        @Override public List<MaterialEntryState> loadMaterials(MaterialScreenContext context) { return materials; }
+        @Override public void setAllVisible(long modelHandle, boolean visible) {
+            for (MaterialEntryState material : materials) setMaterialVisible(modelHandle, material.index(), visible);
+        }
+        @Override public void setMaterialVisible(long modelHandle, int materialIndex, boolean visible) {
+            if (visible && !serverHidden.contains(materials.get(materialIndex).name())) effectiveHidden.remove(materialIndex);
+            else effectiveHidden.add(materialIndex);
+        }
+        @Override public void saveHiddenMaterials(String configModelName, Set<Integer> hiddenMaterials) { saveCount++; }
+        @Override public void applyUserMaterialVisibility(MaterialScreenContext context, int index, boolean visible) {
+            setMaterialVisible(context.modelHandle(), index, visible);
+        }
+        @Override public void applyAllUserMaterialsVisible(MaterialScreenContext context, boolean visible) {
+            setAllVisible(context.modelHandle(), visible);
+        }
+        @Override public boolean hasLiveUserVisibility(MaterialScreenContext context) { return true; }
+
+        void setServerHidden(String name, boolean hidden) {
+            if (hidden) serverHidden.add(name); else serverHidden.remove(name);
+            for (MaterialEntryState material : materials) {
+                if (!material.name().equals(name)) continue;
+                if (hidden) effectiveHidden.add(material.index()); else effectiveHidden.remove(material.index());
+            }
+        }
+        Set<Integer> serverHiddenIndexes() {
+            return materials.stream().filter(material -> serverHidden.contains(material.name())).map(MaterialEntryState::index)
+                    .collect(java.util.stream.Collectors.toSet());
+        }
+        Set<Integer> effectiveHiddenIndexes() { return Set.copyOf(effectiveHidden); }
     }
 }

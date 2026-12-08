@@ -85,6 +85,18 @@ class PmxSemanticSummaryExtractorTest {
             assertTrue(json.getBytes(StandardCharsets.UTF_8).length <= 12_000, model.toString());
             assertTrue(summary.has("pmxSha256"));
             assertTrue(summary.getAsJsonArray("materials").size() > 0);
+            boolean hasUnderlay = false;
+            for (var item : summary.getAsJsonArray("materials")) {
+                JsonObject material = item.getAsJsonObject();
+                if (!material.get("name").getAsString().matches("(?i).*(肌|身体|素体|^体$|^首$|^脚$|body|skin).*")
+                        && material.get("verts").getAsInt() > 0) {
+                    assertTrue(material.has("skinCov"), model.toString() + " " + material.get("name"));
+                    assertTrue(material.has("inwardCov"), model.toString() + " " + material.get("name"));
+                    assertTrue(material.has("hideSafe"), model.toString() + " " + material.get("name"));
+                    hasUnderlay = true;
+                }
+            }
+            assertTrue(hasUnderlay, model.toString());
             JsonArray topBones = summary.getAsJsonArray("materials").get(0).getAsJsonObject().getAsJsonArray("topBones");
             assertTrue(topBones.size() > 0, model.toString());
             System.out.printf("PMX_SMOKE path=%s bytes=%d firstTopBones=%s%n", model, json.getBytes(StandardCharsets.UTF_8).length, topBones);

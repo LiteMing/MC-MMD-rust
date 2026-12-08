@@ -11,6 +11,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import net.minecraft.SharedConstants;
 import net.minecraft.core.BlockPos;
@@ -597,5 +598,108 @@ class BodyMorphTransitionApiTest {
         assertFalse(BodyMorphTransitionApi.clearMorphWeight(entity, MODEL, DAMAGE));
         assertTrue(BodyMorphTransitionApi.getMorphWeights(entity, MODEL).isEmpty());
         assertEquals(2, sent.size());
+    }
+
+    @Test
+    void hiddenMaterialsPersistCopySnapshotAndRemainOnMorphFreeClients() {
+        assertTrue(BodyMorphTransitionApi.setMaterialHidden(entity, MODEL, "coat", true));
+        assertEquals(Set.of("coat"), BodyMorphTransitionApi.getHiddenMaterials(entity, MODEL));
+        assertEquals(Set.of("coat"), sent.get(0).hiddenMaterials());
+        var tag = new CompoundTag();
+        BodyMorphTransitionApi.writeToTag(entity, tag);
+        assertTrue(tag.contains("MmdSkinHiddenMaterials"));
+        var restored = entity(id);
+        BodyMorphTransitionApi.readFromTag(restored, tag);
+        assertEquals(Set.of("coat"), BodyMorphTransitionApi.getHiddenMaterials(restored, MODEL));
+        BodyMorphTransitionApi.copyPersistentState(restored, entity);
+        assertEquals(Set.of("coat"), BodyMorphTransitionApi.getHiddenMaterials(entity, MODEL));
+        var snapshots = BodyMorphTransitionApi.snapshots(restored);
+        assertEquals(1, snapshots.size());
+        assertTrue(snapshots.get(0).weights().isEmpty());
+        assertEquals(Set.of("coat"), snapshots.get(0).hiddenMaterials());
+        var buffer = new FriendlyByteBuf(Unpooled.buffer());
+        try {
+            snapshots.get(0).write(buffer);
+            var decoded = BodyMorphTransitionApi.Snapshot.read(buffer);
+            assertEquals(snapshots.get(0), decoded);
+            BodyMorphTransitionClient.receive(decoded);
+            assertEquals(Set.of("coat"), BodyMorphTransitionClient.get(id, MODEL).hiddenMaterials());
+        } finally { buffer.release(); }
+        assertTrue(BodyMorphTransitionApi.clearHiddenMaterials(entity, MODEL));
+        assertTrue(BodyMorphTransitionApi.getHiddenMaterials(entity, MODEL).isEmpty());
+    }
+
+    @Test
+    void hiddenMaterialBatchValidationIsAtomicAndSnapshotsAreCappedAtSixtyFour() {
+        var initial = new LinkedHashMap<String, Boolean>();
+        for (int i = 0; i < BodyMorphTransitionApi.MAX_HIDDEN_MATERIALS; i++) initial.put("m" + i, true);
+        assertTrue(BodyMorphTransitionApi.setMaterialsHidden(entity, MODEL, initial));
+        assertEquals(64, BodyMorphTransitionApi.getHiddenMaterials(entity, MODEL).size());
+        var overLimit = new LinkedHashMap<String, Boolean>();
+        overLimit.put("extra", true); overLimit.put("extra2", true); overLimit.put("m0", false);
+        assertFalse(BodyMorphTransitionApi.setMaterialsHidden(entity, MODEL, overLimit));
+        assertEquals(64, BodyMorphTransitionApi.getHiddenMaterials(entity, MODEL).size());
+        assertFalse(BodyMorphTransitionApi.setMaterialsHidden(entity, MODEL, Map.of("bad\nname", true)));
+        assertFalse(BodyMorphTransitionApi.setMaterialsHidden(entity, MODEL, Map.of(" ", true)));
+        assertEquals(1, sent.size());
+        var tooMany = new java.util.LinkedHashSet<String>();
+        for (int i = 0; i <= BodyMorphTransitionApi.MAX_HIDDEN_MATERIALS; i++) tooMany.add("x" + i);
+        assertThrows(IllegalArgumentException.class, () -> new BodyMorphTransitionApi.Snapshot(id, MODEL,
+                Map.of(), List.of(), -1, false, -1, tooMany));
+        assertTrue(BodyMorphTransitionApi.setMaterialHidden(entity, MODEL, "m0", false));
+        var tag = new CompoundTag(); BodyMorphTransitionApi.writeToTag(entity, tag);
+        var restored = entity(id); BodyMorphTransitionApi.readFromTag(restored, tag);
+        assertFalse(BodyMorphTransitionApi.getHiddenMaterials(restored, MODEL).contains("m0"));
+    }
+
+    @Test
+    void materialRulesReportPrerequisitesHonorRemovalPermissionAndPublishListenerFacts() {
+        var profiles = new BodyMorphProfiles();
+        var profileId = new ResourceLocation("test", "layers");
+        var json = JsonParser.parseString("""
+                {"models":["test model"],"parts":{"coat":{"material":"Coat"},"lining":{"material":"Lining"}},
+                 "transitions":[
+                   {"id":"test:hide_coat","gesture":"ctrl","part":"coat","direction":[0,1,0],"threshold":2,
+                    "guide_label":"Remove coat","set_materials":{"hide":["coat"]}},
+                   {"id":"test:wear_lining","gesture":"ctrl","part":"lining","direction":[0,1,0],"threshold":2,
+                    "requires_hidden_materials":["coat"],"requires_visible_materials":["lining"],
+                    "set_materials":{"hide":["lining"]}}]}
+                """).getAsJsonObject();
+        profiles.apply(Map.of(profileId, json), null, null);
+        assertTrue(ModelStateApi.applyTypeRuleState(entity, new ModelStateApi.State(MODEL, "", true), "test"));
+        UUID actorId = UUID.randomUUID();
+        var actor = mock(ServerPlayer.class);
+        var level = (ServerLevel) entity.level();
+        when(actor.getUUID()).thenReturn(actorId);
+        when(actor.level()).thenReturn(level);
+        when(actor.serverLevel()).thenReturn(level);
+        try {
+            var rules = BodyMorphProfiles.rules(MODEL);
+            var removeLining = rules.stream().filter(rule -> rule.id().toString().equals("test:wear_lining")).findFirst().orElseThrow();
+            var candidate = BodyMorphTransitionApi.pullRules(actorId, entity, MODEL, 0).stream()
+                    .filter(item -> item.rule().equals(removeLining)).findFirst().orElseThrow();
+            assertEquals("material:coat", candidate.missingMorph());
+            assertEquals("Remove coat", candidate.missingAction());
+            assertTrue(BodyManipulationApi.setRemovalAllowed("test:story", actor, entity, MODEL, "test:wear_lining", false));
+            assertFalse(BodyManipulationApi.allowsRule(actorId, id, MODEL, removeLining));
+            assertTrue(BodyManipulationApi.setRemovalAllowed("test:story", actor, entity, MODEL, "test:wear_lining", true));
+
+            var facts = new ArrayList<Map<String, Object>>();
+            BodyMorphTransitionApi.register("test:material-facts", facts::add);
+            var part = new Sample(id, "pull", "release", MODEL, "Coat", "", "", 0, 0,
+                    null, null, null, -1, new Point(0, 2, 0));
+            BodyMorphTransitionApi.complete(actorId, entity, UUID.randomUUID(), part, 1, rules);
+            assertEquals(Set.of("coat"), BodyMorphTransitionApi.getHiddenMaterials(entity, MODEL));
+            assertEquals("", facts.get(0).get("morph"));
+            assertEquals(List.of("coat"), facts.get(0).get("hideMaterials"));
+            assertEquals(List.of(), facts.get(0).get("showMaterials"));
+            assertEquals("hide", facts.get(0).get("materialAction"));
+            BodyMorphTransitionApi.unregister("test:material-facts");
+        } finally {
+            BodyMorphTransitionApi.unregister("test:material-facts");
+            BodyManipulationApi.clear();
+            ModelStateApi.clearTypeRuleState(entity);
+            profiles.apply(Map.of(), null, null);
+        }
     }
 }
