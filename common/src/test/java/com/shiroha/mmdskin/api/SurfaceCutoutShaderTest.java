@@ -13,6 +13,7 @@ class SurfaceCutoutShaderTest {
 
     @Test
     void injectsTheSameCutoutInTheToonBodyOutlineAndIrisMaterial() {
+        String overlay = SurfaceShaderSource.load("toon_main_body.frag.glsl");
         String body = verify("toon_main_body.frag.glsl", 941, true);
         String outline = verify("toon_outline_body.frag.glsl", 254, false);
         String iris = verify("iris_entity_material.glsl", 934, true);
@@ -33,6 +34,11 @@ class SurfaceCutoutShaderTest {
         assertFalse(iris.contains("mmdMappedNormal(normal, mmdViewPosition, mmdMaterialUv)"));
         assertTrue(iris.contains("mmdSurfaceNormal(mmdDetailNormal, mmdViewPosition, mmdRainData.xyz)"));
         assertTrue(shadow.contains("mmdSurfaceCutout(mmdShadowRest, albedo)) discard;"));
+        assertTrue(overlay.contains("vec3 mmdSurfaceColor(vec3 albedo, vec3 rest)"));
+        assertTrue(overlay.contains("vec3 mmdSurfaceNormal(vec3 normal, vec3 viewPos, vec3 rest)"));
+        assertTrue(overlay.contains("const int STYLE_BANDAGE = 6;"));
+        assertTrue(overlay.contains("int style = int(floor(mmdPatchDetail[i].z + 0.5));"));
+        assertFalse(overlay.contains("abs(sin((delta.x*0.82+delta.y*0.57)*34.0"));
     }
 
     private static String verify(String resource, int expectedComponents, boolean overlay) {

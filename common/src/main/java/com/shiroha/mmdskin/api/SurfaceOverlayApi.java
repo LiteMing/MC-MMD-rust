@@ -12,15 +12,30 @@ import net.minecraft.world.entity.Entity;
  * Apply in ascending priority, then key order. Colors are 0xRRGGBB; grain, opacity, and normal strength are 0..1. */
 public final class SurfaceOverlayApi {
     public static final int LIMIT = 16;
+    public static final int STYLE_SOFT = 0;
+    public static final int STYLE_CUT = 1;
+    public static final int STYLE_BRUISE = 2;
+    public static final int STYLE_BURN = 3;
+    public static final int STYLE_PUNCTURE = 4;
+    public static final int STYLE_BLOOD = 5;
+    public static final int STYLE_BANDAGE = 6;
     public record Patch(String model, String key, String material, int priority, float x, float y, float z,
                         float rx, float ry, float rz, int rgb, float opacity, float grain, int seed,
-                        long fadeStart, int fadeTicks, float normalStrength, boolean solidColor) {
+                        long fadeStart, int fadeTicks, float normalStrength, boolean solidColor, int style, float jagged) {
+        /** Backwards-compatible constructor for callers with raised surface detail. */
+        public Patch(String model, String key, String material, int priority, float x, float y, float z,
+                     float rx, float ry, float rz, int rgb, float opacity, float grain, int seed,
+                     long fadeStart, int fadeTicks, float normalStrength, boolean solidColor) {
+            this(model, key, material, priority, x, y, z, rx, ry, rz, rgb, opacity, grain, seed,
+                    fadeStart, fadeTicks, normalStrength, solidColor, STYLE_SOFT, 0f);
+        }
+
         /** Backwards-compatible constructor for callers that only need a color overlay. */
         public Patch(String model, String key, String material, int priority, float x, float y, float z,
                      float rx, float ry, float rz, int rgb, float opacity, float grain, int seed,
                      long fadeStart, int fadeTicks) {
             this(model, key, material, priority, x, y, z, rx, ry, rz, rgb, opacity, grain, seed,
-                    fadeStart, fadeTicks, 0, false);
+                    fadeStart, fadeTicks, 0, false, STYLE_SOFT, 0f);
         }
 
         public float strength(long tick) {
@@ -35,8 +50,8 @@ public final class SurfaceOverlayApi {
     public static boolean put(Entity entity, String model, String key, String material, int priority,
                               float x, float y, float z, float rx, float ry, float rz,
                               int rgb, float opacity, float grain, int seed, int holdTicks, int fadeTicks) {
-        return putDetailed(entity, model, key, material, priority, x, y, z, rx, ry, rz,
-                rgb, opacity, grain, seed, holdTicks, fadeTicks, 0, false);
+        return putStyled(entity, model, key, material, priority, x, y, z, rx, ry, rz,
+                rgb, opacity, grain, seed, holdTicks, fadeTicks, 0, false, STYLE_SOFT, 0f);
     }
 
     /** Adds a local color overlay with procedural raised surface detail, suitable for cloth or bandages. */
@@ -44,15 +59,25 @@ public final class SurfaceOverlayApi {
                                       float x, float y, float z, float rx, float ry, float rz,
                                       int rgb, float opacity, float grain, int seed, int holdTicks, int fadeTicks,
                                       float normalStrength, boolean solidColor) {
+        return putStyled(entity, model, key, material, priority, x, y, z, rx, ry, rz,
+                rgb, opacity, grain, seed, holdTicks, fadeTicks, normalStrength, solidColor, STYLE_SOFT, 0f);
+    }
+
+    public static boolean putStyled(Entity entity, String model, String key, String material, int priority,
+                                    float x, float y, float z, float rx, float ry, float rz,
+                                    int rgb, float opacity, float grain, int seed, int holdTicks, int fadeTicks,
+                                    float normalStrength, boolean solidColor, int style, float jagged) {
         if (entity == null || !entity.level().isClientSide() || entity.isRemoved() || model == null || model.isBlank()
                 || key == null || key.isBlank() || material == null || material.isBlank()
                 || !Float.isFinite(x) || !Float.isFinite(y) || !Float.isFinite(z)
                 || !radius(rx) || !radius(ry) || !radius(rz) || !(opacity >= 0 && opacity <= 1)
                 || !(grain >= 0 && grain <= 1) || !(normalStrength >= 0 && normalStrength <= 1)
-                || !Float.isFinite(normalStrength) || holdTicks < 0 || fadeTicks < 0) return false;
+                || !Float.isFinite(normalStrength) || holdTicks < 0 || fadeTicks < 0
+                || style < STYLE_SOFT || style > STYLE_BANDAGE
+                || !Float.isFinite(jagged) || jagged < 0f || jagged > 1f) return false;
         long now = entity.level().getGameTime();
         var patch = new Patch(model,key,material,priority,x,y,z,rx,ry,rz,rgb,opacity,grain,seed,
-                now+holdTicks,fadeTicks,normalStrength,solidColor);
+                now+holdTicks,fadeTicks,normalStrength,solidColor,style,jagged);
         synchronized (patches) {
             var next = new ArrayList<>(patches.getOrDefault(entity,List.of()));
             next.removeIf(p -> p.strength(now) <= 0 || (p.key().equals(key) && p.model().equals(model)));

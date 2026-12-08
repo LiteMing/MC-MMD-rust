@@ -54,7 +54,7 @@ final class SurfaceOverlayUniforms {
             glUniform4f(shape[n],1/p.rx(),1/p.ry(),1/p.rz(),p.grain());
             glUniform4f(paint[n],((p.rgb() >> 16) & 255)/255f,((p.rgb() >> 8) & 255)/255f,
                     (p.rgb() & 255)/255f,(p.seed() & 1023));
-            glUniform4f(detail[n],p.normalStrength(),p.solidColor() ? 1f : 0f,0,0);
+            glUniform4f(detail[n],p.normalStrength(),p.solidColor() ? 1f : 0f,p.style(),p.jagged());
             n++;
         }
         bindWeather(materialIndex);
