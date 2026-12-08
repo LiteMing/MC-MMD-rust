@@ -35,9 +35,9 @@ void main() {
     float noise = fbm(canvasRest * 11.0 + float(strokeSeed));
     float coverage = 0.0;
     vec3 color = uStampColor.rgb;
-    float alpha = clamp(strokeStrength, 0.0, 1.0);
+    float strength = clamp(strokeStrength, 0.0, 1.0);
 
-    if (uOperation == 0) {
+    if (uOperation == 0 || uOperation == 3 || uOperation == 4) {
         float d = segmentDistance(canvasRest, strokeA, strokeB);
         coverage = 1.0 - smoothstep(radius * 0.82, radius, d);
         if (strokeBrush == 1) coverage *= smoothstep(0.18, 0.78, fbm(canvasRest * 18.0 + float(strokeSeed)));
@@ -47,8 +47,8 @@ void main() {
             float droplet = length(canvasRest - dripEnd);
             coverage = max(coverage, 1.0 - smoothstep(radius * 0.32, radius * 0.48, droplet));
         }
-        if (strokeBrush == 3) coverage = 1.0 - smoothstep(radius * 0.96, radius, d);
-        if (strokeBrush == 4) coverage = (1.0 - smoothstep(radius * 0.25, radius, d)) * (1.0 - smoothstep(0.25, 0.9, noise));
+        if (strokeBrush == 3) coverage = 1.0 - smoothstep(radius * 0.94, radius, d);
+        if (strokeBrush == 4) coverage = (1.0 - smoothstep(radius * 0.25, radius, d)) * mix(0.75, 1.0, noise);
     } else if (uOperation == 1) {
         float band = smoothstep(uBandRange.x - 0.04, uBandRange.x + 0.04, canvasRest.y)
                    * (1.0 - smoothstep(uBandRange.y - 0.04, uBandRange.y + 0.04, canvasRest.y));
@@ -56,62 +56,62 @@ void main() {
     } else if (uOperation == 2) {
         vec3 radii = max(uDecalRadii, vec3(0.0001));
         vec3 delta = (canvasRest - strokeA) / radii;
+        float depthFade = 1.0 - smoothstep(0.55, 1.0, delta.z * delta.z);
         float jag = (fbm(delta * 7.0 + float(strokeSeed)) - 0.5) * max(uDecalJagged, 0.0);
         float radial = length(delta);
         float core = 0.0, rim = 0.0;
         if (uDecalStyle == 1) {
-            float angle = 0.22 * sin(delta.y * 5.0 + float(strokeSeed));
+            float angle = (fract(float(strokeSeed) * 0.173) - 0.5) * 0.95;
             float x = delta.x * cos(angle) - delta.y * sin(angle);
             float y = delta.x * sin(angle) + delta.y * cos(angle);
-            float taper = mix(0.09, 0.025, smoothstep(-0.85, 0.85, x));
-            float line = abs(y - 0.12 * sin(x * 3.6));
-            core = 1.0 - smoothstep(taper * 0.65, taper + 0.018, line);
-            rim = (1.0 - smoothstep(taper + 0.015, taper + 0.16, line)) * (1.0 - core);
-            color = mix(vec3(0.52, 0.035, 0.075), vec3(0.259, 0.024, 0.047), core);
-            alpha *= max(core, rim * 0.25);
+            float span = clamp(1.0 - x * x, 0.0, 1.0) * depthFade;
+            float taper = mix(0.09, 0.03, abs(x));
+            float line = abs(y - 0.12 * sin(x * 3.6 + float(strokeSeed)));
+            core = (1.0 - smoothstep(taper * 0.55, taper + 0.02, line)) * span;
+            rim = (1.0 - smoothstep(taper + 0.015, taper + 0.18, line)) * (1.0 - core) * span;
+            color = mix(vec3(0.62, 0.06, 0.09), vec3(0.26, 0.02, 0.045), core);
+            coverage = max(core, rim * 0.35);
         } else if (uDecalStyle == 2) {
             float shape = radial + jag;
-            core = 1.0 - smoothstep(0.48, 1.0, shape);
+            core = 1.0 - smoothstep(0.45, 1.0, shape);
             float mottling = fbm(delta * 5.0 + float(strokeSeed));
-            color *= mix(0.55, 1.18, mottling);
-            rim = 1.0 - smoothstep(0.88, 1.12, shape);
+            color *= mix(0.60, 1.15, mottling);
+            coverage = core * 0.78;
         } else if (uDecalStyle == 3) {
             float shape = radial + jag;
-            core = 1.0 - smoothstep(0.45, 0.9, shape);
-            rim = smoothstep(0.72, 0.9, shape) * (1.0 - smoothstep(0.9, 1.15, shape));
-            color = mix(vec3(0.16, 0.075, 0.045), vec3(0.34, 0.09, 0.055), fbm(delta * 9.0));
-            color = mix(color, vec3(0.64, 0.16, 0.12), rim);
+            core = 1.0 - smoothstep(0.45, 0.90, shape);
+            rim = smoothstep(0.70, 0.90, shape) * (1.0 - smoothstep(0.90, 1.15, shape));
+            color = mix(vec3(0.14, 0.07, 0.045), vec3(0.36, 0.11, 0.06), fbm(delta * 9.0));
+            color = mix(color, vec3(0.66, 0.18, 0.12), rim);
+            coverage = max(core, rim * 0.72);
         } else if (uDecalStyle == 4) {
             float shape = radial + jag;
-            core = 1.0 - smoothstep(0.28, 0.57, shape);
-            rim = smoothstep(0.42, 0.62, shape) * (1.0 - smoothstep(0.62, 0.9, shape));
-            color = mix(vec3(0.25, 0.015, 0.035), vec3(0.58, 0.045, 0.08), rim);
+            core = 1.0 - smoothstep(0.24, 0.55, shape);
+            rim = smoothstep(0.40, 0.62, shape) * (1.0 - smoothstep(0.62, 0.92, shape));
+            color = mix(vec3(0.58, 0.05, 0.085), vec3(0.24, 0.015, 0.035), core);
+            coverage = max(core, rim * 0.65);
         } else if (uDecalStyle == 5) {
-            float c = cos(strokeB.z), s = sin(strokeB.z);
+            float ang = (fract(float(strokeSeed) * 0.213) - 0.5) * 0.55;
+            float c = cos(ang), s = sin(ang);
             vec2 p = mat2(c, -s, s, c) * delta.xy;
-            float sdf = roundedBox(p, vec2(0.95, 0.27), 0.16);
-            float pad = roundedBox(p, vec2(0.42, 0.18), 0.1);
-            float weave = fbm(vec3(p * 38.0, delta.z * 16.0));
-            core = 1.0 - smoothstep(-0.02, 0.02, sdf);
-            color = mix(vec3(0.78, 0.70, 0.56), vec3(0.96, 0.91, 0.79), 1.0 - smoothstep(-0.02, 0.02, pad));
-            color *= 0.97 + weave * 0.06;
-            rim = 1.0 - smoothstep(0.0, 0.09, abs(sdf));
+            float sdf = roundedBox(p, vec2(0.82, 0.30), 0.14);
+            float pad = roundedBox(p, vec2(0.38, 0.18), 0.08);
+            float weave = 0.97 + 0.03 * sin(p.x * 42.0 + float(strokeSeed)) * sin(p.y * 36.0);
+            core = (1.0 - smoothstep(-0.02, 0.025, sdf)) * depthFade;
+            color = mix(vec3(0.92, 0.86, 0.76), vec3(0.98, 0.96, 0.91), 1.0 - smoothstep(-0.02, 0.02, pad)) * weave;
+            coverage = core;
         }
-        coverage = max(core, rim * (uDecalStyle == 1 ? 0.22 : 0.12));
-        alpha *= coverage;
     }
 
+    float amount = clamp(coverage * strength, 0.0, 1.0);
+    if (amount <= 0.001) discard;
     if (uOperation == 3) {
-        float amount = clamp(coverage * alpha, 0.0, 1.0);
         stampColor = vec4(0.0, 0.0, 0.0, amount);
         return;
     }
-    if (uOperation == 4) {
-        float amount = clamp(coverage * alpha, 0.0, 1.0);
+    if (uOperation == 4 || (uOperation != 2 && strokeChannel != 16)) {
         stampColor = vec4(amount);
         return;
     }
-    float amount = clamp(coverage * alpha, 0.0, 1.0);
-    if (amount <= 0.001) discard;
     stampColor = vec4(color * amount, amount);
 }

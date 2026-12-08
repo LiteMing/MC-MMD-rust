@@ -72,17 +72,34 @@ public final class SurfaceCanvasStamper {
     public static void stamp(int tex, String material, ModelMaterial[] mats, List<SubMeshSpan> spans,
             int rest, int uv, int indices, int indexType, int indexSize, CompoundTag stroke, boolean bands) {
         int channel = stroke.getInt("c"), op = bands ? 1 : stroke.getInt("op");
-        int layer = channel == 16 ? 2 : channel == 2 ? 0 : 0;
-        int component = channel == 2 ? 1 : channel == 4 ? 2 : channel == 8 ? 3 : 0;
         int decal = stroke.getInt("style");
-        if (decal != 0) { layer=4; op=2; }
-        int sideLayer = layer;
-        final int stampOperation = op;
+        if (decal != 0) {
+            runPass(tex, material, mats, spans, rest, uv, indices, indexType, indexSize, stroke, bands, 4, 2, channel, decal);
+            return;
+        }
+        if (op == 3 || op == 4) {
+            if ((channel & 15) != 0) {
+                runPass(tex, material, mats, spans, rest, uv, indices, indexType, indexSize, stroke, false, 0, 4, channel & 15, 0);
+            }
+            if ((channel & 16) != 0) {
+                runPass(tex, material, mats, spans, rest, uv, indices, indexType, indexSize, stroke, false, 2, 3, 16, 0);
+            }
+            return;
+        }
+        int sideLayer = channel == 16 ? 2 : 0;
+        runPass(tex, material, mats, spans, rest, uv, indices, indexType, indexSize, stroke, bands, sideLayer, op, channel, 0);
+    }
+
+    private static void runPass(int tex, String material, ModelMaterial[] mats, List<SubMeshSpan> spans,
+            int rest, int uv, int indices, int indexType, int indexSize, CompoundTag stroke, boolean bands,
+            int sideLayer, int stampOperation, int channel, int decal) {
+        boolean maskR = (channel & 1) != 0, maskG = (channel & 2) != 0, maskB = (channel & 4) != 0, maskA = (channel & 8) != 0;
         withState(() -> {
             ensureObjects(); GL33C.glBindFramebuffer(GL33C.GL_FRAMEBUFFER, framebuffer);
             GL33C.glViewport(0,0,WIDTH,HEIGHT); GL33C.glDisable(GL33C.GL_SCISSOR_TEST);
             GL33C.glDisable(GL33C.GL_BLEND); GL33C.glDisable(GL33C.GL_CULL_FACE); GL33C.glDisable(GL33C.GL_STENCIL_TEST);
-            GL33C.glEnable(GL33C.GL_DEPTH_TEST); GL33C.glClearBufferfv(GL33C.GL_DEPTH,0,BufferUtils.createFloatBuffer(1).put(1f).flip());
+            GL33C.glEnable(GL33C.GL_DEPTH_TEST);
+            FloatBuffer clearDepth = BufferUtils.createFloatBuffer(1).put(1f).flip();
             GL33C.glUseProgram(program); GL33C.glBindVertexArray(vao);
             GL33C.glBindBuffer(GL33C.GL_ARRAY_BUFFER,rest); GL33C.glEnableVertexAttribArray(0); GL33C.glVertexAttribPointer(0,3,GL33C.GL_FLOAT,false,0,0L);
             GL33C.glBindBuffer(GL33C.GL_ARRAY_BUFFER,uv); GL33C.glEnableVertexAttribArray(1); GL33C.glVertexAttribPointer(1,2,GL33C.GL_FLOAT,false,0,0L);
@@ -100,12 +117,14 @@ public final class SurfaceCanvasStamper {
             set4f("uStampColor",((rgb>>16)&255)/255f,((rgb>>8)&255)/255f,(rgb&255)/255f,alpha);
             GL33C.glBlendEquation(GL33C.GL_FUNC_ADD);
             if(stampOperation==3){GL33C.glBlendFunc(GL33C.GL_ZERO,GL33C.GL_ONE_MINUS_SRC_ALPHA);GL33C.glColorMask(true,true,true,true);}
-            else if(stampOperation==4){GL33C.glBlendEquation(GL33C.GL_FUNC_REVERSE_SUBTRACT);GL33C.glBlendFunc(GL33C.GL_ONE,GL33C.GL_ONE);GL33C.glColorMask(component==0,component==1,component==2,component==3);}
+            else if(stampOperation==4){GL33C.glBlendEquation(GL33C.GL_FUNC_REVERSE_SUBTRACT);GL33C.glBlendFunc(GL33C.GL_ONE,GL33C.GL_ONE);GL33C.glColorMask(maskR,maskG,maskB,maskA);}
             else if(channel==16 || decal!=0){GL33C.glBlendFunc(GL33C.GL_ONE,GL33C.GL_ONE_MINUS_SRC_ALPHA);GL33C.glColorMask(true,true,true,true);}
-            else {GL33C.glBlendFunc(GL33C.GL_ONE_MINUS_DST_COLOR,GL33C.GL_ONE);GL33C.glColorMask(component==0,component==1,component==2,component==3);}
+            else {GL33C.glBlendFunc(GL33C.GL_ONE_MINUS_DST_COLOR,GL33C.GL_ONE);GL33C.glColorMask(maskR,maskG,maskB,maskA);}
             GL33C.glEnable(GL33C.GL_BLEND);
             for (int side=0;side<2;side++) {
                 GL33C.glFramebufferTextureLayer(GL33C.GL_FRAMEBUFFER,GL33C.GL_COLOR_ATTACHMENT0,tex,0,sideLayer+side);
+                GL33C.glDepthMask(true);
+                GL33C.glClearBufferfv(GL33C.GL_DEPTH,0,clearDepth);
                 set1i("uSide",side);
                 for(SubMeshSpan span:spans) {
                     if(span.materialIndex()<0||span.materialIndex()>=mats.length) continue;
