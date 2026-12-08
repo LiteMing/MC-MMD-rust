@@ -49,9 +49,11 @@ class PmxUnderlayAnalyzerTest {
                 Map.entry("スカート1", true), Map.entry("スカート2", true), Map.entry("スカート3", true),
                 Map.entry("スカート4", true), Map.entry("スカート5", true), Map.entry("後ろ髪1", true),
                 Map.entry("中髪1", true), Map.entry("Dreamcast", true), Map.entry("着物", false)));
-        assertModel("宝改-早苗", "宝改-早苗.pmx", Map.of("cloth", true, "skirt", true, "Sode", true));
+        assertModel("宝改-早苗", "宝改-早苗.pmx", Map.of("cloth", false, "skirt", true, "Sode", true));
         assertModel("宝改-妹紅", "宝改-妹紅.pmx", Map.of("シャツ", false, "もんぺ", false));
-        dumpModel("宝改-靈夢");
+        for (String pmxName : List.of("宝改-新靈夢.pmx", "宝改ー靈夢.pmx")) {
+            assertModel("宝改-靈夢", pmxName, Map.of("着物", false));
+        }
         for (String folder : List.of("博麗霊夢 ver3.00 · 触摸与战损", "博麗霊夢r18·衣装迁移")) {
             Path pmx = firstPmx(folder);
             var materials = summary(pmx).getAsJsonArray("materials");
@@ -84,22 +86,6 @@ class PmxUnderlayAnalyzerTest {
 
     private static JsonObject summary(Path pmx) throws Exception {
         return JsonParser.parseString(PmxSemanticSummaryExtractor.extract(pmx, pmx.getParent().getFileName().toString())).getAsJsonObject();
-    }
-
-    private static void dumpModel(String folder) throws Exception {
-        try (var files = Files.walk(ENTITY_PLAYER_DIR.resolve(folder))) {
-        for (Path pmx : files.filter(path -> Files.isRegularFile(path) && path.toString().toLowerCase().endsWith(".pmx")).toList()) {
-        for (var item : summary(pmx).getAsJsonArray("materials")) {
-            var material = item.getAsJsonObject();
-            if (!material.has("hideSafe")) continue;
-            System.out.printf("UNDERLAY_ALL model=%s material=%s minY=%.2f maxY=%.2f skinCov=%.2f inwardCov=%.2f hollowGap=%.2f hollowCoreSliceRatio=%.2f hideSafe=%s%n",
-                    folder + "[" + pmx.getFileName() + "]", material.get("name").getAsString(),
-                    material.get("minY").getAsFloat(), material.get("maxY").getAsFloat(), material.get("skinCov").getAsFloat(),
-                    material.get("inwardCov").getAsFloat(), material.get("hollowGap").getAsFloat(),
-                    material.get("hollowCoreSliceRatio").getAsFloat(), material.get("hideSafe").getAsBoolean());
-        }
-        }
-        }
     }
 
     private static Path firstPmx(String folder) throws Exception {

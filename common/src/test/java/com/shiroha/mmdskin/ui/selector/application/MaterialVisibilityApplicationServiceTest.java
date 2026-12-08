@@ -80,8 +80,11 @@ class MaterialVisibilityApplicationServiceTest {
         service.invertSelection(context, materials);
         service.setAllVisible(context, materials, true);
         assertEquals(Set.of(1, 2), gateway.effectiveHiddenIndexes());
-        service.save(context, materials);
-        assertEquals(0, gateway.saveCount);
+        service.toggleMaterial(context, materials, 0);
+        assertTrue(service.saveIfChanged(context, materials, Set.of()));
+        assertEquals(1, gateway.saveCount);
+        assertEquals(Set.of(0), gateway.savedHiddenMaterials);
+        assertEquals(Set.of(0, 1, 2), gateway.effectiveHiddenIndexes());
     }
 
     @Test
@@ -151,6 +154,7 @@ class MaterialVisibilityApplicationServiceTest {
         private final Set<String> serverHidden = new java.util.HashSet<>();
         private final Set<Integer> effectiveHidden = new java.util.HashSet<>();
         private int saveCount;
+        private Set<Integer> savedHiddenMaterials = Set.of();
 
         @Override public Optional<MaterialScreenContext> createPlayerContext() { return Optional.empty(); }
         @Override public Optional<MaterialScreenContext> createMaidContext(UUID maidUuid, String maidName) { return Optional.empty(); }
@@ -163,14 +167,13 @@ class MaterialVisibilityApplicationServiceTest {
             if (visible && !serverHidden.contains(materials.get(materialIndex).name())) effectiveHidden.remove(materialIndex);
             else effectiveHidden.add(materialIndex);
         }
-        @Override public void saveHiddenMaterials(String configModelName, Set<Integer> hiddenMaterials) { saveCount++; }
+        @Override public void saveHiddenMaterials(String configModelName, Set<Integer> hiddenMaterials) { saveCount++; savedHiddenMaterials = hiddenMaterials; }
         @Override public void applyUserMaterialVisibility(MaterialScreenContext context, int index, boolean visible) {
             setMaterialVisible(context.modelHandle(), index, visible);
         }
         @Override public void applyAllUserMaterialsVisible(MaterialScreenContext context, boolean visible) {
             setAllVisible(context.modelHandle(), visible);
         }
-        @Override public boolean hasLiveUserVisibility(MaterialScreenContext context) { return true; }
 
         void setServerHidden(String name, boolean hidden) {
             if (hidden) serverHidden.add(name); else serverHidden.remove(name);

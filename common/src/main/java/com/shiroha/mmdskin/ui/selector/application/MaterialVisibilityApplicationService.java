@@ -64,7 +64,6 @@ public class MaterialVisibilityApplicationService {
         if (context.configModelName() == null || context.configModelName().isEmpty()) {
             return;
         }
-        if (gateway.hasLiveUserVisibility(context)) return;
 
         Set<Integer> hiddenMaterials = snapshotHiddenMaterials(materials);
         gateway.saveHiddenMaterials(context.configModelName(), hiddenMaterials);
@@ -76,7 +75,6 @@ public class MaterialVisibilityApplicationService {
         if (context.configModelName() == null || context.configModelName().isEmpty()) {
             return false;
         }
-        if (gateway.hasLiveUserVisibility(context)) return false;
 
         Set<Integer> hiddenMaterials = snapshotHiddenMaterials(materials);
         Set<Integer> baseline = originalHiddenMaterials == null ? Collections.emptySet() : originalHiddenMaterials;

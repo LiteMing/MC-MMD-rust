@@ -31,6 +31,4 @@ public interface MaterialVisibilityGateway {
     default void applyAllUserMaterialsVisible(MaterialScreenContext context, boolean visible) {
         setAllVisible(context.modelHandle(), visible);
     }
-
-    default boolean hasLiveUserVisibility(MaterialScreenContext context) { return false; }
 }

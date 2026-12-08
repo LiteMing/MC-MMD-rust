@@ -101,8 +101,18 @@ public final class PmxUnderlayAnalyzer {
                 skinMin[s][a] = Math.min(skinMin[s][a], p.radius);
                 skinMax[s][a] = Math.max(skinMax[s][a], p.radius);
             }
-            if (p.material == firstM[s][a] || p.material == secondM[s][a]) continue;
-            if (p.radius < firstR[s][a]) {
+            if (p.material == firstM[s][a]) {
+                if (p.radius < firstR[s][a]) firstR[s][a] = p.radius;
+            } else if (p.material == secondM[s][a]) {
+                if (p.radius < secondR[s][a]) {
+                    secondR[s][a] = p.radius;
+                    if (secondR[s][a] < firstR[s][a]) {
+                        float tmpR = firstR[s][a]; int tmpM = firstM[s][a];
+                        firstR[s][a] = secondR[s][a]; firstM[s][a] = secondM[s][a];
+                        secondR[s][a] = tmpR; secondM[s][a] = tmpM;
+                    }
+                }
+            } else if (p.radius < firstR[s][a]) {
                 secondR[s][a] = firstR[s][a]; secondM[s][a] = firstM[s][a];
                 firstR[s][a] = p.radius; firstM[s][a] = p.material;
             } else if (p.radius < secondR[s][a]) {
@@ -124,9 +134,7 @@ public final class PmxUnderlayAnalyzer {
                     int[] counts = coreBySlice[p.slice];
                     coreSlicePresent[p.slice] = true;
                     counts[0]++;
-                    if (hasSkin(p, skinMin, minY) || adjacentSkin(p, skinMin, minY)
-                            || hasInward(p, firstR, firstM, secondR, secondM)
-                            || adjacentInward(p, firstR, firstM, secondR, secondM)) counts[1]++;
+                    if (hasCoreSkin(p, skinMin) || hasCoreInward(p, firstR, firstM, secondR, secondM)) counts[1]++;
                 }
             }
             int totalCoreSlices = 0, hollowSlices = 0, longest = 0, run = 0;
@@ -199,6 +207,21 @@ public final class PmxUnderlayAnalyzer {
                 a[2]+(b[2]-a[2])*i/n, cx, cz, minY, slices, material);
     }
     private static boolean hasSkin(Sample p, float[][] min, float minY) { return min[p.slice][p.sector] <= p.radius - 0.05f; }
+    private static boolean hasCoreSkin(Sample p, float[][] min) {
+        for (int da = -1; da <= 1; da++) {
+            if (min[p.slice][(p.sector + da + SECTORS) % SECTORS] <= p.radius + 0.15f) return true;
+        }
+        return false;
+    }
+    private static boolean hasCoreInward(Sample p, float[][] r1, int[][] m1, float[][] r2, int[][] m2) {
+        int s = p.slice;
+        for (int da = -1; da <= 1; da++) {
+            int a = (p.sector + da + SECTORS) % SECTORS;
+            if (m1[s][a] >= 0 && m1[s][a] != p.material && r1[s][a] <= p.radius - 0.05f
+                    || m2[s][a] >= 0 && m2[s][a] != p.material && r2[s][a] <= p.radius - 0.05f) return true;
+        }
+        return false;
+    }
     private static boolean adjacentSkin(Sample p, float[][] min, float minY) {
         for (int ds = -1; ds <= 1; ds++) for (int da = -1; da <= 1; da++) {
             if (ds == 0 && da == 0) continue;

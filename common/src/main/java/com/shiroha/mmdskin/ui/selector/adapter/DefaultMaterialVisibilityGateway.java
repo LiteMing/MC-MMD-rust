@@ -184,11 +184,6 @@ public class DefaultMaterialVisibilityGateway implements MaterialVisibilityGatew
     }
 
     @Override
-    public boolean hasLiveUserVisibility(MaterialScreenContext context) {
-        return context.model() instanceof com.shiroha.mmdskin.render.backend.BaseModelInstance;
-    }
-
-    @Override
     public void saveHiddenMaterials(String configModelName, Set<Integer> hiddenMaterials) {
         try {
             hiddenMaterialsSaver.accept(
