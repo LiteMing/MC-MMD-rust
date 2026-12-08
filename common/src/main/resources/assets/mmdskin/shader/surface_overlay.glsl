@@ -36,11 +36,15 @@ vec3 mmdSurfaceColor(vec3 albedo, vec3 rest) {
             continue;
         }
 
-        vec3 tintColor = mmdPatchDetail[i].y > 0.5 ? tint : albedo * tint;
+        if (d >= 3.0) continue;
+
         if (style == STYLE_CUT || style == STYLE_BANDAGE) {
-            float u = mmdPatchShape[i].x < mmdPatchShape[i].z ? delta.z : delta.x;
+            bool sideFacing = mmdPatchShape[i].x < mmdPatchShape[i].z;
+            float u = sideFacing ? delta.z : delta.x;
             float v = delta.y;
-            float w = mmdPatchShape[i].x < mmdPatchShape[i].z ? delta.x : delta.z;
+            float w = sideFacing ? delta.x : delta.z;
+            if (abs(u) > 1.35 || abs(v) > 1.35 || abs(w) > 1.05) continue;
+            float depth = 1.0 - smoothstep(0.55, 1.0, w * w);
 
             if (style == STYLE_CUT) {
                 float angle = (fract(seed * 0.173) - 0.5) * 0.95;
@@ -48,10 +52,10 @@ vec3 mmdSurfaceColor(vec3 albedo, vec3 rest) {
                 u = rotated.x;
                 v = rotated.y + 0.14 * sin(rotated.x * 3.0 + seed * 0.7);
                 float taper = clamp(1.0 - u * u, 0.0, 1.0);
+                if (taper <= 0.0) continue;
                 float n = mmdPatchNoise(delta * 5.2 + seed);
                 float edgeNoise = (n - 0.5) * max(0.08, jagged) * 0.16;
-                float depth = 1.0 - smoothstep(0.55, 1.0, w * w);
-                float halo = 1.0 - smoothstep(0.10 + edgeNoise, 0.72 + edgeNoise, abs(v) * 5.5 + abs(u) * 0.12);
+                float halo = (1.0 - smoothstep(0.10 + edgeNoise, 0.72 + edgeNoise, abs(v) * 5.5)) * taper * depth;
                 float lip = (1.0 - smoothstep(0.045 + edgeNoise, 0.25 + edgeNoise, abs(v) * 7.0)) * taper * depth;
                 float core = (1.0 - smoothstep(0.018, 0.075, abs(v))) * taper * depth;
                 albedo = mix(albedo, albedo * vec3(0.92, 0.56, 0.56), halo * opacity * 0.42);
@@ -64,14 +68,13 @@ vec3 mmdSurfaceColor(vec3 albedo, vec3 rest) {
                 float corner = 0.14;
                 vec2 centered = abs(q) - (halfSize - vec2(corner));
                 float sdf = length(max(centered, 0.0)) + min(max(centered.x, centered.y), 0.0) - corner;
-                float mask = 1.0 - smoothstep(0.55, 1.0, w * w);
                 float strip = 1.0 - smoothstep(0.0, 0.035, sdf);
                 float shadow = (1.0 - smoothstep(0.0, 0.055, sdf)) * smoothstep(-0.035, 0.0, sdf);
-                albedo = mix(albedo, albedo * 0.84, shadow * mask * opacity);
+                albedo = mix(albedo, albedo * 0.84, shadow * depth * opacity);
                 vec3 cloth = mix(tint, vec3(0.98, 0.96, 0.92), 0.55 * (1.0 - smoothstep(0.035, 0.13, abs(q.y))));
                 float weave = 1.0 + 0.035 * sin(q.x * 42.0 + seed) * sin(q.y * 36.0 + seed * 0.7);
                 cloth *= weave;
-                albedo = mix(albedo, cloth, strip * mask * opacity);
+                albedo = mix(albedo, cloth, strip * depth * opacity);
             }
             continue;
         }
@@ -81,6 +84,7 @@ vec3 mmdSurfaceColor(vec3 albedo, vec3 rest) {
         float effD = d;
         if (style == STYLE_BRUISE) {
             effD += (n - 0.5) * max(0.35, jagged) * 0.95;
+            if (effD >= 1.0) continue;
             float edge = 1.0 - smoothstep(0.38, 1.0, effD);
             float mid = 1.0 - smoothstep(0.12, 0.78, effD);
             float core = 1.0 - smoothstep(0.0, 0.42, effD);
@@ -93,6 +97,7 @@ vec3 mmdSurfaceColor(vec3 albedo, vec3 rest) {
             albedo = mix(albedo, col, edge * opacity);
         } else if (style == STYLE_BURN) {
             effD += (n - 0.5) * max(0.55, jagged) * 1.05;
+            if (effD >= 1.04) continue;
             float erythema = 1.0 - smoothstep(0.52, 1.04, effD);
             float core = 1.0 - smoothstep(0.20, 0.70, effD);
             float crackNoise = mmdPatchNoise(delta * 8.0 + seed * 1.91);
@@ -101,6 +106,7 @@ vec3 mmdSurfaceColor(vec3 albedo, vec3 rest) {
             albedo = mix(albedo, charred, core * opacity * 0.96);
         } else if (style == STYLE_PUNCTURE) {
             effD += (n - 0.5) * max(0.25, jagged) * 0.78;
+            if (effD >= 1.0) continue;
             float halo = 1.0 - smoothstep(0.34, 1.0, effD);
             float rim = 1.0 - smoothstep(0.28, 0.62, effD);
             float core = 1.0 - smoothstep(0.16, 0.28, effD);
@@ -118,10 +124,12 @@ vec3 mmdSurfaceColor(vec3 albedo, vec3 rest) {
             float blot = 1.0 - smoothstep(0.68, 0.96, effD);
             float pooledRim = smoothstep(0.58, 0.76, effD) * (1.0 - smoothstep(0.76, 0.92, effD));
             float satelliteNoise = mmdPatchNoise(delta * 10.5 + seed * 2.1);
-            float satellite = d < 1.0 && effD >= 0.90 && satelliteNoise > 0.84 ? 1.0 : 0.0;
+            float satellite = smoothstep(0.82, 0.88, satelliteNoise) * (1.0 - smoothstep(0.75, 1.15, d));
+            float mask = max(blot, satellite);
+            if (mask <= 0.001) continue;
             vec3 blood = mix(tint, tint * 0.62, pooledRim);
             vec3 col = mix(albedo * blood, blood, 0.75);
-            albedo = mix(albedo, col, max(blot, satellite) * opacity);
+            albedo = mix(albedo, col, mask * opacity);
         }
     }
     return albedo;
@@ -138,35 +146,41 @@ vec3 mmdSurfaceNormal(vec3 normal, vec3 viewPos, vec3 rest) {
 
         vec3 delta = (rest - mmdPatchCenter[i].xyz) * mmdPatchShape[i].xyz;
         float d = dot(delta, delta);
-        if (d >= 1.0) continue;
+        if (d >= 2.0) continue;
         float seed = mmdPatchPaint[i].w;
         float jagged = mmdPatchDetail[i].w;
         float patchHeight = 0.0;
-        if (style == STYLE_CUT || style == STYLE_PUNCTURE) {
-            float u = mmdPatchShape[i].x < mmdPatchShape[i].z ? delta.z : delta.x;
+        if (style == STYLE_CUT) {
+            bool sideFacing = mmdPatchShape[i].x < mmdPatchShape[i].z;
+            float u = sideFacing ? delta.z : delta.x;
             float v = delta.y;
+            float w = sideFacing ? delta.x : delta.z;
             float angle = (fract(seed * 0.173) - 0.5) * 0.95;
             vec2 rotated = vec2(cos(angle) * u - sin(angle) * v, sin(angle) * u + cos(angle) * v);
-            float crease = 1.0 - smoothstep(0.015, 0.065, abs(rotated.y));
-            float along = 1.0 - smoothstep(0.62, 1.0, abs(rotated.x));
-            float depth = 1.0 - smoothstep(0.55, 1.0, (mmdPatchShape[i].x < mmdPatchShape[i].z ? delta.x : delta.z) *
-                                                       (mmdPatchShape[i].x < mmdPatchShape[i].z ? delta.x : delta.z));
-            patchHeight = 0.004 * strength * crease * along * depth;
+            float curvedV = rotated.y + 0.14 * sin(rotated.x * 3.0 + seed * 0.7);
+            float crease = 1.0 - smoothstep(0.015, 0.075, abs(curvedV));
+            float taper = clamp(1.0 - rotated.x * rotated.x, 0.0, 1.0);
+            float depth = 1.0 - smoothstep(0.55, 1.0, w * w);
+            patchHeight = -0.004 * strength * crease * taper * depth;
+        } else if (style == STYLE_PUNCTURE) {
+            float pit = 1.0 - smoothstep(0.10, 0.38, d);
+            patchHeight = -0.004 * strength * pit;
         } else if (style == STYLE_BURN) {
             float n = mmdPatchNoise(delta * 4.5 + seed);
             float crust = 1.0 - smoothstep(0.34, 1.0, d + (n - 0.5) * max(0.55, jagged) * 0.65);
             patchHeight = 0.006 * strength * crust * (0.65 + 0.35 * n);
         } else if (style == STYLE_BANDAGE) {
-            float u = mmdPatchShape[i].x < mmdPatchShape[i].z ? delta.z : delta.x;
+            bool sideFacing = mmdPatchShape[i].x < mmdPatchShape[i].z;
+            float u = sideFacing ? delta.z : delta.x;
             float v = delta.y;
-            float w = mmdPatchShape[i].x < mmdPatchShape[i].z ? delta.x : delta.z;
+            float w = sideFacing ? delta.x : delta.z;
             float angle = (fract(seed * 0.213) - 0.5) * 0.55;
             vec2 q = vec2(cos(angle) * u - sin(angle) * v, sin(angle) * u + cos(angle) * v);
             vec2 centered = abs(q) - vec2(0.62, 0.20);
             float sdf = length(max(centered, 0.0)) + min(max(centered.x, centered.y), 0.0) - 0.14;
-            float border = exp(-abs(sdf) * 32.0);
+            float plateau = 1.0 - smoothstep(-0.02, 0.04, sdf);
             float depth = 1.0 - smoothstep(0.55, 1.0, w * w);
-            patchHeight = 0.008 * strength * border * depth;
+            patchHeight = 0.008 * strength * plateau * depth;
         }
         height += patchHeight;
     }
@@ -174,7 +188,7 @@ vec3 mmdSurfaceNormal(vec3 normal, vec3 viewPos, vec3 rest) {
     vec3 r1 = cross(dpdy, normal), r2 = cross(normal, dpdx);
     float determinant = dot(dpdx, r1);
     float heightDx = dFdx(height), heightDy = dFdy(height);
-    if (height <= 0.0 || abs(determinant) < 1e-10) return normal;
+    if (abs(height) < 1e-6 || abs(determinant) < 1e-10) return normal;
     vec3 gradient = sign(determinant) * (heightDx * r1 + heightDy * r2);
     return normalize(abs(determinant) * normal - gradient);
 }
