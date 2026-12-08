@@ -83,6 +83,7 @@ public abstract class BaseModelInstance implements ModelInstance {
     protected NativeRenderBackendPort nativeRenderBackendPort;
     protected long model;
     private long boneAliasesHandle;
+    private long boneAliasesRevision;
     private HumanoidBoneAliases boneAliases;
     protected String modelDir;
     private String cachedModelName;
@@ -323,9 +324,13 @@ public abstract class BaseModelInstance implements ModelInstance {
     public final String findHumanoidBoneAlias(String boneName) {
         long handle = getModelHandle();
         if (handle == 0) return null;
-        if (boneAliases == null || boneAliasesHandle != handle) {
-            boneAliases = new HumanoidBoneAliases(NativeBoneNames.parse(NativeRuntimeBridgeHolder.get().getBoneNames(handle)));
+        long revision = com.shiroha.mmdskin.semantics.ModelSemanticsRuntime.revision();
+        if (boneAliases == null || boneAliasesHandle != handle || boneAliasesRevision != revision) {
+            var semantics = com.shiroha.mmdskin.semantics.ModelSemanticsRuntime.semanticsForHandle(handle);
+            boneAliases = new HumanoidBoneAliases(NativeBoneNames.parse(NativeRuntimeBridgeHolder.get().getBoneNames(handle)),
+                    semantics == null ? java.util.Map.of() : semantics.mergedBones());
             boneAliasesHandle = handle;
+            boneAliasesRevision = revision;
         }
         return boneAliases.resolve(boneName);
     }
@@ -656,9 +661,12 @@ public abstract class BaseModelInstance implements ModelInstance {
     protected void disposeModelHandle() {
         boneAliases = null;
         boneAliasesHandle = 0;
+        boneAliasesRevision = 0;
         if (firstPersonIndices > 0) GL46C.glDeleteBuffers(firstPersonIndices);
         firstPersonIndices = -1;
         if (model != 0) {
+            com.shiroha.mmdskin.expression.ModelMorphCatalog.invalidate(model);
+            com.shiroha.mmdskin.semantics.ModelSemanticsRuntime.unbindHandle(model);
             com.shiroha.mmdskin.render.shader.ToonRenderHelper.invalidateHeadRotationCache(model);
             backendPort().deleteModel(model);
             model = 0;

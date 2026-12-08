@@ -3,6 +3,7 @@ package com.shiroha.mmdskin.compat.cchat;
 import com.shiroha.mmdskin.bridge.runtime.NativeModelQueryPort;
 import com.shiroha.mmdskin.compat.cchat.SpeechMorphResolver.ResolvedMorphs;
 import com.shiroha.mmdskin.expression.ModelMorphCatalog;
+import com.shiroha.mmdskin.semantics.MorphChannel;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
@@ -83,6 +84,17 @@ class SpeechMorphResolverTest {
         assertEquals(2, m.softSmile());
         assertTrue(m.smileClosesEyes());
         assertEquals(3, m.blush());
+    }
+
+    @Test
+    void semanticEyeSmileIsReservedBeforeBrowHeuristics() {
+        long handle = 90003L;
+        installStubQueryPort(handle, List.of("にっこり", "にこり"));
+        var result = SpeechMorphResolver.resolveFromCatalog(ModelMorphCatalog.getOrCreate(handle),
+                java.util.Map.of(MorphChannel.EYE_SMILE, "にっこり"));
+        assertEquals(0, result.eyeSmile());
+        assertNotEquals(0, result.browHappy());
+        ModelMorphCatalog.invalidate(handle);
     }
 
     private static void installStubQueryPort(long expectedHandle, List<String> names) {

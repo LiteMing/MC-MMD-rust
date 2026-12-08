@@ -1,6 +1,8 @@
 package com.shiroha.mmdskin.player.render;
 
 import java.util.List;
+import java.util.Map;
+import com.shiroha.mmdskin.semantics.HumanoidJoint;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -76,5 +78,14 @@ class HumanoidBoneAliasesTest {
         for (String requested : List.of("左足", "左足首", "左つま先", "hips", "custom bone")) {
             assertNull(aliases.resolve(requested), requested);
         }
+    }
+
+    @Test
+    void semanticOverridesPrecedeAliasesAndRequireAnExistingRawBone() {
+        var rig = new HumanoidBoneAliases(List.of("頭", "Bone_Head_Custom"), Map.of(HumanoidJoint.HEAD, "Bone_Head_Custom"));
+        assertEquals("Bone_Head_Custom", rig.resolve("head"));
+        assertEquals("頭", new HumanoidBoneAliases(List.of("頭", "Bone_Head_Custom"),
+                Map.of(HumanoidJoint.HEAD, "MissingHead")).resolve("head"));
+        assertEquals("頭", new HumanoidBoneAliases(List.of("頭"), Map.of(HumanoidJoint.HEAD, "頭")).resolve("head"));
     }
 }

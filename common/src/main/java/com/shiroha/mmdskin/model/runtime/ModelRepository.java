@@ -237,6 +237,15 @@ public final class ModelRepository implements ModelRepositoryPort, ModelDiagnost
                 ModelRenderProperties.from(properties).scaled(result.sidecar.scale().multiplier()));
         managedModel.applySidecar(result.sidecar, result.contentHash);
         if (!equipment && requestKey.subjectKind() != ModelSubjectKind.SCENE) {
+            var catalogEntry = com.shiroha.mmdskin.asset.catalog.ModelCatalogEntry.findByFolderName(requestKey.modelName());
+            if (catalogEntry != null && !catalogEntry.isPMD() && !catalogEntry.isVRM()) {
+                try {
+                    String hash = com.shiroha.mmdskin.semantics.PmxSemanticSummaryExtractor.hashPmx(
+                            java.nio.file.Path.of(catalogEntry.getModelFilePath()));
+                    com.shiroha.mmdskin.semantics.ModelSemanticsRuntime.bindHandle(modelInstance.getModelHandle(),
+                            requestKey.modelName(), hash, java.nio.file.Path.of(catalogEntry.getFolderPath()));
+                } catch (java.io.IOException ignored) { }
+            }
             modelInstance.resetPhysics();
             modelInstance.changeAnim(managedModel.animationLibrary().animation("idle"), 0);
             applyMaterialVisibility(modelInstance.getModelHandle(), requestKey.modelName());

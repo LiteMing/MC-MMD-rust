@@ -99,16 +99,14 @@ public final class ModelMorphCatalog {
         if (morphName == null || morphName.isBlank()) {
             return -1;
         }
-        Integer exact = exactIndexByNormalizedName.get(normalizeName(morphName));
-        if (exact != null) {
-            return exact;
-        }
         String trimmed = morphName.trim();
         for (MorphEntry entry : entries) {
             if (entry.originalName().equals(trimmed)) {
                 return entry.index();
             }
         }
+        Integer exact = exactIndexByNormalizedName.get(normalizeName(morphName));
+        if (exact != null) return exact;
         return -1;
     }
 

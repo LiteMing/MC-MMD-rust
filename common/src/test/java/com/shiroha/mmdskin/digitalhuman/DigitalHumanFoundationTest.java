@@ -10,20 +10,28 @@ import com.shiroha.mmdskin.digitalhuman.DigitalHumanMorphResolver.ResolvedMorphs
 import com.shiroha.mmdskin.digitalhuman.DigitalHumanSpeechAnalyzer.MoodResult;
 import com.shiroha.mmdskin.digitalhuman.DigitalHumanSpeechAnalyzer.VowelTarget;
 import com.shiroha.mmdskin.expression.ModelMorphCatalog;
+import com.shiroha.mmdskin.semantics.MorphChannel;
+import com.shiroha.mmdskin.semantics.ModelSemantics;
+import com.shiroha.mmdskin.semantics.ModelSemanticsRuntime;
+import com.shiroha.mmdskin.semantics.ModelSemanticsStore;
 import io.netty.buffer.Unpooled;
 import java.lang.reflect.Proxy;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.nio.file.Path;
 import net.minecraft.network.FriendlyByteBuf;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 import static org.junit.jupiter.api.Assertions.*;
 
 class DigitalHumanFoundationTest {
+
+    @TempDir Path temp;
 
     private static final long HANDLE_AO_REIMU = 99001L;
 
@@ -60,6 +68,8 @@ class DigitalHumanFoundationTest {
 
     @AfterEach
     void cleanup() {
+        ModelSemanticsRuntime.unbindHandle(HANDLE_AO_REIMU);
+        ModelSemanticsRuntime.configureStore(null);
         ModelMorphCatalog.invalidate(HANDLE_AO_REIMU);
         ModelMorphCatalog.configureRuntimeCollaborators(NativeModelQueryPort.noop());
         DigitalHumanMorphResolver.clear();
@@ -102,6 +112,33 @@ class DigitalHumanFoundationTest {
         assertEquals(AO_REIMU_MORPHS.indexOf("白目"),
                 DigitalHumanMorphResolver.resolveRawMorphIndex(HANDLE_AO_REIMU, "白目"));
         assertEquals(AO_REIMU_MORPHS.size(), DigitalHumanMorphResolver.listMorphNames(HANDLE_AO_REIMU).length);
+    }
+
+    @Test
+    void semanticMorphNameIsReservedBeforeHeuristics() {
+        var catalog = ModelMorphCatalog.getOrCreate(HANDLE_AO_REIMU);
+        var mapped = DigitalHumanMorphResolver.resolveFromCatalog(catalog, Map.of(MorphChannel.EYE_SMILE, "にこり"));
+        assertEquals(AO_REIMU_MORPHS.indexOf("にこり"), mapped.eyeSmile());
+        assertNotEquals(mapped.eyeSmile(), mapped.browHappy());
+        var invalid = DigitalHumanMorphResolver.resolveFromCatalog(catalog, Map.of(MorphChannel.EYE_SMILE, "absent"));
+        assertEquals(AO_REIMU_MORPHS.indexOf("笑い"), invalid.eyeSmile());
+    }
+
+    @Test
+    void semanticsChangedInvalidatesHandleMorphCache() throws Exception {
+        String hash = "b".repeat(64);
+        var store = new ModelSemanticsStore(temp.resolve("cache"));
+        ModelSemanticsRuntime.configureStore(store);
+        ModelSemanticsRuntime.bindHandle(HANDLE_AO_REIMU, "ao", hash, temp);
+        store.save(new ModelSemantics(1, hash, "ao", "test", "", Map.of(),
+                Map.of(MorphChannel.EYE_SMILE, "にこり"), Map.of(), Map.of(), List.of(), null));
+        assertEquals(AO_REIMU_MORPHS.indexOf("にこり"), DigitalHumanMorphResolver.resolve(HANDLE_AO_REIMU).eyeSmile());
+        store.save(new ModelSemantics(1, hash, "ao", "test", "", Map.of(),
+                Map.of(MorphChannel.EYE_SMILE, "笑い"), Map.of(), Map.of(), List.of(), null));
+        ModelSemanticsRuntime.onSemanticsChanged(hash);
+        assertEquals(AO_REIMU_MORPHS.indexOf("笑い"), DigitalHumanMorphResolver.resolve(HANDLE_AO_REIMU).eyeSmile());
+        ModelSemanticsRuntime.unbindHandle(HANDLE_AO_REIMU);
+        ModelSemanticsRuntime.configureStore(null);
     }
 
     @Test

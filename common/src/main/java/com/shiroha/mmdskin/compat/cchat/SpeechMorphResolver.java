@@ -2,6 +2,8 @@ package com.shiroha.mmdskin.compat.cchat;
 
 import com.shiroha.mmdskin.expression.ExpressionMatchRule;
 import com.shiroha.mmdskin.expression.ModelMorphCatalog;
+import com.shiroha.mmdskin.semantics.MorphChannel;
+import com.shiroha.mmdskin.semantics.ModelSemanticsRuntime;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -24,6 +26,7 @@ import java.util.concurrent.ConcurrentHashMap;
  */
 public final class SpeechMorphResolver {
     private static final Map<Long, ResolvedMorphs> CACHE = new ConcurrentHashMap<>();
+    private static final ThreadLocal<Map<ExpressionMatchRule, Integer>> SEMANTIC_INDICES = ThreadLocal.withInitial(Map::of);
 
     // --- 1. Mouth Lip-Sync Vowels ---
     private static final ExpressionMatchRule RULE_A = ExpressionMatchRule.of(
@@ -242,11 +245,28 @@ public final class SpeechMorphResolver {
     private SpeechMorphResolver() {}
 
     public static ResolvedMorphs resolve(long modelHandle) {
-        return CACHE.computeIfAbsent(modelHandle, handle -> resolveFromCatalog(ModelMorphCatalog.getOrCreate(handle)));
+        return CACHE.computeIfAbsent(modelHandle, handle -> {
+            var semantics = ModelSemanticsRuntime.semanticsForHandle(handle);
+            return resolveFromCatalog(ModelMorphCatalog.getOrCreate(handle), semantics == null ? Map.of() : semantics.mergedMorphs());
+        });
     }
 
     public static ResolvedMorphs resolveFromCatalog(ModelMorphCatalog catalog) {
-        List<Integer> used = new ArrayList<>(40);
+        return resolveFromCatalog(catalog, Map.of());
+    }
+
+    public static ResolvedMorphs resolveFromCatalog(ModelMorphCatalog catalog, Map<MorphChannel, String> semanticMorphs) {
+        Map<ExpressionMatchRule, Integer> assigned = new java.util.IdentityHashMap<>();
+        List<Integer> reserved = new ArrayList<>(40);
+        for (var entry : semanticMorphs.entrySet()) {
+            ExpressionMatchRule rule = ruleFor(entry.getKey()); int index = catalog.findExactIndex(entry.getValue());
+            if (rule != null && index >= 0 && !reserved.contains(index)) { assigned.put(rule, index); reserved.add(index); }
+        }
+        SEMANTIC_INDICES.set(assigned);
+        try { return resolveHeuristics(catalog, reserved); } finally { SEMANTIC_INDICES.remove(); }
+    }
+
+    private static ResolvedMorphs resolveHeuristics(ModelMorphCatalog catalog, List<Integer> used) {
 
         // 1. Reserve lip-sync vowels first so expression morphs never hijack A/I/U/E/O
         int a = findAndReserve(catalog, RULE_A, used);
@@ -327,10 +347,24 @@ public final class SpeechMorphResolver {
     }
 
     private static int findAndReserve(ModelMorphCatalog catalog, ExpressionMatchRule rule, List<Integer> excluded) {
+        Integer semantic = SEMANTIC_INDICES.get().get(rule);
+        if (semantic != null) { if (!excluded.contains(semantic)) excluded.add(semantic); return semantic; }
         int idx = catalog.findBest(rule, excluded);
         if (idx >= 0) {
             excluded.add(idx);
         }
         return idx;
+    }
+
+    private static ExpressionMatchRule ruleFor(MorphChannel channel) {
+        return switch (channel) {
+            case VOWEL_A -> RULE_A; case VOWEL_I -> RULE_I; case VOWEL_U -> RULE_U; case VOWEL_E -> RULE_E; case VOWEL_O -> RULE_O;
+            case MOUTH_SMILE -> RULE_MOUTH_SMILE; case MOUTH_SMILE_L -> RULE_MOUTH_SMILE_L; case MOUTH_SMILE_R -> RULE_MOUTH_SMILE_R; case MOUTH_FROWN -> RULE_MOUTH_FROWN; case MOUTH_CAT -> RULE_MOUTH_CAT;
+            case BROW_HAPPY -> RULE_BROW_HAPPY; case BROW_HAPPY_L -> RULE_BROW_HAPPY_L; case BROW_HAPPY_R -> RULE_BROW_HAPPY_R; case BROW_UP -> RULE_BROW_UP; case BROW_UP_L -> RULE_BROW_UP_L; case BROW_UP_R -> RULE_BROW_UP_R;
+            case BROW_DOWN -> RULE_BROW_DOWN; case BROW_DOWN_L -> RULE_BROW_DOWN_L; case BROW_DOWN_R -> RULE_BROW_DOWN_R; case BROW_ANGRY -> RULE_BROW_ANGRY; case BROW_ANGRY_L -> RULE_BROW_ANGRY_L; case BROW_ANGRY_R -> RULE_BROW_ANGRY_R; case BROW_SAD -> RULE_BROW_SAD; case BROW_SAD_L -> RULE_BROW_SAD_L; case BROW_SAD_R -> RULE_BROW_SAD_R;
+            case EYE_SMILE -> RULE_EYE_SMILE; case EYE_GENTLE -> RULE_EYE_GENTLE; case EYE_GENTLE_L -> RULE_EYE_GENTLE_L; case EYE_GENTLE_R -> RULE_EYE_GENTLE_R; case EYE_HALF -> RULE_EYE_HALF; case EYE_HALF_L -> RULE_EYE_HALF_L; case EYE_HALF_R -> RULE_EYE_HALF_R;
+            case EYE_SERIOUS -> RULE_EYE_SERIOUS; case EYE_SURPRISE -> RULE_EYE_SURPRISE; case EYE_SHY -> RULE_EYE_SHY; case EYE_WINK_L -> RULE_EYE_WINK_L; case EYE_WINK_R -> RULE_EYE_WINK_R; case PUPIL_SMALL -> RULE_PUPIL_SMALL; case BLUSH -> RULE_BLUSH; case PALE -> RULE_PALE;
+            default -> null;
+        };
     }
 }

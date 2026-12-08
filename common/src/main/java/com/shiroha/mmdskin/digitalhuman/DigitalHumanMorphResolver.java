@@ -3,6 +3,8 @@ package com.shiroha.mmdskin.digitalhuman;
 import com.shiroha.mmdskin.expression.ExpressionMatchRule;
 import com.shiroha.mmdskin.expression.ModelMorphCatalog;
 import com.shiroha.mmdskin.expression.ModelMorphCatalog.MorphEntry;
+import com.shiroha.mmdskin.semantics.MorphChannel;
+import com.shiroha.mmdskin.semantics.ModelSemanticsRuntime;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -21,6 +23,7 @@ import java.util.concurrent.ConcurrentHashMap;
  */
 public final class DigitalHumanMorphResolver {
     private static final Map<Long, ResolvedMorphs> CACHE = new ConcurrentHashMap<>();
+    private static final ThreadLocal<Map<ExpressionMatchRule, Integer>> SEMANTIC_INDICES = ThreadLocal.withInitial(Map::of);
 
     // --- 1. Mouth Vowels (5) ---
     private static final ExpressionMatchRule VOWEL_A = ExpressionMatchRule.of(
@@ -173,7 +176,10 @@ public final class DigitalHumanMorphResolver {
         if (modelHandle == 0L) {
             return ResolvedMorphs.EMPTY;
         }
-        return CACHE.computeIfAbsent(modelHandle, DigitalHumanMorphResolver::resolveFresh);
+        return CACHE.computeIfAbsent(modelHandle, handle -> {
+            var semantics = ModelSemanticsRuntime.semanticsForHandle(handle);
+            return resolveFromCatalog(ModelMorphCatalog.getOrCreate(handle), semantics == null ? Map.of() : semantics.mergedMorphs());
+        });
     }
 
     /** Looks up any raw PMX morph by exact or NFKC-normalized name (e.g. "星目", "ハイライト消し", "照れ"). */
@@ -208,8 +214,25 @@ public final class DigitalHumanMorphResolver {
     }
 
     private static ResolvedMorphs resolveFresh(long modelHandle) {
-        ModelMorphCatalog catalog = ModelMorphCatalog.getOrCreate(modelHandle);
-        List<Integer> claimed = new ArrayList<>();
+        return resolveFromCatalog(ModelMorphCatalog.getOrCreate(modelHandle), Map.of());
+    }
+
+    public static ResolvedMorphs resolveFromCatalog(ModelMorphCatalog catalog, Map<MorphChannel, String> semanticMorphs) {
+        Map<ExpressionMatchRule, Integer> assigned = new java.util.IdentityHashMap<>();
+        List<Integer> reserved = new ArrayList<>();
+        for (var entry : semanticMorphs.entrySet()) {
+            ExpressionMatchRule rule = ruleFor(entry.getKey());
+            int index = catalog.findExactIndex(entry.getValue());
+            if (rule != null && index >= 0 && !reserved.contains(index)) { assigned.put(rule, index); reserved.add(index); }
+        }
+        SEMANTIC_INDICES.set(assigned);
+        try { return resolveHeuristics(catalog, reserved); }
+        finally { SEMANTIC_INDICES.remove(); }
+    }
+
+    public static ResolvedMorphs resolveFromCatalog(ModelMorphCatalog catalog) { return resolveFromCatalog(catalog, Map.of()); }
+
+    private static ResolvedMorphs resolveHeuristics(ModelMorphCatalog catalog, List<Integer> claimed) {
 
         int a = claim(catalog, VOWEL_A, claimed);
         int i = claim(catalog, VOWEL_I, claimed);
@@ -275,11 +298,25 @@ public final class DigitalHumanMorphResolver {
     }
 
     private static int claim(ModelMorphCatalog catalog, ExpressionMatchRule rule, List<Integer> claimed) {
+        Integer semantic = SEMANTIC_INDICES.get().get(rule);
+        if (semantic != null) { if (!claimed.contains(semantic)) claimed.add(semantic); return semantic; }
         int idx = catalog.findBest(rule, claimed);
         if (idx >= 0) {
             claimed.add(idx);
         }
         return idx;
+    }
+
+    private static ExpressionMatchRule ruleFor(MorphChannel channel) {
+        return switch (channel) {
+            case VOWEL_A -> VOWEL_A; case VOWEL_I -> VOWEL_I; case VOWEL_U -> VOWEL_U; case VOWEL_E -> VOWEL_E; case VOWEL_O -> VOWEL_O;
+            case MOUTH_SMILE -> MOUTH_SMILE; case MOUTH_GRIN -> MOUTH_GRIN; case MOUTH_CAT -> MOUTH_CAT; case MOUTH_FROWN -> MOUTH_FROWN; case MOUTH_POUT -> MOUTH_POUT; case MOUTH_SMILE_L -> MOUTH_SMILE_L; case MOUTH_SMILE_R -> MOUTH_SMILE_R;
+            case BROW_HAPPY -> BROW_HAPPY; case BROW_HAPPY_L -> BROW_HAPPY_L; case BROW_HAPPY_R -> BROW_HAPPY_R; case BROW_UP -> BROW_UP; case BROW_UP_L -> BROW_UP_L; case BROW_UP_R -> BROW_UP_R;
+            case BROW_DOWN -> BROW_DOWN; case BROW_DOWN_L -> BROW_DOWN_L; case BROW_DOWN_R -> BROW_DOWN_R; case BROW_ANGRY -> BROW_ANGRY; case BROW_ANGRY_L -> BROW_ANGRY_L; case BROW_ANGRY_R -> BROW_ANGRY_R; case BROW_SAD -> BROW_SAD; case BROW_SAD_L -> BROW_SAD_L; case BROW_SAD_R -> BROW_SAD_R;
+            case EYE_SMILE -> EYE_SMILE; case EYE_GENTLE -> EYE_GENTLE; case EYE_GENTLE_L -> EYE_GENTLE_L; case EYE_GENTLE_R -> EYE_GENTLE_R; case EYE_HALF -> EYE_HALF; case EYE_HALF_L -> EYE_HALF_L; case EYE_HALF_R -> EYE_HALF_R;
+            case EYE_SERIOUS -> EYE_SERIOUS; case EYE_SURPRISE -> EYE_SURPRISE; case EYE_SHY -> EYE_SHY; case EYE_WINK_L -> EYE_WINK_L; case EYE_WINK_R -> EYE_WINK_R; case PUPIL_SMALL -> PUPIL_SMALL;
+            case BLUSH -> BLUSH; case PALE -> PALE; case SWEAT -> SWEAT;
+        };
     }
 
     public record ResolvedMorphs(
