@@ -110,12 +110,17 @@ void mmdEvaluateSurface(vec3 packLight, vec3 packUp) {
             }
         }
     }
+    if (HasRainReference) {
+        normal = mmdSurfaceNormal(normal, mmdViewPosition, mmdRainData.xyz);
+        shadingNormal = mmdSurfaceNormal(shadingNormal, mmdViewPosition, mmdRainData.xyz);
+    }
     mmdResolvedShadingNormal = shadingNormal;
 
     // Drive both body and face from the same scene light direction so lighting stays cohesive.
     vec3 sceneLightDir = dot(packLight, packLight) > 0.001 ? normalize(packLight) : lightDir;
     mmdRmo = mmdReadRmo(mmdMaterialUv);
     mmdDetailNormal = mmdMappedNormal(normal, mmdViewPosition, mmdMaterialUv);
+    if (HasRainReference) mmdDetailNormal = mmdSurfaceNormal(mmdDetailNormal, mmdViewPosition, mmdRainData.xyz);
     mmdDetailOffset = mmdDetailNormal - normal;
     mmdPbrLight = sceneLightDir;
     mmdEnvironmentUp = packUp;

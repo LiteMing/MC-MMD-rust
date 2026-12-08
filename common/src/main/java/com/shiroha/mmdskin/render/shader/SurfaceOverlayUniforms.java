@@ -9,7 +9,7 @@ import static org.lwjgl.opengl.GL33C.*;
 final class SurfaceOverlayUniforms {
     private final int count;
     private final int[] center = new int[SurfaceOverlayApi.LIMIT], shape = new int[SurfaceOverlayApi.LIMIT],
-            paint = new int[SurfaceOverlayApi.LIMIT];
+            paint = new int[SurfaceOverlayApi.LIMIT], detail = new int[SurfaceOverlayApi.LIMIT];
     private List<SurfaceOverlayApi.Patch> patches = List.of();
     private final int strokeCount;
     private final int[] starts = new int[SurfaceWeatherMaskApi.LIMIT];
@@ -33,6 +33,7 @@ final class SurfaceOverlayUniforms {
             center[i] = glGetUniformLocation(program,"mmdPatchCenter["+i+"]");
             shape[i] = glGetUniformLocation(program,"mmdPatchShape["+i+"]");
             paint[i] = glGetUniformLocation(program,"mmdPatchPaint["+i+"]");
+            detail[i] = glGetUniformLocation(program,"mmdPatchDetail["+i+"]");
         }
     }
 
@@ -53,6 +54,7 @@ final class SurfaceOverlayUniforms {
             glUniform4f(shape[n],1/p.rx(),1/p.ry(),1/p.rz(),p.grain());
             glUniform4f(paint[n],((p.rgb() >> 16) & 255)/255f,((p.rgb() >> 8) & 255)/255f,
                     (p.rgb() & 255)/255f,(p.seed() & 1023));
+            glUniform4f(detail[n],p.normalStrength(),p.solidColor() ? 1f : 0f,0,0);
             n++;
         }
         bindWeather(materialIndex);

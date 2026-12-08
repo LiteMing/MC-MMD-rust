@@ -13,24 +13,32 @@ class SurfaceCutoutShaderTest {
 
     @Test
     void injectsTheSameCutoutInTheToonBodyOutlineAndIrisMaterial() {
-        String body = verify("toon_main_body.frag.glsl", 877);
-        String outline = verify("toon_outline_body.frag.glsl", 254);
-        String iris = verify("iris_entity_material.glsl", 870);
-        String shadow = verify("iris_entity_shadow_cutout.glsl", 241);
+        String body = verify("toon_main_body.frag.glsl", 941, true);
+        String outline = verify("toon_outline_body.frag.glsl", 254, false);
+        String iris = verify("iris_entity_material.glsl", 934, true);
+        String shadow = verify("iris_entity_shadow_cutout.glsl", 241, false);
         assertTrue(body.contains("if (mmdSurfaceCutout(rainAnchor, texColor.rgb)) discard;"));
+        assertTrue(body.contains("mmdSurfaceNormal(shadingNormal, viewPos, rainAnchor)"));
         assertTrue(outline.contains("mmdSurfaceCutout(rainAnchor, edge)) discard;"));
         assertTrue(SurfaceShaderSource.load("toon_outline_body.vert.glsl").contains("rainAnchor = RainReference;"));
         assertTrue(iris.contains("mmdSurfaceCutout(mmdRainData.xyz, edge.rgb)) discard;"));
         assertTrue(iris.contains("mmdSurfaceCutout(mmdRainData.xyz, color.rgb)) discard;"));
+        assertTrue(iris.contains("mmdSurfaceNormal(shadingNormal, mmdViewPosition, mmdRainData.xyz)"));
         assertTrue(shadow.contains("mmdSurfaceCutout(mmdShadowRest, albedo)) discard;"));
     }
 
-    private static String verify(String resource, int expectedComponents) {
+    private static String verify(String resource, int expectedComponents, boolean overlay) {
         String source = SurfaceShaderSource.load(resource);
         assertFalse(MARKER.matcher(source).find(), resource);
         assertEquals(1, source.split("bool mmdSurfaceCutout", -1).length - 1);
         assertEquals(1, source.split("float mmdPatchNoise", -1).length - 1);
         assertTrue(source.contains("uniform int mmdCutoutCount;"));
+        if (overlay) {
+            assertTrue(source.contains("uniform vec4 mmdPatchDetail[" + SurfaceOverlayApi.LIMIT + "]"), resource);
+            assertTrue(source.contains("vec3 mmdSurfaceNormal("));
+        } else {
+            assertFalse(source.contains("uniform vec4 mmdPatchDetail[" + SurfaceOverlayApi.LIMIT + "]"), resource);
+        }
         for (String uniform : new String[]{"mmdCutoutCenter", "mmdCutoutShape", "mmdCutoutEdge"}) {
             assertTrue(source.contains(uniform + "[" + SurfaceCutoutApi.LIMIT + "]"));
         }

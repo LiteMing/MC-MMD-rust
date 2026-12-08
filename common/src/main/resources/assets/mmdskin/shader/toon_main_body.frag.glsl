@@ -86,7 +86,7 @@ void main() {
     vec3 normal = normalize(viewNormal);
     if (!gl_FrontFacing) normal = -normal;
 
-    vec3 detailNormal = mmdMappedNormal(normal, viewPos, texCoord0);
+    vec3 detailNormal;
     vec3 rmo = mmdReadRmo(texCoord0);
     vec3 viewDir = normalize(-viewPos);
     vec3 lightDir = normalize(viewLightDir);
@@ -123,6 +123,12 @@ void main() {
             }
         }
     }
+    if (HasRainReference) {
+        normal = mmdSurfaceNormal(normal, viewPos, rainAnchor);
+        shadingNormal = mmdSurfaceNormal(shadingNormal, viewPos, rainAnchor);
+    }
+    detailNormal = mmdMappedNormal(normal, viewPos, texCoord0);
+    if (HasRainReference) detailNormal = mmdSurfaceNormal(detailNormal, viewPos, rainAnchor);
 
     // Chart derivatives are evaluated before either alpha pass discards fragments.
     RainSurfaceState rain = evaluateRainSurface(normal, viewPos, rainAnchor, viewRainUp,

@@ -7,14 +7,22 @@ import java.util.Map;
 import java.util.WeakHashMap;
 import net.minecraft.world.entity.Entity;
 
-/** Client-side, entity- and model-scoped color patches in undeformed PMX space.
+/** Client-side, entity- and model-scoped color and surface-detail patches in undeformed PMX space.
  * Reusing a key replaces that patch. A zero fade duration keeps it until explicitly cleared.
- * Apply in ascending priority, then key order. Colors are 0xRRGGBB; grain and opacity are 0..1. */
+ * Apply in ascending priority, then key order. Colors are 0xRRGGBB; grain, opacity, and normal strength are 0..1. */
 public final class SurfaceOverlayApi {
     public static final int LIMIT = 16;
     public record Patch(String model, String key, String material, int priority, float x, float y, float z,
                         float rx, float ry, float rz, int rgb, float opacity, float grain, int seed,
-                        long fadeStart, int fadeTicks) {
+                        long fadeStart, int fadeTicks, float normalStrength, boolean solidColor) {
+        /** Backwards-compatible constructor for callers that only need a color overlay. */
+        public Patch(String model, String key, String material, int priority, float x, float y, float z,
+                     float rx, float ry, float rz, int rgb, float opacity, float grain, int seed,
+                     long fadeStart, int fadeTicks) {
+            this(model, key, material, priority, x, y, z, rx, ry, rz, rgb, opacity, grain, seed,
+                    fadeStart, fadeTicks, 0, false);
+        }
+
         public float strength(long tick) {
             if (fadeTicks == 0 || tick <= fadeStart) return opacity;
             return opacity * Math.max(0f, 1f - (tick - fadeStart) / (float) fadeTicks);
@@ -27,17 +35,32 @@ public final class SurfaceOverlayApi {
     public static boolean put(Entity entity, String model, String key, String material, int priority,
                               float x, float y, float z, float rx, float ry, float rz,
                               int rgb, float opacity, float grain, int seed, int holdTicks, int fadeTicks) {
-        if (entity == null || !entity.level().isClientSide || entity.isRemoved() || model == null || model.isBlank()
+        return putDetailed(entity, model, key, material, priority, x, y, z, rx, ry, rz,
+                rgb, opacity, grain, seed, holdTicks, fadeTicks, 0, false);
+    }
+
+    /** Adds a local color overlay with procedural raised surface detail, suitable for cloth or bandages. */
+    public static boolean putDetailed(Entity entity, String model, String key, String material, int priority,
+                                      float x, float y, float z, float rx, float ry, float rz,
+                                      int rgb, float opacity, float grain, int seed, int holdTicks, int fadeTicks,
+                                      float normalStrength, boolean solidColor) {
+        if (entity == null || !entity.level().isClientSide() || entity.isRemoved() || model == null || model.isBlank()
                 || key == null || key.isBlank() || material == null || material.isBlank()
                 || !Float.isFinite(x) || !Float.isFinite(y) || !Float.isFinite(z)
                 || !radius(rx) || !radius(ry) || !radius(rz) || !(opacity >= 0 && opacity <= 1)
-                || !(grain >= 0 && grain <= 1) || holdTicks < 0 || fadeTicks < 0) return false;
+                || !(grain >= 0 && grain <= 1) || !(normalStrength >= 0 && normalStrength <= 1)
+                || !Float.isFinite(normalStrength) || holdTicks < 0 || fadeTicks < 0) return false;
         long now = entity.level().getGameTime();
-        var patch = new Patch(model,key,material,priority,x,y,z,rx,ry,rz,rgb,opacity,grain,seed,now+holdTicks,fadeTicks);
+        var patch = new Patch(model,key,material,priority,x,y,z,rx,ry,rz,rgb,opacity,grain,seed,
+                now+holdTicks,fadeTicks,normalStrength,solidColor);
         synchronized (patches) {
             var next = new ArrayList<>(patches.getOrDefault(entity,List.of()));
             next.removeIf(p -> p.strength(now) <= 0 || (p.key().equals(key) && p.model().equals(model)));
-            if (next.size() >= LIMIT) return false;
+            if (opacity > 0 && next.size() >= LIMIT) {
+                next.sort(order);
+                if (next.get(0).priority() >= priority) return false;
+                next.remove(0);
+            }
             if (opacity > 0) next.add(patch);
             next.sort(order);
             if (next.isEmpty()) patches.remove(entity);
