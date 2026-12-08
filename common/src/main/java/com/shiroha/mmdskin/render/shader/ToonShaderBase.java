@@ -1,10 +1,10 @@
 package com.shiroha.mmdskin.render.shader;
 
 import com.mojang.blaze3d.systems.RenderSystem;
-import com.shiroha.mmdskin.api.SurfaceOverlayApi;
 import com.shiroha.mmdskin.api.SurfaceCutoutApi;
 import com.shiroha.mmdskin.api.SurfaceWeatherMaskApi;
 import net.minecraft.world.entity.Entity;
+import java.util.UUID;
 import com.shiroha.mmdskin.config.ConfigManager;
 import com.shiroha.mmdskin.config.ToonStyle;
 import org.joml.Matrix3f;
@@ -178,7 +178,10 @@ public abstract class ToonShaderBase {
         rainUpLocation = GL46C.glGetUniformLocation(mainProgram, "RainUp");
         environmentUpLocation = GL46C.glGetUniformLocation(mainProgram, "EnvironmentUp");
         faceShadingLocation = GL46C.glGetUniformLocation(mainProgram, "FaceShading");
-        overlays = new SurfaceOverlayUniforms(mainProgram);
+        weatherMasks = new SurfaceWeatherMaskUniforms(mainProgram);
+        surfaceCanvasSampler = GL46C.glGetUniformLocation(mainProgram, "mmdSurfaceCanvas");
+        surfaceCanvasFlags = GL46C.glGetUniformLocation(mainProgram, "mmdSurfaceCanvasFlags");
+        if (surfaceCanvasSampler >= 0) GL46C.glUniform1i(surfaceCanvasSampler, SurfaceCanvasBindings.TOON_TEXTURE_UNIT);
         mainCutouts = new SurfaceCutoutUniforms(mainProgram);
         outlineCutouts = new SurfaceCutoutUniforms(outlineProgram);
         outlineRainReferenceLocation = GL46C.glGetUniformLocation(outlineProgram, "HasRainReference");
@@ -265,21 +268,26 @@ public abstract class ToonShaderBase {
         return sampleRainAtlas ? rainAtlas : null;
     }
 
-    private SurfaceOverlayUniforms overlays;
+    private SurfaceWeatherMaskUniforms weatherMasks;
+    private int surfaceCanvasSampler, surfaceCanvasFlags;
+    private UUID canvasEntity;
+    private String canvasModel;
     private SurfaceCutoutUniforms mainCutouts;
     private SurfaceCutoutUniforms outlineCutouts;
     private int outlineRainReferenceLocation;
 
-    public void selectSurfaceOverlays(Entity entity, String model) {
+    public void selectSurfaceWeatherMasks(Entity entity, String model) {
         var cutouts = SurfaceCutoutApi.forDraw(entity);
         mainCutouts.select(cutouts, model);
         outlineCutouts.select(cutouts, model);
-        overlays.select(SurfaceOverlayApi.forDraw(entity), SurfaceWeatherMaskApi.forDraw(entity, model),
-                model, entity == null ? 0 : entity.level().getGameTime());
+        weatherMasks.select(SurfaceWeatherMaskApi.forDraw(entity, model));
+        canvasEntity = entity == null ? null : entity.getUUID();
+        canvasModel = model;
     }
 
     public void bindMaterial(ModelMaterial material, float alpha) {
-        overlays.bind(material.name, material.materialIndex);
+        SurfaceCanvasBindings.bind(canvasEntity, canvasModel, surfaceCanvasSampler, surfaceCanvasFlags);
+        weatherMasks.bind(material.materialIndex);
         mainCutouts.bind(material.name);
         GL46C.glUniform1i(faceShadingLocation, material.faceShading());
         GL46C.glUniform1i(materialNoRainLocation, material.noRain ? 1 : 0);
@@ -349,6 +357,11 @@ public abstract class ToonShaderBase {
 
     public void setTranslucentPass(boolean translucent) {
         GL46C.glUniform1i(translucentPassLocation, translucent ? 1 : 0);
+    }
+
+    public void restoreSurfaceCanvas() { SurfaceCanvasBindings.restore(); }
+    public void bindSurfaceCanvas(UUID entity, String model) {
+        SurfaceCanvasBindings.bind(entity, model, surfaceCanvasSampler, surfaceCanvasFlags);
     }
 
     public void setFaceDecalPass() {

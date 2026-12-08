@@ -4,6 +4,8 @@ import com.shiroha.mmdskin.MmdSkin;
 import com.shiroha.mmdskin.api.DigitalHumanApi;
 import com.shiroha.mmdskin.api.ModelStateApi;
 import com.shiroha.mmdskin.api.BodyMorphTransitionApi;
+import com.shiroha.mmdskin.api.SurfaceCanvasApi;
+import com.shiroha.mmdskin.render.shader.SurfaceCanvasClient;
 import com.shiroha.mmdskin.render.pipeline.BodyMorphTransitionClient;
 import com.shiroha.mmdskin.digitalhuman.DigitalHumanAction;
 import com.shiroha.mmdskin.digitalhuman.DigitalHumanClientController;
@@ -39,6 +41,7 @@ public final class ModelStateNetwork {
     public static final ResourceLocation BIND_REQUEST_CHANNEL = new ResourceLocation(MmdSkin.MOD_ID, "model_state_bind_request");
 
     private static final ResourceLocation BODY_MORPHS = new ResourceLocation(MmdSkin.MOD_ID, "body_morphs_v6");
+    private static final ResourceLocation SURFACE_CANVAS = new ResourceLocation(MmdSkin.MOD_ID, "surface_canvas_v1");
 
     private ModelStateNetwork() {}
 
@@ -47,6 +50,7 @@ public final class ModelStateNetwork {
         ModelStateApi.bindTransport(ModelStateNetwork::broadcast);
         DigitalHumanApi.bindTransport(ModelStateNetwork::broadcastDigitalHuman);
         BodyMorphTransitionApi.bindTransport(ModelStateNetwork::broadcastBodyMorphs);
+        SurfaceCanvasApi.bindTransport(ModelStateNetwork::broadcastSurfaceCanvas);
         ServerPlayNetworking.registerGlobalReceiver(BIND_REQUEST_CHANNEL, (server, player, handler, buf, responseSender) -> {
             int entityId = buf.readInt();
             UUID entityUuid = buf.readUUID();
@@ -72,6 +76,8 @@ public final class ModelStateNetwork {
                     sendDigitalHuman(player, action);
                 }
                 syncBodyMorphs(player, living);
+                for (String model : SurfaceCanvasApi.models(living)) sendSurfaceCanvas(player, living, new SurfaceCanvasApi.Update(
+                        SurfaceCanvasApi.Update.FULL_SYNC, model, "*", SurfaceCanvasApi.snapshot(living, model), 0,0,0,0,0));
             }
         });
 
@@ -92,6 +98,11 @@ public final class ModelStateNetwork {
         ClientPlayNetworking.registerGlobalReceiver(BODY_MORPHS, (client, handler, buf, responseSender) -> {
             var snapshot = BodyMorphTransitionApi.Snapshot.read(buf);
             client.execute(() -> BodyMorphTransitionClient.receive(snapshot));
+        });
+        ClientPlayNetworking.registerGlobalReceiver(SURFACE_CANVAS, (client, handler, buf, responseSender) -> {
+            int kind=buf.readVarInt(); UUID entity=buf.readUUID(); String model=buf.readUtf(256);
+            net.minecraft.nbt.CompoundTag snapshot=buf.readNbt();
+            client.execute(() -> SurfaceCanvasClient.receive(entity,model,snapshot));
         });
         EntityModelBindingRequestService.setSender(ModelStateNetwork::sendEntityModelBindingRequest);
         ClientPlayNetworking.registerGlobalReceiver(CHANNEL, (client, handler, buf, responseSender) -> {
@@ -114,6 +125,7 @@ public final class ModelStateNetwork {
                 ScriptedModelStateClient.clear(living.getUUID());
                 NpcSpeechPresentationController.removeEntity(living.getUUID());
                 EyeTrackingHelper.removeEntity(living.getUUID());
+                SurfaceCanvasClient.remove(living.getUUID());
             }
         });
 
@@ -121,7 +133,19 @@ public final class ModelStateNetwork {
             ScriptedModelStateClient.clear();
             NpcSpeechPresentationController.clear();
             EyeTrackingHelper.clear();
+            SurfaceCanvasClient.clear();
         }));
+    }
+
+    private static void broadcastSurfaceCanvas(LivingEntity entity, SurfaceCanvasApi.Update update) {
+        for (ServerPlayer player : PlayerLookup.tracking(entity)) sendSurfaceCanvas(player,entity,update);
+        if (entity instanceof ServerPlayer player) sendSurfaceCanvas(player,entity,update);
+    }
+
+    private static void sendSurfaceCanvas(ServerPlayer player, LivingEntity entity, SurfaceCanvasApi.Update update) {
+        if (!ServerPlayNetworking.canSend(player, SURFACE_CANVAS)) return;
+        FriendlyByteBuf out=PacketByteBufs.create(); out.writeVarInt(update.kind()); out.writeUUID(entity.getUUID());
+        out.writeUtf(update.model(),256); out.writeNbt(update.snapshot()); ServerPlayNetworking.send(player,SURFACE_CANVAS,out);
     }
 
     private static boolean sendEntityModelBindingRequest(int entityId, UUID entityUuid, String modelName, boolean resetToDefault) {
@@ -154,6 +178,8 @@ public final class ModelStateNetwork {
         for (DigitalHumanAction action : DigitalHumanApi.snapshotForNewObserver(player)) {
             sendDigitalHuman(player, action);
         }
+        for (String model : SurfaceCanvasApi.models(player)) sendSurfaceCanvas(player, player,
+                new SurfaceCanvasApi.Update(SurfaceCanvasApi.Update.FULL_SYNC, model, "*", SurfaceCanvasApi.snapshot(player,model),0,0,0,0,0));
     }
 
     private static void syncBodyMorphs(ServerPlayer player, LivingEntity target) {

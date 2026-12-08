@@ -10,6 +10,7 @@ import com.shiroha.mmdskin.compat.cchat.NpcSpeechPresentationController;
 import com.shiroha.mmdskin.model.runtime.ScriptedModelStateClient;
 import com.shiroha.mmdskin.render.bootstrap.ClientRenderRuntime;
 import com.shiroha.mmdskin.render.pipeline.EyeTrackingHelper;
+import com.shiroha.mmdskin.render.shader.SurfaceCanvasClient;
 import net.minecraftforge.client.event.ClientPlayerNetworkEvent;
 import net.minecraftforge.client.event.RegisterClientCommandsEvent;
 import net.minecraft.commands.Commands;
@@ -66,6 +67,7 @@ public class MmdSkinForgeClient {
         MinecraftForge.EVENT_BUS.register(new MaidRenderEventHandler());
         MinecraftForge.EVENT_BUS.addListener((ClientPlayerNetworkEvent.LoggingOut e) -> {
             ScriptedModelStateClient.clear();
+            SurfaceCanvasClient.clear();
             NpcSpeechPresentationController.clear();
             EyeTrackingHelper.clear();
         });

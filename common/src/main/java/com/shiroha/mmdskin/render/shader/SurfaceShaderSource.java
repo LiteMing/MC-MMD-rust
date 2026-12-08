@@ -15,7 +15,7 @@ public final class SurfaceShaderSource {
         source = include(source, "MMD_RAIN_CLEARCOAT", "rain_clearcoat.glsl");
         source = include(source, "MMD_TOON_RAMP", "toon_ramp.glsl");
         source = include(source, "MMD_SURFACE_NOISE", "surface_noise.glsl");
-        source = include(source, "MMD_SURFACE_OVERLAY", "surface_overlay.glsl");
+        source = include(source, "MMD_SURFACE_CANVAS", "surface_canvas.glsl");
         source = include(source, "MMD_SURFACE_CUTOUT", "surface_cutout.glsl");
         return include(source, "MMD_PBR", "material_pbr.glsl");
     }

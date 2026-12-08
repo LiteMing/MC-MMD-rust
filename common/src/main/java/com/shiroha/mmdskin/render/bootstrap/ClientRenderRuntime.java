@@ -40,6 +40,7 @@ import com.shiroha.mmdskin.render.backend.RenderBackendRegistry;
 import com.shiroha.mmdskin.render.backend.gpu.GpuSkinningModelInstance;
 import com.shiroha.mmdskin.render.shader.IrisEntityMaterial;
 import com.shiroha.mmdskin.render.shader.SurfaceRain;
+import com.shiroha.mmdskin.render.shader.SurfaceCanvasClient;
 import com.shiroha.mmdskin.render.backend.opengl.OpenGlModelInstance;
 import com.shiroha.mmdskin.render.pipeline.LivingEntityModelStateHelper;
 import com.shiroha.mmdskin.render.port.RenderBackendSettingsPort;
@@ -93,6 +94,7 @@ public final class ClientRenderRuntime {
         GpuSkinningModelInstance.clearToonShader();
         OpenGlModelInstance.clearToonShader();
         SurfaceRain.clearShaders();
+        SurfaceCanvasClient.disposeTextures();
         ModelPartPicker.clear();
         EntityOutlineMask.clear();
         clearSurfaceCutoutGuide();

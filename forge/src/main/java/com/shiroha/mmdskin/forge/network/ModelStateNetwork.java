@@ -4,6 +4,8 @@ import com.shiroha.mmdskin.MmdSkin;
 import com.shiroha.mmdskin.api.DigitalHumanApi;
 import com.shiroha.mmdskin.api.ModelStateApi;
 import com.shiroha.mmdskin.api.BodyMorphTransitionApi;
+import com.shiroha.mmdskin.api.SurfaceCanvasApi;
+import com.shiroha.mmdskin.render.shader.SurfaceCanvasClient;
 import com.shiroha.mmdskin.render.pipeline.BodyMorphTransitionClient;
 import com.shiroha.mmdskin.digitalhuman.DigitalHumanAction;
 import com.shiroha.mmdskin.digitalhuman.DigitalHumanClientController;
@@ -36,6 +38,7 @@ public final class ModelStateNetwork {
     private static final String VERSION = "1";
     private static SimpleChannel channel;
     private static SimpleChannel bodyMorphs;
+    private static SimpleChannel surfaceCanvas;
     private static final java.util.Map<LivingEntity, java.util.Set<ServerPlayer>> BODY_OBSERVERS =
             new java.util.WeakHashMap<>();
 
@@ -60,10 +63,15 @@ public final class ModelStateNetwork {
                     context.enqueueWork(() -> BodyMorphTransitionClient.receive(snapshot));
                     context.setPacketHandled(true);
                 }, Optional.of(NetworkDirection.PLAY_TO_CLIENT));
+        surfaceCanvas = NetworkRegistry.newSimpleChannel(new ResourceLocation(MmdSkin.MOD_ID, "surface_canvas_v1"), () -> VERSION,
+                NetworkRegistry.acceptMissingOr(VERSION), NetworkRegistry.acceptMissingOr(VERSION));
+        surfaceCanvas.registerMessage(0, SurfaceCanvasPacket.class, SurfaceCanvasPacket::encode, SurfaceCanvasPacket::decode,
+                SurfaceCanvasPacket::handle, Optional.of(NetworkDirection.PLAY_TO_CLIENT));
         EntityModelBindingRequestService.setSender(ModelStateNetwork::sendEntityModelBindingRequest);
         ModelStateApi.bindTransport(ModelStateNetwork::broadcast);
         DigitalHumanApi.bindTransport(ModelStateNetwork::broadcastDigitalHuman);
         BodyMorphTransitionApi.bindTransport(ModelStateNetwork::broadcastBodyMorphs);
+        SurfaceCanvasApi.bindTransport(ModelStateNetwork::broadcastSurfaceCanvas);
         MinecraftForge.EVENT_BUS.addListener(ModelStateNetwork::entityJoined);
         MinecraftForge.EVENT_BUS.addListener(ModelStateNetwork::startTracking);
         MinecraftForge.EVENT_BUS.addListener(ModelStateNetwork::stopTracking);
@@ -93,6 +101,8 @@ public final class ModelStateNetwork {
                 BODY_OBSERVERS.computeIfAbsent(target, entity -> new java.util.HashSet<>()).add(player);
                 syncBodyMorphs(player, target);
             }
+            for (String model : SurfaceCanvasApi.models(target)) sendSurfaceCanvas(player,target,
+                    new SurfaceCanvasApi.Update(SurfaceCanvasApi.Update.FULL_SYNC,model,"*",SurfaceCanvasApi.snapshot(target,model),0,0,0,0,0));
         }
     }
 
@@ -109,6 +119,7 @@ public final class ModelStateNetwork {
         if (!(event.getEntity() instanceof LivingEntity entity)) return;
         if (event.getLevel().isClientSide()) {
             ScriptedModelStateClient.clear(entity.getUUID());
+            SurfaceCanvasClient.remove(entity.getUUID());
             NpcSpeechPresentationController.removeEntity(entity.getUUID());
             EyeTrackingHelper.removeEntity(entity.getUUID());
         } else {
@@ -149,6 +160,8 @@ public final class ModelStateNetwork {
         for (DigitalHumanAction action : DigitalHumanApi.snapshotForNewObserver(player)) {
             sendDigitalHuman(player, action);
         }
+        for (String model : SurfaceCanvasApi.models(player)) sendSurfaceCanvas(player,player,
+                new SurfaceCanvasApi.Update(SurfaceCanvasApi.Update.FULL_SYNC,model,"*",SurfaceCanvasApi.snapshot(player,model),0,0,0,0,0));
     }
 
     private static void syncBodyMorphs(ServerPlayer player, LivingEntity target) {
@@ -158,6 +171,23 @@ public final class ModelStateNetwork {
     private static void broadcastBodyMorphs(LivingEntity entity, BodyMorphTransitionApi.Snapshot snapshot) {
         for (var player : BODY_OBSERVERS.getOrDefault(entity, java.util.Set.of())) sendBodyMorphs(player, snapshot);
         if (entity instanceof ServerPlayer player) sendBodyMorphs(player, snapshot);
+    }
+
+    private static void broadcastSurfaceCanvas(LivingEntity entity, SurfaceCanvasApi.Update update) {
+        if (!(entity.level() instanceof ServerLevel level)) return;
+        SurfaceCanvasPacket packet = new SurfaceCanvasPacket(entity.getUUID(), update.model(), update.snapshot());
+        for (ServerPlayer observer : level.getChunkSource().chunkMap.getPlayers(entity.chunkPosition(), false))
+            sendSurfaceCanvas(observer, packet);
+        if (entity instanceof ServerPlayer player) sendSurfaceCanvas(player, packet);
+    }
+
+    private static void sendSurfaceCanvas(ServerPlayer player, LivingEntity entity, SurfaceCanvasApi.Update update) {
+        sendSurfaceCanvas(player, new SurfaceCanvasPacket(entity.getUUID(), update.model(), update.snapshot()));
+    }
+
+    private static void sendSurfaceCanvas(ServerPlayer player, SurfaceCanvasPacket packet) {
+        if (player.connection != null && surfaceCanvas.isRemotePresent(player.connection.connection))
+            surfaceCanvas.send(PacketDistributor.PLAYER.with(() -> player), packet);
     }
 
     private static void sendBodyMorphs(ServerPlayer player, BodyMorphTransitionApi.Snapshot snapshot) {
@@ -231,6 +261,17 @@ public final class ModelStateNetwork {
         void handle(Supplier<NetworkEvent.Context> context) {
             var ctx = context.get();
             ctx.enqueueWork(() -> DigitalHumanClientController.receiveAction(action));
+            ctx.setPacketHandled(true);
+        }
+    }
+
+    private record SurfaceCanvasPacket(UUID entity, String model, net.minecraft.nbt.CompoundTag snapshot) {
+        void encode(FriendlyByteBuf out) { out.writeUUID(entity); out.writeUtf(model, 256); out.writeNbt(snapshot); }
+        static SurfaceCanvasPacket decode(FriendlyByteBuf in) {
+            return new SurfaceCanvasPacket(in.readUUID(), in.readUtf(256), in.readNbt());
+        }
+        void handle(Supplier<NetworkEvent.Context> context) {
+            var ctx = context.get(); ctx.enqueueWork(() -> SurfaceCanvasClient.receive(entity, model, snapshot));
             ctx.setPacketHandled(true);
         }
     }

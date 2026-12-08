@@ -12,8 +12,8 @@ float mmdCutoutDistance(vec3 rest, int i) {
     float seed = floor(packedShape / 4096.0);
     float jagged = (packedShape - seed * 4096.0) / 4095.0;
     if (jagged > 0.0) {
-        float n = 0.65 * mmdPatchNoise(delta * 3.2 + seed)
-                + 0.35 * mmdPatchNoise(delta * 7.1 + seed * 1.37);
+        float n = 0.65 * mmdSurfaceNoise(delta * 3.2 + seed)
+                + 0.35 * mmdSurfaceNoise(delta * 7.1 + seed * 1.37);
         effectiveD += (n - 0.5) * jagged * 0.95;
     }
     return effectiveD;

@@ -79,7 +79,7 @@ float saturate(float value) {
 /* MMD_TOON_RAMP */
 /* MMD_PBR */
 /* MMD_SURFACE_NOISE */
-/* MMD_SURFACE_OVERLAY */
+/* MMD_SURFACE_CANVAS */
 /* MMD_SURFACE_CUTOUT */
 
 void main() {
@@ -124,12 +124,7 @@ void main() {
         }
     }
     vec3 baseNormal = normal;
-    if (HasRainReference) {
-        normal = mmdSurfaceNormal(normal, viewPos, rainAnchor);
-        shadingNormal = mmdSurfaceNormal(shadingNormal, viewPos, rainAnchor);
-    }
     detailNormal = mmdMappedNormal(baseNormal, viewPos, texCoord0);
-    if (HasRainReference) detailNormal = mmdSurfaceNormal(detailNormal, viewPos, rainAnchor);
 
     // Chart derivatives are evaluated before either alpha pass discards fragments.
     RainSurfaceState rain = evaluateRainSurface(normal, viewPos, rainAnchor, viewRainUp,
@@ -155,10 +150,10 @@ void main() {
     }
 
     if (HasRainReference) {
-        texColor.rgb = mmdSurfaceColor(texColor.rgb, rainAnchor);
         if (mmdSurfaceCutout(rainAnchor, texColor.rgb)) discard;
     }
     vec3 albedo = texColor.rgb * (PmxMaterial ? MaterialDiffuse : vec3(1.0));
+    albedo = mmdSurfaceCanvasColor(albedo, texCoord0, rainAnchor, FaceShading);
     vec4 emission = mmdReadEmission(diffuseUV, albedo);
     if (FaceShading == 0 && faceWeight > 0.0) {
         albedo *= mix(vec3(1.0), FaceColorMatch, faceWeight);

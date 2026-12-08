@@ -1,6 +1,5 @@
 package com.shiroha.mmdskin.render.backend.opengl;
 
-import com.shiroha.mmdskin.api.SurfaceOverlayApi;
 import com.shiroha.mmdskin.api.SurfaceCutoutApi;
 import com.shiroha.mmdskin.render.shader.ModelPartPicker;
 import com.shiroha.mmdskin.render.shader.MorphCenterOverlay;
@@ -19,6 +18,8 @@ import com.shiroha.mmdskin.render.shader.IrisEntityMaterial;
 import com.shiroha.mmdskin.render.shader.IrisShadowCutouts;
 import com.shiroha.mmdskin.render.shader.ToonShaderCpu;
 import com.shiroha.mmdskin.render.shader.SurfaceRain;
+import com.shiroha.mmdskin.render.shader.SurfaceCanvasClient;
+import com.shiroha.mmdskin.render.shader.SurfaceCanvasBindings;
 import com.shiroha.mmdskin.render.shader.ToonRenderHelper;
 import com.shiroha.mmdskin.render.shader.ToonMultisampleTarget;
 import com.shiroha.mmdskin.render.shader.ToonGlowBloom;
@@ -56,13 +57,15 @@ final class OpenGlModelRenderer {
 
         prepareMaterials(target);
 
-        boolean useToon = !IrisCompat.isIrisShaderActive() && initializeToonShaderIfNeeded(light.glowing()
+        boolean hasCanvas = SurfaceCanvasClient.hasCanvas(entityIn.getUUID(), target.surfaceModelId());
+        boolean useToon = !IrisCompat.isIrisShaderActive() && initializeToonShaderIfNeeded(hasCanvas || light.glowing()
                 || SurfaceCutoutApi.forDraw(entityIn).stream().anyMatch(patch -> patch.model().equals(target.surfaceModelId())));
         if (useToon) {
             long drawTimer = RenderPerformanceProfiler.get().startTimer();
             try {
                 renderToon(target, light, deliverStack, scene, entityIn, entityPitch, glideRotation);
             } finally {
+                SurfaceCanvasBindings.restore();
                 RenderPerformanceProfiler.get().endTimer(RenderPerformanceProfiler.SECTION_DRAW, drawTimer);
             }
             return;
@@ -72,6 +75,7 @@ final class OpenGlModelRenderer {
         try {
             renderStandard(target, minecraft, light, deliverStack, entityIn, scene, entityPitch, glideRotation);
         } finally {
+            SurfaceCanvasBindings.restore();
             RenderPerformanceProfiler.get().endTimer(RenderPerformanceProfiler.SECTION_DRAW, drawTimer);
         }
     }
@@ -198,13 +202,13 @@ final class OpenGlModelRenderer {
                         target.vertexCount, target.mats, target.subMeshDataBuf, target.subMeshCount, target.surfaceRain);
                 SurfaceRain water = updateRain(target, entity, scene, pitch, glideRotation);
                 var cameraFade = ToonRenderHelper.cameraFadeParams(target, entity, scene, target.modelViewMatBuff, 0, 0);
-                if (!SurfaceOverlayApi.forDraw(entity).isEmpty() || !SurfaceCutoutApi.forDraw(entity).isEmpty())
+                if (!SurfaceCutoutApi.forDraw(entity).isEmpty() || SurfaceCanvasClient.hasCanvas(entity.getUUID(), target.surfaceModelId()))
                     target.surfaceRain.ensureReferenceBuffer(target.nativeBackendPort(), target.nativeModelHandle(), target.vertexCount, 0);
-                irisMaterial.selectSurfaceOverlays(entity, target.surfaceModelId());
+                irisMaterial.selectSurfaceWeatherMasks(entity, target.surfaceModelId());
                 irisMaterial.begin(target.modelViewMatBuff, target.projMatBuff, target.light0Direction,
                         target.surfaceRain.referenceBuffer(), water, cameraFade, target.nativeModelHandle(), target.getNativeUpdateRevision(), light.statusLight(), light.glowing());
             }
-            drawSubMeshes(target, minecraft, irisMaterial, shadowCutouts);
+            drawSubMeshes(target, minecraft, irisMaterial, shadowCutouts, entity);
         } finally {
             if (irisMaterial != null) irisMaterial.end();
             if (shadowCutouts != null) shadowCutouts.end();
@@ -452,7 +456,7 @@ final class OpenGlModelRenderer {
     }
 
     private static void drawSubMeshes(OpenGlModelInstance target, Minecraft minecraft, IrisEntityMaterial irisMaterial,
-                                      IrisShadowCutouts shadowCutouts) {
+                                      IrisShadowCutouts shadowCutouts, Entity entity) {
         int missingTextureId = minecraft.getTextureManager()
                 .getTexture(TextureManager.INTENTIONAL_MISSING_TEXTURE)
                 .getId();
@@ -464,7 +468,8 @@ final class OpenGlModelRenderer {
         }
         SubMeshDrawHelper.MaterialBinder binder = null;
         if (shadowCutouts != null) binder = (id, alpha) -> shadowCutouts.bind(target.mats[id].name);
-        if (irisMaterial != null) binder = (id, alpha) -> irisMaterial.bindMaterial(target.mats[id], alpha);
+        if (irisMaterial != null) binder = (id, alpha) -> { irisMaterial.bindMaterial(target.mats[id], alpha); SurfaceCanvasBindings.bind(entity.getUUID(), target.surfaceModelId(), irisMaterial.canvasTextureUnit(), irisMaterial.canvasSamplerLocation(), irisMaterial.canvasFlagsLocation()); };
+        else binder = (id, alpha) -> OpenGlModelInstance.toonShaderCpu.bindSurfaceCanvas(entity.getUUID(), target.surfaceModelId());
         if (irisMaterial != null) {
             SubMeshDrawHelper.drawFaceLayers(target.mats, target.subMeshDataBuf, target.subMeshCount,
                     target.indexElementSize, target.indexType, textures, target::effectiveMaterialAlpha, binder, null, binder);
@@ -530,9 +535,9 @@ final class OpenGlModelRenderer {
         ToonRenderHelper.resolveNeckFaceBlend(target, target.nativeBackendPort(), target.nativeModelHandle(),
                 target.vertexCount, target.mats, target.subMeshDataBuf, target.subMeshCount, target.surfaceRain);
         SurfaceRain water = updateRain(target, entity, scene, pitch, glideRotation);
-        if (!SurfaceOverlayApi.forDraw(entity).isEmpty() || !SurfaceCutoutApi.forDraw(entity).isEmpty())
+        if (!SurfaceCutoutApi.forDraw(entity).isEmpty() || SurfaceCanvasClient.hasCanvas(entity.getUUID(), target.surfaceModelId()))
             target.surfaceRain.ensureReferenceBuffer(target.nativeBackendPort(), target.nativeModelHandle(), target.vertexCount, 0);
-        OpenGlModelInstance.toonShaderCpu.selectSurfaceOverlays(entity, target.surfaceModelId());
+        OpenGlModelInstance.toonShaderCpu.selectSurfaceWeatherMasks(entity, target.surfaceModelId());
         boolean outline = !light.glowing() && ConfigManager.isToonRenderingEnabled()
                 && OpenGlModelInstance.toonConfig.isOutlineEnabled();
         var mainTarget = Minecraft.getInstance().getMainRenderTarget();

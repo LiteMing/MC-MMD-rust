@@ -32,8 +32,9 @@ Set `enablePrivateModelRelay=true` in `<world>/serverconfig/mmdskin-relay.proper
 
 ## Local surface color
 
-Client scripts can call `SurfaceOverlayApi.put(entity, model, key, material, priority, x, y, z, rx, ry, rz, rgb, opacity, grain, seed, holdTicks, fadeTicks)`. Use the effective model ID and the PMX material name from the pick. The center comes from `ModelSurface.restPosition()` and radii use undeformed PMX units. Rest positions can be absent when reference geometry is unavailable.
+Server scripts can call `SurfaceCanvasApi.stampPaint(entity, model, material, brush, ax, ay, az, bx, by, bz, radius, strength, rgb, seed)`. Use the effective model ID and the PMX material name from the pick. Coordinates and radius use undeformed PMX units.
 
 Each patch multiplies the sampled texture color inside a soft ellipsoid before lighting and weather shading. Opacity and grain range from 0 to 1. The seed fixes the grain pattern to the skin. A zero fade duration keeps the patch until cleared. Reusing the same key on the same entity and model updates it. `clear(entity, model, key)` removes one patch. The limit is 16 live patches per entity, ordered by ascending priority and then key. The call returns false when a new patch exceeds this limit or the input is invalid.
 
 The Toon and patched Iris material passes draw overlays. Scripts own persistence and synchronization with other clients.
+

@@ -8,7 +8,7 @@ import java.util.Map;
 import java.util.Set;
 import net.minecraft.world.entity.Entity;
 
-/** Client-side cutouts in the same undeformed model space as {@link SurfaceOverlayApi}. */
+/** Client-side cutouts in the same undeformed model space as rest space. */
 public final class SurfaceCutoutApi {
     public static final int LIMIT = 24;
     private static final Map<Entity, List<Patch>> PATCHES = new MapMaker().weakKeys().makeMap();

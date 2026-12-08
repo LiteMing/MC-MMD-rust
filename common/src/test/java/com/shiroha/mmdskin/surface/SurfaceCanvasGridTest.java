@@ -1,0 +1,56 @@
+package com.shiroha.mmdskin.surface;
+
+import org.junit.jupiter.api.Test;
+import static org.junit.jupiter.api.Assertions.*;
+
+class SurfaceCanvasGridTest {
+    @Test void stampsThinShellCellsAndSurfaceEraseReachesEveryCell() {
+        SurfaceCanvasGrid grid = new SurfaceCanvasGrid();
+        grid.stamp("skin", 1, 0, 0, 1, 0, 2, 1, 0, .4, 1, 0, 7);
+        assertTrue(grid.coverage(1) > 0);
+        var result = grid.erase("skin", 1, 0, 0, 1, 0, 2, 1, 0, 0, 1, 8);
+        assertTrue(result.hitAny());
+        assertEquals(0, grid.coverage(1), .0001);
+        assertFalse(grid.hasContent());
+    }
+
+    @Test void ambientBandsCanBeWipedAndSnapBelowThreePercent() {
+        SurfaceCanvasGrid grid = new SurfaceCanvasGrid();
+        grid.deposit(0, 19, 1, true);
+        assertEquals(6, grid.ambientBands().length);
+        assertTrue(grid.coverage(1) > 0);
+        for (int i = 0; i < 10; i++) grid.erase("*", 1, 4, 0, 0, 0, 0, 19, 0, 0, .1, i);
+        for (float band : grid.ambientBands()) assertEquals(0, band, .0001);
+    }
+
+    @Test void mergesCollinearSegmentsAndEnforcesIndependentCaps() {
+        SurfaceCanvasGrid grid = new SurfaceCanvasGrid();
+        grid.stamp("skin", 1, 3, 0, 1, 0, .5, 1, 0, .2, 1, 0, 1);
+        grid.stamp("skin", 1, 3, .5, 1, 0, 1, 1, 0, .2, 1, 0, 2);
+        assertEquals(1, grid.strokes().size());
+        for (int i = 0; i < 140; i++) grid.stamp("skin", 2, 3, i * 3, 1, 0, i * 3 + .1, 1, 0, .1, 1, 0, i);
+        assertEquals(1, grid.strokes().stream().filter(s -> s.channel() == 1).count());
+        assertEquals(SurfaceCanvasGrid.BLOOD_CAP, grid.strokes().stream().filter(s -> s.channel() == 2).count());
+        for (int i = 0; i < 520; i++) grid.stamp("skin", 16, 3, i * 3, 2, 0, i * 3 + .1, 2, 0, .1, 1, i, i);
+        assertEquals(SurfaceCanvasGrid.PAINT_CAP, grid.strokes().stream().filter(s -> s.channel() == 16).count());
+    }
+
+    @Test void eraseReportsHitOnlyWhenAChannelHadContent() {
+        SurfaceCanvasGrid grid = new SurfaceCanvasGrid();
+        assertFalse(grid.erase("skin", 7, 0, 0, 0, 0, 0, 0, 0, .2, 1, 1).hitAny());
+        grid.stamp("skin", 2, 0, 0, 0, 0, 0, 0, 0, .4, 1, 0, 1);
+        assertTrue(grid.erase("skin", 2, 0, 0, 0, 0, 0, 0, 0, .2, 1, 2).hitAny());
+    }
+
+    @Test void serializesGridContentButNeverHeat() {
+        SurfaceCanvasGrid grid = new SurfaceCanvasGrid();
+        grid.deposit(0, 3, .5, true);
+        grid.stamp("skin", 16, 3, 0, 1, 0, .5, 1, 0, .2, .7, 0xFF0000, 42);
+        grid.setDecals(java.util.List.of(new Decal("skin", 1, 0, 1, 0, .1, .1, .1, 0x990000, .8, .2, 4)));
+        var restored = SurfaceCanvasGrid.load(grid.save());
+        assertArrayEquals(grid.ambientBands(), restored.ambientBands());
+        assertEquals(grid.strokes(), restored.strokes());
+        assertEquals(grid.decals(), restored.decals());
+    }
+}
+

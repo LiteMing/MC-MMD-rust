@@ -1,8 +1,8 @@
 package com.shiroha.mmdskin.render.shader;
 
-import com.shiroha.mmdskin.api.SurfaceOverlayApi;
 import com.shiroha.mmdskin.api.SurfaceCutoutApi;
 import com.shiroha.mmdskin.api.SurfaceWeatherMaskApi;
+import com.shiroha.mmdskin.render.shader.SurfaceCanvasBindings;
 import net.minecraft.world.entity.Entity;
 import com.shiroha.mmdskin.config.ConfigManager;
 import com.shiroha.mmdskin.config.ToonStyle;
@@ -43,12 +43,15 @@ public final class IrisEntityMaterial {
     private final Matrix3f headRotation = new Matrix3f();
     private final Matrix3f faceNormalMatrix = new Matrix3f();
     private final Vector3f transformed = new Vector3f();
-    private final int[] textureUnits = {-1, -1, -1, -1, -1, -1, -1};
+    private final int[] textureUnits = {-1, -1, -1, -1, -1, -1, -1, -1};
     private PbrTextureBindings pbrTextures;
     private final int[] savedTextures = new int[textureUnits.length];
     private final int[] savedSamplers = new int[textureUnits.length];
     private boolean unitsResolved, atlasBound, toonBound, referenceBound, waterBound;
     private int boundToonTexture;
+    private int canvasSampler, canvasFlags;
+    private java.util.UUID canvasEntity;
+    private String canvasModel;
 
     private IrisEntityMaterial(ShaderInstance shader) {
         program = shader.getId();
@@ -82,7 +85,9 @@ public final class IrisEntityMaterial {
         hasAtlas = location("HasRainAtlas");
         hasReference = location("HasRainReference");
         hasMesh = location("HasRainMesh");
-        overlays = new SurfaceOverlayUniforms(program);
+        canvasSampler = location("mmdSurfaceCanvas");
+        canvasFlags = location("mmdSurfaceCanvasFlags");
+        weatherMasks = new SurfaceWeatherMaskUniforms(program);
         cutouts = new SurfaceCutoutUniforms(program);
         noRain = location("MaterialNoRain");
         wetness = location("RainWetness");
@@ -249,17 +254,18 @@ public final class IrisEntityMaterial {
         return true;
     }
 
-    private SurfaceOverlayUniforms overlays;
+    private SurfaceWeatherMaskUniforms weatherMasks;
     private SurfaceCutoutUniforms cutouts;
 
-    public void selectSurfaceOverlays(Entity entity, String model) {
+    public void selectSurfaceWeatherMasks(Entity entity, String model) {
         cutouts.select(SurfaceCutoutApi.forDraw(entity), model);
-        overlays.select(SurfaceOverlayApi.forDraw(entity), SurfaceWeatherMaskApi.forDraw(entity, model),
-                model, entity == null ? 0 : entity.level().getGameTime());
+        weatherMasks.select(SurfaceWeatherMaskApi.forDraw(entity, model));
+        canvasEntity = entity == null ? null : entity.getUUID();
+        canvasModel = model;
     }
 
     public void bindMaterial(ModelMaterial material, float opacity) {
-        overlays.bind(material.name, material.materialIndex);
+        weatherMasks.bind(material.materialIndex);
         cutouts.bind(material.name);
         glUniform1i(shading, material.faceShading());
         glUniform1i(noRain, material.noRain ? 1 : 0);
@@ -303,6 +309,10 @@ public final class IrisEntityMaterial {
         else glUniform3f(diffuse, values[0], values[1], values[2]);
     }
 
+    public int canvasTextureUnit() { return textureUnits[7]; }
+    public int canvasSamplerLocation() { return canvasSampler; }
+    public int canvasFlagsLocation() { return canvasFlags; }
+
     public void end() {
         cutouts.clear();
         glUniform1i(enabled, 0);
@@ -320,6 +330,7 @@ public final class IrisEntityMaterial {
             glActiveTexture(active);
             atlasBound = toonBound = false;
         }
+        SurfaceCanvasBindings.restore(textureUnits[7]);
     }
 
     private void resolveTextureUnits() {
@@ -337,7 +348,8 @@ public final class IrisEntityMaterial {
                 for (int element = 0; element < size.get(0); element++) {
                     String sampler = base < 0 ? name : name.substring(0, base) + "[" + element + "]" + name.substring(base + 3);
                     int location = location(sampler);
-                    if (location < 0 || location == trailSampler || location == normalSampler || location == toonSampler) continue;
+                    if (location < 0 || location == trailSampler || location == normalSampler || location == toonSampler
+                            || location == canvasSampler) continue;
                     if (location == pbrTextures.normalSampler || location == pbrTextures.packedSampler
                             || location == pbrTextures.emissionSampler || location == pbrTextures.styleSampler) continue;
                     int unit = glGetUniformi(program, location);

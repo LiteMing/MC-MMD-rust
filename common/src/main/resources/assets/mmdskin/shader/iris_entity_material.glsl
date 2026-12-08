@@ -51,7 +51,7 @@ float mmdCelFactor = 1.0;
 /* MMD_TOON_RAMP */
 /* MMD_PBR */
 /* MMD_SURFACE_NOISE */
-/* MMD_SURFACE_OVERLAY */
+/* MMD_SURFACE_CANVAS */
 /* MMD_SURFACE_CUTOUT */
 
 float mmdBayerThreshold(ivec2 pixel) {
@@ -111,17 +111,12 @@ void mmdEvaluateSurface(vec3 packLight, vec3 packUp) {
         }
     }
     vec3 mmdBaseNormal = normal;
-    if (HasRainReference) {
-        normal = mmdSurfaceNormal(normal, mmdViewPosition, mmdRainData.xyz);
-        shadingNormal = mmdSurfaceNormal(shadingNormal, mmdViewPosition, mmdRainData.xyz);
-    }
     mmdResolvedShadingNormal = shadingNormal;
 
     // Drive both body and face from the same scene light direction so lighting stays cohesive.
     vec3 sceneLightDir = dot(packLight, packLight) > 0.001 ? normalize(packLight) : lightDir;
     mmdRmo = mmdReadRmo(mmdMaterialUv);
     mmdDetailNormal = mmdMappedNormal(mmdBaseNormal, mmdViewPosition, mmdMaterialUv);
-    if (HasRainReference) mmdDetailNormal = mmdSurfaceNormal(mmdDetailNormal, mmdViewPosition, mmdRainData.xyz);
     mmdDetailOffset = mmdDetailNormal - normal;
     mmdPbrLight = sceneLightDir;
     mmdEnvironmentUp = packUp;
@@ -308,9 +303,9 @@ vec4 mmdApplyMaterial(vec4 color) {
         color.a = coverage;
     }
     if (HasRainReference) {
-        color.rgb = mmdSurfaceColor(color.rgb, mmdRainData.xyz);
         if (mmdSurfaceCutout(mmdRainData.xyz, color.rgb)) discard;
     }
+    if (HasRainReference) color.rgb = mmdSurfaceCanvasColor(color.rgb, mmdMaterialUv, mmdRainData.xyz, mmdFaceShading);
     mmdEmission = mmdReadEmission(mmdMaterialUv, color.rgb * mmdDiffuse);
     if (mmdEntityGlowing) {
         vec3 albedo = clamp(color.rgb * mmdDiffuse, 0.0, 1.0);

@@ -1,0 +1,113 @@
+package com.shiroha.mmdskin.api;
+
+import com.google.gson.JsonArray;
+import com.google.gson.JsonElement;
+import com.google.gson.JsonParser;
+import com.shiroha.mmdskin.surface.Decal;
+import com.shiroha.mmdskin.surface.SurfaceCanvasGrid;
+import com.shiroha.mmdskin.surface.SurfaceCanvasSavedData;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.function.BiConsumer;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.entity.LivingEntity;
+
+/** Server-authoritative API for persistent rest-space surface canvases. */
+public final class SurfaceCanvasApi {
+    public static final int CHANNEL_DIRT=1, CHANNEL_BLOOD=2, CHANNEL_HEAT=4, CHANNEL_SOOT=8, CHANNEL_PAINT=16;
+    public static final int BRUSH_SOFT=0, BRUSH_SPLATTER=1, BRUSH_DRIP=2, BRUSH_PEN=3, BRUSH_SPONGE=4;
+    public static final int DECAL_CUT=1, DECAL_BRUISE=2, DECAL_BURN=3, DECAL_PUNCTURE=4, DECAL_BANDAGE=5;
+    private static BiConsumer<LivingEntity, Update> transport = (entity, update) -> {};
+
+    private SurfaceCanvasApi() {}
+
+    public static void bindTransport(BiConsumer<LivingEntity, Update> sender) { transport = sender == null ? (e,u) -> {} : sender; }
+
+    public static CompoundTag snapshot(LivingEntity entity, String model) {
+        return valid(entity, model, "*") ? SurfaceCanvasSavedData.get(entity.getServer()).snapshot(entity.getUUID(), model) : new CompoundTag();
+    }
+    public static List<String> models(LivingEntity entity) {
+        return valid(entity, "default", "*") ? SurfaceCanvasSavedData.get(entity.getServer()).models(entity.getUUID()) : List.of();
+    }
+
+    public static StrokeResult stampMask(LivingEntity entity,String model,String material,int channel,int brush,
+            double ax,double ay,double az,double bx,double by,double bz,double radius,double strength,int seed) {
+        if (!valid(entity,model,material) || channel == CHANNEL_HEAT) return empty();
+        var result = grid(entity,model,true).stamp(material,channel,brush,ax,ay,az,bx,by,bz,radius,strength,0,seed);
+        changed(entity,model,Update.STROKE); return convert(result);
+    }
+    public static StrokeResult eraseMask(LivingEntity entity,String model,String material,int channelMask,int brush,
+            double ax,double ay,double az,double bx,double by,double bz,double radius,double strength,int seed) {
+        if (!valid(entity,model,material)) return empty();
+        var result=grid(entity,model,true).erase(material,channelMask,brush,ax,ay,az,bx,by,bz,radius,strength,seed);
+        if(result.hitAny()) changed(entity,model,Update.STROKE); return convert(result);
+    }
+    public static StrokeResult stampPaint(LivingEntity entity,String model,String material,int brush,
+            double ax,double ay,double az,double bx,double by,double bz,double radius,double strength,int rgb,int seed) {
+        if(!valid(entity,model,material))return empty();
+        var result=grid(entity,model,true).stamp(material,CHANNEL_PAINT,brush,ax,ay,az,bx,by,bz,radius,strength,rgb,seed);
+        changed(entity,model,Update.STROKE); return convert(result);
+    }
+    public static StrokeResult depositAmbientDirt(LivingEntity entity,String model,double yMin,double yMax,double amount,int seed) {
+        if(!valid(entity,model,"*"))return empty(); var grid=grid(entity,model,true); grid.deposit(yMin,yMax,amount,false);
+        changed(entity,model,Update.STROKE); return new StrokeResult(true,0,0,0,grid.coverage(1),grid.coverage(2),grid.coverage(16));
+    }
+    public static StrokeResult setAmbientDirt(LivingEntity entity,String model,double yMin,double yMax,double amount,int seed) {
+        if(!valid(entity,model,"*"))return empty(); var grid=grid(entity,model,true); grid.deposit(yMin,yMax,amount,true);
+        changed(entity,model,Update.STROKE); return new StrokeResult(true,0,0,0,grid.coverage(1),grid.coverage(2),grid.coverage(16));
+    }
+    public static void setDecals(LivingEntity entity,String model,List<Decal> decals) {
+        if(!valid(entity,model,"*"))return; grid(entity,model,true).setDecals(decals == null ? List.of() : decals.stream().limit(24).toList());
+        changed(entity,model,Update.SET_DECALS);
+    }
+    public static void setDecalsJson(LivingEntity entity,String model,String decalsJson) {
+        ArrayList<Decal> decals=new ArrayList<>();
+        try {
+            JsonArray array=JsonParser.parseString(decalsJson).getAsJsonArray();
+            for(JsonElement element:array) { if(decals.size()>=24)break; var o=element.getAsJsonObject();
+                decals.add(new Decal(o.get("material").getAsString(),o.get("style").getAsInt(),o.get("x").getAsDouble(),
+                        o.get("y").getAsDouble(),o.get("z").getAsDouble(),o.get("rx").getAsDouble(),o.get("ry").getAsDouble(),
+                        o.get("rz").getAsDouble(),o.get("rgb").getAsInt(),o.get("opacity").getAsDouble(),
+                        o.get("jagged").getAsDouble(),o.get("seed").getAsInt()));
+            }
+        } catch (RuntimeException ignored) { return; }
+        setDecals(entity,model,decals);
+    }
+    public static void stampHeat(LivingEntity entity,String model,String material,double x,double y,double z,double radius,double strength) {
+        if(valid(entity,model,material)) transport.accept(entity,new Update(Update.HEAT,model,material,null,x,y,z,radius,strength));
+    }
+    public static void clearChannels(LivingEntity entity,String model,int channelMask) {
+        if(!valid(entity,model,"*"))return; var grid=grid(entity,model,false); if(grid==null)return;
+        grid.clear(channelMask); changed(entity,model,Update.CLEAR);
+    }
+    public static float channelCoverage(LivingEntity entity,String model,int channel) {
+        var grid=grid(entity,model,false); return grid==null?0:grid.coverage(channel);
+    }
+    public static float sampleChannel(LivingEntity entity,String model,int channel,double x,double y,double z,double radius) {
+        var grid=grid(entity,model,false); return grid==null?0:grid.sample(channel,x,y,z,radius);
+    }
+    public static boolean hasContent(LivingEntity entity,String model) { var g=grid(entity,model,false); return g!=null&&g.hasContent(); }
+
+    private static boolean valid(LivingEntity e,String model,String material) {
+        return e!=null&&!e.level().isClientSide()&&!e.isRemoved()&&e.level() instanceof ServerLevel
+                &&model!=null&&!model.isBlank()&&material!=null&&!material.isBlank();
+    }
+    private static SurfaceCanvasGrid grid(LivingEntity entity,String model,boolean create) {
+        if(!valid(entity,model,"*"))return null;
+        return SurfaceCanvasSavedData.get(entity.getServer()).grid(entity.getUUID(),model,create);
+    }
+    private static void changed(LivingEntity e,String model,int kind) {
+        SurfaceCanvasSavedData data=SurfaceCanvasSavedData.get(e.getServer()); data.setDirty();
+        transport.accept(e,new Update(kind,model,"*",data.snapshot(e.getUUID(),model),0,0,0,0,0));
+    }
+    private static StrokeResult convert(SurfaceCanvasGrid.StrokeResult r) {
+        return new StrokeResult(r.hitAny(),r.removedDirt(),r.removedBlood(),r.removedPaint(),r.dirtCoverage(),r.bloodCoverage(),r.paintCoverage());
+    }
+    private static StrokeResult empty() { return new StrokeResult(false,0,0,0,0,0,0); }
+    public record StrokeResult(boolean hitAny,float removedDirt,float removedBlood,float removedPaint,
+                               float dirtCoverage,float bloodCoverage,float paintCoverage) {}
+    public record Update(int kind,String model,String material,CompoundTag snapshot,double x,double y,double z,double radius,double strength) {
+        public static final int FULL_SYNC=0, STROKE=1, SET_DECALS=2, CLEAR=3, HEAT=4;
+    }
+}
