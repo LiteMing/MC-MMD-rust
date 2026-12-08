@@ -107,7 +107,6 @@ public final class BodyInteractionScreen extends CursorOnlyScreen implements Mod
     private GrabHit grab;
     private int morphIndex = -1;
     private float morphPreview = Float.NaN;
-    private boolean endMorphOnDraw;
     private String material = "", bone = "";
     private UUID checkedTarget;
     private int checkedTick;
@@ -626,7 +625,13 @@ public final class BodyInteractionScreen extends CursorOnlyScreen implements Mod
             cancelGesture();
         } else if (decision.status() == GestureStatus.ADMITTED) {
             manipulationAdmitted = true;
-            morph.retryPermission();
+            if (morphIndex >= 0) {
+                awaitingRelease = true;
+                decisionTimeout = minecraft.player.tickCount + 20;
+                send("release");
+            } else {
+                morph.retryPermission();
+            }
         } else if (awaitingRelease) {
             if (pulling) ModelGrabController.finishClay(handle);
             if (morphIndex >= 0 && Float.isFinite(morphPreview)) {
@@ -639,7 +644,6 @@ public final class BodyInteractionScreen extends CursorOnlyScreen implements Mod
 
     boolean knowsAltPolicy(long model) { return pullGuides.knowsPolicy(model); }
     boolean allowsAlt(long model, int morph) { return pullGuides.allowsAlt(model, morph); }
-    boolean allowsMorphPreview() { return manipulationAdmitted && !awaitingRelease; }
 
     public boolean allowsPullPreview() {
         if (awaitingRelease) return false;
@@ -724,17 +728,13 @@ public final class BodyInteractionScreen extends CursorOnlyScreen implements Mod
     public boolean observeDraw(long model) {
         if (model != handle || minecraft.player == null) return false;
         lastDraw = minecraft.player.tickCount;
-        return contact != null && !sliding() && manipulationAdmitted && !awaitingRelease
-                && (released || endMorphOnDraw || lastDraw != lastSend);
+        return morphIndex < 0 && contact != null && !sliding() && manipulationAdmitted && !awaitingRelease
+                && (released || lastDraw != lastSend);
     }
 
     public void sampleDraw(long model, int positions, int indexSize) {
         if (!observeDraw(model)) return;
-        if (morphIndex >= 0) {
-            float evaluated = NativeFunc.GetInst().GetMorphWeight(handle, morphIndex);
-            record("adjust", contact.morph(), contact.fromWeight(), evaluated, null);
-            if (endMorphOnDraw) { requestRelease(); return; }
-        } else if (surface != null) {
+        if (surface != null) {
             var p = surface.surface().samplePosition(surface.firstIndex(), indexSize, positions);
             if (p.isFinite()) record(contact.gesture(), "", 0, 0, new Point(p.x, p.y, p.z));
         }
@@ -759,20 +759,27 @@ public final class BodyInteractionScreen extends CursorOnlyScreen implements Mod
         surface = hit;
         return selection.modelName();
     }
-    void startMorph(String name, int index, float before) {
+    void previewMorph(int index, float weight) {
+        NativeFunc.GetInst().SetModelMorphDragPreview(handle, index, weight);
+    }
+
+    void clearMorphPreview() {
+        NativeFunc.GetInst().SetModelMorphDragPreview(handle, -1, 0);
+    }
+
+    void commitMorph(String name, int index, float before, float weight) {
+        if (selection == null || minecraft.player == null || morphIndex >= 0) return;
         morphIndex = index;
-        record("adjust",clean(name,128),before,before,null);
-    }
-
-    void previewMorph(float weight) {
         morphPreview = weight;
-        NativeFunc.GetInst().SetModelMorphDragPreview(handle, morphIndex, weight);
-    }
-
-    void releaseMorph() {
-        if (morphIndex < 0) return;
-        if (manipulationAdmitted) endMorphOnDraw = true;
-        else endContact();
+        Point rest = surface == null || surface.restPosition() == null ? null
+                : new Point((float)surface.restPosition().x, (float)surface.restPosition().y,
+                        (float)surface.restPosition().z);
+        List<String> inputs = pullGuides.morphInputs(handle, index);
+        contact = new Sample(selection.uuid(), "adjust", "begin", clean(selection.modelName(), 240),
+                material, bone, clean(name, 128), before, weight, null, null, rest,
+                rest == null || surface == null ? -1 : surface.material(), null, contactAttempt(), inputs);
+        decisionTimeout = minecraft.player.tickCount + 20;
+        send("begin");
     }
     private void record(String gesture, String key, float before, float current, Point point) {
         boolean first = contact == null;
@@ -811,13 +818,12 @@ public final class BodyInteractionScreen extends CursorOnlyScreen implements Mod
         if (morphIndex >= 0) NativeFunc.GetInst().SetModelMorphDragPreview(handle, -1, 0);
         morphIndex = -1;
         morphPreview = Float.NaN;
-        endMorphOnDraw = manipulationAdmitted = awaitingRelease = false;
+        manipulationAdmitted = awaitingRelease = false;
     }
 
     private void requestRelease() {
         if (awaitingRelease) return;
         awaitingRelease = true;
-        endMorphOnDraw = false;
         decisionTimeout = minecraft.player.tickCount + 20;
         send("release");
     }

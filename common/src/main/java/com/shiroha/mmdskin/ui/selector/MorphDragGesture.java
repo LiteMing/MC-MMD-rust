@@ -289,36 +289,27 @@ public final class MorphDragGesture {
         updateChoices(body);
         if (choices.isEmpty()) { cancel(); return; }
         boolean multiple = choices.size() > 1;
-        if (selected == null) {
-            if (multiple) {
-                var entries = currentPage();
-                int slot = wheel().choose(x, y, startX, startY, entries.size());
-                if (slot < 0) { awaitingPermission = false; return; }
-                selected = entries.get(slot);
-            } else {
-                if (Math.abs(startY - y) <= 3) {
-                    feedback = Component.translatable(LANG + "drag_vertical");
-                    awaitingPermission = false;
-                    return;
-                }
-                selected = choices.get(0);
+        if (multiple) {
+            var entries = currentPage();
+            int currentSlot = selected == null ? -1 : entries.indexOf(selected);
+            int nextSlot = wheel().choose(x, y, startX, startY, entries.size());
+            int selectedSlot = MorphWeightWheel.retainSelection(currentSlot, nextSlot, entries.size());
+            if (selectedSlot < 0) { awaitingPermission = false; return; }
+            select(entries.get(selectedSlot), body);
+        } else {
+            if (selected == null && Math.abs(startY - y) <= 3) {
+                feedback = Component.translatable(LANG + "drag_vertical");
+                awaitingPermission = false;
+                return;
             }
-            value = selected.start;
+            select(choices.get(0), body);
         }
 
         float next = multiple ? wheel().weight(x, y) : singleWeight(selected.start, startY - y);
-        if (!previewStarted && next == selected.start) { awaitingPermission = false; return; }
         if (body != null && (!body.allowsAlt(handle, selected.index) || !body.allowsSelectedDeformation())) {
             awaitingPermission = active;
-            return;
-        }
-        if (!previewStarted) {
-            previewStarted = true;
-            if (body != null) body.startMorph(selected.name, selected.index, selected.start);
-            else previousOverride = ModelConfigManager.getConfig(modelName).morphWeights.getOrDefault(selected.name, 0f);
-        }
-        if (body != null && !body.allowsMorphPreview()) {
-            awaitingPermission = true;
+            body.clearMorphPreview();
+            previewStarted = false;
             return;
         }
         awaitingPermission = false;
@@ -326,9 +317,19 @@ public final class MorphDragGesture {
             ModelPartPicker.select(owner, handle, -1, selected.index);
         }
         value = next;
-        if (body != null) body.previewMorph(value);
+        if (body != null) body.previewMorph(selected.index, value);
         else NativeFunc.GetInst().SetModelMorphDragPreview(handle, selected.index, value);
+        previewStarted = true;
         feedback = Component.literal(selected.name + "  " + Math.round(value * 100) + "%");
+    }
+
+    private void select(Candidate candidate, BodyInteractionScreen body) {
+        if (candidate == selected) return;
+        selected = candidate;
+        value = candidate.start;
+        if (body == null) {
+            previousOverride = ModelConfigManager.getConfig(modelName).morphWeights.getOrDefault(candidate.name, 0f);
+        }
     }
 
     void retryPermission() {
@@ -342,8 +343,15 @@ public final class MorphDragGesture {
     }
 
     private void finish() {
-        if (owner instanceof BodyInteractionScreen) { reset(); return; }
-        if (previewStarted) {
+        if (owner instanceof BodyInteractionScreen body) {
+            if (hasFinalChange() && !awaitingPermission && body.knowsAltPolicy(handle)
+                    && body.allowsAlt(handle, selected.index) && body.allowsSelectedDeformation()) {
+                body.commitMorph(selected.name, selected.index, selected.start, value);
+            }
+            reset();
+            return;
+        }
+        if (hasFinalChange()) {
             if (ClientRenderRuntime.get().modelDiagnostics().loadedModels().stream()
                     .noneMatch(m -> m.modelInstance().getModelHandle() == handle)) {
                 cancel();
@@ -366,6 +374,10 @@ public final class MorphDragGesture {
         reset();
     }
 
+    private boolean hasFinalChange() {
+        return previewStarted && selected != null && value != selected.start;
+    }
+
     public void cancel() {
         MorphCenterOverlay.cancel(owner);
         clearHover();
@@ -373,9 +385,8 @@ public final class MorphDragGesture {
     }
 
     private void reset() {
-        if (active && owner instanceof BodyInteractionScreen body) body.releaseMorph();
         if (active) ModelPartPicker.cancel(owner);
-        if (previewStarted && !(owner instanceof BodyInteractionScreen)) {
+        if (previewStarted) {
             NativeFunc.GetInst().SetModelMorphDragPreview(handle, -1, 0);
         }
         candidates = choices = List.of();

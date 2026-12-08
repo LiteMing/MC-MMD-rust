@@ -48,6 +48,31 @@ class MorphDragGestureTest {
     }
 
     @Test
+    void oneDragCanSwitchItsSelectedMorphByDirectionAndKeepsSelectionAcrossSectorGaps() {
+        var wheel = MorphWeightWheel.at(144, 120, 288, 240);
+        double radius = (wheel.outer() + wheel.inner()) * .5;
+        int selected = -1;
+
+        double firstAngle = Math.toRadians(MorphWeightWheel.startAngle(0, 6) + 30);
+        selected = MorphWeightWheel.retainSelection(selected,
+                wheel.choose(wheel.x() + radius * Math.cos(firstAngle), wheel.y() + radius * Math.sin(firstAngle),
+                        144, 120, 6), 6);
+        assertEquals(0, selected);
+
+        double nextAngle = Math.toRadians(MorphWeightWheel.startAngle(4, 6) + 30);
+        selected = MorphWeightWheel.retainSelection(selected,
+                wheel.choose(wheel.x() + radius * Math.cos(nextAngle), wheel.y() + radius * Math.sin(nextAngle),
+                        144, 120, 6), 6);
+        assertEquals(4, selected);
+
+        double gapAngle = Math.toRadians(MorphWeightWheel.startAngle(4, 6) + .5);
+        selected = MorphWeightWheel.retainSelection(selected,
+                wheel.choose(wheel.x() + radius * Math.cos(gapAngle), wheel.y() + radius * Math.sin(gapAngle),
+                        144, 120, 6), 6);
+        assertEquals(4, selected);
+    }
+
+    @Test
     void aClickNearTheWindowEdgeCannotPreselectARepositionedWheel() {
         var wheel = MorphWeightWheel.at(2, 4, 225, 160);
         assertTrue(wheel.x() - wheel.outer() > 0);

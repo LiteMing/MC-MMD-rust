@@ -36,6 +36,11 @@ record MorphWeightWheel(int x, int y, int inner, int outer) {
         return Math.min(count - 1, (int) (normalized / sweep));
     }
 
+    static int retainSelection(int selected, int next, int count) {
+        if (next >= 0 && next < count) return next;
+        return selected >= 0 && selected < count ? selected : -1;
+    }
+
     float weight(double mouseX, double mouseY) {
         return Mth.clamp((float)((distance(mouseX, mouseY) - inner) / (outer - inner)), 0, 1);
     }
