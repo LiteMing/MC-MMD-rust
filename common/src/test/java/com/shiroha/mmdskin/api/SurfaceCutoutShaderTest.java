@@ -19,11 +19,19 @@ class SurfaceCutoutShaderTest {
         String shadow = verify("iris_entity_shadow_cutout.glsl", 241, false);
         assertTrue(body.contains("if (mmdSurfaceCutout(rainAnchor, texColor.rgb)) discard;"));
         assertTrue(body.contains("mmdSurfaceNormal(shadingNormal, viewPos, rainAnchor)"));
+        assertTrue(body.contains("vec3 baseNormal = normal;"));
+        assertTrue(body.contains("mmdMappedNormal(baseNormal, viewPos, texCoord0)"));
+        assertFalse(body.contains("mmdMappedNormal(normal, viewPos, texCoord0)"));
+        assertTrue(body.contains("mmdSurfaceNormal(detailNormal, viewPos, rainAnchor)"));
         assertTrue(outline.contains("mmdSurfaceCutout(rainAnchor, edge)) discard;"));
         assertTrue(SurfaceShaderSource.load("toon_outline_body.vert.glsl").contains("rainAnchor = RainReference;"));
         assertTrue(iris.contains("mmdSurfaceCutout(mmdRainData.xyz, edge.rgb)) discard;"));
         assertTrue(iris.contains("mmdSurfaceCutout(mmdRainData.xyz, color.rgb)) discard;"));
         assertTrue(iris.contains("mmdSurfaceNormal(shadingNormal, mmdViewPosition, mmdRainData.xyz)"));
+        assertTrue(iris.contains("vec3 mmdBaseNormal = normal;"));
+        assertTrue(iris.contains("mmdMappedNormal(mmdBaseNormal, mmdViewPosition, mmdMaterialUv)"));
+        assertFalse(iris.contains("mmdMappedNormal(normal, mmdViewPosition, mmdMaterialUv)"));
+        assertTrue(iris.contains("mmdSurfaceNormal(mmdDetailNormal, mmdViewPosition, mmdRainData.xyz)"));
         assertTrue(shadow.contains("mmdSurfaceCutout(mmdShadowRest, albedo)) discard;"));
     }
 

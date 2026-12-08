@@ -123,11 +123,12 @@ void main() {
             }
         }
     }
+    vec3 baseNormal = normal;
     if (HasRainReference) {
         normal = mmdSurfaceNormal(normal, viewPos, rainAnchor);
         shadingNormal = mmdSurfaceNormal(shadingNormal, viewPos, rainAnchor);
     }
-    detailNormal = mmdMappedNormal(normal, viewPos, texCoord0);
+    detailNormal = mmdMappedNormal(baseNormal, viewPos, texCoord0);
     if (HasRainReference) detailNormal = mmdSurfaceNormal(detailNormal, viewPos, rainAnchor);
 
     // Chart derivatives are evaluated before either alpha pass discards fragments.
