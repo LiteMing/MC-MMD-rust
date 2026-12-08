@@ -24,6 +24,8 @@ import java.util.HashMap;
 import java.util.Map;
 import net.minecraft.client.player.AbstractClientPlayer;
 import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.Tag;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.HumanoidArm;
 import org.apache.logging.log4j.LogManager;
@@ -79,7 +81,14 @@ public final class EquipmentAttachments {
 
     public static String key(AbstractClientPlayer player, EquipmentSlot slot) {
         var stack = player.getItemBySlot(slot);
-        return stack.isEmpty() ? "" : slot.getName() + "/" + BuiltInRegistries.ITEM.getKey(stack.getItem());
+        if (stack.isEmpty()) return "";
+        String key = slot.getName() + "/" + BuiltInRegistries.ITEM.getKey(stack.getItem());
+        CompoundTag tag = stack.getTag();
+        if (tag != null && tag.contains("rest_garment", Tag.TAG_STRING)) {
+            String variant = tag.getString("rest_garment");
+            if (variant.matches("[a-z0-9_]{1,64}")) key += "#" + variant;
+        }
+        return key;
     }
 
     public static Attachment get(String model, String key) {
@@ -93,6 +102,12 @@ public final class EquipmentAttachments {
         if (binding != null || !(key.startsWith("mainhand/") || key.startsWith("offhand/"))) return binding;
         String itemId = key.substring(key.indexOf('/') + 1);
         binding = defaults.get("hand/" + itemId);
+        if (binding == null) binding = defaults.get(itemId);
+        if (binding != null) return binding;
+        if (itemId.indexOf('#') >= 0) {
+            itemId = itemId.substring(0, itemId.indexOf('#'));
+            binding = defaults.get("hand/" + itemId);
+        }
         return binding != null ? binding : defaults.get(itemId);
     }
 

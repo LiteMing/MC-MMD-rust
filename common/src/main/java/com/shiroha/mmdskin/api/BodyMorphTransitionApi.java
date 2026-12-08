@@ -271,7 +271,8 @@ public final class BodyMorphTransitionApi {
         var weights = weights(target, model);
         int tick = player.serverLevel().getServer().getTickCount();
         for (Rule rule : BodyMorphProfiles.rules(model)) {
-            if (item.equals(rule.inputItem()) && rule.part().matches(material, bone, materialIndex, rest)
+            if (item.equals(rule.inputItem()) && rule.matchesInputItemNbt(stack.getTag())
+                    && rule.part().matches(material, bone, materialIndex, rest)
                     && rule.prerequisites(weights)
                     && rule.change().applies(weights)
                     && hasRequiredPose(player.getUUID(), target, model, tick, rule)) {

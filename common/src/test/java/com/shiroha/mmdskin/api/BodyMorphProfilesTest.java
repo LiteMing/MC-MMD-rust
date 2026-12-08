@@ -6,6 +6,7 @@ import com.shiroha.mmdskin.api.BodyInteractionApi.Sample;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import net.minecraft.nbt.CompoundTag;
 import net.minecraft.resources.ResourceLocation;
 import org.junit.jupiter.api.Test;
 
@@ -106,6 +107,47 @@ class BodyMorphProfilesTest {
         var missingPart = json.replace("\"part\": \"clasp\",", "");
         assertThrows(IllegalArgumentException.class,
                 () -> BodyMorphProfiles.parse(PROFILE, JsonParser.parseString(missingPart).getAsJsonObject()));
+    }
+
+    @Test void itemUseCanSelectOneVariantOfASharedItemByStringNbt() {
+        var json = """
+                {
+                  "models": ["Model A"],
+                  "parts": {"skirt": {"material": "Skirt"}},
+                  "transitions": [{
+                    "id": "test:wear_red_skirt", "gesture": "item_use", "part": "skirt",
+                    "item": "test:clothing", "input_item_nbt": {"rest_garment": "red_skirt"},
+                    "set_morph": {"name": "Hide Red Skirt", "from": 1, "to": 0}
+                  }]
+                }
+                """;
+        var rule = BodyMorphProfiles.parse(PROFILE, JsonParser.parseString(json).getAsJsonObject()).rules().get(0);
+        var matching = new CompoundTag();
+        matching.putString("rest_garment", "red_skirt");
+        var wrongVariant = new CompoundTag();
+        wrongVariant.putString("rest_garment", "white_skirt");
+        var wrongTagType = new CompoundTag();
+        wrongTagType.putInt("rest_garment", 6);
+
+        assertEquals(new ResourceLocation("test", "clothing"), rule.inputItem());
+        assertEquals(Map.of("rest_garment", "red_skirt"), rule.inputItemNbt());
+        assertTrue(rule.matchesInputItemNbt(matching));
+        assertFalse(rule.matchesInputItemNbt(wrongVariant));
+        assertFalse(rule.matchesInputItemNbt(wrongTagType));
+        assertFalse(rule.matchesInputItemNbt(null));
+    }
+
+    @Test void rejectsMalformedItemNbtSelectors() {
+        var base = """
+                {"models":["Model A"],"parts":{"skirt":{"material":"Skirt"}},
+                 "transitions":[{"id":"test:wear_skirt","gesture":"item_use","part":"skirt",
+                   "item":"test:clothing","input_item_nbt":%s,"set_morph":{"name":"Hide Skirt"}}]}
+                """;
+        for (String selector : List.of("{}", "{\"rest_garment\":1}", "{\"rest_garment\":\"\"}")) {
+            String json = base.formatted(selector);
+            assertThrows(IllegalArgumentException.class,
+                    () -> BodyMorphProfiles.parse(PROFILE, JsonParser.parseString(json).getAsJsonObject()));
+        }
     }
 
     @Test void reimuArmProfileMatchesUpperArmForearmWristAndPalmSurfaces() {

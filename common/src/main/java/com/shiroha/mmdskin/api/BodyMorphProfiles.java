@@ -14,6 +14,8 @@ import java.util.Map;
 import java.util.Set;
 import java.util.function.Predicate;
 import java.util.regex.Pattern;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.Tag;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.packs.resources.ResourceManager;
 import net.minecraft.server.packs.resources.SimpleJsonResourceReloadListener;
@@ -125,13 +127,20 @@ public class BodyMorphProfiles extends SimpleJsonResourceReloadListener {
     }
     record Pose(String root, String middle, String tip, int holdTicks) {}
     record Rule(ResourceLocation profile, ResourceLocation id, Part part, Point direction, String inputMorph,
-                ResourceLocation inputItem, float threshold, boolean atMost, Change change, Map<String, Float> requiredMorphs,
+                ResourceLocation inputItem, Map<String, String> inputItemNbt, float threshold, boolean atMost,
+                Change change, Map<String, Float> requiredMorphs,
                 Map<String, Float> maxMorphs, Set<ResourceLocation> requiredPoses, boolean requireAllPoses,
                 Pose pose, String guideLabel, int refitTicks) {
         boolean matches(Sample sample) {
             if (inputItem != null || part != null && !part.matches(sample)) return false;
             return direction == null ? "adjust".equals(sample.gesture()) && inputMorph.equals(sample.morph())
                     : "pull".equals(sample.gesture()) && sample.pull() != null;
+        }
+
+        boolean matchesInputItemNbt(CompoundTag tag) {
+            return inputItemNbt.entrySet().stream().allMatch(entry -> tag != null
+                    && tag.contains(entry.getKey(), Tag.TAG_STRING)
+                    && entry.getValue().equals(tag.getString(entry.getKey())));
         }
 
         boolean crossed(Sample sample) {
@@ -208,6 +217,7 @@ public class BodyMorphProfiles extends SimpleJsonResourceReloadListener {
         Point direction = null;
         String inputMorph = "";
         ResourceLocation inputItem = null;
+        Map<String, String> inputItemNbt = Map.of();
         boolean atMost = false;
         float threshold = 0;
         if ("ctrl".equals(gesture)) {
@@ -222,6 +232,9 @@ public class BodyMorphProfiles extends SimpleJsonResourceReloadListener {
         } else if ("item_use".equals(gesture)) {
             if (part == null) throw invalid("Item use requires a part for " + id);
             inputItem = new ResourceLocation(GsonHelper.getAsString(json, "item"));
+            inputItemNbt = stringMap(json, "input_item_nbt");
+        } else if (json.has("input_item_nbt")) {
+            throw invalid("Item NBT selector requires item use for " + id);
         } else {
             throw invalid("Unknown gesture " + gesture + " for " + id);
         }
@@ -260,8 +273,28 @@ public class BodyMorphProfiles extends SimpleJsonResourceReloadListener {
         if (refitTicks < 0 || refitTicks > 40 || refitTicks > 0 && inputItem == null) {
             throw invalid("Refit requires item use and 1–40 ticks for " + id);
         }
-        return new Rule(profile, id, part, direction, inputMorph, inputItem, threshold, atMost, change,
+        return new Rule(profile, id, part, direction, inputMorph, inputItem, inputItemNbt, threshold, atMost, change,
                 requiredMorphs, maxMorphs, Set.copyOf(requiredPoses), requireAllPoses, pose, guideLabel, refitTicks);
+    }
+
+    private static Map<String, String> stringMap(JsonObject json, String field) {
+        if (!json.has(field)) return Map.of();
+        var values = new LinkedHashMap<String, String>();
+        GsonHelper.getAsJsonObject(json, field).entrySet().forEach(entry -> {
+            String key = entry.getKey();
+            JsonElement value = entry.getValue();
+            if (key.isBlank() || key.length() > 128 || key.chars().anyMatch(Character::isISOControl)
+                    || !value.isJsonPrimitive() || !value.getAsJsonPrimitive().isString()) {
+                throw invalid("Expected string item NBT selector for " + field);
+            }
+            String expected = value.getAsString();
+            if (expected.isEmpty() || expected.length() > 128 || expected.chars().anyMatch(Character::isISOControl)) {
+                throw invalid("Invalid item NBT selector value for " + field);
+            }
+            values.put(key, expected);
+        });
+        if (values.isEmpty()) throw invalid("Expected at least one item NBT selector for " + field);
+        return Map.copyOf(values);
     }
 
     private static Map<String, Float> morphLimits(JsonObject json, String field) {

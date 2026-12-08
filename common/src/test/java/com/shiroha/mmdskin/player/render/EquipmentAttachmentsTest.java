@@ -20,6 +20,7 @@ import java.nio.file.attribute.FileTime;
 import java.util.concurrent.TimeUnit;
 import net.minecraft.SharedConstants;
 import net.minecraft.client.player.AbstractClientPlayer;
+import net.minecraft.nbt.CompoundTag;
 import net.minecraft.server.Bootstrap;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.item.ItemStack;
@@ -93,6 +94,34 @@ class EquipmentAttachmentsTest {
     }
 
     @Test
+    void genericClothingNbtSelectsVariantSpecificEquipmentAndFallsBackToSharedBinding() throws Exception {
+        Files.writeString(defaultsFile, """
+                {
+                  "minecraft:stick#red_skirt":{"asset":"red skirt"},
+                  "minecraft:stick":{"asset":"generic clothing"}
+                }
+                """);
+        var stack = new ItemStack(Items.STICK);
+        var tag = new CompoundTag();
+        tag.putString("rest_garment", "red_skirt");
+        stack.setTag(tag);
+        var player = mock(AbstractClientPlayer.class);
+        when(player.getItemBySlot(EquipmentSlot.MAINHAND)).thenReturn(stack);
+
+        String variantKey = EquipmentAttachments.key(player, EquipmentSlot.MAINHAND);
+        assertEquals("mainhand/minecraft:stick#red_skirt", variantKey);
+        assertEquals("red skirt", EquipmentAttachments.get(null, variantKey).asset());
+
+        Files.writeString(defaultsFile, """
+                {"minecraft:stick":{"asset":"generic clothing"}}
+                """);
+        var previousTime = Files.getLastModifiedTime(defaultsFile);
+        Files.setLastModifiedTime(defaultsFile, FileTime.fromMillis(previousTime.toMillis() + 2_000));
+        assertEquals("generic clothing", waitForBinding(variantKey, "generic clothing").asset());
+        assertEquals("generic clothing", EquipmentAttachments.get(null, variantKey).asset());
+    }
+
+    @Test
     void picksUpDefaultsCreationEditingAndRemovalAfterTheCheckInterval() throws Exception {
         assertNull(EquipmentAttachments.get(null, "mainhand/example:fan"));
         Files.writeString(defaultsFile, """
@@ -112,10 +141,14 @@ class EquipmentAttachmentsTest {
     }
 
     private Attachment waitForDefault(String asset) throws InterruptedException {
+        return waitForBinding("mainhand/example:fan", asset);
+    }
+
+    private Attachment waitForBinding(String key, String asset) throws InterruptedException {
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
         Attachment binding;
         do {
-            binding = EquipmentAttachments.get(null, "mainhand/example:fan");
+            binding = EquipmentAttachments.get(null, key);
             if (asset == null ? binding == null : binding != null && asset.equals(binding.asset())) return binding;
             Thread.sleep(50);
         } while (System.nanoTime() - deadline < 0);
