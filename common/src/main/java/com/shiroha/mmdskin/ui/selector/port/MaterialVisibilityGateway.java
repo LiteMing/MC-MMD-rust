@@ -23,4 +23,14 @@ public interface MaterialVisibilityGateway {
     void setMaterialVisible(long modelHandle, int materialIndex, boolean visible);
 
     void saveHiddenMaterials(String configModelName, Set<Integer> hiddenMaterials);
+
+    default void applyUserMaterialVisibility(MaterialScreenContext context, int index, boolean visible) {
+        setMaterialVisible(context.modelHandle(), index, visible);
+    }
+
+    default void applyAllUserMaterialsVisible(MaterialScreenContext context, boolean visible) {
+        setAllVisible(context.modelHandle(), visible);
+    }
+
+    default boolean hasLiveUserVisibility(MaterialScreenContext context) { return false; }
 }

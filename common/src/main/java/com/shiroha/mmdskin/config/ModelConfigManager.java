@@ -10,6 +10,7 @@ import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * 模型独立配置管理器
@@ -21,6 +22,8 @@ public class ModelConfigManager {
     private static final String MODEL_CONFIGS_DIR = "model_configs";
 
     private static final ConcurrentHashMap<String, ModelConfigData> cache = new ConcurrentHashMap<>();
+    private static final AtomicLong VISIBILITY_REVISION = new AtomicLong();
+    public static long visibilityRevision() { return VISIBILITY_REVISION.get(); }
 
     private ModelConfigManager() {
 
@@ -51,6 +54,7 @@ public class ModelConfigManager {
         cache.put(modelName, safeCopy);
         File configFile = getConfigFile(modelName);
         safeCopy.save(configFile);
+        VISIBILITY_REVISION.incrementAndGet();
     }
 
     public static void invalidate(String modelName) {

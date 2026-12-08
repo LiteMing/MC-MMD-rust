@@ -109,17 +109,17 @@ public final class BodyManipulationApi {
         var rules = DENIED.get(new Scope(player, target, model));
         if (rules == null) return true;
         if (rule.direction() == null) {
-            return rule.change() == null || !rules.containsKey(new Restriction(Action.ALT, rule.change().morph()));
+            return !rule.isStateChange() || rule.change() != null && !rules.containsKey(new Restriction(Action.ALT, rule.change().morph()));
         }
         return (rule.part() == null || !rules.containsKey(new Restriction(Action.PULL, partKey(rule.profile(), rule.part().id()))))
-                && (rule.change() == null || !rules.containsKey(new Restriction(Action.REMOVE, rule.id().toString())));
+                && (!rule.isStateChange() || !rules.containsKey(new Restriction(Action.REMOVE, rule.id().toString())));
     }
 
     static Set<ResourceLocation> allowedRemovals(UUID player, UUID target, Sample sample, List<Rule> rules) {
         if (!"pull".equals(sample.gesture())) return Set.of();
         var allowed = new HashSet<ResourceLocation>();
         for (Rule rule : rules) {
-            if (rule.direction() != null && rule.change() != null && (rule.part() == null || rule.part().matches(sample))
+            if (rule.direction() != null && rule.isStateChange() && (rule.part() == null || rule.part().matches(sample))
                     && allowsRule(player, target, sample.model(), rule)) allowed.add(rule.id());
         }
         return allowed;

@@ -96,6 +96,10 @@ public abstract class BaseModelInstance implements ModelInstance {
     private final Vector3f sleepOffset = new Vector3f();
     private float sleepPitch;
     private BodyMorphTransitionApi.Snapshot appliedBodyMorphs;
+    private java.util.Set<String> appliedServerHiddenMaterials = java.util.Set.of();
+    private java.util.Set<Integer> liveUserHiddenMaterials;
+    private long userHiddenMaterialsRevision = -1L;
+    private String userHiddenMaterialsModel = "";
 
     protected long lastUpdateTime = -1;
     private long lastUpdateFrame = Long.MIN_VALUE;
@@ -457,6 +461,29 @@ public abstract class BaseModelInstance implements ModelInstance {
         ModelMorphPreview.Frame preview = ModelMorphPreview.frame(entity);
         String modelId = playerPmxModelId == null || playerPmxModelId.isBlank() ? getModelName() : playerPmxModelId;
         var snapshot = bodyMorphSnapshot(entity, modelId);
+        var nextHiddenMaterials = snapshot == null ? java.util.Set.<String>of() : snapshot.hiddenMaterials();
+        if (appliedBodyMorphs == null || !appliedServerHiddenMaterials.equals(nextHiddenMaterials)) {
+            var materials = sidecarMaterials();
+            var changedNames = new java.util.HashSet<>(appliedServerHiddenMaterials);
+            changedNames.addAll(nextHiddenMaterials);
+            for (int i = 0; i < materials.length; i++) {
+                if (changedNames.contains(materials[i].name)) {
+                    boolean userVisible = liveUserHiddenMaterials == null || !liveUserHiddenMaterials.contains(i);
+                    NativeFunc.GetInst().SetMaterialVisible(model, i, userVisible && !nextHiddenMaterials.contains(materials[i].name));
+                }
+            }
+            appliedServerHiddenMaterials = java.util.Set.copyOf(nextHiddenMaterials);
+        }
+        String configModelName = (playerPmxModelId == null || playerPmxModelId.isBlank()) ? getModelName() : playerPmxModelId;
+        long revision = com.shiroha.mmdskin.config.ModelConfigManager.visibilityRevision();
+        if (liveUserHiddenMaterials == null || !configModelName.equals(userHiddenMaterialsModel) || revision != userHiddenMaterialsRevision) {
+            liveUserHiddenMaterials = new java.util.HashSet<>(com.shiroha.mmdskin.config.ModelConfigManager.getConfig(configModelName).hiddenMaterials);
+            userHiddenMaterialsModel = configModelName;
+            userHiddenMaterialsRevision = revision;
+            var materials = sidecarMaterials();
+            for (int i = 0; i < materials.length; i++)
+                NativeFunc.GetInst().SetMaterialVisible(model, i, !liveUserHiddenMaterials.contains(i) && !appliedServerHiddenMaterials.contains(materials[i].name));
+        }
         long tick = entity.level().getGameTime();
         boolean recovering = !stagePlaying && (world ? physicsRecovery.update(entity.getPose(), tick) : physicsRecovery.active(tick));
         boolean suspended = recovering || snapshot != null && snapshot.refitUntil() > tick;
@@ -659,6 +686,10 @@ public abstract class BaseModelInstance implements ModelInstance {
     }
 
     protected void disposeModelHandle() {
+        appliedServerHiddenMaterials = java.util.Set.of();
+        liveUserHiddenMaterials = null;
+        userHiddenMaterialsRevision = -1L;
+        userHiddenMaterialsModel = "";
         boneAliases = null;
         boneAliasesHandle = 0;
         boneAliasesRevision = 0;
@@ -671,6 +702,26 @@ public abstract class BaseModelInstance implements ModelInstance {
             backendPort().deleteModel(model);
             model = 0;
         }
+    }
+
+    public final void applyUserMaterialVisibility(int index, boolean userVisible) {
+        if (model == 0) return;
+        if (liveUserHiddenMaterials == null) liveUserHiddenMaterials = new java.util.HashSet<>();
+        if (userVisible) liveUserHiddenMaterials.remove(index); else liveUserHiddenMaterials.add(index);
+        userHiddenMaterialsRevision = com.shiroha.mmdskin.config.ModelConfigManager.visibilityRevision();
+        var materials = sidecarMaterials();
+        if (index >= 0 && index < materials.length)
+            NativeFunc.GetInst().SetMaterialVisible(model, index, userVisible && !appliedServerHiddenMaterials.contains(materials[index].name));
+    }
+
+    public final void applyAllUserMaterialsVisible(boolean userVisible) {
+        var materials = sidecarMaterials();
+        if (liveUserHiddenMaterials == null) liveUserHiddenMaterials = new java.util.HashSet<>();
+        if (userVisible) liveUserHiddenMaterials.clear();
+        else { liveUserHiddenMaterials.clear(); for (int i = 0; i < materials.length; i++) liveUserHiddenMaterials.add(i); }
+        userHiddenMaterialsRevision = com.shiroha.mmdskin.config.ModelConfigManager.visibilityRevision();
+        if (model != 0) for (int i = 0; i < materials.length; i++)
+            NativeFunc.GetInst().SetMaterialVisible(model, i, userVisible && !appliedServerHiddenMaterials.contains(materials[i].name));
     }
 
     protected void releaseTextures() {

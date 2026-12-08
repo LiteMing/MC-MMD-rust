@@ -37,12 +37,16 @@ import org.apache.logging.log4j.LogManager;
 /** Completed PMX manipulation events and committed entity state. */
 public final class BodyMorphTransitionApi {
     private static final String NBT_KEY = "MmdSkinBodyMorphs";
+    private static final String HIDDEN_MATERIALS_NBT_KEY = "MmdSkinHiddenMaterials";
+    public static final int MAX_HIDDEN_MATERIALS = 64;
     private static final double PRONE_SURFACE_MARGIN = 1.5;
     private static final double ITEM_SURFACE_MARGIN = 0.75;
     private static final double PRONE_RAY_TOLERANCE = 0.05;
     private static final Map<String, Consumer<Map<String, Object>>> LISTENERS = new LinkedHashMap<>();
     // Entity NBT can load on an asynchronous chunk-storage worker. Stored values are immutable.
     private static final Map<LivingEntity, Map<String, Map<String, Float>>> MORPHS =
+            Collections.synchronizedMap(new MapMaker().weakKeys().makeMap());
+    private static final Map<LivingEntity, Map<String, Set<String>>> HIDDEN_MATERIALS =
             Collections.synchronizedMap(new MapMaker().weakKeys().makeMap());
     private static final Map<LivingEntity, Map<String, ArmSlot>> ARMS = new HashMap<>();
     private static final Map<LivingEntity, Long> SLEEP_STARTS = new WeakHashMap<>();
@@ -83,8 +87,13 @@ public final class BodyMorphTransitionApi {
     }
 
     public record Snapshot(UUID entity, String model, Map<String, Float> weights, List<Arm> arms,
-                           long sleepStart, boolean phasedSleep, long refitUntil) {
+                           long sleepStart, boolean phasedSleep, long refitUntil, Set<String> hiddenMaterials) {
         public static final long NO_SLEEP_UPDATE = Long.MIN_VALUE;
+        public Snapshot(UUID entity, String model, Map<String, Float> weights, List<Arm> arms,
+                        long sleepStart, boolean phasedSleep, long refitUntil) {
+            this(entity, model, weights, arms, sleepStart, phasedSleep, refitUntil, Set.of());
+        }
+        public Snapshot { hiddenMaterials = hiddenMaterials == null ? Set.of() : Set.copyOf(hiddenMaterials); }
 
         public void write(FriendlyByteBuf out) {
             out.writeUUID(entity).writeUtf(model, 240);
@@ -93,13 +102,74 @@ public final class BodyMorphTransitionApi {
             out.writeVarLong(sleepStart);
             out.writeBoolean(phasedSleep);
             out.writeVarLong(refitUntil);
+            out.writeCollection(hiddenMaterials, (buf, name) -> buf.writeUtf(name, 128));
         }
 
         public static Snapshot read(FriendlyByteBuf in) {
-            return new Snapshot(in.readUUID(), in.readUtf(240),
-                    Map.copyOf(in.readMap(buf -> buf.readUtf(128), FriendlyByteBuf::readFloat)),
-                    List.copyOf(in.readList(Arm::read)), in.readVarLong(), in.readBoolean(), in.readVarLong());
+            UUID entity = in.readUUID();
+            String model = in.readUtf(240);
+            Map<String, Float> weights = Map.copyOf(in.readMap(buf -> buf.readUtf(128), FriendlyByteBuf::readFloat));
+            List<Arm> arms = List.copyOf(in.readList(Arm::read));
+            long sleepStart = in.readVarLong();
+            boolean phasedSleep = in.readBoolean();
+            long refitUntil = in.readVarLong();
+            Set<String> hidden = Set.copyOf(in.readCollection(
+                    FriendlyByteBuf.limitValue(size -> new LinkedHashSet<String>(size), MAX_HIDDEN_MATERIALS),
+                    buf -> buf.readUtf(128)));
+            if (hidden.stream().anyMatch(name -> !validMaterialName(name))) throw new IllegalArgumentException("Invalid hidden material name");
+            return new Snapshot(entity, model, weights, arms, sleepStart, phasedSleep, refitUntil, hidden);
         }
+    }
+
+    public static boolean setMaterialHidden(LivingEntity entity, String model, String material, boolean hidden) {
+        if (!validMaterialName(material)) return false;
+        return setMaterialsHidden(entity, model, Map.of(material, hidden));
+    }
+
+    public static boolean setMaterialsHidden(LivingEntity entity, String model, Map<String, Boolean> updates) {
+        if (!canAccess(entity, model) || updates == null) return false;
+        var validated = new LinkedHashMap<String, Boolean>();
+        for (var entry : ((Map<?, ?>) updates).entrySet()) {
+            if (!(entry.getKey() instanceof String name) || !validMaterialName(name)
+                    || !(entry.getValue() instanceof Boolean value)) return false;
+            validated.put(name, value);
+        }
+        synchronized (HIDDEN_MATERIALS) {
+            var next = new LinkedHashSet<>(getHiddenMaterials(entity, model));
+            validated.forEach((name, hidden) -> { if (hidden) next.add(name); else next.remove(name); });
+            if (next.size() > MAX_HIDDEN_MATERIALS) return false;
+            if (next.equals(getHiddenMaterials(entity, model))) return true;
+            storeHiddenMaterials(entity, model, next);
+        }
+        publish(entity, model);
+        return true;
+    }
+
+    public static Set<String> getHiddenMaterials(LivingEntity entity, String model) {
+        if (!canAccess(entity, model)) return Set.of();
+        return HIDDEN_MATERIALS.getOrDefault(entity, Map.of()).getOrDefault(model, Set.of());
+    }
+
+    public static boolean clearHiddenMaterials(LivingEntity entity, String model) {
+        if (!canAccess(entity, model)) return false;
+        synchronized (HIDDEN_MATERIALS) {
+            var states = new HashMap<>(HIDDEN_MATERIALS.getOrDefault(entity, Map.of()));
+            if (states.remove(model) == null) return true;
+            if (states.isEmpty()) HIDDEN_MATERIALS.remove(entity); else HIDDEN_MATERIALS.put(entity, Map.copyOf(states));
+        }
+        publish(entity, model);
+        return true;
+    }
+
+    private static boolean validMaterialName(String name) {
+        return name != null && !name.isBlank() && name.length() <= 128
+                && name.chars().noneMatch(Character::isISOControl);
+    }
+
+    private static void storeHiddenMaterials(LivingEntity entity, String model, Set<String> materials) {
+        var states = new HashMap<>(HIDDEN_MATERIALS.getOrDefault(entity, Map.of()));
+        if (materials.isEmpty()) states.remove(model); else states.put(model, Set.copyOf(materials));
+        if (states.isEmpty()) HIDDEN_MATERIALS.remove(entity); else HIDDEN_MATERIALS.put(entity, Map.copyOf(states));
     }
 
     /** Sets one persistent PMX morph on the logical server thread. Finite weights are clamped to 0..1. */
@@ -185,7 +255,7 @@ public final class BodyMorphTransitionApi {
         String model = sample.model();
         if (rules != BodyMorphProfiles.rules(model) || !model.equals(effectiveModel(target)) || sleepTurning(target, model)
                 || !BodyManipulationApi.allowsPreview(player, target.getUUID(), sample)) return;
-        Rule rule = BodyMorphProfiles.matchingRule(sample, rules, weights(target, model),
+        Rule rule = BodyMorphProfiles.matchingRule(sample, rules, weights(target, model), getHiddenMaterials(target, model),
                 candidate -> hasRequiredPose(player, target, model, tick, candidate),
                 candidate -> admitted.test(candidate) && BodyManipulationApi.allowsRule(player, target.getUUID(), model, candidate)
                         && (candidate.pose() == null || canUseArm(player, target, candidate)),
@@ -205,12 +275,12 @@ public final class BodyMorphTransitionApi {
         if (sample.pull() == null || rules.isEmpty() || rules != BodyMorphProfiles.rules(model)
                 || !model.equals(effectiveModel(target)) || sleepTurning(target, model))
             return BodyInteractionApi.PullFeedback.clear(sample.attempt());
-        Rule rule = BodyMorphProfiles.matchingRule(sample, rules, weights(target, model),
+        Rule rule = BodyMorphProfiles.matchingRule(sample, rules, weights(target, model), getHiddenMaterials(target, model),
                 candidate -> hasRequiredPose(player, target, model, tick, candidate),
                 candidate -> admitted.test(candidate) && BodyManipulationApi.allowsRule(player, target.getUUID(), model, candidate),
                 true);
-        if (rule == null || rule.change() == null) return BodyInteractionApi.PullFeedback.clear(sample.attempt());
-        return new BodyInteractionApi.PullFeedback(sample.attempt(), rule.change().morph(), rule.pullProgress(sample));
+        if (rule == null || !rule.isStateChange()) return BodyInteractionApi.PullFeedback.clear(sample.attempt());
+        return new BodyInteractionApi.PullFeedback(sample.attempt(), rule.change() == null ? "material:" + rule.id() : rule.change().morph(), rule.pullProgress(sample));
     }
 
     static List<BodyPullGuides.Candidate> pullRules(UUID player, LivingEntity target, String model, int tick) {
@@ -219,7 +289,7 @@ public final class BodyMorphTransitionApi {
         var weights = weights(target, model);
         var available = rules.stream().filter(rule -> rule.direction() != null
                 && BodyManipulationApi.allowsRule(player, target.getUUID(), model, rule)
-                && (rule.change() != null ? rule.change().applies(weights) : canUseArm(player, target, rule))).toList();
+                && (rule.isStateChange() ? rule.applies(weights, getHiddenMaterials(target, model)) : canUseArm(player, target, rule))).toList();
         var result = new ArrayList<BodyPullGuides.Candidate>();
         for (Rule rule : available) {
             var missingMorph = rule.requiredMorphs().entrySet().stream()
@@ -273,8 +343,8 @@ public final class BodyMorphTransitionApi {
         for (Rule rule : BodyMorphProfiles.rules(model)) {
             if (item.equals(rule.inputItem()) && rule.matchesInputItemNbt(stack.getTag())
                     && rule.part().matches(material, bone, materialIndex, rest)
-                    && rule.prerequisites(weights)
-                    && rule.change().applies(weights)
+                    && rule.prerequisites(weights, getHiddenMaterials(target, model))
+                    && rule.applies(weights, getHiddenMaterials(target, model))
                     && hasRequiredPose(player.getUUID(), target, model, tick, rule)) {
                 commitMorph(player.getUUID(), target, UUID.randomUUID(), model, "item_use", material, bone, tick, rule, stack);
                 player.inventoryMenu.broadcastChanges();
@@ -333,7 +403,14 @@ public final class BodyMorphTransitionApi {
         var change = rule.change();
         var consumed = heldPoses(player, target, model, tick, rule);
         var itemTag = spent.getTag() == null ? new CompoundTag() : spent.getTag().copy();
-        updateWeights(target, model, Map.of(change.morph(), change.after()));
+        if (change != null) updateWeights(target, model, Map.of(change.morph(), change.after()));
+        var materialChange = rule.materialChange();
+        if (materialChange != null) {
+            var updates = new LinkedHashMap<String, Boolean>();
+            materialChange.hide().forEach(name -> updates.put(name, true));
+            materialChange.show().forEach(name -> updates.put(name, false));
+            setMaterialsHidden(target, model, updates);
+        }
         if (!consumed.isEmpty()) filterArms(target, arm -> !consumed.contains(arm));
         if (!spent.isEmpty()) spent.shrink(1);
         if (rule.refitTicks() > 0) {
@@ -343,7 +420,8 @@ public final class BodyMorphTransitionApi {
         }
         publish(target, model);
 
-        var event = Map.<String, Object>ofEntries(
+        var event = new LinkedHashMap<String, Object>();
+        event.putAll(Map.<String, Object>ofEntries(
                 Map.entry("player", player.toString()), Map.entry("target", target.getUUID().toString()),
                 Map.entry("model", model), Map.entry("profileId", rule.profile().toString()),
                 Map.entry("part", rule.part() == null ? "" : rule.part().id()),
@@ -352,7 +430,14 @@ public final class BodyMorphTransitionApi {
                 Map.entry("gestureId", gesture.toString()), Map.entry("transitionId", UUID.randomUUID().toString()),
                 Map.entry("gesture", input), Map.entry("material", material), Map.entry("bone", bone),
                 Map.entry("item", rule.inputItem() == null ? "" : rule.inputItem().toString()),
-                Map.entry("itemTag", itemTag));
+                Map.entry("itemTag", itemTag)));
+        event.put("morph", change == null ? "" : change.morph());
+        event.put("fromWeight", change == null ? 0f : change.before());
+        event.put("weight", change == null ? 0f : change.after());
+        event.put("hideMaterials", materialChange == null ? List.of() : List.copyOf(materialChange.hide()));
+        event.put("showMaterials", materialChange == null ? List.of() : List.copyOf(materialChange.show()));
+        event.put("materialAction", materialChange == null ? "" : materialChange.hide().isEmpty() ? "show"
+                : materialChange.show().isEmpty() ? "hide" : "mixed");
         List<Consumer<Map<String, Object>>> listeners;
         synchronized (BodyMorphTransitionApi.class) { listeners = List.copyOf(LISTENERS.values()); }
         for (var listener : listeners) {
@@ -538,13 +623,15 @@ public final class BodyMorphTransitionApi {
         var refit = REFITS.get(entity);
         long refitUntil = refit != null && model.equals(refit.model) && refit.until > entity.level().getGameTime() ? refit.until : -1;
         return new Snapshot(entity.getUUID(), model, weights(entity, model), arms, start,
-                start >= 0 && BodyMorphProfiles.phasedSleep(model), refitUntil);
+                start >= 0 && BodyMorphProfiles.phasedSleep(model), refitUntil, getHiddenMaterials(entity, model));
     }
 
     public static List<Snapshot> snapshots(LivingEntity entity) {
         var states = MORPHS.getOrDefault(entity, Map.of());
         var snapshots = new ArrayList<Snapshot>();
         for (String model : states.keySet()) snapshots.add(snapshot(entity, model));
+        HIDDEN_MATERIALS.getOrDefault(entity, Map.of()).keySet().stream()
+                .filter(model -> !states.containsKey(model)).forEach(model -> snapshots.add(snapshot(entity, model)));
         ARMS.getOrDefault(entity, Map.of()).values().stream().map(ArmSlot::displayed).map(ArmLease::model).distinct()
                 .filter(model -> !states.containsKey(model)).forEach(model -> snapshots.add(snapshot(entity, model)));
         String model = effectiveModel(entity);
@@ -567,6 +654,14 @@ public final class BodyMorphTransitionApi {
         });
         if (models.isEmpty()) tag.remove(NBT_KEY);
         else tag.put(NBT_KEY, models);
+        var hiddenModels = new CompoundTag();
+        HIDDEN_MATERIALS.getOrDefault(entity, Map.of()).forEach((model, names) -> {
+            var list = new net.minecraft.nbt.ListTag();
+            names.forEach(name -> list.add(net.minecraft.nbt.StringTag.valueOf(name)));
+            hiddenModels.put(model, list);
+        });
+        if (hiddenModels.isEmpty()) tag.remove(HIDDEN_MATERIALS_NBT_KEY);
+        else tag.put(HIDDEN_MATERIALS_NBT_KEY, hiddenModels);
     }
 
     static void readFromTag(LivingEntity entity, CompoundTag tag) {
@@ -585,6 +680,20 @@ public final class BodyMorphTransitionApi {
         }
         if (state.isEmpty()) MORPHS.remove(entity);
         else MORPHS.put(entity, Map.copyOf(state));
+        var hiddenState = new HashMap<String, Set<String>>();
+        var hiddenModels = tag.getCompound(HIDDEN_MATERIALS_NBT_KEY);
+        for (String model : hiddenModels.getAllKeys()) {
+            if (!ModelStateApi.isValidId(model)) continue;
+            var names = new LinkedHashSet<String>();
+            var list = hiddenModels.getList(model, Tag.TAG_STRING);
+            for (int i = 0; i < Math.min(list.size(), MAX_HIDDEN_MATERIALS); i++) {
+                String name = list.getString(i);
+                if (validMaterialName(name)) names.add(name);
+            }
+            if (!names.isEmpty()) hiddenState.put(model, Set.copyOf(names));
+        }
+        if (hiddenState.isEmpty()) HIDDEN_MATERIALS.remove(entity);
+        else HIDDEN_MATERIALS.put(entity, Map.copyOf(hiddenState));
     }
 
     static void copyPersistentState(LivingEntity from, LivingEntity to) {
@@ -599,5 +708,6 @@ public final class BodyMorphTransitionApi {
         REFITS.clear();
         phasedSleepModels = Set.of();
         MORPHS.clear();
+        HIDDEN_MATERIALS.clear();
     }
 }

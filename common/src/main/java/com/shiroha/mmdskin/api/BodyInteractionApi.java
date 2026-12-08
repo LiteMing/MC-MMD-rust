@@ -226,7 +226,7 @@ public final class BodyInteractionApi {
 
         void updateFeedback(UUID actor, int now) {
             if (sendFeedback != null) reply(BodyMorphTransitionApi.pullFeedback(actor, target, sample, now, rules,
-                    rule -> rule.change() == null || initialRemovals.contains(rule.id())));
+                    rule -> !rule.isStateChange() || initialRemovals.contains(rule.id())));
         }
 
         void clearFeedback() {
@@ -414,7 +414,7 @@ public final class BodyInteractionApi {
                 if (target != null) {
                     if ("release".equals(sample.phase))
                         BodyMorphTransitionApi.complete(id, target, previous.gestureId, sample, tick, previous.rules,
-                                rule -> rule.change() == null || !"pull".equals(sample.gesture)
+                                rule -> !rule.isStateChange() || !"pull".equals(sample.gesture)
                                         || previous.initialRemovals.contains(rule.id()));
                     BodyMorphTransitionApi.endPreview(id, target, previous.gestureId);
                 }

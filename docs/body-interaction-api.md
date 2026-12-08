@@ -115,3 +115,9 @@ Body.setRemovalAllowed(owner, player, npc, modelId, 'example:remove_sleeve', fal
 - Ctrl 拉动使用数据包资源 ID 和其 `parts` 下的部位 ID。材质、骨骼与静止坐标条件沿用部位定义。Ctrl 拆卸使用 `transitions` 下的规则 ID。
 - `false` 添加当前脚本的限制。传 `true` 移除该脚本的同一条限制。多个脚本限制同一操作时，全部解除才恢复。用 `clearOwner(server, owner)` 清除该脚本登记的限制。权限状态存于当前服务端进程。
 - 受限的项目会从提示中移除。拖动途中撤权会取消当前尝试并恢复预览。允许拉动且限制拆卸时，玩家仍能拉动布料。撤权和取消都不会发出成功切换事件。
+
+## Material hiding / 材质隐藏
+
+`BodyMorphTransitionApi` exposes server-thread methods `setMaterialHidden(entity, model, material, hidden)`, `setMaterialsHidden(entity, model, updates)`, `getHiddenMaterials(entity, model)`, and `clearHiddenMaterials(entity, model)`. Names are limited to 128 characters and batches are atomic with a 64-material maximum. Hidden state persists with the entity and synchronizes to tracking clients using the `body_morphs_v6` channel. F8 material visibility remains a local preview and cannot reveal a server-hidden material.
+
+Datapack transitions may use `set_materials: {"hide":["coat"],"show":["undershirt"]}` as an alternative to `set_morph` or `hold_pose`. `requires_hidden_materials` and `requires_visible_materials` list material prerequisites. Material transitions emit `hideMaterials`, `showMaterials`, and `materialAction` facts while retaining the existing `morph`, `fromWeight`, and `weight` fields.

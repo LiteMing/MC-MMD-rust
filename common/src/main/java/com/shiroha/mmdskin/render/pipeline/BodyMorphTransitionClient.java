@@ -24,7 +24,8 @@ public final class BodyMorphTransitionClient {
         } else if (snapshot.sleepStart() != Snapshot.NO_SLEEP_UPDATE) {
             SLEEP.remove(snapshot.entity());
         }
-        if (snapshot.weights().isEmpty() && snapshot.arms().isEmpty() && snapshot.refitUntil() < 0) {
+        if (snapshot.weights().isEmpty() && snapshot.arms().isEmpty() && snapshot.refitUntil() < 0
+                && snapshot.hiddenMaterials().isEmpty()) {
             var models = SNAPSHOTS.get(snapshot.entity());
             if (models != null) {
                 models.remove(snapshot.model());

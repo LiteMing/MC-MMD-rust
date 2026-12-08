@@ -9,6 +9,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -57,13 +58,18 @@ public class BodyMorphProfiles extends SimpleJsonResourceReloadListener {
 
     static Rule matchingRule(Sample sample, List<Rule> rules, Map<String, Float> weights,
                              Predicate<Rule> hasRequiredPose, Predicate<Rule> permitted, boolean includeBelowThreshold) {
+        return matchingRule(sample, rules, weights, Set.of(), hasRequiredPose, permitted, includeBelowThreshold);
+    }
+    static Rule matchingRule(Sample sample, List<Rule> rules, Map<String, Float> weights, Set<String> hiddenMaterials,
+                             Predicate<Rule> hasRequiredPose, Predicate<Rule> permitted, boolean includeBelowThreshold) {
         Rule nearest = null;
         float progress = 0;
         for (Rule rule : rules) {
-            if (!rule.matches(sample) || !permitted.test(rule) || !rule.prerequisites(weights)
-                    || rule.change() != null && (!rule.change().applies(weights) || !hasRequiredPose.test(rule))) continue;
+            if (!rule.matches(sample) || !permitted.test(rule) || !rule.prerequisites(weights, hiddenMaterials)
+                    || rule.change() != null && (!rule.change().applies(weights) || !hasRequiredPose.test(rule))
+                    || rule.materialChange() != null && !rule.applies(weights, hiddenMaterials)) continue;
             if (rule.crossed(sample)) return rule;
-            if (includeBelowThreshold && rule.change() != null) {
+            if (includeBelowThreshold && rule.isStateChange()) {
                 float candidate = rule.pullProgress(sample);
                 if (candidate > progress) {
                     progress = candidate;
@@ -125,12 +131,15 @@ public class BodyMorphProfiles extends SimpleJsonResourceReloadListener {
             return weights.getOrDefault(morph, 0f) == before;
         }
     }
+    record MaterialChange(Set<String> hide, Set<String> show) {}
     record Pose(String root, String middle, String tip, int holdTicks) {}
     record Rule(ResourceLocation profile, ResourceLocation id, Part part, Point direction, String inputMorph,
                 ResourceLocation inputItem, Map<String, String> inputItemNbt, float threshold, boolean atMost,
-                Change change, Map<String, Float> requiredMorphs,
+                Change change, MaterialChange materialChange, Map<String, Float> requiredMorphs,
                 Map<String, Float> maxMorphs, Set<ResourceLocation> requiredPoses, boolean requireAllPoses,
-                Pose pose, String guideLabel, int refitTicks) {
+                Pose pose, Set<String> requiredHiddenMaterials, Set<String> requiredVisibleMaterials,
+                String guideLabel, int refitTicks) {
+        boolean isStateChange() { return change != null || materialChange != null; }
         boolean matches(Sample sample) {
             if (inputItem != null || part != null && !part.matches(sample)) return false;
             return direction == null ? "adjust".equals(sample.gesture()) && inputMorph.equals(sample.morph())
@@ -158,11 +167,19 @@ public class BodyMorphProfiles extends SimpleJsonResourceReloadListener {
             return Math.max(0, Math.min(Math.nextDown(1.0f), distance / threshold));
         }
 
-        boolean prerequisites(Map<String, Float> weights) {
+        boolean prerequisites(Map<String, Float> weights) { return prerequisites(weights, Set.of()); }
+        boolean prerequisites(Map<String, Float> weights, Set<String> hiddenMaterials) {
             return requiredMorphs.entrySet().stream()
                     .allMatch(entry -> weights.getOrDefault(entry.getKey(), 0f) >= entry.getValue())
                     && maxMorphs.entrySet().stream()
-                    .allMatch(entry -> weights.getOrDefault(entry.getKey(), 0f) <= entry.getValue());
+                    .allMatch(entry -> weights.getOrDefault(entry.getKey(), 0f) <= entry.getValue())
+                    && hiddenMaterials.containsAll(requiredHiddenMaterials)
+                    && requiredVisibleMaterials.stream().noneMatch(hiddenMaterials::contains);
+        }
+        boolean applies(Map<String, Float> weights, Set<String> hiddenMaterials) {
+            return change != null ? change.applies(weights)
+                    : materialChange == null || materialChange.hide().stream().noneMatch(hiddenMaterials::contains)
+                        && materialChange.show().stream().allMatch(hiddenMaterials::contains);
         }
     }
 
@@ -253,13 +270,20 @@ public class BodyMorphProfiles extends SimpleJsonResourceReloadListener {
         }
 
         Change change = null;
+        MaterialChange materialChange = null;
         Pose pose = null;
-        if (json.has("set_morph") == json.has("hold_pose")) throw invalid("Expected one outcome for " + id);
+        int outcomes = (json.has("set_morph") ? 1 : 0) + (json.has("hold_pose") ? 1 : 0) + (json.has("set_materials") ? 1 : 0);
+        if (outcomes != 1) throw invalid("Expected one outcome for " + id);
         if (json.has("set_morph")) {
             var spec = GsonHelper.getAsJsonObject(json, "set_morph");
             change = new Change(name(GsonHelper.getAsString(spec, "name")),
                     weight(GsonHelper.getAsFloat(spec, "from", 0)), weight(GsonHelper.getAsFloat(spec, "to", 1)));
             if (change.before == change.after) throw invalid("Unchanged weight for " + id);
+        } else if (json.has("set_materials")) {
+            var spec = GsonHelper.getAsJsonObject(json, "set_materials");
+            Set<String> hide = materialNames(spec, "hide"), show = materialNames(spec, "show");
+            if (hide.isEmpty() && show.isEmpty() || hide.stream().anyMatch(show::contains)) throw invalid("Invalid material change for " + id);
+            materialChange = new MaterialChange(hide, show);
         } else {
             if (direction == null || !requiredPoses.isEmpty()) throw invalid("Invalid pose outcome for " + id);
             var spec = GsonHelper.getAsJsonObject(json, "hold_pose");
@@ -268,13 +292,33 @@ public class BodyMorphProfiles extends SimpleJsonResourceReloadListener {
             pose = new Pose(name(GsonHelper.getAsString(spec, "root")), name(GsonHelper.getAsString(spec, "middle")),
                     name(GsonHelper.getAsString(spec, "tip")), ticks);
         }
-        String guideLabel = name(GsonHelper.getAsString(json, "guide_label", change == null ? pose.root() : change.morph()));
+        Set<String> requiresHidden = materialNames(json, "requires_hidden_materials");
+        Set<String> requiresVisible = materialNames(json, "requires_visible_materials");
+        String defaultLabel = change != null ? change.morph() : materialChange != null
+                ? java.util.stream.Stream.concat(materialChange.hide().stream(), materialChange.show().stream()).findFirst().orElse(id.getPath())
+                : pose.root();
+        String guideLabel = name(GsonHelper.getAsString(json, "guide_label", defaultLabel));
         int refitTicks = GsonHelper.getAsInt(json, "refit_ticks", 0);
         if (refitTicks < 0 || refitTicks > 40 || refitTicks > 0 && inputItem == null) {
             throw invalid("Refit requires item use and 1–40 ticks for " + id);
         }
         return new Rule(profile, id, part, direction, inputMorph, inputItem, inputItemNbt, threshold, atMost, change,
-                requiredMorphs, maxMorphs, Set.copyOf(requiredPoses), requireAllPoses, pose, guideLabel, refitTicks);
+                materialChange, requiredMorphs, maxMorphs, Set.copyOf(requiredPoses), requireAllPoses, pose,
+                requiresHidden, requiresVisible, guideLabel, refitTicks);
+    }
+
+    private static Set<String> materialNames(JsonObject json, String field) {
+        if (!json.has(field)) return Set.of();
+        var result = new LinkedHashSet<String>();
+        for (JsonElement value : GsonHelper.getAsJsonArray(json, field)) {
+            String material = GsonHelper.convertToString(value, field);
+            if (!validMaterialName(material)) throw invalid("Invalid material name in " + field);
+            result.add(material);
+        }
+        return Set.copyOf(result);
+    }
+    private static boolean validMaterialName(String value) {
+        return value != null && !value.isBlank() && value.length() <= 128 && value.chars().noneMatch(Character::isISOControl);
     }
 
     private static Map<String, String> stringMap(JsonObject json, String field) {

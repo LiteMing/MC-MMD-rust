@@ -172,6 +172,23 @@ public class DefaultMaterialVisibilityGateway implements MaterialVisibilityGatew
     }
 
     @Override
+    public void applyUserMaterialVisibility(MaterialScreenContext context, int index, boolean visible) {
+        if (context.model() instanceof com.shiroha.mmdskin.render.backend.BaseModelInstance base) base.applyUserMaterialVisibility(index, visible);
+        else setMaterialVisible(context.modelHandle(), index, visible);
+    }
+
+    @Override
+    public void applyAllUserMaterialsVisible(MaterialScreenContext context, boolean visible) {
+        if (context.model() instanceof com.shiroha.mmdskin.render.backend.BaseModelInstance base) base.applyAllUserMaterialsVisible(visible);
+        else setAllVisible(context.modelHandle(), visible);
+    }
+
+    @Override
+    public boolean hasLiveUserVisibility(MaterialScreenContext context) {
+        return context.model() instanceof com.shiroha.mmdskin.render.backend.BaseModelInstance;
+    }
+
+    @Override
     public void saveHiddenMaterials(String configModelName, Set<Integer> hiddenMaterials) {
         try {
             hiddenMaterialsSaver.accept(

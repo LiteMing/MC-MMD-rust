@@ -35,7 +35,7 @@ public class MaterialVisibilityApplicationService {
     }
 
     public void setAllVisible(MaterialScreenContext context, List<MaterialEntryState> materials, boolean visible) {
-        gateway.setAllVisible(context.modelHandle(), visible);
+        gateway.applyAllUserMaterialsVisible(context, visible);
         for (MaterialEntryState material : materials) {
             material.setVisible(visible);
         }
@@ -45,7 +45,7 @@ public class MaterialVisibilityApplicationService {
         for (MaterialEntryState material : materials) {
             boolean visible = !material.visible();
             material.setVisible(visible);
-            gateway.setMaterialVisible(context.modelHandle(), material.index(), visible);
+            gateway.applyUserMaterialVisibility(context, material.index(), visible);
         }
     }
 
@@ -57,13 +57,14 @@ public class MaterialVisibilityApplicationService {
         MaterialEntryState material = materials.get(listIndex);
         boolean visible = !material.visible();
         material.setVisible(visible);
-        gateway.setMaterialVisible(context.modelHandle(), material.index(), visible);
+        gateway.applyUserMaterialVisibility(context, material.index(), visible);
     }
 
     public void save(MaterialScreenContext context, List<MaterialEntryState> materials) {
         if (context.configModelName() == null || context.configModelName().isEmpty()) {
             return;
         }
+        if (gateway.hasLiveUserVisibility(context)) return;
 
         Set<Integer> hiddenMaterials = snapshotHiddenMaterials(materials);
         gateway.saveHiddenMaterials(context.configModelName(), hiddenMaterials);
@@ -75,6 +76,7 @@ public class MaterialVisibilityApplicationService {
         if (context.configModelName() == null || context.configModelName().isEmpty()) {
             return false;
         }
+        if (gateway.hasLiveUserVisibility(context)) return false;
 
         Set<Integer> hiddenMaterials = snapshotHiddenMaterials(materials);
         Set<Integer> baseline = originalHiddenMaterials == null ? Collections.emptySet() : originalHiddenMaterials;
