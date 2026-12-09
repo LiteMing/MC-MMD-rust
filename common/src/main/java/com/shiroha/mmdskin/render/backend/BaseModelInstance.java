@@ -290,6 +290,11 @@ public abstract class BaseModelInstance implements ModelInstance {
 
     protected abstract com.shiroha.mmdskin.render.material.ModelMaterial[] sidecarMaterials();
 
+    public com.shiroha.mmdskin.render.material.ModelMaterial surfaceMaterial(int index) {
+        var materials = sidecarMaterials();
+        return materials != null && index >= 0 && index < materials.length ? materials[index] : null;
+    }
+
     public boolean supportsMaterialMaps(int index) {
         var materials = sidecarMaterials();
         return model != 0 && index >= 0 && index < materials.length && materials[index].pmx != null;

@@ -102,13 +102,13 @@ public final class PlayerBoneRenderFrame {
         return inverse.isFinite() ? draw.pose().handle() : 0;
     }
 
-    public record SurfaceDraw(long handle, int positionBuffer, boolean hideHead) {}
+    public record SurfaceDraw(long handle, int positionBuffer, boolean hideHead, BaseModelInstance model) {}
 
     /** Copies the inverse and identifies the position buffer from the same world draw. */
     public static SurfaceDraw copySurfaceDraw(LivingEntity entity, String modelId, Matrix4d inverse) {
         Draw draw = currentDraw(entity, modelId);
         long handle = copyModelFromWorld(draw, inverse);
-        return handle == 0 ? null : new SurfaceDraw(handle, draw.model().renderedPositionBuffer(), draw.hideHead());
+        return handle == 0 ? null : new SurfaceDraw(handle, draw.model().renderedPositionBuffer(), draw.hideHead(), draw.model());
     }
 
     private static Draw currentDraw(LivingEntity entity, String modelId) {
