@@ -242,6 +242,7 @@ void main() {
         unlit = clamp(unlit, 0.0, 1.0);
         finalColor = max(0.94 * unlit / (0.76 + 0.24 * unlit), emission.rgb * emission.a);
     }
+    finalColor = max(finalColor, mmdErosionEmission);
     fragColor = vec4(finalColor, MaterialPass == 0 ? 1.0 : alpha);
     fragData1 = vec4((mmdPbrMaps.x != 0 ? detailNormal : shadingNormal) * 0.5 + 0.5, 1.0);
     fragData2 = vec4(0.0, 0.0, 0.0, 1.0);

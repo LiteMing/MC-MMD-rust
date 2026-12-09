@@ -1,6 +1,7 @@
 package com.shiroha.mmdskin.render.backend.opengl;
 
 import com.shiroha.mmdskin.api.SurfaceCutoutApi;
+import com.shiroha.mmdskin.api.SurfaceErosionApi;
 import com.shiroha.mmdskin.render.shader.ModelPartPicker;
 import com.shiroha.mmdskin.render.shader.MorphCenterOverlay;
 import com.shiroha.mmdskin.ui.selector.BodyInteractionScreen;
@@ -75,6 +76,7 @@ final class OpenGlModelRenderer {
         }
         boolean useToon = !IrisCompat.isIrisShaderActive() && initializeToonShaderIfNeeded(hasCanvas || light.glowing()
                 || com.shiroha.mmdskin.api.SurfaceWeatherMaskApi.hasWater(entityIn, target.surfaceModelId())
+                || SurfaceErosionApi.has(entityIn, target.surfaceModelId())
                 || SurfaceCutoutApi.forDraw(entityIn).stream().anyMatch(patch -> patch.model().equals(target.surfaceModelId())));
         if (useToon) {
             long drawTimer = RenderPerformanceProfiler.get().startTimer();
@@ -120,7 +122,7 @@ final class OpenGlModelRenderer {
     }
 
     private static void drawOutline(OpenGlModelInstance target, RenderScene scene, Entity entity) {
-        int reference = SurfaceCutoutApi.forDraw(entity).isEmpty() ? 0
+        int reference = SurfaceCutoutApi.forDraw(entity).isEmpty() && !SurfaceErosionApi.has(entity, target.surfaceModelId()) ? 0
                 : target.surfaceRain.ensureReferenceBuffer(
                         target.nativeBackendPort(), target.nativeModelHandle(), target.vertexCount, 0);
         EntityOutlineMask.draw(entity, target.surfaceModelId(), target.vertexBufferObject, reference, target.texcoordBufferObject,
@@ -207,7 +209,7 @@ final class OpenGlModelRenderer {
         bindIrisAttributes(target);
         IrisShadowCutouts shadowCutouts = null;
         if (irisActive && IrisCompat.isRenderingShadows() && shader != null && target.shaderProgram == shader.getId()
-                && !SurfaceCutoutApi.forDraw(entity).isEmpty()) {
+                && (!SurfaceCutoutApi.forDraw(entity).isEmpty() || SurfaceErosionApi.has(entity, target.surfaceModelId()))) {
             int reference = target.surfaceRain.ensureReferenceBuffer(
                     target.nativeBackendPort(), target.nativeModelHandle(), target.vertexCount, 0);
             shadowCutouts = IrisShadowCutouts.begin(shader, entity, target.surfaceModelId(), reference);
@@ -218,7 +220,8 @@ final class OpenGlModelRenderer {
                         target.vertexCount, target.mats, target.subMeshDataBuf, target.subMeshCount, target.surfaceRain);
                 SurfaceRain water = updateRain(target, entity, scene, pitch, glideRotation);
                 var cameraFade = ToonRenderHelper.cameraFadeParams(target, entity, scene, target.modelViewMatBuff, 0, 0);
-                if (!SurfaceCutoutApi.forDraw(entity).isEmpty() || SurfaceCanvasClient.hasCanvas(SurfaceCanvasClient.owner(entity), target.surfaceModelId()))
+                if (!SurfaceCutoutApi.forDraw(entity).isEmpty() || SurfaceErosionApi.has(entity, target.surfaceModelId())
+                || SurfaceCanvasClient.hasCanvas(SurfaceCanvasClient.owner(entity), target.surfaceModelId()))
                     target.surfaceRain.ensureReferenceBuffer(target.nativeBackendPort(), target.nativeModelHandle(), target.vertexCount, 0);
                 irisMaterial.selectSurfaceWeatherMasks(entity, target.surfaceModelId());
                 irisMaterial.begin(target.modelViewMatBuff, target.projMatBuff, target.light0Direction,
@@ -551,7 +554,8 @@ final class OpenGlModelRenderer {
         ToonRenderHelper.resolveNeckFaceBlend(target, target.nativeBackendPort(), target.nativeModelHandle(),
                 target.vertexCount, target.mats, target.subMeshDataBuf, target.subMeshCount, target.surfaceRain);
         SurfaceRain water = updateRain(target, entity, scene, pitch, glideRotation);
-        if (!SurfaceCutoutApi.forDraw(entity).isEmpty() || SurfaceCanvasClient.hasCanvas(SurfaceCanvasClient.owner(entity), target.surfaceModelId()))
+        if (!SurfaceCutoutApi.forDraw(entity).isEmpty() || SurfaceErosionApi.has(entity, target.surfaceModelId())
+                || SurfaceCanvasClient.hasCanvas(SurfaceCanvasClient.owner(entity), target.surfaceModelId()))
             target.surfaceRain.ensureReferenceBuffer(target.nativeBackendPort(), target.nativeModelHandle(), target.vertexCount, 0);
         OpenGlModelInstance.toonShaderCpu.selectSurfaceWeatherMasks(entity, target.surfaceModelId());
         boolean outline = !light.glowing() && ConfigManager.isToonRenderingEnabled()

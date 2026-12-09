@@ -1,6 +1,7 @@
 package com.shiroha.mmdskin.render.backend.gpu;
 
 import com.shiroha.mmdskin.api.SurfaceCutoutApi;
+import com.shiroha.mmdskin.api.SurfaceErosionApi;
 import com.shiroha.mmdskin.render.shader.ModelPartPicker;
 import com.shiroha.mmdskin.render.shader.MorphCenterOverlay;
 import com.shiroha.mmdskin.ui.selector.BodyInteractionScreen;
@@ -69,6 +70,7 @@ final class GpuSkinningModelRenderer {
         boolean hasCanvas = SurfaceCanvasClient.hasCanvas(SurfaceCanvasClient.owner(entityIn), target.surfaceModelId());
         boolean useToon = !irisActive && initializeToonShaderIfNeeded(hasCanvas || light.glowing()
                 || com.shiroha.mmdskin.api.SurfaceWeatherMaskApi.hasWater(entityIn, target.surfaceModelId())
+                || SurfaceErosionApi.has(entityIn, target.surfaceModelId())
                 || SurfaceCutoutApi.forDraw(entityIn).stream().anyMatch(patch -> patch.model().equals(target.surfaceModelId())));
         IrisEntityMaterial irisMaterial = irisActive && !IrisCompat.isRenderingShadows()
                 ? IrisEntityMaterial.forShader(RenderSystem.getShader()) : null;
@@ -441,7 +443,8 @@ final class GpuSkinningModelRenderer {
 
     private static void renderToon(GpuSkinningModelInstance target, LightingHelper.LightData light, SurfaceRain water,
                                     RenderScene scene, Entity entity) {
-        if (!SurfaceCutoutApi.forDraw(entity).isEmpty() || SurfaceCanvasClient.hasCanvas(SurfaceCanvasClient.owner(entity), target.surfaceModelId()))
+        if (!SurfaceCutoutApi.forDraw(entity).isEmpty() || SurfaceErosionApi.has(entity, target.surfaceModelId())
+                || SurfaceCanvasClient.hasCanvas(SurfaceCanvasClient.owner(entity), target.surfaceModelId()))
             target.surfaceRain.ensureReferenceBuffer(target.nativeBackendPort(), target.nativeModelHandle(),
                     target.vertexCount, target.positionBufferObject);
         GpuSkinningModelInstance.toonShaderCpu.selectSurfaceWeatherMasks(entity, target.surfaceModelId());

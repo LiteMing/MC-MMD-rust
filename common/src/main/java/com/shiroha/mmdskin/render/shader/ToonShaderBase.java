@@ -278,8 +278,8 @@ public abstract class ToonShaderBase {
 
     public void selectSurfaceWeatherMasks(Entity entity, String model) {
         var cutouts = SurfaceCutoutApi.forDraw(entity);
-        mainCutouts.select(cutouts, model);
-        outlineCutouts.select(cutouts, model);
+        mainCutouts.select(entity, cutouts, model);
+        outlineCutouts.select(entity, cutouts, model);
         weatherMasks.select(SurfaceWeatherMaskApi.forDraw(entity, model));
         weatherMasks.selectWater(entity == null ? null : SurfaceWeatherMaskApi.waterForDraw(entity, model));
         canvasEntity = entity == null ? null : entity.getUUID();

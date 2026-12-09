@@ -334,7 +334,8 @@ vec4 mmdApplyMaterial(vec4 color) {
     }
     color.rgb = clamp(mix(shaded, vec3(0.96, 0.98, 1.0), clamp(mmdSnowMask, 0.0, 1.0)), 0.0, 1.0);
     // Per-draw status lighting uses the shaded model color, including its Toon ramp.
-    mmdStatusEmission = vec4(color.rgb * (0.72 * mmdStatusLight), 0.0);
+    float erosionGlow = max(mmdErosionEmission.r, max(mmdErosionEmission.g, mmdErosionEmission.b));
+    mmdStatusEmission = vec4(max(color.rgb * (0.72 * mmdStatusLight), mmdErosionEmission), erosionGlow);
     color.rgb = mmdEmissionFloor(color.rgb);
     return color;
 }

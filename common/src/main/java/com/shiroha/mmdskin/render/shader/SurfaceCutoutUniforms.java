@@ -5,6 +5,7 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.function.ObjIntConsumer;
 import org.lwjgl.system.MemoryStack;
+import net.minecraft.world.entity.Entity;
 import static org.lwjgl.opengl.GL33C.*;
 
 /**
@@ -26,6 +27,8 @@ final class SurfaceCutoutUniforms {
     private int gridOn = -1, gridUnit = -1, tableUnit = -1;
     private List<SurfaceCutoutApi.Patch> patches = List.of();
     private String model;
+    private Entity entity;
+    private final SurfaceErosionUniforms erosion;
     private int previousCount = -1, previousGrid = -1;
     private boolean saved, lastGrid;
     private int savedGrid, savedTable;
@@ -37,6 +40,7 @@ final class SurfaceCutoutUniforms {
     /** With units, a program that declares the grid uniforms uses the grid path. */
     SurfaceCutoutUniforms(int program, int gridUnit, int tableUnit) {
         this.program = program;
+        erosion = new SurfaceErosionUniforms(program);
         count = glGetUniformLocation(program, "mmdCutoutCount");
         for (int i = 0; i < centers.length; i++) {
             centers[i] = glGetUniformLocation(program, "mmdCutoutCenter[" + i + "]");
@@ -52,7 +56,10 @@ final class SurfaceCutoutUniforms {
         gridSize = glGetUniformLocation(program, "mmdCutoutGridSize");
         // Shader-pack programs get their units later from freeUnits(); both samplers are plain sampler2D, so the
         // default unit 0 never mixes sampler types in the meantime.
-        if (gridUnit >= 0 && tableUnit >= 0) setUnits(gridUnit, tableUnit, true);
+        if (gridUnit >= 0 && tableUnit >= 0) {
+            setUnits(gridUnit, tableUnit, true);
+            erosion.setUnit(SurfaceErosionUniforms.TEXTURE_UNIT);
+        }
     }
 
     /** Units chosen at draw time, e.g. free units of a shader pack program. Enables the grid path when possible. */
@@ -85,6 +92,14 @@ final class SurfaceCutoutUniforms {
         this.model = model;
     }
 
+    void select(Entity entity, List<SurfaceCutoutApi.Patch> patches, String model) {
+        this.entity = entity;
+        select(patches, model);
+    }
+
+    int erosionSamplerLocation() { return erosion.samplerLocation(); }
+    void setErosionUnit(int unit) { erosion.setUnit(unit); }
+
     void bind(String material) {
         bind(material, null);
     }
@@ -95,6 +110,7 @@ final class SurfaceCutoutUniforms {
      */
     void bind(String material, ObjIntConsumer<SurfaceCutoutApi.Patch> onBind) {
         lastGrid = false;
+        erosion.bind(entity, model, material);
         if (count < 0 && gridOn < 0) return;
         if (gridOn >= 0) {
             if (!saved) saveBindings();
@@ -131,6 +147,8 @@ final class SurfaceCutoutUniforms {
 
     /** Clears the uniforms and restores whatever the grid units held before this draw. */
     void clear() {
+        erosion.end();
+        entity = null;
         setCount(0);
         setGrid(0);
         lastGrid = false;

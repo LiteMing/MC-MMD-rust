@@ -44,7 +44,7 @@ public final class IrisEntityMaterial {
     private final Matrix3f faceNormalMatrix = new Matrix3f();
     private final Vector3f transformed = new Vector3f();
     // 0 rain trail, 1 rain normal, 2 Toon, 3-6 PBR, 7 surface canvas, 8-9 cutout grid and table.
-    private final int[] textureUnits = {-1, -1, -1, -1, -1, -1, -1, -1, -1, -1};
+    private final int[] textureUnits = {-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1};
     private PbrTextureBindings pbrTextures;
     private final int[] savedTextures = new int[textureUnits.length];
     private final int[] savedSamplers = new int[textureUnits.length];
@@ -259,7 +259,7 @@ public final class IrisEntityMaterial {
     private SurfaceCutoutUniforms cutouts;
 
     public void selectSurfaceWeatherMasks(Entity entity, String model) {
-        cutouts.select(SurfaceCutoutApi.forDraw(entity), model);
+        cutouts.select(entity, SurfaceCutoutApi.forDraw(entity), model);
         weatherMasks.select(SurfaceWeatherMaskApi.forDraw(entity, model));
         weatherMasks.selectWater(entity == null ? null : SurfaceWeatherMaskApi.waterForDraw(entity, model));
         canvasEntity = entity == null ? null : entity.getUUID();
@@ -352,7 +352,7 @@ public final class IrisEntityMaterial {
                     int location = location(sampler);
                     if (location < 0 || location == trailSampler || location == normalSampler || location == toonSampler
                             || location == canvasSampler || location == cutouts.gridSamplerLocation()
-                            || location == cutouts.tableSamplerLocation()) continue;
+                            || location == cutouts.tableSamplerLocation() || location == cutouts.erosionSamplerLocation()) continue;
                     if (location == pbrTextures.normalSampler || location == pbrTextures.packedSampler
                             || location == pbrTextures.emissionSampler || location == pbrTextures.styleSampler) continue;
                     int unit = glGetUniformi(program, location);
@@ -375,6 +375,7 @@ public final class IrisEntityMaterial {
         pbrTextures.setUnits(textureUnits[3], textureUnits[4], textureUnits[5], textureUnits[6]);
         // Without two spare units the pack program keeps the 24-hole uniform loop.
         cutouts.setUnits(textureUnits[8], textureUnits[9]);
+        cutouts.setErosionUnit(textureUnits[10]);
         if (found < 2) LogManager.getLogger().warn("Iris entity program has too few unused texture units for the MMD rain atlas");
     }
 

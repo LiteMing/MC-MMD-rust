@@ -86,13 +86,13 @@ public final class EntityOutlineMask {
                 smooth ? EntityOutlineComposite.width() : target.viewWidth,
                 smooth ? EntityOutlineComposite.height() : target.viewHeight, entity.getTeamColor(),
                 positions, reference, uv, indices, indexSize, indexType, materials, meshes, count, alpha, view, projection,
-                reference == 0 ? List.of() : SurfaceCutoutApi.forDraw(entity), model);
+                reference == 0 ? List.of() : SurfaceCutoutApi.forDraw(entity), model, reference == 0 ? null : entity);
     }
 
     private static void drawMask(int framebuffer, int width, int height, int rgb, int positions, int reference, int uv,
                          int indices, int indexSize, int indexType, ModelMaterial[] materials, ByteBuffer meshes,
                          int count, AlphaResolver alpha, FloatBuffer view, FloatBuffer projection,
-                         List<SurfaceCutoutApi.Patch> patches, String model) {
+                         List<SurfaceCutoutApi.Patch> patches, String model, Entity entity) {
         if (program == 0) {
             program = ShaderCompiler.compileRenderProgram(VERTEX, SurfaceShaderSource.expand(FRAGMENT), "PMX entity outline");
             if (program == 0) {
@@ -143,7 +143,7 @@ public final class EntityOutlineMask {
                 attribute(0, positions, 3);
                 attribute(1, uv, 2);
                 attribute(2, reference, 3);
-                cutouts.select(patches, model);
+                cutouts.select(entity, patches, model);
                 glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, indices);
                 glBindSampler(0, 0);
                 for (int i = 0; i < count; i++) {

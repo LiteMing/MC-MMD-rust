@@ -1,6 +1,7 @@
 package com.shiroha.mmdskin.render.shader;
 
 import com.shiroha.mmdskin.api.SurfaceCutoutApi;
+import com.shiroha.mmdskin.api.SurfaceErosionApi;
 import com.shiroha.mmdskin.compat.iris.IrisCompat;
 import java.util.Map;
 import java.util.WeakHashMap;
@@ -23,22 +24,23 @@ public final class IrisShadowCutouts {
     public static IrisShadowCutouts begin(ShaderInstance shader, Entity entity, String model, int reference) {
         if (reference == 0 || shader == null || !IrisCompat.isRenderingShadows()) return null;
         var patches = SurfaceCutoutApi.forDraw(entity);
-        if (patches.stream().noneMatch(patch -> patch.model().equals(model))) return null;
+        if (!SurfaceErosionApi.has(entity, model) && patches.stream().noneMatch(patch -> patch.model().equals(model))) return null;
         var binding = PROGRAMS.computeIfAbsent(shader, IrisShadowCutouts::new);
         if (binding.cutouts == null) return null;
         if (!binding.unitsResolved) {
-            // Iris has assigned the pack's sampler units by now; take two free ones for the cutout grid.
+            // Iris has assigned the pack's sampler units by now; reserve units for cutout and erosion masks.
             binding.unitsResolved = true;
-            int[] units = SurfaceCutoutUniforms.freeUnits(shader.getId(), 2, binding.cutouts.gridSamplerLocation(),
-                    binding.cutouts.tableSamplerLocation());
+            int[] units = SurfaceCutoutUniforms.freeUnits(shader.getId(), 3, binding.cutouts.gridSamplerLocation(),
+                    binding.cutouts.tableSamplerLocation(), binding.cutouts.erosionSamplerLocation());
             binding.cutouts.setUnits(units[0], units[1]);
+            binding.cutouts.setErosionUnit(units[2]);
         }
         int previous = glGetInteger(GL_ARRAY_BUFFER_BINDING);
         glBindBuffer(GL_ARRAY_BUFFER, reference);
         glVertexAttribPointer(binding.anchor, 3, GL_FLOAT, false, 0, 0);
         glEnableVertexAttribArray(binding.anchor);
         glBindBuffer(GL_ARRAY_BUFFER, previous);
-        binding.cutouts.select(patches, model);
+        binding.cutouts.select(entity, patches, model);
         return binding;
     }
 
