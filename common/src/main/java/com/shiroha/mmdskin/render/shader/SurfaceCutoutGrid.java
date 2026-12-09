@@ -75,7 +75,7 @@ public final class SurfaceCutoutGrid {
         float[] scores = new float[ids.length];
         Arrays.fill(ids, (short) NONE);
         Arrays.fill(scores, Float.MAX_VALUE);
-        float[] table = new float[active.size() * 12];
+        float[] table = new float[active.size() * 16];
         for (int i = 0; i < active.size(); i++) {
             var p = active.get(i);
             float limitD = reach(p), s = (float) Math.sqrt(limitD);
@@ -89,12 +89,16 @@ public final class SurfaceCutoutGrid {
                 float dz = (closest(p.z(), lo[2] + z * cell, cell) - p.z()) / p.rz();
                 float d2 = dx * dx + dy * dy + dz * dz;
                 if (d2 >= limitD) continue;
+                // A thin-shell patch never reaches cells whose box lies wholly beyond its slab.
+                if (p.thickness() > 0 && p.planeDistance(lo[0] + (x + .5f) * cell, lo[1] + (y + .5f) * cell,
+                        lo[2] + (z + .5f) * cell) > p.thickness() + cell * .8661f) continue;
                 insert(ids, scores, ((z * ny + y) * nx + x) * SLOTS, i, d2 - p.strength());
             }
             int seed = (p.seed() ^ p.seed() >>> 12 ^ p.seed() >>> 24) & 4095;
             int jagged = Math.round(p.jagged() * 4095);
             System.arraycopy(new float[]{p.x(), p.y(), p.z(), p.strength(), 1f / p.rx(), 1f / p.ry(), 1f / p.rz(),
-                    seed * 4096 + jagged, p.edgeRgb(), p.edgeWidth(), 0, 0}, 0, table, i * 12, 12);
+                    seed * 4096 + jagged, p.edgeRgb(), p.edgeWidth(), 0, 0,
+                    p.nx(), p.ny(), p.nz(), p.thickness() > 0 ? 1f / p.thickness() : 0}, 0, table, i * 16, 16);
         }
         return new Build(lo, cell, nx, ny, nz, ids, table, active.size(), List.copyOf(active));
     }
@@ -168,7 +172,7 @@ public final class SurfaceCutoutGrid {
             glBindTexture(GL_TEXTURE_2D, textures[1]);
             nearest(GL_TEXTURE_2D);
             FloatBuffer rows = BufferUtils.createFloatBuffer(build.table.length).put(build.table).flip();
-            glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA32F, 3, build.count, 0, GL_RGBA, GL_FLOAT, rows);
+            glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA32F, 4, build.count, 0, GL_RGBA, GL_FLOAT, rows);
         });
         glActiveTexture(active);
         return new Grid(textures[0], textures[1], build.origin[0], build.origin[1], build.origin[2], 1f / build.cell,

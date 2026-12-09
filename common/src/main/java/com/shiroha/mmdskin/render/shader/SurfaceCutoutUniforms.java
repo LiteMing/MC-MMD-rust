@@ -21,6 +21,7 @@ final class SurfaceCutoutUniforms {
     private final int[] centers = new int[LEGACY_LIMIT];
     private final int[] shapes = new int[LEGACY_LIMIT];
     private final int[] edges = new int[LEGACY_LIMIT];
+    private final int[] planes = new int[LEGACY_LIMIT];
     private final int onLocation, gridSampler, tableSampler, gridOrigin, gridInvCell, gridSize;
     private int gridOn = -1, gridUnit = -1, tableUnit = -1;
     private List<SurfaceCutoutApi.Patch> patches = List.of();
@@ -41,6 +42,7 @@ final class SurfaceCutoutUniforms {
             centers[i] = glGetUniformLocation(program, "mmdCutoutCenter[" + i + "]");
             shapes[i] = glGetUniformLocation(program, "mmdCutoutShape[" + i + "]");
             edges[i] = glGetUniformLocation(program, "mmdCutoutEdge[" + i + "]");
+            planes[i] = glGetUniformLocation(program, "mmdCutoutPlane[" + i + "]");
         }
         onLocation = glGetUniformLocation(program, "mmdCutoutGridOn");
         gridSampler = glGetUniformLocation(program, "mmdCutoutGrid");
@@ -119,6 +121,8 @@ final class SurfaceCutoutUniforms {
             int jagged = Math.round(patch.jagged() * 4095);
             glUniform4f(shapes[n], 1f / patch.rx(), 1f / patch.ry(), 1f / patch.rz(), seed * 4096 + jagged);
             glUniform2f(edges[n], patch.edgeRgb(), patch.edgeWidth());
+            if (planes[n] >= 0) glUniform4f(planes[n], patch.nx(), patch.ny(), patch.nz(),
+                    patch.thickness() > 0 ? 1f / patch.thickness() : 0);
             if (onBind != null) onBind.accept(patch, n);
             n++;
         }

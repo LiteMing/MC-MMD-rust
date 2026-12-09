@@ -2,8 +2,12 @@ uniform int mmdCutoutCount;
 uniform vec4 mmdCutoutCenter[24]; // rest center and strength
 uniform vec4 mmdCutoutShape[24];  // inverse radii and packed seed/jaggedness
 uniform vec2 mmdCutoutEdge[24];   // packed RGB24 and edge width
+uniform vec4 mmdCutoutPlane[24];  // surface normal and inverse half-thickness; w = 0 cuts the whole ellipsoid
 
-float mmdCutoutEffective(vec3 rest, vec4 center, vec4 shape, vec2 edge) {
+float mmdCutoutEffective(vec3 rest, vec4 center, vec4 shape, vec2 edge, vec4 plane) {
+    // A hole cuts only the cloth layer it was made in: the slab of its half-thickness around the hit surface.
+    // The opposite wall of a sleeve or skirt lies beyond it, so the hole never shows through the far side.
+    if (plane.w > 0.0 && abs(dot(rest - center.xyz, plane.xyz)) * plane.w >= 1.0) return 1e9;
     vec3 delta = (rest - center.xyz) * shape.xyz;
     float effectiveD = dot(delta, delta);
     // The noise offset can reduce distance by at most 0.475.
@@ -20,14 +24,14 @@ float mmdCutoutEffective(vec3 rest, vec4 center, vec4 shape, vec2 edge) {
 }
 
 float mmdCutoutDistance(vec3 rest, int i) {
-    return mmdCutoutEffective(rest, mmdCutoutCenter[i], mmdCutoutShape[i], mmdCutoutEdge[i]);
+    return mmdCutoutEffective(rest, mmdCutoutCenter[i], mmdCutoutShape[i], mmdCutoutEdge[i], mmdCutoutPlane[i]);
 }
 
 // True inside the hole; tints the edge band.
-bool mmdCutoutApply(vec3 rest, vec4 center, vec4 shape, vec2 edge, inout vec3 albedo) {
+bool mmdCutoutApply(vec3 rest, vec4 center, vec4 shape, vec2 edge, vec4 plane, inout vec3 albedo) {
     float cut = center.w;
     if (cut <= 0.0) return false;
-    float effectiveD = mmdCutoutEffective(rest, center, shape, edge);
+    float effectiveD = mmdCutoutEffective(rest, center, shape, edge, plane);
     float edgeWidth = edge.y;
     if (effectiveD < cut) return true;
     if (edgeWidth > 0.0 && effectiveD < cut + edgeWidth) {
@@ -43,7 +47,7 @@ bool mmdCutoutApply(vec3 rest, vec4 center, vec4 shape, vec2 edge, inout vec3 al
 // The grid is a 2D RGBA16 normalized texture laid out x + y * nx by z, read through a plain sampler2D.
 uniform int mmdCutoutGridOn;
 uniform sampler2D mmdCutoutGrid;
-uniform sampler2D mmdCutoutTable; // three texels per patch: center/strength, shape, edge
+uniform sampler2D mmdCutoutTable; // four texels per patch: center/strength, shape, edge, plane
 uniform vec3 mmdCutoutGridOrigin;
 uniform float mmdCutoutGridInvCell;
 uniform ivec3 mmdCutoutGridSize;
@@ -60,13 +64,13 @@ float mmdCutoutTableDistance(vec3 rest, uint id, out vec4 center) {
     int row = int(id);
     center = texelFetch(mmdCutoutTable, ivec2(0, row), 0);
     return mmdCutoutEffective(rest, center, texelFetch(mmdCutoutTable, ivec2(1, row), 0),
-            texelFetch(mmdCutoutTable, ivec2(2, row), 0).xy);
+            texelFetch(mmdCutoutTable, ivec2(2, row), 0).xy, texelFetch(mmdCutoutTable, ivec2(3, row), 0));
 }
 
 bool mmdCutoutTableApply(vec3 rest, uint id, inout vec3 albedo) {
     int row = int(id);
     return mmdCutoutApply(rest, texelFetch(mmdCutoutTable, ivec2(0, row), 0), texelFetch(mmdCutoutTable, ivec2(1, row), 0),
-            texelFetch(mmdCutoutTable, ivec2(2, row), 0).xy, albedo);
+            texelFetch(mmdCutoutTable, ivec2(2, row), 0).xy, texelFetch(mmdCutoutTable, ivec2(3, row), 0), albedo);
 }
 
 bool mmdGridCutout(vec3 rest, inout vec3 albedo) {
@@ -88,7 +92,7 @@ bool mmdSurfaceCutout(vec3 rest, inout vec3 albedo) {
     if (mmdCutoutGridOn != 0) return mmdGridCutout(rest, albedo);
 #endif
     for (int i = 0; i < mmdCutoutCount; i++) {
-        if (mmdCutoutApply(rest, mmdCutoutCenter[i], mmdCutoutShape[i], mmdCutoutEdge[i], albedo)) return true;
+        if (mmdCutoutApply(rest, mmdCutoutCenter[i], mmdCutoutShape[i], mmdCutoutEdge[i], mmdCutoutPlane[i], albedo)) return true;
     }
     return false;
 }

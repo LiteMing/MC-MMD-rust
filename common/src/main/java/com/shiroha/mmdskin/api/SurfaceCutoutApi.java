@@ -20,11 +20,25 @@ public final class SurfaceCutoutApi {
 
     private SurfaceCutoutApi() {}
 
+    /**
+     * {@code nx, ny, nz} is the unit surface normal at the hit and {@code thickness} the half-thickness of the
+     * cut along it. Thickness 0 cuts the whole ellipsoid, as patches did before 0.9.40.
+     */
     public record Patch(String model, String key, Set<String> materials, float x, float y, float z,
                         float rx, float ry, float rz, float strength, float jagged,
-                        float edgeWidth, int edgeRgb, int seed) {
+                        float edgeWidth, int edgeRgb, int seed, float nx, float ny, float nz, float thickness) {
         public Patch {
             materials = Set.copyOf(materials);
+        }
+
+        public Patch(String model, String key, Set<String> materials, float x, float y, float z,
+                     float rx, float ry, float rz, float strength, float jagged, float edgeWidth, int edgeRgb, int seed) {
+            this(model, key, materials, x, y, z, rx, ry, rz, strength, jagged, edgeWidth, edgeRgb, seed, 0, 0, 0, 0);
+        }
+
+        /** Distance from {@code (px, py, pz)} to the cut plane, or 0 for a patch without a plane. */
+        public float planeDistance(float px, float py, float pz) {
+            return thickness > 0 ? Math.abs((px - x) * nx + (py - y) * ny + (pz - z) * nz) : 0;
         }
 
         public boolean matches(String model, String material) {
@@ -43,6 +57,23 @@ public final class SurfaceCutoutApi {
     public static boolean putMaterials(Entity entity, String model, String key, String[] materials,
                                        float x, float y, float z, float rx, float ry, float rz,
                                        float strength, float jagged, float edgeWidth, int edgeRgb, int seed) {
+        return putMaterials(entity, model, key, materials, x, y, z, rx, ry, rz, strength, jagged, edgeWidth, edgeRgb, seed,
+                0, 0, 0, 0);
+    }
+
+    /**
+     * As {@link #putMaterials(Entity, String, String, String[], float, float, float, float, float, float, float,
+     * float, float, int, int)}, cutting only within {@code thickness} of the surface plane through the center
+     * with normal {@code (nx, ny, nz)}. Thickness 0 or a zero normal cuts the whole ellipsoid.
+     */
+    public static boolean putMaterials(Entity entity, String model, String key, String[] materials,
+                                       float x, float y, float z, float rx, float ry, float rz,
+                                       float strength, float jagged, float edgeWidth, int edgeRgb, int seed,
+                                       float nx, float ny, float nz, float thickness) {
+        float length = (float) Math.sqrt(nx * nx + ny * ny + nz * nz);
+        if (!(thickness >= 0 && thickness <= 8) || !Float.isFinite(length)) return false;
+        if (thickness == 0 || length < 1e-4f) { nx = ny = nz = thickness = 0; }
+        else { nx /= length; ny /= length; nz /= length; }
         if (entity == null || !entity.level().isClientSide() || entity.isRemoved()
                 || !validName(model) || !validName(key) || materials == null || materials.length == 0
                 || !Float.isFinite(x) || !Float.isFinite(y) || !Float.isFinite(z)
@@ -55,7 +86,8 @@ public final class SurfaceCutoutApi {
             if (!validName(material)) return false;
             names.add(material);
         }
-        var patch = new Patch(model, key, names, x, y, z, rx, ry, rz, strength, jagged, edgeWidth, edgeRgb, seed);
+        var patch = new Patch(model, key, names, x, y, z, rx, ry, rz, strength, jagged, edgeWidth, edgeRgb, seed,
+                nx, ny, nz, thickness);
         synchronized (PATCHES) {
             var next = new ArrayList<>(PATCHES.getOrDefault(entity, List.of()));
             next.removeIf(p -> p.model().equals(model) && p.key().equals(key));

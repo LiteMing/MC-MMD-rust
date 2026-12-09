@@ -147,6 +147,38 @@ class SurfaceCutoutGridShaderTest {
             glDeleteVertexArrays(vao);
             assertEquals(GL_NO_ERROR, glGetError());
         } finally {
+            glUseProgram(0);
+            glDeleteProgram(program);
+        }
+    }
+
+    /** A thin-shell hole made 0.6 in front of this layer (the far wall of a sleeve) must not cut it. */
+    @Test
+    void thinShellHolesCutOnlyTheirOwnLayerOnBothPaths() {
+        SurfaceCutoutGrid.clear();
+        int program = ShaderCompiler.compileRenderProgram(VERTEX, SurfaceShaderSource.expand(FRAGMENT), "thin shell test");
+        assertNotEquals(0, program);
+        try {
+            var grid = new SurfaceCutoutUniforms(program, SurfaceCutoutUniforms.GRID_UNIT, SurfaceCutoutUniforms.TABLE_UNIT);
+            var legacy = new SurfaceCutoutUniforms(program);
+            var set = java.util.Set.of("cloth");
+            for (var cutouts : List.of(grid, legacy)) {
+                SurfaceCutoutGrid.clear();
+                var whole = new Patch("m", "a", set, 0, 0, .6f, 1.5f, 1.5f, 1.5f, .5f, 0, 0, 0, 1);
+                var farWall = new Patch("m", "b", set, 0, 0, .6f, 1.5f, 1.5f, 1.5f, .5f, 0, 0, 0, 1, 0, 0, 1, .3f);
+                var sameLayer = new Patch("m", "c", set, 0, 0, .1f, 1.5f, 1.5f, 1.5f, .5f, 0, 0, 0, 1, 0, 0, 1, .3f);
+                render(program, cutouts, List.of(whole));
+                assertEquals(0, pixel(0, 0), "an ellipsoid without a plane cuts every layer it reaches");
+                SurfaceCutoutGrid.clear();
+                render(program, cutouts, List.of(farWall));
+                assertEquals(255, pixel(0, 0), "a hole in another layer leaves this one whole");
+                SurfaceCutoutGrid.clear();
+                render(program, cutouts, List.of(sameLayer));
+                assertEquals(0, pixel(0, 0), "a hole in this layer cuts it");
+            }
+            assertEquals(GL_NO_ERROR, glGetError());
+        } finally {
+            glUseProgram(0);
             glDeleteProgram(program);
         }
     }
