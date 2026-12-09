@@ -17,7 +17,8 @@ import org.lwjgl.opengl.GL33C;
 /** Client RAM cache and render-thread owner for material-local canvases. */
 public final class SurfaceCanvasClient {
     private static final int SIZE = 512;
-    private static final int WET_FLAG = 8;
+    /** Shader flag bits: 1 mask layers, 2 paint layers, 4 decal layers (wounds, bandages), 8 wet film. */
+    private static final int DECAL_FLAG = 4, WET_FLAG = 8;
     private static final int WET_LIFETIME = 80;
     private static final Map<ModelKey, CompoundTag> SNAPSHOTS = new HashMap<>();
     private static final Map<CanvasKey, Canvas> CANVASES = new HashMap<>();
@@ -324,7 +325,7 @@ public final class SurfaceCanvasClient {
         return flags.get(material);
     }
 
-    /** Mask (1) and paint (2) presence per stored material; "*" entries apply to every material. */
+    /** Mask (1), paint (2) and decal (4) presence per stored material; "*" entries apply to every material. */
     private record MaterialFlags(Map<String, Integer> byMaterial, int wildcard, int any) {
         int get(String material) {
             return "*".equals(material) ? any : byMaterial.getOrDefault(material, 0) | wildcard;
@@ -352,7 +353,8 @@ public final class SurfaceCanvasClient {
                 add.accept(stroke.getString("m"), stroke.getInt("c") == 16 ? 2 : 1);
             }
             ListTag decals = snapshot.getList("decals", 10);
-            for (int i = 0; i < decals.size(); i++) add.accept(decals.getCompound(i).getString("m"), 2);
+            // Decals live on their own layers; surface_canvas.glsl only samples them under flag 4.
+            for (int i = 0; i < decals.size(); i++) add.accept(decals.getCompound(i).getString("m"), DECAL_FLAG);
             int any = shared[0];
             for (int bits : byMaterial.values()) any |= bits;
             return new MaterialFlags(Map.copyOf(byMaterial), shared[0], any);
