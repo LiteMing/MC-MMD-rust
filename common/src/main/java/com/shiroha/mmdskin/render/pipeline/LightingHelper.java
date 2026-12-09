@@ -53,6 +53,17 @@ public final class LightingHelper {
         return LIGHT_SCALE * blockLight;
     }
 
+    /** Ambient floor and response used for ordinary cloth in the MMD Toon body shader. */
+    public static float toonBodyLight(float intensity) {
+        return (float) (0.22 + 0.78 * Math.pow(Mth.clamp(intensity, 0, 1), 0.72));
+    }
+
+    public static int packedLightAt(net.minecraft.client.multiplayer.ClientLevel level, net.minecraft.world.phys.Vec3 position) {
+        var block = net.minecraft.core.BlockPos.containing(position);
+        return net.minecraft.client.renderer.LightTexture.pack(level.getBrightness(LightLayer.BLOCK, block),
+                level.getBrightness(LightLayer.SKY, block));
+    }
+
     public static int computeSkyBrightness(int skyLight, float skyDarken, boolean irisActive) {
         if (irisActive) {
             return LIGHT_SCALE * skyLight;
