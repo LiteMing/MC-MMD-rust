@@ -14,9 +14,11 @@ import net.minecraft.world.entity.Entity;
 import org.lwjgl.BufferUtils;
 import org.lwjgl.opengl.GL33C;
 
-/** Client RAM cache and render-thread owner for material-local six-layer canvases. */
+/** Client RAM cache and render-thread owner for material-local canvases. */
 public final class SurfaceCanvasClient {
     private static final int SIZE = 512;
+    private static final int WET_FLAG = 8;
+    private static final int WET_LIFETIME = 80;
     private static final Map<ModelKey, CompoundTag> SNAPSHOTS = new HashMap<>();
     private static final Map<CanvasKey, Canvas> CANVASES = new HashMap<>();
     private static final ConcurrentLinkedQueue<Integer> pendingDeletes = new ConcurrentLinkedQueue<>();
@@ -57,6 +59,14 @@ public final class SurfaceCanvasClient {
 
     /** Appends one canonical stroke to RAM and queues it for a single GPU stamp. */
     public static synchronized void receiveStroke(UUID entity, String model, CompoundTag strokeTag) {
+        if (strokeTag.getInt("op") == 5) {
+            String material = strokeTag.getString("m");
+            if (material.isEmpty() || "*".equals(material)) return;
+            Canvas canvas = CANVASES.computeIfAbsent(new CanvasKey(new ModelKey(entity, model), material), ignored -> new Canvas());
+            if (canvas.wetPending.size() == 128) canvas.wetPending.remove(0);
+            canvas.wetPending.add(strokeTag.copy());
+            return;
+        }
         CompoundTag snapshot = SNAPSHOTS.computeIfAbsent(new ModelKey(entity, model), ignored -> new CompoundTag());
         ListTag strokes = snapshot.getList("strokes", 10);
         strokes.add(strokeTag.copy());
@@ -116,8 +126,10 @@ public final class SurfaceCanvasClient {
 
     public static synchronized boolean hasCanvas(UUID entity, String model) {
         if (entity == null) return false;
-        CompoundTag snapshot = SNAPSHOTS.get(new ModelKey(entity, model));
-        return snapshot != null && flags(snapshot, "*") != 0;
+        ModelKey key = new ModelKey(entity, model);
+        CompoundTag snapshot = SNAPSHOTS.get(key);
+        return (snapshot != null && flags(snapshot, "*") != 0) || CANVASES.entrySet().stream().anyMatch(entry ->
+                entry.getKey().model.equals(key) && entry.getValue().hasWet());
     }
 
     /** Headless state view used by client cache regression tests. */
@@ -134,7 +146,7 @@ public final class SurfaceCanvasClient {
         drainDeletes();
         CanvasKey key = new CanvasKey(new ModelKey(entity, model), material == null ? "" : material);
         CompoundTag snapshot = SNAPSHOTS.get(key.model);
-        int flags = snapshot == null ? 0 : flags(snapshot, key.material);
+        int flags = flags(key, snapshot);
         if (flags == 0) return emptyTexture();
         Canvas canvas = CANVASES.computeIfAbsent(key, ignored -> new Canvas());
         canvas.flags = flags;
@@ -144,8 +156,14 @@ public final class SurfaceCanvasClient {
 
     public static synchronized int flags(UUID entity, String model) { return flags(entity, model, "*"); }
     public static synchronized int flags(UUID entity, String model, String material) {
-        CompoundTag snapshot = SNAPSHOTS.get(new ModelKey(entity, model));
-        return snapshot == null ? 0 : flags(snapshot, material == null ? "" : material);
+        ModelKey key = new ModelKey(entity, model);
+        return flags(new CanvasKey(key, material == null ? "" : material), SNAPSHOTS.get(key));
+    }
+
+    private static int flags(CanvasKey key, CompoundTag snapshot) {
+        Canvas canvas = CANVASES.get(key);
+        return (snapshot == null ? 0 : flags(snapshot, key.material))
+                | (canvas != null && canvas.hasWet() ? WET_FLAG : 0);
     }
 
     public static synchronized void bind(UUID entity, String model, int unit) { bind(entity, model, "*", unit); }
@@ -199,12 +217,13 @@ public final class SurfaceCanvasClient {
         drainDeletes();
         ModelKey modelKey = new ModelKey(entity, model);
         CompoundTag snapshot = SNAPSHOTS.get(modelKey);
-        if (snapshot == null || subMeshes == null || materials == null) return;
+        if (subMeshes == null || materials == null) return;
         for (ModelMaterial mat : materials) {
             if (mat == null || mat.name == null || mat.name.isEmpty()) continue;
-            int matFlags = flags(snapshot, mat.name);
+            CanvasKey key = new CanvasKey(modelKey, mat.name);
+            int matFlags = flags(key, snapshot);
             if (matFlags == 0) continue;
-            Canvas canvas = CANVASES.computeIfAbsent(new CanvasKey(modelKey, mat.name), ignored -> new Canvas());
+            Canvas canvas = CANVASES.computeIfAbsent(key, ignored -> new Canvas());
             canvas.flags = matFlags;
             if (canvas.texture == 0) { canvas.texture = allocate(SIZE, SIZE); canvas.dirty = true; }
         }
@@ -213,17 +232,19 @@ public final class SurfaceCanvasClient {
             if (!key.model.equals(modelKey) || "*".equals(key.material) || canvas.texture == 0 || canvas.flags == 0) continue;
             if (canvas.dirty) {
                 SurfaceCanvasStamper.clearLayers(canvas.texture, 0, 6);
-                SurfaceCanvasStamper.stampBands(canvas.texture, key.material, materials, subMeshes,
-                        restPosVbo, uv0Vbo, indexVbo, indexType, indexElementSize, snapshot);
-                ListTag strokes = snapshot.getList("strokes", 10);
-                for (int i = 0; i < strokes.size(); i++) {
-                    CompoundTag st = strokes.getCompound(i);
-                    if (!matches(key.material, st.getString("m"))) continue;
-                    SurfaceCanvasStamper.stamp(canvas.texture, key.material,
-                            materials, subMeshes, restPosVbo, uv0Vbo, indexVbo, indexType, indexElementSize, st, false);
+                if (snapshot != null) {
+                    SurfaceCanvasStamper.stampBands(canvas.texture, key.material, materials, subMeshes,
+                            restPosVbo, uv0Vbo, indexVbo, indexType, indexElementSize, snapshot);
+                    ListTag strokes = snapshot.getList("strokes", 10);
+                    for (int i = 0; i < strokes.size(); i++) {
+                        CompoundTag st = strokes.getCompound(i);
+                        if (!matches(key.material, st.getString("m"))) continue;
+                        SurfaceCanvasStamper.stamp(canvas.texture, key.material,
+                                materials, subMeshes, restPosVbo, uv0Vbo, indexVbo, indexType, indexElementSize, st, false);
+                    }
+                    SurfaceCanvasStamper.stampDecals(canvas.texture, key.material, materials, subMeshes,
+                            restPosVbo, uv0Vbo, indexVbo, indexType, indexElementSize, snapshot.getList("decals", 10));
                 }
-                SurfaceCanvasStamper.stampDecals(canvas.texture, key.material, materials, subMeshes,
-                        restPosVbo, uv0Vbo, indexVbo, indexType, indexElementSize, snapshot.getList("decals", 10));
                 canvas.dirty = false; canvas.decalsDirty = false; canvas.pending.clear(); canvas.clearMask = 0;
             } else {
                 if (canvas.clearMask != 0) {
@@ -247,6 +268,26 @@ public final class SurfaceCanvasClient {
                 canvas.heat = new Heat(canvas.heat.x, canvas.heat.y, canvas.heat.z, canvas.heat.radius,
                         canvas.heat.strength - (2.0f / 255.0f));
                 if (canvas.heat.strength <= 0) canvas.heatActive = false;
+            }
+            if (canvas.wet && gameTick - canvas.wetTick >= 2) {
+                if (gameTick - canvas.wetAt >= WET_LIFETIME) {
+                    SurfaceCanvasStamper.clearLayers(canvas.texture, 6, 2);
+                    canvas.wet = false;
+                } else SurfaceCanvasStamper.decayWet(canvas.texture, (float) Math.pow(.91, (gameTick - canvas.wetTick) / 2.0));
+                canvas.wetTick = gameTick;
+            }
+            if (!canvas.wetPending.isEmpty()) {
+                for (CompoundTag stroke : canvas.wetPending) {
+                    long age = stroke.contains("tick") ? Math.max(0, gameTick - stroke.getLong("tick")) : 0;
+                    if (age >= WET_LIFETIME) continue;
+                    stroke.putFloat("strength", (float) (stroke.getFloat("strength") * Math.pow(.91, age / 2.0)));
+                    SurfaceCanvasStamper.stamp(canvas.texture, key.material, materials, subMeshes,
+                            restPosVbo, uv0Vbo, indexVbo, indexType, indexElementSize, stroke, false);
+                    if (!canvas.wet) canvas.wetTick = gameTick;
+                    canvas.wetAt = Math.max(canvas.wetAt, gameTick - age);
+                    canvas.wet = true;
+                }
+                canvas.wetPending.clear();
             }
         }
     }
@@ -320,8 +361,8 @@ public final class SurfaceCanvasClient {
         int active = GL33C.glGetInteger(GL33C.GL_ACTIVE_TEXTURE);
         int texture = GL33C.glGenTextures();
         GL33C.glBindTexture(GL33C.GL_TEXTURE_2D_ARRAY, texture);
-        GL33C.glTexImage3D(GL33C.GL_TEXTURE_2D_ARRAY, 0, GL33C.GL_RGBA8, width, height, 6, 0,
-                GL33C.GL_RGBA, GL33C.GL_UNSIGNED_BYTE, BufferUtils.createByteBuffer(width * height * 6 * 4));
+        GL33C.glTexImage3D(GL33C.GL_TEXTURE_2D_ARRAY, 0, GL33C.GL_RGBA8, width, height, 8, 0,
+                GL33C.GL_RGBA, GL33C.GL_UNSIGNED_BYTE, BufferUtils.createByteBuffer(width * height * 8 * 4));
         GL33C.glTexParameteri(GL33C.GL_TEXTURE_2D_ARRAY, GL33C.GL_TEXTURE_MIN_FILTER, GL33C.GL_LINEAR);
         GL33C.glTexParameteri(GL33C.GL_TEXTURE_2D_ARRAY, GL33C.GL_TEXTURE_MAG_FILTER, GL33C.GL_LINEAR);
         GL33C.glTexParameteri(GL33C.GL_TEXTURE_2D_ARRAY, GL33C.GL_TEXTURE_WRAP_S, GL33C.GL_REPEAT);
@@ -336,5 +377,9 @@ public final class SurfaceCanvasClient {
     private static final class Canvas {
         int texture, flags, clearMask; boolean dirty = true, decalsDirty, heatActive; long heatTick;
         Heat heat; final java.util.ArrayList<CompoundTag> pending = new java.util.ArrayList<>();
+        boolean wet;
+        long wetAt, wetTick;
+        final java.util.ArrayList<CompoundTag> wetPending = new java.util.ArrayList<>();
+        boolean hasWet() { return wet || !wetPending.isEmpty(); }
     }
 }

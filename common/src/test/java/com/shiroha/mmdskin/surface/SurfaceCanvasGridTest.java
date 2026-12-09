@@ -56,6 +56,7 @@ class SurfaceCanvasGridTest {
         var result = grid.erase("hair", 19, 4, 0, 17, 0, .3, 17, 0, .42, .55, 2);
         assertEquals(16, result.affectedChannels());
         assertTrue(result.removedPaint() > 0);
+        assertEquals(0xff0000, result.removedPaintRgb());
         for (int i = 0; i < 20; i++) grid.recordOperation(eraser);
         assertFalse(grid.erase("hair", 19, 4, 0, 17, 0, .3, 17, 0, .42, .55, 2).hitAny());
     }

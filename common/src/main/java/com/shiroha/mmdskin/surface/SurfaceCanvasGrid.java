@@ -36,13 +36,14 @@ public final class SurfaceCanvasGrid {
                     }
                 }
         evict(channel, cap);
-        return new StrokeResult(true, 0, 0, 0, coverage(1), coverage(2), coverage(16), 0, replaced);
+        return new StrokeResult(true, 0, 0, 0, coverage(1), coverage(2), coverage(16), 0, replaced, 0);
     }
 
     public synchronized StrokeResult erase(String material, int mask, int brush, double ax, double ay, double az,
             double bx, double by, double bz, double radius, double strength, int seed) {
         double eraseRadius = Math.max(0, radius) + .50;
         float removedDirt = 0, removedBlood = 0, removedPaint = 0, removedSoot = 0;
+        double red = 0, green = 0, blue = 0;
         for (var entry : cells.entrySet()) {
             CellKey key = entry.getKey();
             if (!key.material.equals("*") && !material.equals("*") && !key.material.equals(material)) continue;
@@ -56,6 +57,9 @@ public final class SurfaceCanvasGrid {
             removedDirt += localDirt;
             removedBlood += localBlood;
             removedPaint += localPaint;
+            red += localPaint * ((cell.rgb >> 16) & 255);
+            green += localPaint * ((cell.rgb >> 8) & 255);
+            blue += localPaint * (cell.rgb & 255);
             if ((mask & 1) != 0 && key.material.equals("*")) wipedDirtCells.add(key);
         }
         cells.values().removeIf(Cell::empty);
@@ -77,12 +81,18 @@ public final class SurfaceCanvasGrid {
                     bx, by, bz, radius, strength);
             removedDirt += residual.dirt();
             removedBlood += residual.blood();
-            removedPaint += residual.paint();
+            var paint = residual.paint();
+            removedPaint += paint.amount();
+            red += paint.amount() * ((paint.rgb() >> 16) & 255);
+            green += paint.amount() * ((paint.rgb() >> 8) & 255);
+            blue += paint.amount() * (paint.rgb() & 255);
         }
         int affected = (removedDirt > 0 ? 1 : 0) | (removedBlood > 0 ? 2 : 0)
                 | (removedSoot > 0 ? 8 : 0) | (removedPaint > 0 ? 16 : 0);
+        int pigment = removedPaint > 0 ? (int) Math.round(red / removedPaint) << 16
+                | (int) Math.round(green / removedPaint) << 8 | (int) Math.round(blue / removedPaint) : 0;
         return new StrokeResult(affected != 0, removedDirt, removedBlood, removedPaint,
-                coverage(1), coverage(2), coverage(16), affected, false);
+                coverage(1), coverage(2), coverage(16), affected, false, pigment);
     }
 
     public synchronized void deposit(double yMin, double yMax, double amount, boolean set) {
@@ -250,7 +260,7 @@ public final class SurfaceCanvasGrid {
     private static double distance(double x,double y,double z,double a,double b,double c) { return Math.sqrt(square(x-a)+square(y-b)+square(z-c)); }
     private static double square(double x) { return x*x; }
     private StrokeResult result(boolean hit, float dirt, float blood, float paint) {
-        return new StrokeResult(hit, dirt, blood, paint, coverage(1), coverage(2), coverage(16), 0, false);
+        return new StrokeResult(hit, dirt, blood, paint, coverage(1), coverage(2), coverage(16), 0, false, 0);
     }
     public record Stroke(String material,int channel,int brush,double ax,double ay,double az,double bx,double by,double bz,
                          double radius,double strength,int rgb,int seed,int operation) {
@@ -265,7 +275,17 @@ public final class SurfaceCanvasGrid {
         void add(int channel,double strength,int color) {
             float amount=(float)Math.max(0,Math.min(1,strength));
             if(channel==1)dirt=blend(dirt,amount); else if(channel==2)blood=blend(blood,amount);
-            else if(channel==8)soot=blend(soot,amount); else if(channel==16){paint=blend(paint,amount);rgb=color;}
+            else if(channel==8)soot=blend(soot,amount);
+            else if (channel == 16 && amount > 0) {
+                float retained = paint * (1 - amount);
+                paint = retained + amount;
+                int mixed = 0;
+                for (int shift = 16; shift >= 0; shift -= 8) {
+                    float component = ((rgb >> shift) & 255) * retained + ((color >> shift) & 255) * amount;
+                    mixed |= Math.round(component / paint) << shift;
+                }
+                rgb = mixed;
+            }
         }
         float erase(int channel,int mask,double strength) {
             if((mask&channel)==0)return 0; float before=value(channel); float after=Math.max(0,before-(float)strength);
@@ -278,5 +298,6 @@ public final class SurfaceCanvasGrid {
         private static float blend(float a,float b){return a+b*(1-a);}
     }
     public record StrokeResult(boolean hitAny,float removedDirt,float removedBlood,float removedPaint,
-                               float dirtCoverage,float bloodCoverage,float paintCoverage,int affectedChannels,boolean replaced) {}
+                               float dirtCoverage,float bloodCoverage,float paintCoverage,int affectedChannels,boolean replaced,
+                               int removedPaintRgb) {}
 }

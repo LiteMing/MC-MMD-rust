@@ -22,10 +22,18 @@ final class SurfaceCanvasStrokeCoverage {
         int channels = mask & available;
         return new Removal((channels & 1) == 0 ? 0 : removal(strokes, eraser, 1),
                 (channels & 2) == 0 ? 0 : removal(strokes, eraser, 2),
-                (channels & 16) == 0 ? 0 : removal(strokes, eraser, 16));
+                (channels & 16) == 0 ? Sample.EMPTY : paintRemoval(strokes, eraser));
     }
 
     private static float removal(List<Stroke> strokes, Stroke eraser, int channel) {
+        return findRemoval(strokes, eraser, channel).amount();
+    }
+
+    private static Sample paintRemoval(List<Stroke> strokes, Stroke eraser) {
+        return findRemoval(strokes, eraser, 16);
+    }
+
+    private static Sample findRemoval(List<Stroke> strokes, Stroke eraser, int channel) {
         double dx = eraser.bx() - eraser.ax(), dy = eraser.by() - eraser.ay(), dz = eraser.bz() - eraser.az();
         double length = Math.sqrt(dx * dx + dy * dy + dz * dz);
         int steps = Math.min(32, (int) Math.ceil(length / (eraser.radius() * .5)));
@@ -33,14 +41,16 @@ final class SurfaceCanvasStrokeCoverage {
         for (int i = 0; i <= steps; i++) {
             double t = steps == 0 ? 0 : (double) i / steps;
             double x = eraser.ax() + t * dx, y = eraser.ay() + t * dy, z = eraser.az() + t * dz;
-            double center = removalAt(strokes, eraser, channel, x, y, z);
-            if (center >= TEXEL_STEP) return (float) center;
+            Sample center = removalAt(strokes, eraser, channel, x, y, z);
+            if (center.amount >= TEXEL_STEP) return center;
             for (int sign : SIGNS) {
                 double step = sign * offset;
-                double nearby = Math.max(removalAt(strokes, eraser, channel, x + step, y, z),
-                        Math.max(removalAt(strokes, eraser, channel, x, y + step, z),
-                                removalAt(strokes, eraser, channel, x, y, z + step)));
-                if (nearby >= TEXEL_STEP) return (float) nearby;
+                Sample nearby = removalAt(strokes, eraser, channel, x + step, y, z);
+                if (nearby.amount >= TEXEL_STEP) return nearby;
+                nearby = removalAt(strokes, eraser, channel, x, y + step, z);
+                if (nearby.amount >= TEXEL_STEP) return nearby;
+                nearby = removalAt(strokes, eraser, channel, x, y, z + step);
+                if (nearby.amount >= TEXEL_STEP) return nearby;
             }
         }
         // A narrow painted line can sit between the eraser's sample points.
@@ -53,18 +63,30 @@ final class SurfaceCanvasStrokeCoverage {
                 double t = samples == 0 ? 0 : (double) i / samples;
                 double x = stroke.ax() + t * sx, y = stroke.ay() + t * sy, z = stroke.az() + t * sz;
                 if (amountAt(eraser, x, y, z) < TEXEL_STEP) continue;
-                double removed = removalAt(strokes, eraser, channel, x, y, z);
-                if (removed >= TEXEL_STEP) return (float) removed;
+                Sample removed = removalAt(strokes, eraser, channel, x, y, z);
+                if (removed.amount >= TEXEL_STEP) return removed;
             }
         }
-        return 0;
+        return Sample.EMPTY;
     }
 
-    private static double removalAt(List<Stroke> strokes, Stroke eraser, int channel, double x, double y, double z) {
+    private static Sample removalAt(List<Stroke> strokes, Stroke eraser, int channel, double x, double y, double z) {
         double coverage = 0;
+        double r = 0, g = 0, b = 0;
         for (Stroke stroke : strokes) {
             if (stroke.channel() != channel || !matches(eraser.material(), stroke.material())) continue;
             double amount = amountAt(stroke, x, y, z);
+            if (channel == 16 && amount > 0) {
+                if (stroke.operation() == 0) {
+                    r = r * (1 - amount) + ((stroke.rgb() >> 16) & 255) * amount;
+                    g = g * (1 - amount) + ((stroke.rgb() >> 8) & 255) * amount;
+                    b = b * (1 - amount) + (stroke.rgb() & 255) * amount;
+                } else if (stroke.operation() == 3) {
+                    r *= 1 - amount;
+                    g *= 1 - amount;
+                    b *= 1 - amount;
+                }
+            }
             coverage = switch (stroke.operation()) {
                 case 0, 1 -> coverage + amount * (1 - coverage);
                 case 3 -> coverage * (1 - amount);
@@ -73,7 +95,10 @@ final class SurfaceCanvasStrokeCoverage {
             };
         }
         double amount = amountAt(eraser, x, y, z);
-        return channel == 16 ? coverage * amount : Math.min(coverage, amount);
+        if (coverage == 0 || amount == 0) return Sample.EMPTY;
+        int rgb = channel == 16 ? (int) Math.round(r / coverage) << 16 | (int) Math.round(g / coverage) << 8
+                | (int) Math.round(b / coverage) : 0;
+        return new Sample((float) (channel == 16 ? coverage * amount : Math.min(coverage, amount)), rgb);
     }
 
     private static double amountAt(Stroke stroke, double x, double y, double z) {
@@ -118,5 +143,6 @@ final class SurfaceCanvasStrokeCoverage {
         return requested.equals("*") || material.equals("*") || requested.equals(material);
     }
 
-    record Removal(float dirt, float blood, float paint) {}
+    record Sample(float amount, int rgb) { private static final Sample EMPTY = new Sample(0, 0); }
+    record Removal(float dirt, float blood, Sample paint) {}
 }

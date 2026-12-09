@@ -5,12 +5,15 @@ import com.shiroha.mmdskin.render.material.SubMeshSpan;
 import com.shiroha.mmdskin.util.AssetsUtil;
 import java.nio.FloatBuffer;
 import java.util.List;
+import java.util.function.Function;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.renderer.texture.TextureAtlasSprite;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
 import org.lwjgl.BufferUtils;
 import org.lwjgl.opengl.GL33C;
 
-/** OpenGL 3.3 rest-space rasterizer for six-layer material canvases. */
+/** OpenGL 3.3 rest-space rasterizer for material canvases. */
 public final class SurfaceCanvasStamper {
     public static final int WIDTH = 512, HEIGHT = 512;
     public static final String VERTEX_SHADER = "surface_canvas_stamp.vert.glsl";
@@ -19,8 +22,10 @@ public final class SurfaceCanvasStamper {
     private static final org.apache.logging.log4j.Logger LOGGER = org.apache.logging.log4j.LogManager.getLogger();
     private static int program, decayProgram, framebuffer, depthBuffer, vao;
     private static boolean unavailable;
+    private static Function<String, TextureAtlasSprite> liquidSprite = fluid -> null;
 
     private SurfaceCanvasStamper() {}
+    public static void setLiquidSpriteLookup(Function<String, TextureAtlasSprite> lookup) { liquidSprite = lookup; }
     public static int glVersion() { return GL33C.glGetInteger(GL33C.GL_MAJOR_VERSION) * 100 + GL33C.glGetInteger(GL33C.GL_MINOR_VERSION); }
     public static boolean includesMaterial(String requested, ModelMaterial material, boolean heightBand) {
         return (requested.equals("*") || material.name.equals(requested)) && !(heightBand && requested.equals("*") && material.faceShading() == 2);
@@ -87,7 +92,7 @@ public final class SurfaceCanvasStamper {
             }
             return;
         }
-        int sideLayer = channel == 16 ? 2 : 0;
+        int sideLayer = op == 5 ? 6 : channel == 16 ? 2 : 0;
         runPass(tex, material, mats, spans, rest, uv, indices, indexType, indexSize, stroke, bands, sideLayer, op, channel, 0);
     }
 
@@ -95,6 +100,7 @@ public final class SurfaceCanvasStamper {
             int rest, int uv, int indices, int indexType, int indexSize, CompoundTag stroke, boolean bands,
             int sideLayer, int stampOperation, int channel, int decal) {
         boolean maskR = (channel & 1) != 0, maskG = (channel & 2) != 0, maskB = (channel & 4) != 0, maskA = (channel & 8) != 0;
+        TextureAtlasSprite sprite = stampOperation == 5 ? liquidSprite.apply(stroke.getString("fluid")) : null;
         withState(() -> {
             if (!ensureObjects()) return; GL33C.glBindFramebuffer(GL33C.GL_FRAMEBUFFER, framebuffer);
             GL33C.glViewport(0,0,WIDTH,HEIGHT); GL33C.glDisable(GL33C.GL_SCISSOR_TEST);
@@ -106,6 +112,13 @@ public final class SurfaceCanvasStamper {
             GL33C.glBindBuffer(GL33C.GL_ARRAY_BUFFER,uv); GL33C.glEnableVertexAttribArray(1); GL33C.glVertexAttribPointer(1,2,GL33C.GL_FLOAT,false,0,0L);
             GL33C.glBindBuffer(GL33C.GL_ELEMENT_ARRAY_BUFFER,indices);
             set1i("uSide",0); set1i("uOperation",stampOperation); set1i("uDecalStyle",decal);
+            set1i("uHasLiquid", sprite == null ? 0 : 1);
+            if (sprite != null) {
+                GL33C.glBindTexture(GL33C.GL_TEXTURE_2D,
+                        Minecraft.getInstance().getTextureManager().getTexture(sprite.atlasLocation()).getId());
+                set1i("uLiquid", GL33C.glGetInteger(GL33C.GL_ACTIVE_TEXTURE) - GL33C.GL_TEXTURE0);
+                set4f("uLiquidUv", sprite.getU0(), sprite.getV0(), sprite.getU1(), sprite.getV1());
+            }
             set1i("strokeBrush",stroke.getInt("b")); set1i("strokeSeed",stroke.getInt("seed")); set1i("strokeChannel",channel);
             set1f("strokeRadius",(float)stroke.getDouble("r")); set1f("strokeStrength",stroke.contains("strength")?stroke.getFloat("strength"):(float)stroke.getDouble("s"));
             float ax=(float)stroke.getDouble("ax"), ay=(float)stroke.getDouble("ay"), az=(float)stroke.getDouble("az");
@@ -155,10 +168,35 @@ public final class SurfaceCanvasStamper {
             GL33C.glBindFramebuffer(GL33C.GL_FRAMEBUFFER, framebuffer); GL33C.glViewport(0,0,WIDTH,HEIGHT);
             GL33C.glDisable(GL33C.GL_DEPTH_TEST); GL33C.glDisable(GL33C.GL_BLEND);
             GL33C.glColorMask(false,false,true,false); GL33C.glUseProgram(decayProgram); GL33C.glBindVertexArray(vao);
+            GL33C.glUniform4f(GL33C.glGetUniformLocation(decayProgram, "fadeColor"), 0, 0, 2f / 255f, 0);
             GL33C.glBlendEquation(GL33C.GL_FUNC_REVERSE_SUBTRACT); GL33C.glBlendFunc(GL33C.GL_ONE,GL33C.GL_ONE); GL33C.glEnable(GL33C.GL_BLEND);
             for (int layer=0;layer<2;layer++) {
                 GL33C.glFramebufferTextureLayer(GL33C.GL_FRAMEBUFFER,GL33C.GL_COLOR_ATTACHMENT0,texture,0,layer);
                 GL33C.glDrawArrays(GL33C.GL_TRIANGLES,0,3);
+            }
+        });
+    }
+
+    public static void decayWet(int texture, float remaining) {
+        withState(() -> {
+            if (!ensureObjects()) return;
+            ensureDecayProgram();
+            GL33C.glBindFramebuffer(GL33C.GL_FRAMEBUFFER, framebuffer);
+            GL33C.glViewport(0, 0, WIDTH, HEIGHT);
+            GL33C.glDisable(GL33C.GL_DEPTH_TEST);
+            GL33C.glDisable(GL33C.GL_SCISSOR_TEST);
+            GL33C.glDisable(GL33C.GL_STENCIL_TEST);
+            GL33C.glDisable(GL33C.GL_CULL_FACE);
+            GL33C.glColorMask(true, true, true, true);
+            GL33C.glUseProgram(decayProgram);
+            GL33C.glBindVertexArray(vao);
+            GL33C.glBlendEquation(GL33C.GL_FUNC_ADD);
+            GL33C.glUniform4f(GL33C.glGetUniformLocation(decayProgram, "fadeColor"), remaining, remaining, remaining, remaining);
+            GL33C.glBlendFunc(GL33C.GL_ZERO, GL33C.GL_SRC_COLOR);
+            GL33C.glEnable(GL33C.GL_BLEND);
+            for (int layer = 6; layer < 8; layer++) {
+                GL33C.glFramebufferTextureLayer(GL33C.GL_FRAMEBUFFER, GL33C.GL_COLOR_ATTACHMENT0, texture, 0, layer);
+                GL33C.glDrawArrays(GL33C.GL_TRIANGLES, 0, 3);
             }
         });
     }
@@ -187,11 +225,16 @@ public final class SurfaceCanvasStamper {
     }
     private static int link(){int v=compile(GL33C.GL_VERTEX_SHADER,VERTEX_SHADER),g=compile(GL33C.GL_GEOMETRY_SHADER,GEOMETRY_SHADER),f=compile(GL33C.GL_FRAGMENT_SHADER,FRAGMENT_SHADER);int p=GL33C.glCreateProgram();GL33C.glAttachShader(p,v);GL33C.glAttachShader(p,g);GL33C.glAttachShader(p,f);GL33C.glLinkProgram(p);GL33C.glDeleteShader(v);GL33C.glDeleteShader(g);GL33C.glDeleteShader(f);if(GL33C.glGetProgrami(p,GL33C.GL_LINK_STATUS)==0)throw new IllegalStateException(GL33C.glGetProgramInfoLog(p));return p;}
     private static int compile(int type,String path){String source=SurfaceShaderSource.load(path);int shader=GL33C.glCreateShader(type);GL33C.glShaderSource(shader,source);GL33C.glCompileShader(shader);if(GL33C.glGetShaderi(shader,GL33C.GL_COMPILE_STATUS)==0)throw new IllegalStateException(path+": "+GL33C.glGetShaderInfoLog(shader));return shader;}
-    private static void ensureDecayProgram(){if(decayProgram!=0)return;int v=compileSource(GL33C.GL_VERTEX_SHADER,"#version 330 core\nvoid main(){ vec2 p=gl_VertexID==0?vec2(-1,-1):gl_VertexID==1?vec2(3,-1):vec2(-1,3); gl_Position=vec4(p,0,1); }");int f=compileSource(GL33C.GL_FRAGMENT_SHADER,"#version 330 core\nout vec4 color; void main(){ color=vec4(0,0,2.0/255.0,0); }");decayProgram=GL33C.glCreateProgram();GL33C.glAttachShader(decayProgram,v);GL33C.glAttachShader(decayProgram,f);GL33C.glLinkProgram(decayProgram);GL33C.glDeleteShader(v);GL33C.glDeleteShader(f);if(GL33C.glGetProgrami(decayProgram,GL33C.GL_LINK_STATUS)==0)throw new IllegalStateException(GL33C.glGetProgramInfoLog(decayProgram));}
+    private static void ensureDecayProgram(){if(decayProgram!=0)return;int v=compileSource(GL33C.GL_VERTEX_SHADER,"#version 330 core\nvoid main(){ vec2 p=gl_VertexID==0?vec2(-1,-1):gl_VertexID==1?vec2(3,-1):vec2(-1,3); gl_Position=vec4(p,0,1); }");int f=compileSource(GL33C.GL_FRAGMENT_SHADER,"#version 330 core\nuniform vec4 fadeColor; out vec4 color; void main(){ color=fadeColor; }");decayProgram=GL33C.glCreateProgram();GL33C.glAttachShader(decayProgram,v);GL33C.glAttachShader(decayProgram,f);GL33C.glLinkProgram(decayProgram);GL33C.glDeleteShader(v);GL33C.glDeleteShader(f);if(GL33C.glGetProgrami(decayProgram,GL33C.GL_LINK_STATUS)==0)throw new IllegalStateException(GL33C.glGetProgramInfoLog(decayProgram));}
     private static int compileSource(int type,String source){int shader=GL33C.glCreateShader(type);GL33C.glShaderSource(shader,source);GL33C.glCompileShader(shader);if(GL33C.glGetShaderi(shader,GL33C.GL_COMPILE_STATUS)==0)throw new IllegalStateException(GL33C.glGetShaderInfoLog(shader));return shader;}
     private static int loc(String n){return GL33C.glGetUniformLocation(program,n);} private static void set1i(String n,int v){int l=loc(n);if(l>=0)GL33C.glUniform1i(l,v);} private static void set1f(String n,float v){int l=loc(n);if(l>=0)GL33C.glUniform1f(l,v);} private static void set2f(String n,float a,float b){int l=loc(n);if(l>=0)GL33C.glUniform2f(l,a,b);} private static void set3f(String n,float a,float b,float c){int l=loc(n);if(l>=0)GL33C.glUniform3f(l,a,b,c);} private static void set4f(String n,float a,float b,float c,float d){int l=loc(n);if(l>=0)GL33C.glUniform4f(l,a,b,c,d);}
 
-    private static void withState(Runnable work){State s=new State();try{work.run();}finally{s.restore();}}
+    private static void withState(Runnable work) {
+        State state = new State();
+        int texture = GL33C.glGetInteger(GL33C.GL_TEXTURE_BINDING_2D);
+        try { work.run(); }
+        finally { state.restore(); GL33C.glBindTexture(GL33C.GL_TEXTURE_2D, texture); }
+    }
     private static final class State {
         final int draw=GL33C.glGetInteger(GL33C.GL_DRAW_FRAMEBUFFER_BINDING),read=GL33C.glGetInteger(GL33C.GL_READ_FRAMEBUFFER_BINDING),program=GL33C.glGetInteger(GL33C.GL_CURRENT_PROGRAM),vao=GL33C.glGetInteger(GL33C.GL_VERTEX_ARRAY_BINDING),array=GL33C.glGetInteger(GL33C.GL_ARRAY_BUFFER_BINDING),active=GL33C.glGetInteger(GL33C.GL_ACTIVE_TEXTURE),tex;
         final int[] viewport=new int[4],scissor=new int[4],blend=new int[6],mask=new int[4]; final boolean scissorOn=GL33C.glIsEnabled(GL33C.GL_SCISSOR_TEST),blendOn=GL33C.glIsEnabled(GL33C.GL_BLEND),depth=GL33C.glIsEnabled(GL33C.GL_DEPTH_TEST),cull=GL33C.glIsEnabled(GL33C.GL_CULL_FACE),stencil=GL33C.glIsEnabled(GL33C.GL_STENCIL_TEST);final int depthFunc=GL33C.glGetInteger(GL33C.GL_DEPTH_FUNC);final boolean depthMask=GL33C.glGetBoolean(GL33C.GL_DEPTH_WRITEMASK);final int ebo;

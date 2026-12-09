@@ -3,7 +3,7 @@ package com.shiroha.mmdskin.render.shader;
 import java.util.UUID;
 import org.lwjgl.opengl.GL33C;
 
-/** Raw GL 3.3 sampler binding for the shared six-layer surface canvas. */
+/** Raw GL 3.3 sampler binding for the shared surface canvas. */
 public final class SurfaceCanvasBindings {
     public static final int TOON_TEXTURE_UNIT = 11;
     private SurfaceCanvasBindings() {}

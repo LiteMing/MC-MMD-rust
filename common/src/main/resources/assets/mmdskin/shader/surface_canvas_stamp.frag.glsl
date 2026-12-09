@@ -13,6 +13,9 @@ uniform int strokeSeed;
 uniform int uSide;
 uniform int uOperation;
 uniform int uDecalStyle;
+uniform bool uHasLiquid;
+uniform sampler2D uLiquid;
+uniform vec4 uLiquidUv;
 uniform vec4 uStampColor;
 uniform vec2 uBandRange;
 uniform vec3 uDecalRadii;
@@ -37,7 +40,7 @@ void main() {
     vec3 color = uStampColor.rgb;
     float strength = clamp(strokeStrength, 0.0, 1.0);
 
-    if (uOperation == 0 || uOperation == 3 || uOperation == 4) {
+    if (uOperation == 0 || uOperation == 3 || uOperation == 4 || uOperation == 5) {
         float d = segmentDistance(canvasRest, strokeA, strokeB);
         coverage = 1.0 - smoothstep(radius * 0.82, radius, d);
         if (strokeBrush == 1) coverage *= smoothstep(0.18, 0.78, fbm(canvasRest * 18.0 + float(strokeSeed)));
@@ -49,6 +52,12 @@ void main() {
         }
         if (strokeBrush == 3) coverage = 1.0 - smoothstep(radius * 0.94, radius, d);
         if (strokeBrush == 4) coverage = (1.0 - smoothstep(radius * 0.25, radius, d)) * mix(0.75, 1.0, noise);
+        if (strokeBrush == 5) coverage *= mix(0.56, 1.0, noise);
+        if (uOperation == 5 && uHasLiquid) {
+            vec2 grain = fract((canvasRest.xy + canvasRest.zy * vec2(0.47, 0.0)) * vec2(0.85, 0.52));
+            vec3 texel = texture(uLiquid, mix(uLiquidUv.xy, uLiquidUv.zw, mix(vec2(0.03), vec2(0.97), grain))).rgb;
+            color = mix(color, texel * color, 0.55);
+        }
     } else if (uOperation == 1) {
         float band = smoothstep(uBandRange.x - 0.04, uBandRange.x + 0.04, canvasRest.y)
                    * (1.0 - smoothstep(uBandRange.y - 0.04, uBandRange.y + 0.04, canvasRest.y));

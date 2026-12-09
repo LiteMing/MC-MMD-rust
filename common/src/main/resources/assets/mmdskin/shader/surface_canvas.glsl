@@ -53,8 +53,16 @@ vec3 mmdSurfaceCanvasColor(vec3 albedo, vec2 uv, vec3 rest, int faceShading) {
         float paintAa = max(fwidth(paint.a) * 1.25, 0.025);
         if (paint.a >= 2.0 / 255.0) {
             vec3 paintRgb = clamp(paint.rgb / max(paint.a, 1e-4), 0.0, 1.0);
-            float paintAlpha = smoothstep(0.28 - paintAa, 0.28 + paintAa, paint.a) * smoothstep(0.02, 0.18, paint.a);
+            float paintAlpha = mix(paint.a, 1.0, smoothstep(0.28 - paintAa, 0.28 + paintAa, paint.a));
             albedo = mix(albedo, paintRgb, clamp(paintAlpha, 0.0, 1.0));
+        }
+    }
+    if ((mmdSurfaceCanvasFlags & 8) != 0) {
+        vec4 film = texture(mmdSurfaceCanvas, vec3(sampleUv, 6.0 + side));
+        if (film.a > 0.006) {
+            vec3 liquid = clamp(film.rgb / film.a, 0.0, 1.0);
+            float gloss = pow(mmdSurfaceNoise(rest * vec3(28.0, 6.0, 28.0)), 4.0);
+            albedo = mix(albedo, mix(albedo * 0.7, liquid, 0.34) + gloss * 0.24, film.a);
         }
     }
     return albedo;

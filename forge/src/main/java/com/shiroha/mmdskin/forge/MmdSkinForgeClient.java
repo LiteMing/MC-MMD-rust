@@ -11,6 +11,12 @@ import com.shiroha.mmdskin.model.runtime.ScriptedModelStateClient;
 import com.shiroha.mmdskin.render.bootstrap.ClientRenderRuntime;
 import com.shiroha.mmdskin.render.pipeline.EyeTrackingHelper;
 import com.shiroha.mmdskin.render.shader.SurfaceCanvasClient;
+import com.shiroha.mmdskin.render.shader.SurfaceCanvasStamper;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.renderer.texture.TextureAtlas;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraftforge.client.extensions.common.IClientFluidTypeExtensions;
+import net.minecraftforge.registries.ForgeRegistries;
 import net.minecraftforge.client.event.ClientPlayerNetworkEvent;
 import net.minecraftforge.client.event.RegisterClientCommandsEvent;
 import net.minecraft.commands.Commands;
@@ -51,6 +57,13 @@ public class MmdSkinForgeClient {
 
     @SubscribeEvent
     public static void clientSetup(FMLClientSetupEvent event) {
+        SurfaceCanvasStamper.setLiquidSpriteLookup(id -> {
+            var key = ResourceLocation.tryParse(id);
+            var fluid = key == null ? null : ForgeRegistries.FLUIDS.getValue(key);
+            if (fluid == null) return null;
+            var texture = IClientFluidTypeExtensions.of(fluid).getStillTexture();
+            return texture == null ? null : Minecraft.getInstance().getTextureAtlas(TextureAtlas.LOCATION_BLOCKS).apply(texture);
+        });
         VisualTerrainCache.setQuadSource((model, state, side, random) ->
                 model.getQuads(state, side, random, ModelData.EMPTY, null));
         MmdSkinConfig.init();

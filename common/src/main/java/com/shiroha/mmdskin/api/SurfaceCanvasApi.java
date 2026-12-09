@@ -10,13 +10,19 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.function.BiConsumer;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.core.BlockPos;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.level.EmptyBlockGetter;
+import net.minecraft.world.level.material.Fluid;
+import net.minecraft.world.level.material.Fluids;
 
 /** Server-authoritative API for persistent rest-space surface canvases. */
 public final class SurfaceCanvasApi {
     public static final int CHANNEL_DIRT=1, CHANNEL_BLOOD=2, CHANNEL_HEAT=4, CHANNEL_SOOT=8, CHANNEL_PAINT=16;
     public static final int BRUSH_SOFT=0, BRUSH_SPLATTER=1, BRUSH_DRIP=2, BRUSH_PEN=3, BRUSH_SPONGE=4;
+    private static final int BRUSH_LIQUID=5;
     public static final int DECAL_CUT=1, DECAL_BRUISE=2, DECAL_BURN=3, DECAL_PUNCTURE=4, DECAL_BANDAGE=5;
     private static BiConsumer<LivingEntity, Update> transport = (entity, update) -> {};
 
@@ -61,13 +67,40 @@ public final class SurfaceCanvasApi {
         else if (result.hitAny()) strokeUpdate(entity,model,stroke(material,CHANNEL_PAINT,brush,ax,ay,az,bx,by,bz,radius,strength,rgb,seed));
         return convert(result);
     }
+
+    /** Writes the temporary film separately from the dry pigment. Only pigment is saved. */
+    public static StrokeResult stampFluid(LivingEntity entity, String model, String material, String fluid,
+            double ax, double ay, double az, double bx, double by, double bz, double radius, int rgb, double residue, int seed) {
+        if (!valid(entity, model, material) || "*".equals(material) || !Double.isFinite(radius) || radius <= 0
+                || !Double.isFinite(ax) || !Double.isFinite(ay) || !Double.isFinite(az)
+                || !Double.isFinite(bx) || !Double.isFinite(by) || !Double.isFinite(bz)
+                || fluid == null || ResourceLocation.tryParse(fluid) == null) return empty();
+        StrokeResult result = residue > 0 ? stampPaint(entity, model, material, BRUSH_LIQUID,
+                ax, ay, az, bx, by, bz, Math.min(.45, radius), Math.min(.16, residue), rgb, seed) : empty();
+        CompoundTag wet = stroke(material, 16, BRUSH_LIQUID, ax, ay, az, bx, by, bz, Math.min(radius, 1), .56, rgb, seed);
+        wet.putInt("op", 5);
+        wet.putString("fluid", fluid);
+        wet.putLong("tick", entity.level().getGameTime());
+        transport.accept(entity, new Update(Update.STROKE, model, material, wet, 0, 0, 0, 0, 0));
+        return result;
+    }
+
+    /** Server-safe pigment color for a liquid whose sprite is resolved on the client. */
+    public static int fluidPigment(Fluid fluid) {
+        if (fluid == null) return 0xb6ac9c;
+        if (fluid.isSame(Fluids.WATER)) return 0x5488be;
+        if (fluid.isSame(Fluids.LAVA)) return 0xed691a;
+        int color = fluid.defaultFluidState().createLegacyBlock()
+                .getMapColor(EmptyBlockGetter.INSTANCE, BlockPos.ZERO).col;
+        return color == 0 ? 0xb6ac9c : color;
+    }
     public static StrokeResult depositAmbientDirt(LivingEntity entity,String model,double yMin,double yMax,double amount,int seed) {
         if(!valid(entity,model,"*"))return empty(); var grid=grid(entity,model,true); grid.deposit(yMin,yMax,amount,false);
-        ambientUpdate(entity,model,yMin,yMax,amount,seed); return new StrokeResult(true,0,0,0,grid.coverage(1),grid.coverage(2),grid.coverage(16));
+        ambientUpdate(entity,model,yMin,yMax,amount,seed); return new StrokeResult(true,0,0,0,grid.coverage(1),grid.coverage(2),grid.coverage(16),0);
     }
     public static StrokeResult setAmbientDirt(LivingEntity entity,String model,double yMin,double yMax,double amount,int seed) {
         if(!valid(entity,model,"*"))return empty(); var grid=grid(entity,model,true); grid.deposit(yMin,yMax,amount,true);
-        ambientUpdate(entity,model,yMin,yMax,amount,seed); return new StrokeResult(true,0,0,0,grid.coverage(1),grid.coverage(2),grid.coverage(16));
+        ambientUpdate(entity,model,yMin,yMax,amount,seed); return new StrokeResult(true,0,0,0,grid.coverage(1),grid.coverage(2),grid.coverage(16),0);
     }
     public static void setDecals(LivingEntity entity,String model,List<Decal> decals) {
         if(!valid(entity,model,"*"))return; grid(entity,model,true).setDecals(decals == null ? List.of() : decals.stream().limit(24).toList());
@@ -131,11 +164,11 @@ public final class SurfaceCanvasApi {
         transport.accept(e,new Update(Update.STROKE,model,stamp.getString("m"),stamp,0,0,0,0,0));
     }
     private static StrokeResult convert(SurfaceCanvasGrid.StrokeResult r) {
-        return new StrokeResult(r.hitAny(),r.removedDirt(),r.removedBlood(),r.removedPaint(),r.dirtCoverage(),r.bloodCoverage(),r.paintCoverage());
+        return new StrokeResult(r.hitAny(),r.removedDirt(),r.removedBlood(),r.removedPaint(),r.dirtCoverage(),r.bloodCoverage(),r.paintCoverage(),r.removedPaintRgb());
     }
-    private static StrokeResult empty() { return new StrokeResult(false,0,0,0,0,0,0); }
+    private static StrokeResult empty() { return new StrokeResult(false,0,0,0,0,0,0,0); }
     public record StrokeResult(boolean hitAny,float removedDirt,float removedBlood,float removedPaint,
-                               float dirtCoverage,float bloodCoverage,float paintCoverage) {}
+                               float dirtCoverage,float bloodCoverage,float paintCoverage,int removedPaintRgb) {}
     public record Update(int kind,String model,String material,CompoundTag snapshot,double x,double y,double z,double radius,double strength) {
         public static final int FULL_SYNC=0, STROKE=1, SET_DECALS=2, CLEAR=3, HEAT=4;
     }

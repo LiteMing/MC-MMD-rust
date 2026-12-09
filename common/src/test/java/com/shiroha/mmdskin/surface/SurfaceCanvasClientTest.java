@@ -45,6 +45,17 @@ class SurfaceCanvasClientTest {
         assertTrue(SurfaceCanvasStamper.includesMaterial("eyes",face,true));
     }
 
+    @Test void wetFilmIsMaterialLocalAndStaysOutOfThePersistentSnapshot() {
+        CompoundTag wet = stroke("coat");
+        wet.putInt("op", 5);
+        SurfaceCanvasClient.receiveStroke(entity, "m", wet);
+        assertTrue(SurfaceCanvasClient.hasCanvas(entity, "m"));
+        assertEquals(8, SurfaceCanvasClient.flags(entity, "m", "coat"));
+        assertEquals(0, SurfaceCanvasClient.flags(entity, "m", "skin"));
+        SurfaceCanvasClient.receiveFullSync(entity, "m", new CompoundTag());
+        assertFalse(SurfaceCanvasClient.hasCanvas(entity, "m"));
+    }
+
     private static CompoundTag stroke(String material) {
         CompoundTag stroke = new CompoundTag(); stroke.putString("m",material); stroke.putInt("c",2);
         stroke.putDouble("r",.2); stroke.putDouble("s",1); return stroke;
