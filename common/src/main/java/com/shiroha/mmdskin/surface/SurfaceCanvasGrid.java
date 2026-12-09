@@ -16,6 +16,9 @@ public final class SurfaceCanvasGrid {
     private final float[] ambient = new float[6];
     private final java.util.HashSet<CellKey> wipedDirtCells = new java.util.HashSet<>();
     private final ArrayList<Stroke> strokes = new ArrayList<>();
+    /** Strokes added or merged, and sources evicted, since the last compaction pass. */
+    private final ArrayList<Stroke> changedStrokes = new ArrayList<>(), evictedStrokes = new ArrayList<>();
+    static final int COMPACT_EVERY = 32;
     private List<Decal> decals = new ArrayList<>();
 
     public synchronized StrokeResult stamp(String material, int channel, int brush, double ax, double ay, double az,
@@ -25,6 +28,7 @@ public final class SurfaceCanvasGrid {
         int cap = channel == 1 ? DIRT_CAP : channel == 2 ? BLOOD_CAP : channel == 16 ? PAINT_CAP : 128;
         Stroke incoming = new Stroke(material, channel, brush, ax, ay, az, bx, by, bz, effectiveRadius, strength, rgb, seed, 0);
         boolean replaced = mergeOrAppend(incoming, cap);
+        replaced |= compactIfDue();
         for (int x = floorCell(Math.min(ax, bx) - effectiveRadius); x <= floorCell(Math.max(ax, bx) + effectiveRadius); x++)
             for (int y = floorCell(Math.min(ay, by) - effectiveRadius); y <= floorCell(Math.max(ay, by) + effectiveRadius); y++)
                 for (int z = floorCell(Math.min(az, bz) - effectiveRadius); z <= floorCell(Math.max(az, bz) + effectiveRadius); z++) {
@@ -128,13 +132,49 @@ public final class SurfaceCanvasGrid {
     public synchronized List<Decal> decals() { return decals; }
     public synchronized float[] ambientBands() { return ambient.clone(); }
     public synchronized List<Stroke> strokes() { return List.copyOf(strokes); }
-    public synchronized void recordOperation(Stroke stroke) {
+    /** Appends a replay operation. Returns true when this also compacted away strokes, so clients need a full sync. */
+    public synchronized boolean recordOperation(Stroke stroke) {
         if (stroke.operation == 3 || stroke.operation == 4) {
             int channel = stroke.channel;
             // An eraser can only change the source strokes preceding it.
-            if (strokes.stream().noneMatch(prior -> prior.channel == channel && prior.operation < 3)) return;
+            if (strokes.stream().noneMatch(prior -> prior.channel == channel && prior.operation < 3)) return false;
         }
+        if (stroke.operation == 1 && mergeBand(stroke)) return compactIfDue();
         strokes.add(stroke);
+        changedStrokes.add(stroke);
+        return compactIfDue();
+    }
+
+    /** Drops strokes that no longer change the rendered canvas; see {@link SurfaceCanvasCompaction}. */
+    public synchronized boolean compact() {
+        boolean removed = SurfaceCanvasCompaction.compact(strokes, changedStrokes, evictedStrokes, false);
+        changedStrokes.clear();
+        evictedStrokes.clear();
+        return removed;
+    }
+
+    /**
+     * Ambient dirt arrives as many small deposits on one height band. Consecutive deposits with the same band and
+     * noise seed replay exactly as one: c + a(1-c) then + b(1-c') equals one stamp of 1-(1-a)(1-b).
+     */
+    private boolean mergeBand(Stroke deposit) {
+        for (int i = strokes.size() - 1; i >= 0; i--) {
+            Stroke prior = strokes.get(i);
+            if (prior.channel != deposit.channel) continue;
+            if (prior.operation != 1 || prior.ay != deposit.ay || prior.by != deposit.by || prior.seed != deposit.seed
+                    || prior.brush != deposit.brush || !prior.material.equals(deposit.material)) return false;
+            double a = Math.max(0, Math.min(1, prior.strength)), b = Math.max(0, Math.min(1, deposit.strength));
+            Stroke merged = new Stroke(prior.material, prior.channel, prior.brush, prior.ax, prior.ay, prior.az,
+                    prior.bx, prior.by, prior.bz, prior.radius, 1 - (1 - a) * (1 - b), prior.rgb, prior.seed, 1);
+            strokes.set(i, merged);
+            changedStrokes.add(merged);
+            return true;
+        }
+        return false;
+    }
+
+    private boolean compactIfDue() {
+        return changedStrokes.size() >= COMPACT_EVERY && compact();
     }
     public synchronized boolean hasContent() {
         if (!cells.isEmpty() || !strokes.isEmpty() || !decals.isEmpty()) return true;
@@ -192,6 +232,8 @@ public final class SurfaceCanvasGrid {
             grid.strokes.add(new Stroke(t.getString("m"),t.getInt("c"),t.getInt("b"),t.getDouble("ax"),t.getDouble("ay"),t.getDouble("az"),
                     t.getDouble("bx"),t.getDouble("by"),t.getDouble("bz"),t.getDouble("r"),t.getDouble("s"),t.getInt("rgb"),t.getInt("seed"),t.getInt("op")));
         }
+        // Saves from 0.9.31-0.9.33 kept every eraser; clean them once on load.
+        SurfaceCanvasCompaction.compact(grid.strokes, java.util.List.of(), java.util.List.of(), true);
         ListTag decalList = root.getList("decals", 10);
         grid.decals = new ArrayList<>();
         for (int i = 0; i < decalList.size(); i++) {
@@ -211,6 +253,8 @@ public final class SurfaceCanvasGrid {
         if ((channelMask & 8) != 0) strokes.removeIf(s -> s.channel == 8);
         if ((channelMask & 16) != 0) strokes.removeIf(s -> s.channel == 16);
         if ((channelMask & 32) != 0) { decals = List.of(); }
+        changedStrokes.removeIf(stroke -> !strokes.contains(stroke));
+        evictedStrokes.clear();
     }
 
     private boolean mergeOrAppend(Stroke stroke, int cap) {
@@ -227,8 +271,10 @@ public final class SurfaceCanvasGrid {
             if (distance(prior.bx, prior.by, prior.bz, stroke.ax, stroke.ay, stroke.az) <= .04
                     && ux * vx + uy * vy + uz * vz >= 0 && crossX * crossX + crossY * crossY + crossZ * crossZ <= .0016
                     && len <= 2.5) {
-                strokes.set(i, new Stroke(stroke.material, stroke.channel, stroke.brush, prior.ax, prior.ay, prior.az,
-                        stroke.bx, stroke.by, stroke.bz, stroke.radius, stroke.strength, stroke.rgb, stroke.seed, stroke.operation));
+                Stroke merged = new Stroke(stroke.material, stroke.channel, stroke.brush, prior.ax, prior.ay, prior.az,
+                        stroke.bx, stroke.by, stroke.bz, stroke.radius, stroke.strength, stroke.rgb, stroke.seed, stroke.operation);
+                strokes.set(i, merged);
+                changedStrokes.add(merged);
                 return false;
             }
         }
@@ -237,12 +283,13 @@ public final class SurfaceCanvasGrid {
             for (int i = 0; i < strokes.size(); i++) {
                 Stroke prior = strokes.get(i);
                 if (prior.channel == stroke.channel && prior.operation == 0) {
-                    strokes.remove(i);
+                    evictedStrokes.add(strokes.remove(i));
                     break;
                 }
             }
         }
         strokes.add(stroke);
+        changedStrokes.add(stroke);
         return count >= cap;
     }
     private void evict(int channel, int cap) {

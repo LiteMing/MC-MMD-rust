@@ -51,12 +51,17 @@ public final class SurfaceCanvasApi {
         var canvas = grid(entity,model,false);
         if (canvas == null) return empty();
         var result=canvas.erase(material,channelMask,brush,ax,ay,az,bx,by,bz,radius,strength,seed);
+        var erasers=new java.util.ArrayList<CompoundTag>();
+        boolean compacted=false;
         for (int channel : new int[]{1,2,8,16}) if ((result.affectedChannels() & channel) != 0) {
             CompoundTag erase=stroke(material,channel,brush,ax,ay,az,bx,by,bz,radius,strength,0,seed);
             erase.putInt("op",channel==CHANNEL_PAINT?3:4);
-            canvas.recordOperation(new SurfaceCanvasGrid.Stroke(material,channel,brush,ax,ay,az,bx,by,bz,radius,strength,0,seed,erase.getInt("op")));
-            strokeUpdate(entity,model,erase);
+            compacted|=canvas.recordOperation(new SurfaceCanvasGrid.Stroke(material,channel,brush,ax,ay,az,bx,by,bz,radius,strength,0,seed,erase.getInt("op")));
+            erasers.add(erase);
         }
+        // A compaction dropped invisible strokes; resend the shorter history instead of appending to the old one.
+        if (compacted) changed(entity,model,Update.FULL_SYNC);
+        else for (CompoundTag erase : erasers) strokeUpdate(entity,model,erase);
         return convert(result);
     }
     public static StrokeResult stampPaint(LivingEntity entity,String model,String material,int brush,
