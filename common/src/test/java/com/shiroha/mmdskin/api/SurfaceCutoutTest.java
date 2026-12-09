@@ -76,7 +76,7 @@ class SurfaceCutoutTest {
         assertFalse(put(entity, "b", "more", 1));
         assertTrue(put(entity, "a", "p0", 0.3f));
         assertTrue(put(entity, "b", "off", 0));
-        assertEquals(24, SurfaceCutoutApi.forDraw(entity).size());
+        assertEquals(SurfaceCutoutApi.LIMIT, SurfaceCutoutApi.forDraw(entity).size());
         assertTrue(put(entity(true), "b", "more", 1));
         SurfaceCutoutApi.clear(entity, "a", "p0");
         assertTrue(put(entity, "b", "more", 1));

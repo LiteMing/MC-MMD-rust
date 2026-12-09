@@ -96,6 +96,7 @@ public final class ClientRenderRuntime {
         SurfaceRain.clearShaders();
         SurfaceCanvasClient.disposeTextures();
         ModelPartPicker.clear();
+        com.shiroha.mmdskin.render.shader.SurfaceCutoutGrid.clear();
         EntityOutlineMask.clear();
         clearSurfaceCutoutGuide();
         com.shiroha.mmdskin.render.shader.ToonGlowBloom.clear();

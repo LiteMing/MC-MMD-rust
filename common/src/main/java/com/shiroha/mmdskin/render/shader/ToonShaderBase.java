@@ -182,8 +182,8 @@ public abstract class ToonShaderBase {
         surfaceCanvasSampler = GL46C.glGetUniformLocation(mainProgram, "mmdSurfaceCanvas");
         surfaceCanvasFlags = GL46C.glGetUniformLocation(mainProgram, "mmdSurfaceCanvasFlags");
         if (surfaceCanvasSampler >= 0) GL46C.glUniform1i(surfaceCanvasSampler, SurfaceCanvasBindings.TOON_TEXTURE_UNIT);
-        mainCutouts = new SurfaceCutoutUniforms(mainProgram);
-        outlineCutouts = new SurfaceCutoutUniforms(outlineProgram);
+        mainCutouts = new SurfaceCutoutUniforms(mainProgram, SurfaceCutoutUniforms.GRID_UNIT, SurfaceCutoutUniforms.TABLE_UNIT);
+        outlineCutouts = new SurfaceCutoutUniforms(outlineProgram, SurfaceCutoutUniforms.GRID_UNIT, SurfaceCutoutUniforms.TABLE_UNIT);
         outlineRainReferenceLocation = GL46C.glGetUniformLocation(outlineProgram, "HasRainReference");
         materialNoRainLocation = GL46C.glGetUniformLocation(mainProgram, "MaterialNoRain");
         translucentPassLocation = GL46C.glGetUniformLocation(mainProgram, "MaterialPass");

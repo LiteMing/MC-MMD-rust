@@ -36,6 +36,7 @@ public final class EntityOutlineMask {
             """;
     private static final String FRAGMENT = """
             #version 330 core
+            #define MMD_CUTOUT_GRID
             in vec2 texCoord;
             in vec3 restAnchor;
             uniform sampler2D diffuse;
@@ -99,7 +100,7 @@ public final class EntityOutlineMask {
                 return;
             }
             vao = glGenVertexArrays();
-            cutouts = new SurfaceCutoutUniforms(program);
+            cutouts = new SurfaceCutoutUniforms(program, SurfaceCutoutUniforms.GRID_UNIT, SurfaceCutoutUniforms.TABLE_UNIT);
             viewLocation = glGetUniformLocation(program, "view");
             projectionLocation = glGetUniformLocation(program, "projection");
             colorLocation = glGetUniformLocation(program, "teamColor");

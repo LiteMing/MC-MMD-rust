@@ -39,7 +39,7 @@ public final class SurfaceCutoutGuideOverlay {
     private static int vao, captureProgram, compositeProgram;
     private static int viewLocation, projectionLocation, texturedLocation, opacityLocation;
     private static int depthPassLocation, materialGroupLocation, radiiLocation;
-    private static final int[] PATCH_GROUP_LOCATIONS = new int[SurfaceCutoutApi.LIMIT];
+    private static final int[] PATCH_GROUP_LOCATIONS = new int[SurfaceCutoutUniforms.LEGACY_LIMIT];
     private static SurfaceCutoutUniforms cutouts;
 
     private SurfaceCutoutGuideOverlay() {}

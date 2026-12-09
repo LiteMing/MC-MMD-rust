@@ -1,4 +1,5 @@
 #version 330 core
+#define MMD_CUTOUT_GRID
 
 in vec2 texCoord0;
 in vec3 viewNormal;
