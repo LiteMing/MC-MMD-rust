@@ -35,16 +35,21 @@ public final class SurfaceCanvasApi {
             double ax,double ay,double az,double bx,double by,double bz,double radius,double strength,int seed) {
         if (!valid(entity,model,material) || channel == CHANNEL_HEAT) return empty();
         var result = grid(entity,model,true).stamp(material,channel,brush,ax,ay,az,bx,by,bz,radius,strength,0,seed);
-        strokeUpdate(entity,model,stroke(material,channel,brush,ax,ay,az,bx,by,bz,radius,strength,0,seed)); return convert(result);
+        if (result.replaced()) changed(entity, model, Update.FULL_SYNC);
+        else if (result.hitAny()) strokeUpdate(entity,model,stroke(material,channel,brush,ax,ay,az,bx,by,bz,radius,strength,0,seed));
+        return convert(result);
     }
     public static StrokeResult eraseMask(LivingEntity entity,String model,String material,int channelMask,int brush,
             double ax,double ay,double az,double bx,double by,double bz,double radius,double strength,int seed) {
         if (!valid(entity,model,material)) return empty();
-        var result=grid(entity,model,true).erase(material,channelMask,brush,ax,ay,az,bx,by,bz,radius,strength,seed);
-        if(result.hitAny()) for(int channel:new int[]{1,2,4,8,16}) if((channelMask&channel)!=0) {
+        var canvas = grid(entity,model,false);
+        if (canvas == null) return empty();
+        var result=canvas.erase(material,channelMask,brush,ax,ay,az,bx,by,bz,radius,strength,seed);
+        for (int channel : new int[]{1,2,8,16}) if ((result.affectedChannels() & channel) != 0) {
             CompoundTag erase=stroke(material,channel,brush,ax,ay,az,bx,by,bz,radius,strength,0,seed);
-            erase.putInt("op",channel==CHANNEL_PAINT?3:4); strokeUpdate(entity,model,erase);
-            grid(entity,model,false).recordOperation(new SurfaceCanvasGrid.Stroke(material,channel,brush,ax,ay,az,bx,by,bz,radius,strength,0,seed,erase.getInt("op")));
+            erase.putInt("op",channel==CHANNEL_PAINT?3:4);
+            canvas.recordOperation(new SurfaceCanvasGrid.Stroke(material,channel,brush,ax,ay,az,bx,by,bz,radius,strength,0,seed,erase.getInt("op")));
+            strokeUpdate(entity,model,erase);
         }
         return convert(result);
     }
@@ -52,7 +57,9 @@ public final class SurfaceCanvasApi {
             double ax,double ay,double az,double bx,double by,double bz,double radius,double strength,int rgb,int seed) {
         if(!valid(entity,model,material))return empty();
         var result=grid(entity,model,true).stamp(material,CHANNEL_PAINT,brush,ax,ay,az,bx,by,bz,radius,strength,rgb,seed);
-        strokeUpdate(entity,model,stroke(material,CHANNEL_PAINT,brush,ax,ay,az,bx,by,bz,radius,strength,rgb,seed)); return convert(result);
+        if (result.replaced()) changed(entity, model, Update.FULL_SYNC);
+        else if (result.hitAny()) strokeUpdate(entity,model,stroke(material,CHANNEL_PAINT,brush,ax,ay,az,bx,by,bz,radius,strength,rgb,seed));
+        return convert(result);
     }
     public static StrokeResult depositAmbientDirt(LivingEntity entity,String model,double yMin,double yMax,double amount,int seed) {
         if(!valid(entity,model,"*"))return empty(); var grid=grid(entity,model,true); grid.deposit(yMin,yMax,amount,false);

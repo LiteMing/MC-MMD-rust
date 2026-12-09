@@ -11,7 +11,7 @@ class SurfaceCanvasGridTest {
         var result = grid.erase("skin", 1, 0, 0, 1, 0, 2, 1, 0, 0, 1, 8);
         assertTrue(result.hitAny());
         assertEquals(0, grid.coverage(1), .0001);
-        assertFalse(grid.hasContent());
+        assertEquals(1, grid.strokes().size(), "coarse cell depletion must not delete a drawable stroke");
     }
 
     @Test void ambientBandsCanBeWipedAndSnapBelowThreePercent() {
@@ -41,6 +41,31 @@ class SurfaceCanvasGridTest {
         assertFalse(grid.erase("skin", 7, 0, 0, 0, 0, 0, 0, 0, .2, 1, 1).hitAny());
         grid.stamp("skin", 2, 0, 0, 0, 0, 0, 0, 0, .4, 1, 0, 1);
         assertTrue(grid.erase("skin", 2, 0, 0, 0, 0, 0, 0, 0, .2, 1, 2).hitAny());
+    }
+
+    @Test void anOldSaveWithVisiblePaintAndNoCellsCanStillBeCleaned() {
+        SurfaceCanvasGrid grid = new SurfaceCanvasGrid();
+        grid.stamp("hair", 16, 3, 0, 17, 0, .3, 17, 0, .14, .92, 0xff0000, 1);
+        var snapshot = grid.save();
+        snapshot.remove("cells");
+        grid = SurfaceCanvasGrid.load(snapshot);
+
+        assertFalse(grid.erase("skin", 19, 4, 0, 17, 0, .3, 17, 0, .42, .55, 2).hitAny());
+        assertFalse(grid.erase("hair", 19, 4, 2, 17, 0, 2, 17, 0, .42, .55, 2).hitAny());
+        var eraser = new SurfaceCanvasGrid.Stroke("hair", 16, 4, 0, 17, 0, .3, 17, 0, .42, .55, 0, 2, 3);
+        var result = grid.erase("hair", 19, 4, 0, 17, 0, .3, 17, 0, .42, .55, 2);
+        assertEquals(16, result.affectedChannels());
+        assertTrue(result.removedPaint() > 0);
+        for (int i = 0; i < 20; i++) grid.recordOperation(eraser);
+        assertFalse(grid.erase("hair", 19, 4, 0, 17, 0, .3, 17, 0, .42, .55, 2).hitAny());
+    }
+
+    @Test void bloodDripsAndDirtBandsRemainErasableOutsideTheirCoarseCells() {
+        SurfaceCanvasGrid grid = new SurfaceCanvasGrid();
+        grid.recordOperation(new SurfaceCanvasGrid.Stroke("*", 1, 0, 0, 0, 0, 0, 1, 0, 1, .7, 0, 1, 1));
+        grid.stamp("skin", 2, 2, 0, 10, 0, 0, 10, 0, .4, .9, 0, 1);
+        assertEquals(1, grid.erase("clothes", 19, 4, 0, .5, 0, 0, .5, 0, .42, .55, 2).affectedChannels());
+        assertEquals(2, grid.erase("skin", 19, 4, 0, 9.2, 0, 0, 9.2, 0, .42, .55, 2).affectedChannels());
     }
 
     @Test void serializesGridContentButNeverHeat() {
