@@ -2,6 +2,7 @@ package com.shiroha.mmdskin.api;
 
 import java.util.ArrayList;
 import java.util.List;
+import net.minecraft.world.phys.Vec3;
 import org.joml.Vector3f;
 import org.junit.jupiter.api.Test;
 
@@ -64,5 +65,15 @@ class ClothFragmentGeometryTest {
         double remaining=burst.stream().mapToDouble(ClothFragmentGeometry.Triangle::area).sum();
         assertEquals(4-slice.stream().mapToDouble(ClothFragmentGeometry.Triangle::area).sum(),remaining,0.02);
         assertTrue(ClothFragmentApi.capFragments(remaining,true,32)<ClothFragmentApi.capFragments(4,true,32));
+    }
+    @Test void lateKnockbackRedirectsFlightWithoutChangingBirthOrJumping() {
+        Vec3 initial = new Vec3(0,0,-1), observed = new Vec3(1,0,0);
+        Vec3 velocity = initial.scale(0.15).add(0,0.06,0);
+        assertEquals(Vec3.ZERO,ClothFragmentApi.flightDisplacement(velocity,initial,0.15,0,observed,2));
+        Vec3 before = ClothFragmentApi.flightDisplacement(velocity,initial,0.15,2,null,0);
+        assertEquals(before,ClothFragmentApi.flightDisplacement(velocity,initial,0.15,2,observed,2));
+        Vec3 after = ClothFragmentApi.flightDisplacement(velocity,initial,0.15,4,observed,2);
+        assertTrue(after.x > before.x);
+        assertEquals(before.z,after.z,1e-8);
     }
 }

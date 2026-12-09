@@ -37,6 +37,7 @@ import java.util.WeakHashMap;
 public final class ClothFragmentApi {
     private static final int MAX_ACTIVE = 128, LIFETIME = 28, FADE = 8;
     private static final double REFERENCE_SCALE = 0.09;
+    private static final double MOTION_TRACK_TICKS = 4;
     private static final List<Fragment> ACTIVE = new ArrayList<>();
     private static final Gson JSON = new Gson();
     private static final Map<BaseModelInstance,RestMesh> REST = new WeakHashMap<>();
@@ -59,8 +60,35 @@ public final class ClothFragmentApi {
     private record Face(Appearance appearance, Vertex[] vertices) {}
     private record DrawFace(Face face, Matrix4f matrix, float bend, int alpha, float light) {}
     private record DrawMaterial(String texture, boolean cull, boolean fading) {}
-    private record Fragment(Face front, Face back, Vec3 origin, Vec3 velocity, Vector3f axis,
-                            float spin, double start, float birthLight) {}
+    private record Fragment(Face front, Face back, Vec3 origin, Vec3 velocity, Vec3 direction,
+                            double forwardSpeed, Vector3f axis, float spin, double start, float birthLight,
+                            MotionTrack tracking) {}
+
+    private static final class MotionTrack {
+        private LivingEntity entity;
+        private final Vec3 origin;
+        private Vec3 direction;
+        private double redirectedAt;
+
+        MotionTrack(LivingEntity entity) {
+            this.entity = entity;
+            origin = entity.position();
+        }
+
+        void sample(double age) {
+            if (entity == null) return;
+            if (age > MOTION_TRACK_TICKS || entity.isRemoved()) {
+                entity = null;
+                return;
+            }
+            Vec3 moved = entity.position().subtract(origin);
+            if (moved.lengthSqr() >= 0.0001) {
+                direction = moved.normalize();
+                redirectedAt = age;
+                entity = null;
+            }
+        }
+    }
     private record RestMesh(float[] positions, float[] uv, int[] indices, Map<Integer,ClothFragmentGeometry.Bounds[]> bounds) {}
     private record Mesh(RestMesh rest, float[] posed) {
         ClothFragmentGeometry.Vertex vertex(int i) {
@@ -77,6 +105,12 @@ public final class ClothFragmentApi {
     }
 
     public static int emit(LivingEntity entity, String model, String payload, double dx, double dy, double dz, float partialTick) {
+        return emit(entity, model, payload, dx, dy, dz, partialTick, false);
+    }
+
+    /** Tracks the source briefly when the initial motion is a fallback direction. */
+    public static int emit(LivingEntity entity, String model, String payload, double dx, double dy, double dz,
+                           float partialTick, boolean trackMotion) {
         if (payload == null || payload.length() > 2_000_000) return 0;
         if (!RenderSystem.isOnRenderThread() || IrisCompat.isRenderingShadows()) return -1;
         var drawMatrix = new Matrix4d();
@@ -94,12 +128,13 @@ public final class ClothFragmentApi {
         var mesh = readMesh(api, draw);
         if (mesh == null) return -1;
         int emitted = 0;
-        for (Batch batch : batches) emitted += emitBatch(api, draw, drawMatrix, mesh, motion, start, birthLight, batch);
+        var tracking = trackMotion ? new MotionTrack(entity) : null;
+        for (Batch batch : batches) emitted += emitBatch(api, draw, drawMatrix, mesh, motion, start, birthLight, batch, tracking);
         return emitted;
     }
 
     private static int emitBatch(NativeFunc api, PlayerBoneRenderFrame.SurfaceDraw draw, Matrix4d transform,
-                                  Mesh mesh, Vec3 motion, double start, float birthLight, Batch batch) {
+                                  Mesh mesh, Vec3 motion, double start, float birthLight, Batch batch, MotionTrack tracking) {
         if (batch == null || batch.slots == null || batch.slots.length < 1 || batch.slots.length > 2 ||
                 batch.before == null || batch.after == null || batch.before.all) return 0;
         int material = batch.slots[0];
@@ -125,8 +160,8 @@ public final class ClothFragmentApi {
         triangles.removeIf(t -> collectDetached(t,after,separated));
         if (rearRange != null) backing.removeIf(t -> collectDetached(t,after,separatedBacking));
         var random = new Random(batch.seed);
-        return emitPieces(triangles,backing,frontStyle,rearStyle,transform,motion,start,birthLight,random,scale,after.all)
-                + emitDetached(separated,separatedBacking,frontStyle,rearStyle,transform,motion,start,birthLight,random);
+        return emitPieces(triangles,backing,frontStyle,rearStyle,transform,motion,start,birthLight,random,scale,after.all,tracking)
+                + emitDetached(separated,separatedBacking,frontStyle,rearStyle,transform,motion,start,birthLight,random,tracking);
     }
 
     private static boolean collectDetached(ClothFragmentGeometry.Triangle triangle, ClothFragmentGeometry.Mask mask,
@@ -136,7 +171,7 @@ public final class ClothFragmentApi {
 
     private static int emitPieces(List<ClothFragmentGeometry.Triangle> triangles, List<ClothFragmentGeometry.Triangle> backing,
                                   Appearance frontStyle, Appearance rearStyle, Matrix4d transform, Vec3 motion, double start, float birthLight,
-                                  Random random, double scale, boolean complete) {
+                                  Random random, double scale, boolean complete, MotionTrack tracking) {
         double area = 0;
         for (var triangle : triangles) area += triangle.area();
         int count = capFragments(area * Math.pow(scale / REFERENCE_SCALE, 2), complete, triangles.size());
@@ -144,23 +179,23 @@ public final class ClothFragmentApi {
         var centers = pickCenters(triangles, count, area, random);
         var pieces = group(triangles, centers);
         var backs = backing.isEmpty() ? null : group(backing, centers);
-        return spawn(pieces, backs, frontStyle, rearStyle, transform, motion, start, birthLight, random, complete);
+        return spawn(pieces, backs, frontStyle, rearStyle, transform, motion, start, birthLight, random, complete, tracking);
     }
 
     private static int emitDetached(List<ClothFragmentGeometry.Triangle> triangles, List<ClothFragmentGeometry.Triangle> backing,
                                     Appearance frontStyle, Appearance rearStyle, Matrix4d transform, Vec3 motion, double start,
-                                    float birthLight, Random random) {
+                                    float birthLight, Random random, MotionTrack tracking) {
         if (triangles.isEmpty() && backing.isEmpty()) return 0;
         var pieces = ClothFragmentGeometry.components(triangles.isEmpty() ? backing : triangles);
-        if (triangles.isEmpty()) return spawn(pieces,null,rearStyle,null,transform,motion,start,birthLight,random,false);
+        if (triangles.isEmpty()) return spawn(pieces,null,rearStyle,null,transform,motion,start,birthLight,random,false,tracking);
         var centers = pieces.stream().map(piece -> piece.get(0).center()).toList();
         var backs = backing.isEmpty() ? null : group(backing, centers);
-        return spawn(pieces, backs, frontStyle, rearStyle, transform, motion, start, birthLight, random, false);
+        return spawn(pieces, backs, frontStyle, rearStyle, transform, motion, start, birthLight, random, false, tracking);
     }
 
     private static int spawn(List<List<ClothFragmentGeometry.Triangle>> pieces, List<List<ClothFragmentGeometry.Triangle>> backs,
                              Appearance frontStyle, Appearance rearStyle, Matrix4d transform, Vec3 motion, double start,
-                             float birthLight, Random random, boolean complete) {
+                             float birthLight, Random random, boolean complete, MotionTrack tracking) {
         int emitted = 0;
         for (int i = 0; i < pieces.size(); i++) {
             var piece = pieces.get(i);
@@ -189,7 +224,8 @@ public final class ClothFragmentApi {
             if (ACTIVE.size() >= MAX_ACTIVE) release(ACTIVE.remove(0));
             TextureRepository.addRef(firstFace.appearance.texture);
             if (backFace != null) TextureRepository.addRef(backFace.appearance.texture);
-            ACTIVE.add(new Fragment(firstFace,backFace,origin,velocity,spinAxis,0.30f + random.nextFloat()*0.30f,start,birthLight));
+            ACTIVE.add(new Fragment(firstFace,backFace,origin,velocity,direction,speed,spinAxis,
+                    0.30f + random.nextFloat()*0.30f,start,birthLight,tracking));
             emitted++;
         }
         return emitted;
@@ -346,6 +382,21 @@ public final class ClothFragmentApi {
         }
     }
 
+    private static double travel(double age) {
+        return (1-Math.pow(0.9,age))/0.1;
+    }
+
+    static Vec3 flightDisplacement(Vec3 initialVelocity, Vec3 initialDirection, double speed, double age,
+                                   Vec3 direction, double redirectedAt) {
+        double distance = travel(age);
+        Vec3 displacement = initialVelocity.scale(distance);
+        if (direction != null && age > redirectedAt) {
+            double remaining = distance-travel(redirectedAt);
+            displacement = displacement.add(direction.subtract(initialDirection).scale(speed*remaining));
+        }
+        return displacement.add(0,-0.0022*age*age,0);
+    }
+
     public static void render(Matrix4f pose, double x, double y, double z, float partialTick) {
         if (!RenderSystem.isOnRenderThread() || IrisCompat.isRenderingShadows()) return;
         changeLevel();
@@ -361,8 +412,9 @@ public final class ClothFragmentApi {
         Map<DrawMaterial,List<DrawFace>> groups = new HashMap<>();
         for (Fragment f : ACTIVE) {
             double age = Math.max(0,tick - f.start);
-            double damping = (1-Math.pow(0.9,age))/0.1;
-            Vec3 displacement = f.velocity.scale(damping).add(0,-0.0022*age*age,0);
+            if (f.tracking != null) f.tracking.sample(age);
+            Vec3 displacement = flightDisplacement(f.velocity,f.direction,f.forwardSpeed,age,
+                    f.tracking == null ? null : f.tracking.direction,f.tracking == null ? 0 : f.tracking.redirectedAt);
             Vec3 worldPosition = f.origin.add(displacement), position = worldPosition.subtract(x,y,z);
             var spin = new Quaternionf().rotateAxis((float) age * f.spin,f.axis);
             int alpha = (int) Math.round(255 * Math.min(1,(LIFETIME-age)/FADE));
