@@ -56,6 +56,35 @@ class SurfaceCanvasClientTest {
         assertFalse(SurfaceCanvasClient.hasCanvas(entity, "m"));
     }
 
+    /** Flags are cached per snapshot; every snapshot change must refresh them. */
+    @Test void cachedMaterialFlagsFollowStrokesDecalsAndClears() {
+        CompoundTag full = new CompoundTag(); ListTag strokes = new ListTag();
+        for (int i = 0; i < 1500; i++) strokes.add(stroke("coat"));
+        full.put("strokes", strokes);
+        SurfaceCanvasClient.receiveFullSync(entity, "m", full);
+        assertEquals(1, SurfaceCanvasClient.flags(entity, "m", "coat"));
+        assertEquals(0, SurfaceCanvasClient.flags(entity, "m", "skin"));
+        assertEquals(1, SurfaceCanvasClient.flags(entity, "m", "*"));
+        CompoundTag paint = stroke("skin"); paint.putInt("c", 16);
+        SurfaceCanvasClient.receiveStroke(entity, "m", paint);
+        assertEquals(2, SurfaceCanvasClient.flags(entity, "m", "skin"));
+        assertEquals(3, SurfaceCanvasClient.flags(entity, "m", "*"));
+        SurfaceCanvasClient.receiveStroke(entity, "m", stroke("*"));
+        assertEquals(3, SurfaceCanvasClient.flags(entity, "m", "skin"));
+        assertEquals(1, SurfaceCanvasClient.flags(entity, "m", "hair"));
+        ListTag decals = new ListTag(); CompoundTag decal = new CompoundTag(); decal.putString("m", "hair"); decals.add(decal);
+        SurfaceCanvasClient.receiveSetDecals(entity, "m", decals);
+        assertEquals(3, SurfaceCanvasClient.flags(entity, "m", "hair"));
+        SurfaceCanvasClient.receiveClear(entity, "m", 1 | 2 | 8 | 16 | 32);
+        assertEquals(0, SurfaceCanvasClient.flags(entity, "m", "coat"));
+        assertEquals(0, SurfaceCanvasClient.flags(entity, "m", "hair"));
+        assertFalse(SurfaceCanvasClient.hasCanvas(entity, "m"));
+        long start = System.nanoTime();
+        SurfaceCanvasClient.receiveFullSync(entity, "m", full);
+        for (int i = 0; i < 20000; i++) SurfaceCanvasClient.flags(entity, "m", "coat");
+        assertTrue(System.nanoTime() - start < 500_000_000L, "per-draw flag lookups must not rescan 1500 strokes");
+    }
+
     private static CompoundTag stroke(String material) {
         CompoundTag stroke = new CompoundTag(); stroke.putString("m",material); stroke.putInt("c",2);
         stroke.putDouble("r",.2); stroke.putDouble("s",1); return stroke;

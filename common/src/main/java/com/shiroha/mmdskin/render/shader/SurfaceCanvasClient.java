@@ -21,6 +21,8 @@ public final class SurfaceCanvasClient {
     private static final int WET_LIFETIME = 80;
     private static final Map<ModelKey, CompoundTag> SNAPSHOTS = new HashMap<>();
     private static final Map<CanvasKey, Canvas> CANVASES = new HashMap<>();
+    /** Per-material flags of each snapshot, rebuilt once after the snapshot changes instead of per draw. */
+    private static final Map<ModelKey, MaterialFlags> FLAGS = new HashMap<>();
     private static final ConcurrentLinkedQueue<Integer> pendingDeletes = new ConcurrentLinkedQueue<>();
     private static int emptyTexture;
     private static int previousTexture;
@@ -49,6 +51,7 @@ public final class SurfaceCanvasClient {
 
     public static synchronized void receiveFullSync(UUID entity, String model, CompoundTag snapshot) {
         ModelKey key = new ModelKey(entity, model);
+        FLAGS.remove(key);
         if (snapshot == null || snapshot.isEmpty()) SNAPSHOTS.remove(key);
         else SNAPSHOTS.put(key, snapshot.copy());
         for (var entry : CANVASES.entrySet()) {
@@ -67,22 +70,23 @@ public final class SurfaceCanvasClient {
             canvas.wetPending.add(strokeTag.copy());
             return;
         }
-        CompoundTag snapshot = SNAPSHOTS.computeIfAbsent(new ModelKey(entity, model), ignored -> new CompoundTag());
+        ModelKey modelKey = new ModelKey(entity, model);
+        CompoundTag snapshot = SNAPSHOTS.computeIfAbsent(modelKey, ignored -> new CompoundTag());
         ListTag strokes = snapshot.getList("strokes", 10);
         strokes.add(strokeTag.copy());
         snapshot.put("strokes", strokes);
-        ModelKey modelKey = new ModelKey(entity, model);
+        FLAGS.remove(modelKey);
         String material = strokeTag.getString("m");
         if ("*".equals(material)) {
             for (var entry : CANVASES.entrySet()) {
                 if (!entry.getKey().model.equals(modelKey)) continue;
                 entry.getValue().pending.add(strokeTag.copy());
-                entry.getValue().flags = flags(snapshot, entry.getKey().material);
+                entry.getValue().flags = snapshotFlags(modelKey, snapshot, entry.getKey().material);
             }
         } else {
             Canvas canvas = CANVASES.computeIfAbsent(new CanvasKey(modelKey, material), ignored -> new Canvas());
             canvas.pending.add(strokeTag.copy());
-            canvas.flags = flags(snapshot, material);
+            canvas.flags = snapshotFlags(modelKey, snapshot, material);
         }
     }
 
@@ -90,10 +94,11 @@ public final class SurfaceCanvasClient {
         ModelKey key = new ModelKey(entity, model);
         CompoundTag snapshot = SNAPSHOTS.computeIfAbsent(key, ignored -> new CompoundTag());
         snapshot.put("decals", decals.copy());
+        FLAGS.remove(key);
         for (var entry : CANVASES.entrySet()) {
             if (!entry.getKey().model.equals(key)) continue;
             entry.getValue().decalsDirty = true;
-            entry.getValue().flags = flags(snapshot, entry.getKey().material);
+            entry.getValue().flags = snapshotFlags(key, snapshot, entry.getKey().material);
         }
     }
 
@@ -115,11 +120,12 @@ public final class SurfaceCanvasClient {
         CompoundTag snapshot = SNAPSHOTS.get(key);
         if (snapshot == null) return;
         clearSnapshot(snapshot, channelMask);
+        FLAGS.remove(key);
         for (var entry : CANVASES.entrySet()) {
             if (entry.getKey().model.equals(key)) {
                 entry.getValue().clearMask |= channelMask;
                 entry.getValue().pending.clear();
-                entry.getValue().flags = flags(snapshot, entry.getKey().material);
+                entry.getValue().flags = snapshotFlags(key, snapshot, entry.getKey().material);
             }
         }
     }
@@ -128,7 +134,7 @@ public final class SurfaceCanvasClient {
         if (entity == null) return false;
         ModelKey key = new ModelKey(entity, model);
         CompoundTag snapshot = SNAPSHOTS.get(key);
-        return (snapshot != null && flags(snapshot, "*") != 0) || CANVASES.entrySet().stream().anyMatch(entry ->
+        return snapshotFlags(key, snapshot, "*") != 0 || CANVASES.entrySet().stream().anyMatch(entry ->
                 entry.getKey().model.equals(key) && entry.getValue().hasWet());
     }
 
@@ -162,7 +168,7 @@ public final class SurfaceCanvasClient {
 
     private static int flags(CanvasKey key, CompoundTag snapshot) {
         Canvas canvas = CANVASES.get(key);
-        return (snapshot == null ? 0 : flags(snapshot, key.material))
+        return snapshotFlags(key.model, snapshot, key.material)
                 | (canvas != null && canvas.hasWet() ? WET_FLAG : 0);
     }
 
@@ -196,6 +202,7 @@ public final class SurfaceCanvasClient {
 
     public static synchronized void remove(UUID entity) {
         SNAPSHOTS.keySet().removeIf(key -> key.entity.equals(entity));
+        FLAGS.keySet().removeIf(key -> key.entity.equals(entity));
         CANVASES.entrySet().removeIf(entry -> {
             if (!entry.getKey().model.entity.equals(entity)) return false;
             queueDelete(entry.getValue().texture);
@@ -295,6 +302,7 @@ public final class SurfaceCanvasClient {
     public static synchronized void clear() {
         disposeTextures();
         SNAPSHOTS.clear();
+        FLAGS.clear();
         CANVASES.clear();
     }
 
@@ -309,27 +317,46 @@ public final class SurfaceCanvasClient {
     private static void queueDelete(int texture) { if (texture != 0) pendingDeletes.add(texture); }
     private static void drainDeletes() { Integer texture; while ((texture = pendingDeletes.poll()) != null) GL33C.glDeleteTextures(texture); }
 
-    private static int flags(CompoundTag snapshot, String material) {
-        boolean mask = false, paint = false;
-        ListTag cells = snapshot.getList("cells", 10);
-        for (int i = 0; i < cells.size(); i++) {
-            CompoundTag cell = cells.getCompound(i);
-            if (!matches(material, cell.getString("m"))) continue;
-            mask |= cell.getFloat("d") > 0 || cell.getFloat("b") > 0 || cell.getFloat("s") > 0;
-            paint |= cell.getFloat("p") > 0;
+    private static int snapshotFlags(ModelKey key, CompoundTag snapshot, String material) {
+        if (snapshot == null) return 0;
+        MaterialFlags flags = FLAGS.get(key);
+        if (flags == null) FLAGS.put(key, flags = MaterialFlags.scan(snapshot));
+        return flags.get(material);
+    }
+
+    /** Mask (1) and paint (2) presence per stored material; "*" entries apply to every material. */
+    private record MaterialFlags(Map<String, Integer> byMaterial, int wildcard, int any) {
+        int get(String material) {
+            return "*".equals(material) ? any : byMaterial.getOrDefault(material, 0) | wildcard;
         }
-        ListTag bands = snapshot.getList("bands", 5);
-        for (int i = 0; i < bands.size(); i++) mask |= bands.getFloat(i) > 0;
-        ListTag strokes = snapshot.getList("strokes", 10);
-        for (int i = 0; i < strokes.size(); i++) {
-            CompoundTag stroke = strokes.getCompound(i);
-            if (matches(material, stroke.getString("m"))) {
-                if (stroke.getInt("c") == 16) paint = true; else mask = true;
+
+        static MaterialFlags scan(CompoundTag snapshot) {
+            Map<String, Integer> byMaterial = new HashMap<>();
+            int[] shared = {0};
+            java.util.function.ObjIntConsumer<String> add = (stored, bits) -> {
+                if (bits == 0) return;
+                if ("*".equals(stored)) shared[0] |= bits;
+                else byMaterial.merge(stored, bits, (a, b) -> a | b);
+            };
+            ListTag cells = snapshot.getList("cells", 10);
+            for (int i = 0; i < cells.size(); i++) {
+                CompoundTag cell = cells.getCompound(i);
+                boolean mask = cell.getFloat("d") > 0 || cell.getFloat("b") > 0 || cell.getFloat("s") > 0;
+                add.accept(cell.getString("m"), (mask ? 1 : 0) | (cell.getFloat("p") > 0 ? 2 : 0));
             }
+            ListTag bands = snapshot.getList("bands", 5);
+            for (int i = 0; i < bands.size(); i++) if (bands.getFloat(i) > 0) shared[0] |= 1;
+            ListTag strokes = snapshot.getList("strokes", 10);
+            for (int i = 0; i < strokes.size(); i++) {
+                CompoundTag stroke = strokes.getCompound(i);
+                add.accept(stroke.getString("m"), stroke.getInt("c") == 16 ? 2 : 1);
+            }
+            ListTag decals = snapshot.getList("decals", 10);
+            for (int i = 0; i < decals.size(); i++) add.accept(decals.getCompound(i).getString("m"), 2);
+            int any = shared[0];
+            for (int bits : byMaterial.values()) any |= bits;
+            return new MaterialFlags(Map.copyOf(byMaterial), shared[0], any);
         }
-        ListTag decals = snapshot.getList("decals", 10);
-        for (int i = 0; i < decals.size(); i++) if (matches(material, decals.getCompound(i).getString("m"))) paint = true;
-        return (mask ? 1 : 0) | (paint ? 2 : 0);
     }
 
     private static boolean matches(String requested, String stored) { return requested.equals("*") || stored.equals("*") || requested.equals(stored); }
