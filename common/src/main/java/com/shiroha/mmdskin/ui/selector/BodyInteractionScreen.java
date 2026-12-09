@@ -113,6 +113,7 @@ public final class BodyInteractionScreen extends CursorOnlyScreen implements Mod
     private boolean targetAllowed;
     private BodyContactWatch.Request watch;
     private boolean watchAllowed;
+    private boolean externalHold;
 
     public record GrabHit(int bone, int material, Vec3 point, Vec3 local) {}
 
@@ -120,7 +121,12 @@ public final class BodyInteractionScreen extends CursorOnlyScreen implements Mod
 
     /** Position on the deformed mesh in model units, and the same pixel in world coordinates. */
     public record ModelSurface(LivingEntity entity, String modelId, Vec3 modelPosition, Vec3 world, int material,
-                               String materialName, Vec3 restPosition, String boneName) {
+                               String materialName, Vec3 restPosition, String boneName, Vec3 normal) {
+        /** {@code normal} is the visible triangle's world normal facing the camera, or null. */
+        public ModelSurface(LivingEntity entity, String modelId, Vec3 modelPosition, Vec3 world, int material,
+                            String materialName, Vec3 restPosition, String boneName) {
+            this(entity, modelId, modelPosition, world, material, materialName, restPosition, boneName, null);
+        }
         public ModelSurface(LivingEntity entity, String modelId, Vec3 modelPosition, Vec3 world, int material,
                             String materialName, Vec3 restPosition) {
             this(entity, modelId, modelPosition, world, material, materialName, restPosition, "");
@@ -134,7 +140,19 @@ public final class BodyInteractionScreen extends CursorOnlyScreen implements Mod
     }
 
     public boolean pickSurface(double x, double y, Consumer<ModelSurface> callback) {
-        return requestSurface(x, y, (entity, actor, hit) -> {
+        return requestSurface(x, y, false, modelSurface(callback));
+    }
+
+    /**
+     * Per-frame pick for another mod's tool. It uses its own slot, so it neither waits for nor displaces this
+     * screen's gesture picks, and it is also served while a gesture is active.
+     */
+    public boolean pickSurfaceExternal(double x, double y, Consumer<ModelSurface> callback) {
+        return requestSurface(x, y, true, modelSurface(callback));
+    }
+
+    private SurfaceCallback modelSurface(Consumer<ModelSurface> callback) {
+        return (entity, actor, hit) -> {
             if (hit == null) {
                 callback.accept(null);
                 return;
@@ -144,13 +162,13 @@ public final class BodyInteractionScreen extends CursorOnlyScreen implements Mod
             int bone = contactBone(hit);
             callback.accept(new ModelSurface(entity, actor.modelName(), new Vec3(hit.surface().modelPosition()),
                     hit.position(), hit.material(), nativeFunc.GetMaterialName(model, hit.material()), hit.restPosition(),
-                    bone < 0 ? "" : nativeFunc.GetBoneName(model, bone)));
-        });
+                    bone < 0 ? "" : nativeFunc.GetBoneName(model, bone), hit.normal()));
+        };
     }
 
     /** Asynchronous visible pixel, relative to an evaluated bone, and in Minecraft world coordinates. */
     public boolean pickSurface(String boneName, double x, double y, Consumer<SurfacePoint> callback) {
-        return requestSurface(x, y, (entity, actor, hit) -> {
+        return requestSurface(x, y, false, (entity, actor, hit) -> {
             SurfacePoint point = null;
             if (hit != null && NativeFunc.GetInst().GetBoneTransform(hit.surface().model(), boneName, matrix)) {
                 var local = new Matrix4f().set(matrix).invert().transformPosition(hit.surface().modelPosition());
@@ -167,9 +185,9 @@ public final class BodyInteractionScreen extends CursorOnlyScreen implements Mod
         void accept(LivingEntity entity, ModelEntityTarget actor, ModelPartPicker.Hit hit);
     }
 
-    private boolean requestSurface(double x, double y, SurfaceCallback callback) {
-        if (minecraft.screen != this || cursorOnly() || start != null || morph.active()) return false;
-        return ModelPartPicker.requestSurface(this, x, y, hit -> {
+    private boolean requestSurface(double x, double y, boolean external, SurfaceCallback callback) {
+        if (minecraft.screen != this || cursorOnly() || (!external && (start != null || morph.active()))) return false;
+        Consumer<ModelPartPicker.Hit> resolve = hit -> {
             if (minecraft.screen == this && minecraft.player != null && minecraft.level == level
                     && hit != null && hit.surface() != null && hit.position() != null) {
                 var actor = nearby.get(hit.surface().model());
@@ -181,7 +199,10 @@ public final class BodyInteractionScreen extends CursorOnlyScreen implements Mod
                 }
             }
             callback.accept(null, null, null);
-        });
+        };
+        if (!external) return ModelPartPicker.requestSurface(this, x, y, resolve);
+        ModelPartPicker.requestExternalSurface(this, x, y, resolve);
+        return true;
     }
 
     private BodyInteractionScreen(Minecraft mc, ModelEntityTarget focus, Map<Long, ModelEntityTarget> nearby) {
@@ -296,6 +317,18 @@ public final class BodyInteractionScreen extends CursorOnlyScreen implements Mod
     @Override public SkinEditorCamera editorCamera() { return camera; }
     /** The interaction subject that this screen was opened for, including hotkey fallback selection. */
     public UUID focusEntityId() { return camera.subjectId(); }
+    /** The actor last picked or touched in this screen. Falls back to {@link #focusEntityId()} before any pick. */
+    public UUID currentTargetId() { return interactionTarget == null ? focusEntityId() : interactionTarget.uuid(); }
+
+    /**
+     * Another mod holds an item on the cursor. Left-button gestures and the Alt/Ctrl guides are suspended so the
+     * modifiers belong to that tool. Call every tick while holding; a new screen starts released.
+     */
+    public void setExternalHold(boolean hold) {
+        if (hold && !externalHold && (start != null || morph.active())) cancelGesture();
+        externalHold = hold;
+    }
+    public boolean externalHold() { return externalHold; }
 
     private static LocalModelFade activeLocalModelFade(Entity entity) {
         var mc = Minecraft.getInstance();
@@ -503,6 +536,7 @@ public final class BodyInteractionScreen extends CursorOnlyScreen implements Mod
 
     @Override public boolean mouseClicked(double x, double y, int button) {
         if (button != 0) return super.mouseClicked(x,y,button);
+        if (externalHold) return true;
         cancelGesture();
         if (hasAltDown()) {
             attempt.begin();
@@ -548,7 +582,7 @@ public final class BodyInteractionScreen extends CursorOnlyScreen implements Mod
         if (released && !processedRelease) finishPhysicalGesture(false);
         processedRelease = false;
         if (!cursorOnly() && pullFeedback != null) drawPullOutline();
-        boolean showMorphs = !cursorOnly() && minecraft.isWindowActive() && hasAltDown() && start == null;
+        boolean showMorphs = !cursorOnly() && !externalHold && minecraft.isWindowActive() && hasAltDown() && start == null;
         boolean showPulls = showPullGuides();
         if (showMorphs || showPulls || morph.active() || pulling) pullGuides.updatePolicies(nearby);
         morph.drawGuides(gui, font, showMorphs, 0, x, y, (left, top) -> top >= 32);
@@ -563,7 +597,7 @@ public final class BodyInteractionScreen extends CursorOnlyScreen implements Mod
     }
 
     private boolean showPullGuides() {
-        return !cursorOnly() && minecraft.isWindowActive() && hasControlDown() && !hasAltDown()
+        return !cursorOnly() && !externalHold && minecraft.isWindowActive() && hasControlDown() && !hasAltDown()
                 && start == null && !morph.active();
     }
 

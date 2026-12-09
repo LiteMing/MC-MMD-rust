@@ -9,13 +9,21 @@ import org.lwjgl.system.MemoryStack;
 import static org.lwjgl.opengl.GL33C.*;
 
 /** Geometry from the same index and skinned position buffers that supplied the visible pixel. */
-public record MorphSurface(long model, float depth, Vector3f barycentric, Matrix4f clipFromModel, Vector4f clipPoint) {
+public record MorphSurface(long model, float depth, Vector3f barycentric, Matrix4f clipFromModel, Vector4f clipPoint,
+                           Vector3f normal) {
+    public MorphSurface(long model, float depth, Vector3f barycentric, Matrix4f clipFromModel, Vector4f clipPoint) {
+        this(model, depth, barycentric, clipFromModel, clipPoint, null);
+    }
+
     static MorphSurface read(long model, int first, int indexSize, int positions, FloatBuffer projection,
                              FloatBuffer view, float x, float y, MemoryStack stack) {
         Matrix4f clip = new Matrix4f().set(0, projection).mul(new Matrix4f().set(0, view));
         var corners = corners(first, indexSize, positions, stack);
+        // Unnormalised skinned-triangle normal in model space, taken before the clip transform.
+        var normal = new Vector3f(corners[1].x - corners[0].x, corners[1].y - corners[0].y, corners[1].z - corners[0].z)
+                .cross(corners[2].x - corners[0].x, corners[2].y - corners[0].y, corners[2].z - corners[0].z);
         for (var corner : corners) clip.transform(corner);
-        return intersect(model, clip, corners, x, y);
+        return intersect(model, clip, corners, x, y, normal.lengthSquared() > 1e-20f && normal.isFinite() ? normal.normalize() : null);
     }
 
     private static Vector4f[] corners(int first, int indexSize, int positions, MemoryStack stack) {
@@ -59,6 +67,10 @@ public record MorphSurface(long model, float depth, Vector3f barycentric, Matrix
     }
 
     static MorphSurface intersect(long model, Matrix4f clip, Vector4f[] corners, float x, float y) {
+        return intersect(model, clip, corners, x, y, null);
+    }
+
+    static MorphSurface intersect(long model, Matrix4f clip, Vector4f[] corners, float x, float y, Vector3f normal) {
         // Solve (clip.x - x*w, clip.y - y*w) = 0. The weights are perspective correct.
         Vector2f[] v = new Vector2f[3];
         for (int i = 0; i < 3; i++) {
@@ -72,7 +84,7 @@ public record MorphSurface(long model, float depth, Vector3f barycentric, Matrix
         bary.div(bary.x + bary.y + bary.z);
         Vector4f point = interpolate(corners, bary);
         if (!point.isFinite() || point.w <= 1e-6f) return null;
-        return new MorphSurface(model, point.w, bary, clip, point);
+        return new MorphSurface(model, point.w, bary, clip, point, normal);
     }
 
     private static float cross(Vector2f a, Vector2f b) { return a.x * b.y - a.y * b.x; }

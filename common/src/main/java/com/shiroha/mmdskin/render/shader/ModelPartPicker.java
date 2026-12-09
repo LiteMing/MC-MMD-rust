@@ -19,15 +19,22 @@ import static org.lwjgl.opengl.GL33C.*;
 
 /** A click requests one pixel from the target's next visible world draw. */
 public final class ModelPartPicker {
-    public record Hit(int material, int firstIndex, Vec3 position, MorphSurface surface, Vec3 restPosition) {
+    /** {@code normal} is the visible triangle's world normal, facing the camera, or null without a position. */
+    public record Hit(int material, int firstIndex, Vec3 position, MorphSurface surface, Vec3 restPosition, Vec3 normal) {
+        public Hit(int material, int firstIndex, Vec3 position, MorphSurface surface, Vec3 restPosition) {
+            this(material,firstIndex,position,surface,restPosition,null);
+        }
         public Hit(int material, int firstIndex, Vec3 position, MorphSurface surface) {
-            this(material,firstIndex,position,surface,null);
+            this(material,firstIndex,position,surface,null,null);
         }
     }
     private record Request(Screen owner, long model, double x, double y, boolean withPosition,
                            boolean morph, boolean passive, Consumer<Hit> callback) {}
     private static Request pending;
     private static Hit closestMorph;
+    // An independent per-frame surface pick for other mods (Item Drag). It never displaces the screen's own request.
+    private static Request external;
+    private static Hit closestExternal;
     private static int program;
     private static Screen selectionOwner;
     private static long selectedModel;
@@ -96,6 +103,12 @@ public final class ModelPartPicker {
         return true;
     }
 
+    /** Latest request wins. Delivered from {@link #finishFrame} with the frontmost visible eligible surface. */
+    public static void requestExternalSurface(Screen owner, double x, double y, Consumer<Hit> callback) {
+        closestExternal = null;
+        external = new Request(owner, 0, x / owner.width, y / owner.height, true, true, true, callback);
+    }
+
     private static void requestSurface(Screen owner, double x, double y, boolean passive, Consumer<Hit> callback) {
         closestMorph = null;
         pending = new Request(owner, 0, x / owner.width, y / owner.height, true, true, passive, callback);
@@ -103,6 +116,13 @@ public final class ModelPartPicker {
 
     /** Called by the GUI after world rendering, also handles a culled/unloaded target. */
     public static void finishFrame(Screen owner) {
+        if (external != null && external.owner == owner) {
+            var request = external;
+            external = null;
+            var hit = closestExternal;
+            closestExternal = null;
+            request.callback.accept(hit);
+        }
         if (pending != null && pending.owner == owner) {
             var request = pending;
             pending = null;
@@ -114,6 +134,7 @@ public final class ModelPartPicker {
 
     public static void cancel(Screen owner) {
         if (pending != null && pending.owner == owner) { pending = null; closestMorph = null; }
+        if (external != null && external.owner == owner) { external = null; closestExternal = null; }
         clearSelection(owner);
     }
 
@@ -140,6 +161,7 @@ public final class ModelPartPicker {
             sample = body.observeDraw(model) || body.requestsPullGuides(model);
         }
         return sample || (pending != null && (pending.model == model || pending.model == 0) && pending.owner == screen)
+                || (external != null && external.owner == screen)
                 || (selectionOwner != null && selectedModel == model && selectionOwner == screen);
     }
 
@@ -179,16 +201,21 @@ public final class ModelPartPicker {
             body.capturePullGuides(model, positions, indexSize, meshes, meshCount, alpha, view, projection);
         }
         boolean full = selectionOwner != null && selectionOwner == screen && selectedModel == model;
-        if (request == null && !full) return;
+        var outside = external != null && external.owner == screen ? external : null;
+        if (request == null && !full && outside == null) return;
         if (request != null && !request.morph) pending = null;
         Hit hit = null;
         if (program == 0 && !unavailable) {
             program = ShaderCompiler.compileRenderProgram(VERTEX, FRAGMENT, "Model part picker");
             unavailable = program == 0;
         }
-        if (program != 0) {
+        if (program != 0 && (request != null || full)) {
             hit = sample(request, full, model, positions, reference, uv, indices, indexSize, indexType,
                     materials, meshes, meshCount, alpha, view, projection);
+        }
+        if (program != 0 && outside != null) {
+            closestExternal = frontmost(closestExternal, sample(outside, false, model, positions, reference, uv, indices,
+                    indexSize, indexType, materials, meshes, meshCount, alpha, view, projection));
         }
         if (request != null && request.morph) {
             closestMorph = frontmost(closestMorph, hit);
@@ -321,7 +348,19 @@ public final class ModelPartPicker {
                     var p = surface.samplePosition(id.get(1), indexSize, reference);
                     if (p.isFinite()) rest = new Vec3(p);
                 }
-                return new Hit(id.get(0), id.get(1), position, surface, rest);
+                Vec3 normal = null;
+                if (position != null && surface != null && surface.normal() != null) {
+                    var n = new Matrix4f().set(0, view).normal(new org.joml.Matrix3f()).transform(new org.joml.Vector3f(surface.normal()));
+                    if (n.lengthSquared() > 1e-12f && n.isFinite()) {
+                        n.normalize();
+                        var camera = Minecraft.getInstance().gameRenderer.getMainCamera();
+                        // Same eye-to-world axes as the position above.
+                        var world = new Vec3(camera.getLeftVector()).scale(-n.x).add(new Vec3(camera.getUpVector()).scale(n.y))
+                                .subtract(new Vec3(camera.getLookVector()).scale(n.z));
+                        normal = world.dot(camera.getPosition().subtract(position)) < 0 ? world.reverse() : world;
+                    }
+                }
+                return new Hit(id.get(0), id.get(1), position, surface, rest, normal);
             } finally {
                 glBindFramebuffer(GL_DRAW_FRAMEBUFFER, draw);
                 glBindFramebuffer(GL_READ_FRAMEBUFFER, read);
@@ -527,6 +566,8 @@ public final class ModelPartPicker {
         program = 0;
         pending = null;
         closestMorph = null;
+        external = null;
+        closestExternal = null;
         unavailable = false;
     }
 
