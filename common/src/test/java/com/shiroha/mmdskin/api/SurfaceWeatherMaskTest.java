@@ -96,4 +96,15 @@ class SurfaceWeatherMaskTest {
         assertEquals(SurfaceWeatherMaskApi.WATER_LIMIT, water.puddles().stream().filter(p -> p.material == 1).count());
         assertEquals(1, water.puddles().stream().filter(p -> p.material == 2).count());
     }
+
+    @Test void anAgedCapsuleDriesOnTheServerSchedule() {
+        var water = new SurfaceWeatherMaskApi.Water("model");
+        long now = 100_000_000_000L, second = 1_000_000_000L;
+        float age = SurfaceWeatherMaskApi.WATER_HOLD_SECONDS + SurfaceWeatherMaskApi.WATER_DRY_SECONDS / 4;
+        water.put(2, "server/1", new Vec3(0,0,0), new Vec3(.3,0,0), .4f, .8f, now - (long) (age * second), now);
+        assertTrue(water.wet(now));
+        assertEquals(.6f, water.amount(water.puddles().get(0)), 1e-3);
+        water.put(2, "server/2", new Vec3(0,0,0), new Vec3(.3,0,0), .4f, .8f, now, now);
+        assertEquals(2, water.puddles().size(), "snapshot capsules never merge into each other");
+    }
 }

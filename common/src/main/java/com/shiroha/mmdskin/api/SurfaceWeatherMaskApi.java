@@ -83,6 +83,32 @@ public final class SurfaceWeatherMaskApi {
         return water.add(material, key, a, b, radius, amount, System.nanoTime());
     }
 
+    /**
+     * Server-authoritative form: places one capsule that has existed for {@code ageSeconds}, so it dries on the
+     * same schedule as the server's copy. Call {@link #clearWater} first to replace an entity's whole state.
+     */
+    public static boolean douse(Entity entity, String model, int material, String key,
+                                double ax, double ay, double az, double bx, double by, double bz,
+                                float radius, float amount, float ageSeconds) {
+        if (!(ageSeconds >= 0 && ageSeconds <= 3600)) return false;
+        if (entity == null || !entity.level().isClientSide || entity.isRemoved() || model == null || model.isBlank()
+                || material < 0 || key == null || key.isBlank() || !(radius > 0 && radius <= 1000)
+                || !(amount > 0 && amount <= 1)) return false;
+        var a = new Vec3(ax, ay, az);
+        var b = new Vec3(bx, by, bz);
+        if (!(a.lengthSqr() <= 1e12 && b.lengthSqr() <= 1e12)) return false;
+        var water = waters.get(entity);
+        if (water == null || !water.model.equals(model)) waters.put(entity, water = new Water(model));
+        long now = System.nanoTime();
+        water.put(material, key, a, b, radius, amount, now - (long) (ageSeconds * 1e9), now);
+        return true;
+    }
+
+    /** Removes every doused capsule of this entity, before a full server snapshot. */
+    public static void clearWater(Entity entity) {
+        if (entity != null) waters.remove(entity);
+    }
+
     /** Doused water still on this model, or null once it has all dried. */
     public static Water waterForDraw(Entity entity, String model) {
         var water = waters.get(entity);
@@ -212,6 +238,12 @@ public final class SurfaceWeatherMaskApi {
                     return true;
                 }
             }
+            put(material, key, a, b, radius, amount, now, now).tip = true;
+            return true;
+        }
+
+        /** Adds a capsule that no later pour extends; {@link #add} re-opens it for its own pour. */
+        Puddle put(int material, String key, Vec3 a, Vec3 b, float radius, float amount, long since, long now) {
             long sameMaterial = puddles.stream().filter(p -> p.material == material).count();
             boolean full = sameMaterial >= WATER_LIMIT;
             if (full || puddles.size() >= WATER_TOTAL) {
@@ -225,9 +257,11 @@ public final class SurfaceWeatherMaskApi {
                 }
                 if (driest >= 0) puddles.remove(driest);
             }
-            var puddle = new Puddle(material, key, a, b, radius, amount, now);
+            var puddle = new Puddle(material, key, a, b, radius, amount, since);
+            puddle.current = puddle.at(now);
+            puddle.tip = false;
             puddles.add(puddle);
-            return true;
+            return puddle;
         }
 
         /** A wipe of radius {@code radius} removes up to {@code film} of the water it overlaps. */
