@@ -39,8 +39,8 @@ class SurfaceCutoutShaderTest {
         assertTrue(fragment.contains("canvasRest.x > 0.08"));
         assertTrue(fragment.contains("canvasRest.x < -0.08"));
         assertTrue(SurfaceShaderSource.load("surface_canvas.glsl").contains("uniform sampler2DArray mmdSurfaceCanvas"));
-        for (String resource : new String[]{"surface_canvas_stamp.vert.glsl", "surface_canvas_stamp.geom.glsl", "surface_canvas_stamp.frag.glsl"}) {
-            String source = read(resource);
+        for (String resource : new String[]{com.shiroha.mmdskin.render.shader.SurfaceCanvasStamper.VERTEX_SHADER, com.shiroha.mmdskin.render.shader.SurfaceCanvasStamper.GEOMETRY_SHADER, com.shiroha.mmdskin.render.shader.SurfaceCanvasStamper.FRAGMENT_SHADER}) {
+            String source = SurfaceShaderSource.load(resource);
             assertTrue(source.startsWith("#version 330 core"), resource);
             assertFalse(source.contains("glTexStorage"), resource);
             assertFalse(source.contains("glVertexAttribFormat"), resource);

@@ -13,11 +13,12 @@ import org.lwjgl.opengl.GL33C;
 /** OpenGL 3.3 rest-space rasterizer for six-layer material canvases. */
 public final class SurfaceCanvasStamper {
     public static final int WIDTH = 512, HEIGHT = 512;
-    public static final String VERTEX_SHADER = "shader/surface_canvas_stamp.vert.glsl";
-    public static final String GEOMETRY_SHADER = "shader/surface_canvas_stamp.geom.glsl";
-    public static final String FRAGMENT_SHADER = "shader/surface_canvas_stamp.frag.glsl";
+    public static final String VERTEX_SHADER = "surface_canvas_stamp.vert.glsl";
+    public static final String GEOMETRY_SHADER = "surface_canvas_stamp.geom.glsl";
+    public static final String FRAGMENT_SHADER = "surface_canvas_stamp.frag.glsl";
+    private static final org.apache.logging.log4j.Logger LOGGER = org.apache.logging.log4j.LogManager.getLogger();
     private static int program, decayProgram, framebuffer, depthBuffer, vao;
-    private static SurfaceCanvasStamper instance;
+    private static boolean unavailable;
 
     private SurfaceCanvasStamper() {}
     public static int glVersion() { return GL33C.glGetInteger(GL33C.GL_MAJOR_VERSION) * 100 + GL33C.glGetInteger(GL33C.GL_MINOR_VERSION); }
@@ -27,7 +28,7 @@ public final class SurfaceCanvasStamper {
 
     public static void clearLayers(int texId, int firstLayer, int count) {
         withState(() -> {
-            ensureObjects(); GL33C.glBindFramebuffer(GL33C.GL_FRAMEBUFFER, framebuffer);
+            if (!ensureObjects()) return; GL33C.glBindFramebuffer(GL33C.GL_FRAMEBUFFER, framebuffer);
             GL33C.glViewport(0, 0, WIDTH, HEIGHT);
             GL33C.glColorMask(true, true, true, true);
             FloatBuffer zero = BufferUtils.createFloatBuffer(4).put(new float[]{0,0,0,0}).flip();
@@ -51,7 +52,7 @@ public final class SurfaceCanvasStamper {
 
     private static void clearChannel(int texId, int layer, int channel) {
         withState(() -> {
-            ensureObjects(); GL33C.glBindFramebuffer(GL33C.GL_FRAMEBUFFER, framebuffer);
+            if (!ensureObjects()) return; GL33C.glBindFramebuffer(GL33C.GL_FRAMEBUFFER, framebuffer);
             GL33C.glFramebufferTextureLayer(GL33C.GL_FRAMEBUFFER, GL33C.GL_COLOR_ATTACHMENT0, texId, 0, layer);
             GL33C.glColorMask(channel == 0, channel == 1, channel == 2, channel == 3);
             GL33C.glClearBufferfv(GL33C.GL_COLOR, 0, BufferUtils.createFloatBuffer(4).put(new float[]{0,0,0,0}).flip());
@@ -95,7 +96,7 @@ public final class SurfaceCanvasStamper {
             int sideLayer, int stampOperation, int channel, int decal) {
         boolean maskR = (channel & 1) != 0, maskG = (channel & 2) != 0, maskB = (channel & 4) != 0, maskA = (channel & 8) != 0;
         withState(() -> {
-            ensureObjects(); GL33C.glBindFramebuffer(GL33C.GL_FRAMEBUFFER, framebuffer);
+            if (!ensureObjects()) return; GL33C.glBindFramebuffer(GL33C.GL_FRAMEBUFFER, framebuffer);
             GL33C.glViewport(0,0,WIDTH,HEIGHT); GL33C.glDisable(GL33C.GL_SCISSOR_TEST);
             GL33C.glDisable(GL33C.GL_BLEND); GL33C.glDisable(GL33C.GL_CULL_FACE); GL33C.glDisable(GL33C.GL_STENCIL_TEST);
             GL33C.glEnable(GL33C.GL_DEPTH_TEST);
@@ -150,7 +151,7 @@ public final class SurfaceCanvasStamper {
     }
     public static void decayHeat(int texture) {
         withState(() -> {
-            ensureObjects(); ensureDecayProgram();
+            if (!ensureObjects()) return; ensureDecayProgram();
             GL33C.glBindFramebuffer(GL33C.GL_FRAMEBUFFER, framebuffer); GL33C.glViewport(0,0,WIDTH,HEIGHT);
             GL33C.glDisable(GL33C.GL_DEPTH_TEST); GL33C.glDisable(GL33C.GL_BLEND);
             GL33C.glColorMask(false,false,true,false); GL33C.glUseProgram(decayProgram); GL33C.glBindVertexArray(vao);
@@ -162,8 +163,28 @@ public final class SurfaceCanvasStamper {
         });
     }
 
-    public static void dispose() { if(framebuffer!=0)GL33C.glDeleteFramebuffers(framebuffer);if(depthBuffer!=0)GL33C.glDeleteRenderbuffers(depthBuffer);if(vao!=0)GL33C.glDeleteVertexArrays(vao);if(program!=0)GL33C.glDeleteProgram(program);if(decayProgram!=0)GL33C.glDeleteProgram(decayProgram);framebuffer=depthBuffer=vao=program=decayProgram=0;instance=null; }
-    private static void ensureObjects(){if(program!=0)return;program=link();framebuffer=GL33C.glGenFramebuffers();depthBuffer=GL33C.glGenRenderbuffers();GL33C.glBindRenderbuffer(GL33C.GL_RENDERBUFFER,depthBuffer);GL33C.glRenderbufferStorage(GL33C.GL_RENDERBUFFER,GL33C.GL_DEPTH_COMPONENT24,WIDTH,HEIGHT);GL33C.glBindFramebuffer(GL33C.GL_FRAMEBUFFER,framebuffer);GL33C.glFramebufferRenderbuffer(GL33C.GL_FRAMEBUFFER,GL33C.GL_DEPTH_ATTACHMENT,GL33C.GL_RENDERBUFFER,depthBuffer);vao=GL33C.glGenVertexArrays();}
+    public static void dispose() { unavailable = false; disposeResources(); }
+    private static void disposeResources() { if(framebuffer!=0)GL33C.glDeleteFramebuffers(framebuffer);if(depthBuffer!=0)GL33C.glDeleteRenderbuffers(depthBuffer);if(vao!=0)GL33C.glDeleteVertexArrays(vao);if(program!=0)GL33C.glDeleteProgram(program);if(decayProgram!=0)GL33C.glDeleteProgram(decayProgram);framebuffer=depthBuffer=vao=program=decayProgram=0; }
+    private static boolean ensureObjects() {
+        if (unavailable) return false;
+        if (program != 0) return true;
+        try {
+            program = link();
+            framebuffer = GL33C.glGenFramebuffers();
+            depthBuffer = GL33C.glGenRenderbuffers();
+            GL33C.glBindRenderbuffer(GL33C.GL_RENDERBUFFER, depthBuffer);
+            GL33C.glRenderbufferStorage(GL33C.GL_RENDERBUFFER, GL33C.GL_DEPTH_COMPONENT24, WIDTH, HEIGHT);
+            GL33C.glBindFramebuffer(GL33C.GL_FRAMEBUFFER, framebuffer);
+            GL33C.glFramebufferRenderbuffer(GL33C.GL_FRAMEBUFFER, GL33C.GL_DEPTH_ATTACHMENT, GL33C.GL_RENDERBUFFER, depthBuffer);
+            vao = GL33C.glGenVertexArrays();
+            return true;
+        } catch (RuntimeException error) {
+            unavailable = true;
+            LOGGER.error("SurfaceCanvasStamper disabled after initialization failure", error);
+            disposeResources();
+            return false;
+        }
+    }
     private static int link(){int v=compile(GL33C.GL_VERTEX_SHADER,VERTEX_SHADER),g=compile(GL33C.GL_GEOMETRY_SHADER,GEOMETRY_SHADER),f=compile(GL33C.GL_FRAGMENT_SHADER,FRAGMENT_SHADER);int p=GL33C.glCreateProgram();GL33C.glAttachShader(p,v);GL33C.glAttachShader(p,g);GL33C.glAttachShader(p,f);GL33C.glLinkProgram(p);GL33C.glDeleteShader(v);GL33C.glDeleteShader(g);GL33C.glDeleteShader(f);if(GL33C.glGetProgrami(p,GL33C.GL_LINK_STATUS)==0)throw new IllegalStateException(GL33C.glGetProgramInfoLog(p));return p;}
     private static int compile(int type,String path){String source=SurfaceShaderSource.load(path);int shader=GL33C.glCreateShader(type);GL33C.glShaderSource(shader,source);GL33C.glCompileShader(shader);if(GL33C.glGetShaderi(shader,GL33C.GL_COMPILE_STATUS)==0)throw new IllegalStateException(path+": "+GL33C.glGetShaderInfoLog(shader));return shader;}
     private static void ensureDecayProgram(){if(decayProgram!=0)return;int v=compileSource(GL33C.GL_VERTEX_SHADER,"#version 330 core\nvoid main(){ vec2 p=gl_VertexID==0?vec2(-1,-1):gl_VertexID==1?vec2(3,-1):vec2(-1,3); gl_Position=vec4(p,0,1); }");int f=compileSource(GL33C.GL_FRAGMENT_SHADER,"#version 330 core\nout vec4 color; void main(){ color=vec4(0,0,2.0/255.0,0); }");decayProgram=GL33C.glCreateProgram();GL33C.glAttachShader(decayProgram,v);GL33C.glAttachShader(decayProgram,f);GL33C.glLinkProgram(decayProgram);GL33C.glDeleteShader(v);GL33C.glDeleteShader(f);if(GL33C.glGetProgrami(decayProgram,GL33C.GL_LINK_STATUS)==0)throw new IllegalStateException(GL33C.glGetProgramInfoLog(decayProgram));}
