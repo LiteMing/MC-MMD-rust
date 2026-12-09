@@ -94,6 +94,31 @@ struct FootSupport {
     grants: Vec<usize>,
 }
 
+/// Sleep pose input. The render thread writes it every frame while a model sleeps; going through the
+/// model lock would wait for that model's background animation and physics step.
+pub struct SleepPhaseInput(std::sync::atomic::AtomicU64);
+
+impl SleepPhaseInput {
+    const NONE: u64 = u64::MAX;
+
+    pub fn new() -> Self { Self(std::sync::atomic::AtomicU64::new(Self::NONE)) }
+
+    /// A negative or non-finite frame clears the phase.
+    pub fn set(&self, frame: f32, arm_weight: f32) {
+        let packed = if frame >= 0.0 && frame.is_finite() && arm_weight.is_finite() {
+            (u64::from(frame.to_bits()) << 32) | u64::from(arm_weight.clamp(0.0, 1.0).to_bits())
+        } else {
+            Self::NONE
+        };
+        self.0.store(packed, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    pub fn get(&self) -> Option<(f32, f32)> {
+        let packed = self.0.load(std::sync::atomic::Ordering::Relaxed);
+        (packed != Self::NONE).then(|| (f32::from_bits((packed >> 32) as u32), f32::from_bits(packed as u32)))
+    }
+}
+
 /// MMD runtime model.
 pub struct MmdModel {
     // 静态数据
@@ -194,7 +219,7 @@ pub struct MmdModel {
     body_arm_targets: Vec<([usize; 3], Vec3, f32)>,
     body_interaction_preview: Option<Arrangement>,
     body_interaction_recovery: Option<(Arrangement, f32)>,
-    body_sleep_phase: Option<(f32, f32)>,
+    body_sleep_phase: Arc<SleepPhaseInput>,
     body_physics_suspended: bool,
     /// 离线构建的防穿模代理胶囊与顶点掩码数据
     anti_clipping: Option<AntiClippingData>,
@@ -387,7 +412,7 @@ impl MmdModel {
             body_arm_targets: Vec::new(),
             body_interaction_preview: None,
             body_interaction_recovery: None,
-            body_sleep_phase: None,
+            body_sleep_phase: Arc::new(SleepPhaseInput::new()),
             body_physics_suspended: false,
             anti_clipping: None,
             cloth_mesh: None,
@@ -2857,9 +2882,13 @@ impl MmdModel {
         };
     }
 
-    pub(crate) fn set_body_sleep_phase(&mut self, frame: f32, arm_weight: f32) {
-        self.body_sleep_phase = (frame >= 0.0 && frame.is_finite() && arm_weight.is_finite())
-            .then(|| (frame, arm_weight.clamp(0.0, 1.0)));
+    pub(crate) fn set_body_sleep_phase(&self, frame: f32, arm_weight: f32) {
+        self.body_sleep_phase.set(frame, arm_weight);
+    }
+
+    /// Shared handle the JNI layer keeps so later writes skip the model lock.
+    pub(crate) fn sleep_phase_input(&self) -> Arc<SleepPhaseInput> {
+        Arc::clone(&self.body_sleep_phase)
     }
 
     // The center inherits the master root and can also carry a pose when the master is stationary.
@@ -2892,7 +2921,7 @@ impl MmdModel {
         });
 
         self.animation_layer_manager.update(elapsed);
-        let arm_weight = if let Some((frame, weight)) = self.body_sleep_phase {
+        let arm_weight = if let Some((frame, weight)) = self.body_sleep_phase.get() {
             self.animation_layer_manager.seek_layer(0, frame);
             weight
         } else {
@@ -4376,6 +4405,24 @@ fn normalized_material_visibility(source: &[bool], material_count: usize) -> Vec
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn sleep_phase_input_round_trips_and_clears_without_the_model_lock() {
+        let input = super::SleepPhaseInput::new();
+        assert_eq!(input.get(), None);
+        input.set(712.5, 0.25);
+        assert_eq!(input.get(), Some((712.5, 0.25)));
+        input.set(0.0, 3.0);
+        assert_eq!(input.get(), Some((0.0, 1.0)));
+        input.set(-1.0, 1.0);
+        assert_eq!(input.get(), None);
+        input.set(f32::NAN, 1.0);
+        assert_eq!(input.get(), None);
+        let model = super::MmdModel::new();
+        let shared = model.sleep_phase_input();
+        shared.set(40.0, 0.5);
+        assert_eq!(model.body_sleep_phase.get(), Some((40.0, 0.5)));
+    }
+
     #[test]
     fn model_morph_preview_takes_precedence_over_vmd_and_restores_model_override() {
         use super::MmdModel;

@@ -193,6 +193,7 @@ pub extern "system" fn Java_com_shiroha_mmdskin_NativeFunc_DeleteModel(
         let mut models = MODELS.write().unwrap_or_else(|e| e.into_inner());
         models.remove(&model)
     };
+    SLEEP_INPUTS.write().unwrap_or_else(|e| e.into_inner()).remove(&model);
     if let Some(slot) = removed {
         slot.wait_pending_batch();
     }
@@ -4415,11 +4416,20 @@ pub extern "system" fn Java_com_shiroha_mmdskin_NativeFunc_GetTriangleContactBon
 pub extern "system" fn Java_com_shiroha_mmdskin_NativeFunc_SetBodySleepPhase(
     _env: JNIEnv, _class: JClass, model: jlong, frame: jfloat, arm_weight: jfloat,
 ) {
-    let models = MODELS.read().unwrap();
-    if let Some(slot) = models.get(&model) {
-        slot.lock().unwrap().set_body_sleep_phase(frame, arm_weight);
+    // Called every frame for a sleeping model, before its draw joins the background update.
+    if let Some(input) = SLEEP_INPUTS.read().unwrap_or_else(|e| e.into_inner()).get(&model) {
+        input.set(frame, arm_weight);
+        return;
     }
+    let Some(slot) = MODELS.read().unwrap().get(&model).cloned() else { return };
+    let input = slot.lock().unwrap_or_else(|e| e.into_inner()).sleep_phase_input();
+    input.set(frame, arm_weight);
+    SLEEP_INPUTS.write().unwrap_or_else(|e| e.into_inner()).insert(model, input);
 }
+
+/// Per-handle sleep pose inputs, so a sleeping model's per-frame phase never waits on the model lock.
+static SLEEP_INPUTS: Lazy<std::sync::RwLock<std::collections::HashMap<i64, Arc<crate::model::SleepPhaseInput>>>> =
+    Lazy::new(|| std::sync::RwLock::new(std::collections::HashMap::new()));
 
 #[no_mangle]
 pub extern "system" fn Java_com_shiroha_mmdskin_NativeFunc_GetBodyPullRotation(
