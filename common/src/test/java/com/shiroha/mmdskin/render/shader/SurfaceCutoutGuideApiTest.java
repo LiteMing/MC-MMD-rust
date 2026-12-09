@@ -97,13 +97,15 @@ class SurfaceCutoutGuideApiTest {
     }
 
     @Test
-    void hasOnlyTheThreeRhinoSafePublicMethods() throws NoSuchMethodException {
+    void hasOnlyTheFourRhinoSafePublicMethods() throws NoSuchMethodException {
         var methods = Arrays.stream(SurfaceCutoutGuideApi.class.getDeclaredMethods())
                 .filter(method -> Modifier.isPublic(method.getModifiers())).toList();
-        assertEquals(3, methods.size());
+        assertEquals(4, methods.size());
         assertTrue(methods.stream().allMatch(method -> Modifier.isStatic(method.getModifiers())));
         assertEquals(boolean.class, SurfaceCutoutGuideApi.class.getMethod("setGuide", Entity.class, String.class,
                 String[].class, String[].class, String.class, String[].class).getReturnType());
+        assertEquals(boolean.class, SurfaceCutoutGuideApi.class.getMethod("setCanvasGuide", Entity.class, String.class,
+                int.class).getReturnType());
         assertEquals(void.class, SurfaceCutoutGuideApi.class.getMethod("clear").getReturnType());
         assertEquals(void.class, SurfaceCutoutGuideApi.class.getMethod("drawOverlay").getReturnType());
     }

@@ -14,6 +14,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
 import java.util.function.IntSupplier;
 import java.util.function.ObjIntConsumer;
 import net.minecraft.client.Minecraft;
@@ -45,11 +46,23 @@ public final class SurfaceCutoutGuideOverlay {
     static final int GROUP_UNIT = 14;
     private static int groupTexture;
     private static int[] rowGroups = new int[64];
+    /** Material canvas (sampler2DArray) for canvas-mark guides. Unit 15 is the last one OpenGL 3.3 guarantees. */
+    static final int CANVAS_UNIT = 15;
+    static final int CANVAS_CHANNELS = 1 | 2 | 8 | 16;
+    private static int canvasMaskLocation;
 
     private SurfaceCutoutGuideOverlay() {}
 
     record Selection(WeakReference<Entity> entity, String model, Set<String> cutoutKeys,
-                     Set<String> materialNames, String activeCutoutKey, Set<String> activeMaterialNames) {
+                     Set<String> materialNames, String activeCutoutKey, Set<String> activeMaterialNames,
+                     int canvasChannels) {
+        /** Channels of {@code canvasChannels} that this material's canvas holds, by its content flags. */
+        int canvasMask(UUID owner, String material) {
+            if (canvasChannels == 0 || owner == null || material == null) return 0;
+            int flags = SurfaceCanvasClient.flags(owner, model, material);
+            return canvasChannels & (((flags & 1) != 0 ? 1 | 2 | 8 : 0) | ((flags & 2) != 0 ? 16 : 0));
+        }
+
         boolean matches(Entity candidate, String model) {
             return candidate != null && entity.get() == candidate && this.model.equals(model) && !candidate.isRemoved();
         }
@@ -78,7 +91,20 @@ public final class SurfaceCutoutGuideOverlay {
         activeMaterials.retainAll(materials);
         Selection previous = requestedGuide;
         var next = new Selection(previous != null && previous.entity().get() == entity
-                ? previous.entity() : new WeakReference<>(entity), model, keys, materials, activeKey, Set.copyOf(activeMaterials));
+                ? previous.entity() : new WeakReference<>(entity), model, keys, materials, activeKey, Set.copyOf(activeMaterials), 0);
+        if (!next.equals(previous)) requestedGuide = next;
+    }
+
+    /** Outlines the canvas marks of {@code channels} on one entity's model; replaces any other guide. */
+    public static void selectCanvas(Entity entity, String model, int channels) {
+        channels &= CANVAS_CHANNELS;
+        if (channels == 0) {
+            clear();
+            return;
+        }
+        Selection previous = requestedGuide;
+        var next = new Selection(previous != null && previous.entity().get() == entity
+                ? previous.entity() : new WeakReference<>(entity), model, Set.of(), Set.of(), null, Set.of(), channels);
         if (!next.equals(previous)) requestedGuide = next;
     }
 
@@ -116,7 +142,10 @@ public final class SurfaceCutoutGuideOverlay {
         if (selection == null || positions == 0 || indices == 0 || count == 0) return;
 
         List<SurfaceCutoutApi.Patch> patches = SurfaceCutoutApi.forDraw(entity);
-        int reference = patches.stream().anyMatch(patch -> patch.model().equals(model)) ? restPositions.getAsInt() : 0;
+        UUID canvasOwner = SurfaceCanvasClient.owner(entity);
+        boolean canvas = selection.canvasChannels() != 0 && SurfaceCanvasClient.hasCanvas(canvasOwner, model);
+        // The canvas side (left/right layer) is chosen by the rest-space x, like the Toon shader.
+        int reference = canvas || patches.stream().anyMatch(patch -> patch.model().equals(model)) ? restPositions.getAsInt() : 0;
         if (reference == 0) patches = List.of();
         var patchGroups = new HashMap<String, Integer>();
         var patchMaterials = new HashSet<String>();
@@ -127,7 +156,7 @@ public final class SurfaceCutoutGuideOverlay {
             patchGroups.put(patch.key(), group);
             patchMaterials.addAll(patch.materials());
         }
-        if (selection.materialNames().isEmpty() && patchGroups.isEmpty()) return;
+        if (selection.materialNames().isEmpty() && patchGroups.isEmpty() && !canvas) return;
         if (captureProgram == 0) initCaptureProgram();
         if (captureProgram < 0) return;
 
@@ -154,6 +183,8 @@ public final class SurfaceCutoutGuideOverlay {
             float clamp = clampSupported ? glGetFloat(GL46C.GL_POLYGON_OFFSET_CLAMP) : 0f;
             glActiveTexture(GL_TEXTURE0 + GROUP_UNIT);
             int groupBinding = glGetInteger(GL_TEXTURE_BINDING_2D);
+            glActiveTexture(GL_TEXTURE0 + CANVAS_UNIT);
+            int canvasBinding = glGetInteger(GL_TEXTURE_BINDING_2D_ARRAY);
             glActiveTexture(GL_TEXTURE0);
             int texture = glGetInteger(GL_TEXTURE_BINDING_2D), sampler = glGetInteger(GL_SAMPLER_BINDING);
             try {
@@ -187,7 +218,7 @@ public final class SurfaceCutoutGuideOverlay {
                 glColorMaski(0, false, false, false, false);
                 glUniform1i(depthPassLocation, 1);
                 drawMeshes(indexSize, indexType, materials, meshes, count, alpha, uv != 0,
-                        null, Set.of(), Map.of());
+                        null, Set.of(), Map.of(), null);
 
                 glColorMaski(0, true, true, true, true);
                 glDepthMask(false);
@@ -195,12 +226,14 @@ public final class SurfaceCutoutGuideOverlay {
                 glPolygonOffset(0f, reverse ? 1f : -1f);
                 glUniform1i(depthPassLocation, 0);
                 drawMeshes(indexSize, indexType, materials, meshes, count, alpha, uv != 0,
-                        selection, patchMaterials, patchGroups);
+                        selection, patchMaterials, patchGroups, canvas ? canvasOwner : null);
                 captured = selection;
             } finally {
                 cutouts.clear();
                 glActiveTexture(GL_TEXTURE0 + GROUP_UNIT);
                 glBindTexture(GL_TEXTURE_2D, groupBinding);
+                glActiveTexture(GL_TEXTURE0 + CANVAS_UNIT);
+                glBindTexture(GL_TEXTURE_2D_ARRAY, canvasBinding);
                 glActiveTexture(GL_TEXTURE0);
                 glBindFramebuffer(GL_DRAW_FRAMEBUFFER, draw);
                 glBindRenderbuffer(GL_RENDERBUFFER, renderbuffer);
@@ -231,7 +264,8 @@ public final class SurfaceCutoutGuideOverlay {
 
     private static void drawMeshes(int indexSize, int indexType, ModelMaterial[] materials,
                                    ByteBuffer meshes, int count, AlphaResolver alpha, boolean hasUv,
-                                   Selection selection, Set<String> patchMaterials, Map<String, Integer> patchGroups) {
+                                   Selection selection, Set<String> patchMaterials, Map<String, Integer> patchGroups,
+                                   UUID canvasOwner) {
         boolean depthPass = selection == null;
         int[] rows = {0};
         // Grid path: slot is the table row, gathered into a texture. Loop path: slot is the uniform index.
@@ -252,8 +286,15 @@ public final class SurfaceCutoutGuideOverlay {
             } else {
                 int group = selection.materialGroup(material.name);
                 boolean hasHoles = opacity >= 0.001f && material.name != null && patchMaterials.contains(material.name);
-                if (group == 0 && !hasHoles) continue;
+                int canvasMask = opacity >= 0.001f ? selection.canvasMask(canvasOwner, material.name) : 0;
+                if (group == 0 && !hasHoles && canvasMask == 0) continue;
                 glUniform1i(materialGroupLocation, group);
+                glUniform1i(canvasMaskLocation, canvasMask);
+                if (canvasMask != 0) {
+                    glActiveTexture(GL_TEXTURE0 + CANVAS_UNIT);
+                    glBindTexture(GL_TEXTURE_2D_ARRAY, SurfaceCanvasClient.texture(canvasOwner, selection.model(), material.name));
+                    glActiveTexture(GL_TEXTURE0);
+                }
                 rows[0] = 0;
                 cutouts.bind(hasHoles ? material.name : null, gatherGroup);
                 if (cutouts.boundGrid()) SurfaceCutoutGrid.uploadColumn(groupTexture, GROUP_UNIT, rowGroups, rows[0]);
@@ -279,18 +320,20 @@ public final class SurfaceCutoutGuideOverlay {
         opacityLocation = glGetUniformLocation(captureProgram, "opacity");
         depthPassLocation = glGetUniformLocation(captureProgram, "depthPass");
         materialGroupLocation = glGetUniformLocation(captureProgram, "materialGroup");
+        canvasMaskLocation = glGetUniformLocation(captureProgram, "canvasMask");
         for (int i = 0; i < PATCH_GROUP_LOCATIONS.length; i++) {
             PATCH_GROUP_LOCATIONS[i] = glGetUniformLocation(captureProgram, "patchGroups[" + i + "]");
         }
         cutouts = new SurfaceCutoutUniforms(captureProgram, SurfaceCutoutUniforms.GRID_UNIT, SurfaceCutoutUniforms.TABLE_UNIT);
         groupTexture = glGenTextures();
         int groups = glGetUniformLocation(captureProgram, "patchGroupTable");
-        if (groups >= 0) {
-            int previous = glGetInteger(GL_CURRENT_PROGRAM);
-            glUseProgram(captureProgram);
-            glUniform1i(groups, GROUP_UNIT);
-            glUseProgram(previous);
-        }
+        int canvasSampler = glGetUniformLocation(captureProgram, "canvas");
+        int previous = glGetInteger(GL_CURRENT_PROGRAM);
+        glUseProgram(captureProgram);
+        if (groups >= 0) glUniform1i(groups, GROUP_UNIT);
+        // Never leave the array sampler on unit 0 with the diffuse sampler2D.
+        if (canvasSampler >= 0) glUniform1i(canvasSampler, CANVAS_UNIT);
+        glUseProgram(previous);
     }
 
     private static int compile(String shader, String label) {

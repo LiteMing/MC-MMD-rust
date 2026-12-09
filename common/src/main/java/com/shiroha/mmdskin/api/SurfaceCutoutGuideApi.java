@@ -19,6 +19,17 @@ public final class SurfaceCutoutGuideApi {
         return true;
     }
 
+    /**
+     * Outlines the canvas marks still on the model: 1 dirt, 2 blood, 8 soot, 16 paint, combined as a mask.
+     * Uses the same overlay as the mending guide, so it replaces any guide set before; 0 clears.
+     */
+    public static boolean setCanvasGuide(Entity entity, String model, int channels) {
+        if (entity == null || !entity.level().isClientSide() || entity.isRemoved()
+                || model == null || model.isBlank()) return false;
+        SurfaceCutoutGuideOverlay.selectCanvas(entity, model, channels);
+        return true;
+    }
+
     public static void clear() {
         SurfaceCutoutGuideOverlay.clear();
     }
