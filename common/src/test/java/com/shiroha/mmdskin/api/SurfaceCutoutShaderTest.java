@@ -26,7 +26,10 @@ class SurfaceCutoutShaderTest {
         assertFalse(geometry.contains("gl_Layer"));
         assertFalse(geometry.contains("uniform int uLayer"));
         assertTrue(geometry.contains("uGutterPass"));
-        assertTrue(geometry.contains("1.5 / 256.0"));
+        assertTrue(geometry.contains("1.5 / 512.0"));
+        String canvas = SurfaceShaderSource.load("surface_canvas.glsl");
+        assertTrue(canvas.contains("mmdSmoothCanvasUv"));
+        assertTrue(canvas.contains("fwidth("));
         assertFalse(fragment.contains("uniform float uGutterPass"));
         assertFalse(fragment.contains("if (uGutterPass"));
         assertTrue(fragment.contains("/* MMD_SURFACE_NOISE */"));

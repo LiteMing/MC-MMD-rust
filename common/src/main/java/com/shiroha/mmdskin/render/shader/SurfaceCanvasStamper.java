@@ -12,7 +12,7 @@ import org.lwjgl.opengl.GL33C;
 
 /** OpenGL 3.3 rest-space rasterizer for six-layer material canvases. */
 public final class SurfaceCanvasStamper {
-    public static final int WIDTH = 256, HEIGHT = 256;
+    public static final int WIDTH = 512, HEIGHT = 512;
     public static final String VERTEX_SHADER = "shader/surface_canvas_stamp.vert.glsl";
     public static final String GEOMETRY_SHADER = "shader/surface_canvas_stamp.geom.glsl";
     public static final String FRAGMENT_SHADER = "shader/surface_canvas_stamp.frag.glsl";

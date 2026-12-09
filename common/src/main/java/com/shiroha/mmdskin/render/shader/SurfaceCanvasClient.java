@@ -15,7 +15,7 @@ import org.lwjgl.opengl.GL33C;
 
 /** Client RAM cache and render-thread owner for material-local six-layer canvases. */
 public final class SurfaceCanvasClient {
-    private static final int SIZE = 256;
+    private static final int SIZE = 512;
     private static final Map<ModelKey, CompoundTag> SNAPSHOTS = new HashMap<>();
     private static final Map<CanvasKey, Canvas> CANVASES = new HashMap<>();
     private static final ConcurrentLinkedQueue<Integer> pendingDeletes = new ConcurrentLinkedQueue<>();

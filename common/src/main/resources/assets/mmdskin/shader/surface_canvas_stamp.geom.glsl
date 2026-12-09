@@ -14,7 +14,7 @@ void emitTriangle(vec2 shift, vec2 uv[3], vec2 center) {
         if (uGutterPass != 0) {
             vec2 direction = p - (center + shift);
             float distanceFromCenter = length(direction);
-            if (distanceFromCenter > 1e-6) p += normalize(direction) * (1.5 / 256.0);
+            if (distanceFromCenter > 1e-6) p += normalize(direction) * (1.5 / 512.0);
         }
         canvasRest = stampRest[i];
         canvasUv = p;
