@@ -48,6 +48,8 @@ public class NativeFunc {
 
     public native long GetUVs(long model);
 
+    public native int CopyOriginalUvsToBuffer(long model, ByteBuffer buffer);
+
     public native long GetSphereUVs(long model);
 
     public native boolean GetPmxRenderMaterial(long model, int index, float[] values);

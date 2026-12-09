@@ -2765,6 +2765,30 @@ pub extern "system" fn Java_com_shiroha_mmdskin_NativeFunc_CopyOriginalPositions
     0
 }
 
+/// Copy the original texture coordinates, including when a damage morph moves UVs off the texture.
+#[no_mangle]
+pub extern "system" fn Java_com_shiroha_mmdskin_NativeFunc_CopyOriginalUvsToBuffer(
+    env: JNIEnv,
+    _class: JClass,
+    model: jlong,
+    buffer: JByteBuffer,
+) -> jint {
+    let models = MODELS.read().unwrap();
+    let Some(model) = models.get(&model) else { return 0 };
+    let model = model.lock().unwrap();
+    let length = model.vertices.len() * 8;
+    let Ok(dst) = env.get_direct_buffer_address(&buffer) else { return 0 };
+    if env.get_direct_buffer_capacity(&buffer).unwrap_or(0) < length {
+        return 0;
+    }
+    let output = unsafe { std::slice::from_raw_parts_mut(dst, length) };
+    for (vertex, uv) in model.vertices.iter().zip(output.chunks_exact_mut(8)) {
+        uv[..4].copy_from_slice(&vertex.uv.x.to_ne_bytes());
+        uv[4..].copy_from_slice(&vertex.uv.y.to_ne_bytes());
+    }
+    model.vertices.len() as jint
+}
+
 /// 获取原始法线数据指针（未蒙皮，用于 GPU 蒙皮）
 #[no_mangle]
 pub extern "system" fn Java_com_shiroha_mmdskin_NativeFunc_GetOriginalNormals(

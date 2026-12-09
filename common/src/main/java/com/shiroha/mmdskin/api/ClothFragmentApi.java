@@ -9,6 +9,7 @@ import com.mojang.blaze3d.vertex.VertexFormat;
 import com.shiroha.mmdskin.NativeFunc;
 import com.shiroha.mmdskin.compat.iris.IrisCompat;
 import com.shiroha.mmdskin.player.render.PlayerBoneRenderFrame;
+import com.shiroha.mmdskin.render.backend.BaseModelInstance;
 import com.shiroha.mmdskin.texture.runtime.TextureRepository;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.GameRenderer;
@@ -28,31 +29,46 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Random;
+import java.util.WeakHashMap;
 
 /** Short-lived world geometry copied from a model draw. Cutouts and material visibility stay with the model. */
 public final class ClothFragmentApi {
-    private static final int MAX_ACTIVE = 128, LIFETIME = 24;
+    private static final int MAX_ACTIVE = 128, LIFETIME = 28, FADE = 8;
     private static final double REFERENCE_SCALE = 0.09;
     private static final List<Fragment> ACTIVE = new ArrayList<>();
     private static final Gson JSON = new Gson();
+    private static final Map<BaseModelInstance,RestMesh> REST = new WeakHashMap<>();
     private static Object level;
 
     private ClothFragmentApi() {}
 
-    private record Batch(int[] slots, double area, double[] anchors, int seed, boolean complete) {}
+    private record Batch(int[] slots, float cell, Mask before, Mask after, int seed) {}
+    private record Mask(boolean all, int[] cells, double[][] patches, double[][] detached) {
+        ClothFragmentGeometry.Mask mask(float cell) { return new ClothFragmentGeometry.Mask(all, cell, cells, patches, detached); }
+    }
     private record Vertex(Vector3f position, float u, float v) {}
     private record Face(String texture, Vertex[] vertices) {}
+    private record DrawFace(Face face, Matrix4f matrix, float bend, int alpha) {}
+    private record DrawMaterial(String texture, boolean cull, boolean fading) {}
     private record Fragment(Face front, Face back, Vec3 origin, Vec3 velocity, Vector3f axis,
-                            float spin, long start) {}
-    private record Mesh(float[] rest, float[] posed, float[] uv, int[] indices) {
-        Vector3f point(float[] positions, int vertex) {
+                            float spin, double start) {}
+    private record RestMesh(float[] positions, float[] uv, int[] indices, Map<Integer,ClothFragmentGeometry.Bounds[]> bounds) {}
+    private record Mesh(RestMesh rest, float[] posed) {
+        ClothFragmentGeometry.Vertex vertex(int i) {
+            return new ClothFragmentGeometry.Vertex(point(rest.positions, i), point(posed, i), rest.uv[2*i], rest.uv[2*i+1]);
+        }
+        private Vector3f point(float[] positions, int vertex) {
             return new Vector3f(positions[vertex * 3], positions[vertex * 3 + 1], positions[vertex * 3 + 2]);
         }
     }
 
     /** Call after the target's world draw. Returns the number emitted or -1 when the draw is unavailable. */
     public static int emit(LivingEntity entity, String model, String payload, double dx, double dy, double dz) {
-        if (payload == null || payload.length() > 12000) return 0;
+        return emit(entity, model, payload, dx, dy, dz, 0f);
+    }
+
+    public static int emit(LivingEntity entity, String model, String payload, double dx, double dy, double dz, float partialTick) {
+        if (payload == null || payload.length() > 2_000_000) return 0;
         if (!RenderSystem.isOnRenderThread() || IrisCompat.isRenderingShadows()) return -1;
         var drawMatrix = new Matrix4d();
         var draw = PlayerBoneRenderFrame.copySurfaceDraw(entity, model, drawMatrix);
@@ -61,7 +77,7 @@ public final class ClothFragmentApi {
         drawMatrix.invert();
         var motion = new Vec3(dx, dy, dz);
         if (!Double.isFinite(dx) || !Double.isFinite(dy) || !Double.isFinite(dz)) return 0;
-        long start = entity.level().getGameTime();
+        double start = entity.level().getGameTime() + partialTick;
         Batch[] batches = JSON.fromJson(payload, Batch[].class);
         if (batches == null || batches.length > 12) return 0;
         var api = NativeFunc.GetInst();
@@ -73,59 +89,89 @@ public final class ClothFragmentApi {
     }
 
     private static int emitBatch(NativeFunc api, PlayerBoneRenderFrame.SurfaceDraw draw, Matrix4d transform,
-                                  Mesh mesh, Vec3 motion, long start, Batch batch) {
+                                  Mesh mesh, Vec3 motion, double start, Batch batch) {
         if (batch == null || batch.slots == null || batch.slots.length < 1 || batch.slots.length > 2 ||
-                batch.anchors == null || batch.anchors.length % 3 != 0 || batch.anchors.length < 3 ||
-                batch.anchors.length > 96 || !Double.isFinite(batch.area) || batch.area <= 0) return 0;
+                batch.before == null || batch.after == null || batch.before.all) return 0;
         int material = batch.slots[0];
         var front = draw.model().surfaceMaterial(material);
         if (front == null || front.tex == 0 || front.diffuseTexturePath().isEmpty()) return 0;
         long handle = draw.handle();
-        int number = batch.anchors.length / 3;
         var range = materialRange(api, handle, material);
         if (range == null) return 0;
-        var rear = batch.slots.length == 2 ? draw.model().surfaceMaterial(batch.slots[1]) : null;
-        var rearRange = rear == null ? null : materialRange(api, handle, batch.slots[1]);
-        Random random = new Random(batch.seed);
+        var before = batch.before.mask(batch.cell);
+        var after = batch.after.mask(batch.cell);
+        var triangles = cutMesh(mesh, range, before, after);
         var axisX = transform.transformDirection(new Vector3d(1, 0, 0));
         var axisY = transform.transformDirection(new Vector3d(0, 1, 0));
         var axisZ = transform.transformDirection(new Vector3d(0, 0, 1));
         double scale = Math.cbrt(axisX.length() * axisY.length() * axisZ.length());
-        if (!Double.isFinite(scale) || scale <= 0) return 0;
-        int limit = capFragments(batch.area * Math.pow(scale / REFERENCE_SCALE, 2), batch.complete, number);
-        if (limit == 0) return 0;
-        double targetArea = batch.area * scale * scale * 0.35 / limit;
+        var rear = batch.slots.length == 2 ? draw.model().surfaceMaterial(batch.slots[1]) : null;
+        var rearRange = rear == null || rear.tex == 0 || rear.diffuseTexturePath().isEmpty() ? null
+                : materialRange(api, handle, batch.slots[1]);
+        var backing = rearRange == null ? List.<ClothFragmentGeometry.Triangle>of() : cutMesh(mesh, rearRange, before, after);
+        String rearTexture = rearRange == null ? null : rear.diffuseTexturePath();
+        var separated = new ArrayList<ClothFragmentGeometry.Triangle>();
+        var separatedBacking = new ArrayList<ClothFragmentGeometry.Triangle>();
+        triangles.removeIf(t -> collectDetached(t,after,separated));
+        if (rearRange != null) backing.removeIf(t -> collectDetached(t,after,separatedBacking));
+        var random = new Random(batch.seed);
+        return emitPieces(triangles,backing,front.diffuseTexturePath(),rearTexture,transform,motion,start,random,scale,after.all)
+                + emitDetached(separated,separatedBacking,front.diffuseTexturePath(),rearTexture,transform,motion,start,random);
+    }
+
+    private static boolean collectDetached(ClothFragmentGeometry.Triangle triangle, ClothFragmentGeometry.Mask mask,
+                                           List<ClothFragmentGeometry.Triangle> output) {
+        return mask.fromDetached(triangle) && output.add(triangle);
+    }
+
+    private static int emitPieces(List<ClothFragmentGeometry.Triangle> triangles, List<ClothFragmentGeometry.Triangle> backing,
+                                  String frontTexture, String rearTexture, Matrix4d transform, Vec3 motion, double start,
+                                  Random random, double scale, boolean complete) {
+        double area = 0;
+        for (var triangle : triangles) area += triangle.area();
+        int count = capFragments(area * Math.pow(scale / REFERENCE_SCALE, 2), complete, triangles.size());
+        if (count == 0) return 0;
+        var centers = pickCenters(triangles, count, area, random);
+        var pieces = group(triangles, centers);
+        var backs = backing.isEmpty() ? null : group(backing, centers);
+        return spawn(pieces, backs, frontTexture, rearTexture, transform, motion, start, random, complete);
+    }
+
+    private static int emitDetached(List<ClothFragmentGeometry.Triangle> triangles, List<ClothFragmentGeometry.Triangle> backing,
+                                    String frontTexture, String rearTexture, Matrix4d transform, Vec3 motion, double start, Random random) {
+        if (triangles.isEmpty() && backing.isEmpty()) return 0;
+        var pieces = ClothFragmentGeometry.components(triangles.isEmpty() ? backing : triangles);
+        if (triangles.isEmpty()) return spawn(pieces,null,rearTexture,null,transform,motion,start,random,false);
+        var centers = pieces.stream().map(piece -> piece.get(0).center()).toList();
+        var backs = backing.isEmpty() ? null : group(backing, centers);
+        return spawn(pieces, backs, frontTexture, rearTexture, transform, motion, start, random, false);
+    }
+
+    private static int spawn(List<List<ClothFragmentGeometry.Triangle>> pieces, List<List<ClothFragmentGeometry.Triangle>> backs,
+                             String frontTexture, String rearTexture, Matrix4d transform, Vec3 motion, double start,
+                             Random random, boolean complete) {
         int emitted = 0;
-        for (int i = 0; i < limit; i++) {
-            int offset = (i * number / limit) * 3;
-            double anchor = batch.anchors[offset], u = batch.anchors[offset + 1], v = batch.anchors[offset + 2];
-            if (!Double.isFinite(anchor) || !Double.isFinite(u) || !Double.isFinite(v) ||
-                    anchor != Math.rint(anchor) || u < 0 || v < 0 || u + v > 1.0001) continue;
-            int first = (int) anchor;
-            if (first < range[0] || first > range[1] - 3 || first % 3 != 0 || first > mesh.indices.length - 3) continue;
-            int a = mesh.indices[first], b = mesh.indices[first+1], c = mesh.indices[first+2];
-            Vector3f pa = mesh.point(mesh.posed,a), pb = mesh.point(mesh.posed,b), pc = mesh.point(mesh.posed,c);
-            Vector3f center = combine(pa,pb,pc,u,v);
+        for (int i = 0; i < pieces.size(); i++) {
+            var piece = pieces.get(i);
+            if (piece.isEmpty()) continue;
+            var center = new Vector3f();
+            float pieceArea = 0;
+            for (var t : piece) {
+                float weight = t.area();
+                center.fma(weight, t.posedCenter());
+                pieceArea += weight;
+            }
+            center.div(pieceArea);
             var position = transform.transformPosition(new Vector3d(center));
             if (!position.isFinite()) continue;
             var origin = new Vec3(position.x, position.y, position.z);
-            var offsets = new Vector3f[]{worldOffset(transform,pa,center),worldOffset(transform,pb,center),worldOffset(transform,pc,center)};
-            double actual = new Vector3f(offsets[1]).sub(offsets[0]).cross(new Vector3f(offsets[2]).sub(offsets[0])).length() * 0.5;
-            if (!(actual > 1e-10)) continue;
-            double longest = Math.max(offsets[0].distance(offsets[1]),Math.max(offsets[1].distance(offsets[2]),offsets[2].distance(offsets[0])));
-            float resize = (float) Math.min(Math.sqrt(targetArea * (0.65 + random.nextDouble() * 0.7) / actual),
-                    3.6 * Math.sqrt(targetArea) / longest);
-            for (Vector3f p : offsets) p.mul(resize);
-            Face firstFace = face(front.diffuseTexturePath(),mesh,offsets,a,b,c);
-            Face backFace = null;
-            if (rear != null && rear.tex != 0 && rearRange != null) {
-                int paired = nearestTriangle(mesh,rearRange,combine(mesh.point(mesh.rest,a),mesh.point(mesh.rest,b),mesh.point(mesh.rest,c),u,v));
-                if (paired >= 0) backFace = reverseFace(rear.diffuseTexturePath(),mesh,offsets,paired,a,b,c);
-            }
+            Face firstFace = face(frontTexture, piece, transform, center);
+            Face backFace = backs == null || backs.get(i).isEmpty() ? null
+                    : face(rearTexture, backs.get(i), transform, center);
             Vec3 direction = motion.lengthSqr() > 1e-5 ? motion.normalize()
                     : new Vec3(random.nextDouble() - 0.5, 0.15, random.nextDouble() - 0.5).normalize();
             Vec3 lateral = direction.cross(new Vec3(0,1,0));
-            double speed = (batch.complete ? 0.15 : 0.10) + random.nextDouble()*0.09;
+            double speed = (complete ? 0.15 : 0.10) + random.nextDouble()*0.09;
             Vec3 velocity = direction.scale(speed).add(lateral.scale((random.nextDouble() - 0.5)*0.09))
                     .add(0,0.04 + random.nextDouble()*0.06,0);
             var spinAxis = new Vector3f((float) random.nextDouble() - 0.5f,1,(float) random.nextDouble() - 0.5f).normalize();
@@ -138,59 +184,92 @@ public final class ClothFragmentApi {
         return emitted;
     }
 
+
     static int capFragments(double area, boolean complete, int available) {
-        if (area < 0.15) return 0;
-        return Math.min(available,Math.min(complete ? 32 : 8,Math.max(1,(int) Math.round(Math.sqrt(area)*(complete ? 2 : 1.5)))));
+        if (!Double.isFinite(area) || area < 0.15) return 0;
+        return Math.min(available, Math.min(complete ? 32 : 8, Math.max(1, (int) Math.round(Math.sqrt(area) * (complete ? 2 : 1.5)))));
     }
 
-    private static Vector3f worldOffset(Matrix4d transform, Vector3f point, Vector3f center) {
-        var p = transform.transformDirection(new Vector3d(point).sub(center));
-        return new Vector3f((float)p.x,(float)p.y,(float)p.z);
-    }
-
-    private static Vector3f combine(Vector3f a, Vector3f b, Vector3f c, double u, double v) {
-        return new Vector3f(a).mul((float)(1-u-v)).fma((float)u,b).fma((float)v,c);
-    }
-
-    private static Face face(String texture, Mesh mesh, Vector3f[] offsets, int a, int b, int c) {
-        int[] ids = {a,b,c};
-        Vertex[] vertices = new Vertex[3];
-        for (int i = 0; i < 3; i++) vertices[i] = new Vertex(offsets[i],mesh.uv[2*ids[i]],mesh.uv[2*ids[i]+1]);
-        return new Face(texture,vertices);
-    }
-
-    private static Face reverseFace(String texture, Mesh mesh, Vector3f[] offsets, int first, int a, int b, int c) {
-        int ia = mesh.indices[first], ib = mesh.indices[first+1], ic = mesh.indices[first+2];
-        var origin = mesh.point(mesh.rest,ia);
-        var ab = mesh.point(mesh.rest,ib).sub(origin);
-        var ac = mesh.point(mesh.rest,ic).sub(origin);
-        float aa = ab.dot(ab), bb = ac.dot(ac), mixed = ab.dot(ac), determinant = aa*bb - mixed*mixed;
-        if (determinant <= 1e-12f) return null;
-        int[] source = {a,b,c};
-        Vertex[] vertices = new Vertex[3];
-        for (int i = 0; i < 3; i++) {
-            var point = mesh.point(mesh.rest,source[i]).sub(origin);
-            float alongAB = point.dot(ab), alongAC = point.dot(ac);
-            float u = Math.max(0,(alongAB*bb - alongAC*mixed)/determinant);
-            float v = Math.max(0,(alongAC*aa - alongAB*mixed)/determinant);
-            if (u+v > 1) { float total = u+v; u /= total; v /= total; }
-            float w = 1-u-v;
-            vertices[i] = new Vertex(offsets[i],mesh.uv[ia*2]*w+mesh.uv[ib*2]*u+mesh.uv[ic*2]*v,
-                    mesh.uv[ia*2+1]*w+mesh.uv[ib*2+1]*u+mesh.uv[ic*2+1]*v);
+    private static List<ClothFragmentGeometry.Triangle> cutMesh(Mesh mesh, int[] range,
+            ClothFragmentGeometry.Mask before, ClothFragmentGeometry.Mask after) {
+        var cut = new ArrayList<ClothFragmentGeometry.Triangle>();
+        var indices = mesh.rest.indices;
+        int end = Math.min(range[1], indices.length);
+        var bounds = mesh.rest.bounds.computeIfAbsent(range[0], ignored -> {
+            var result = new ClothFragmentGeometry.Bounds[Math.max(0,(end-range[0])/3)];
+            float[] p = mesh.rest.positions;
+            for (int i = range[0], j = 0; j < result.length; i += 3, j++) {
+                int a=indices[i]*3,b=indices[i+1]*3,c=indices[i+2]*3;
+                result[j] = new ClothFragmentGeometry.Bounds(
+                        Math.min(p[a],Math.min(p[b],p[c])),Math.min(p[a+1],Math.min(p[b+1],p[c+1])),Math.min(p[a+2],Math.min(p[b+2],p[c+2])),
+                        Math.max(p[a],Math.max(p[b],p[c])),Math.max(p[a+1],Math.max(p[b+1],p[c+1])),Math.max(p[a+2],Math.max(p[b+2],p[c+2])));
+            }
+            return result;
+        });
+        for (int i = range[0], j = 0; j < bounds.length; i += 3, j++) {
+            if (!after.mayRemove(bounds[j])) continue;
+            ClothFragmentGeometry.cut(new ClothFragmentGeometry.Triangle(mesh.vertex(indices[i]),
+                    mesh.vertex(indices[i+1]), mesh.vertex(indices[i+2])), before, after, cut);
         }
-        return new Face(texture,vertices);
+        return cut;
     }
 
-    private static int nearestTriangle(Mesh mesh, int[] range, Vector3f center) {
-        int nearest = -1;
-        float best = 0.15f * 0.15f;
-        for (int i = range[0]; i < Math.min(range[1],mesh.indices.length)-2; i+=3) {
-            var p = mesh.point(mesh.rest,mesh.indices[i]).add(mesh.point(mesh.rest,mesh.indices[i+1]))
-                    .add(mesh.point(mesh.rest,mesh.indices[i+2])).mul(1f/3);
-            float d = p.distanceSquared(center);
-            if (d < best) { best = d; nearest = i; }
+    private static List<Vector3f> pickCenters(List<ClothFragmentGeometry.Triangle> triangles, int count, double area, Random random) {
+        int candidates = Math.min(512, triangles.size());
+        var points = new ArrayList<Vector3f>(candidates);
+        int at = 0;
+        double sum = triangles.get(0).area();
+        for (int i = 0; i < candidates; i++) {
+            double target = area * (i + 0.5) / candidates;
+            while (sum < target && at + 1 < triangles.size()) sum += triangles.get(++at).area();
+            points.add(triangles.get(at).center());
         }
-        return nearest;
+        var centers = new ArrayList<Vector3f>(count);
+        centers.add(points.get(random.nextInt(candidates)));
+        while (centers.size() < count) {
+            Vector3f farthest = null;
+            float largest = 0;
+            for (var point : points) {
+                float distance = point.distanceSquared(centers.get(nearest(point, centers)));
+                if (distance > largest) { largest = distance; farthest = point; }
+            }
+            if (farthest == null) break;
+            centers.add(farthest);
+        }
+        return centers;
+    }
+
+    private static int nearest(Vector3f point, List<Vector3f> centers) {
+        int index = 0;
+        float minimum = point.distanceSquared(centers.get(0));
+        for (int i = 1; i < centers.size(); i++) {
+            float distance = point.distanceSquared(centers.get(i));
+            if (distance < minimum) { minimum = distance; index = i; }
+        }
+        return index;
+    }
+
+    private static List<List<ClothFragmentGeometry.Triangle>> group(List<ClothFragmentGeometry.Triangle> triangles, List<Vector3f> centers) {
+        var groups = new ArrayList<List<ClothFragmentGeometry.Triangle>>(centers.size());
+        for (int i = 0; i < centers.size(); i++) groups.add(new ArrayList<>());
+        for (var triangle : triangles) groups.get(nearest(triangle.center(), centers)).add(triangle);
+        return groups;
+    }
+
+    private static Face face(String texture, List<ClothFragmentGeometry.Triangle> triangles, Matrix4d transform, Vector3f center) {
+        Vertex[] vertices = new Vertex[triangles.size() * 3];
+        int i = 0;
+        for (var triangle : triangles) {
+            vertices[i++] = vertex(triangle.a(), transform, center);
+            vertices[i++] = vertex(triangle.b(), transform, center);
+            vertices[i++] = vertex(triangle.c(), transform, center);
+        }
+        return new Face(texture, vertices);
+    }
+
+    private static Vertex vertex(ClothFragmentGeometry.Vertex v, Matrix4d transform, Vector3f center) {
+        var p = transform.transformDirection(new Vector3d(v.posed()).sub(center));
+        return new Vertex(new Vector3f((float) p.x, (float) p.y, (float) p.z), v.u(), v.v());
     }
 
     private static int[] materialRange(NativeFunc api, long handle, int material) {
@@ -207,11 +286,33 @@ public final class ClothFragmentApi {
         int n = Math.toIntExact(api.GetVertexCount(handle)), count = Math.toIntExact(api.GetIndexCount(handle));
         int width = (int) api.GetIndexElementSize(handle);
         if (n <= 0 || n > 500000 || count <= 0 || count > 3000000 || (width != 1 && width != 2 && width != 4)) return null;
-        ByteBuffer data = MemoryUtil.memAlloc(Math.max(n*12,count*width));
+        var cached = REST.get(draw.model());
+        ByteBuffer data = MemoryUtil.memAlloc(cached == null ? Math.max(n*12,count*width) : n*12);
         try {
-            if (api.CopyOriginalPositionsToBuffer(handle,data,n) == 0) return null;
-            float[] rest = new float[n*3], posed = new float[n*3], uv = new float[n*2];
-            data.asFloatBuffer().get(rest);
+            if (cached == null) {
+                if (api.CopyOriginalPositionsToBuffer(handle,data,n) == 0) return null;
+                float[] rest = new float[n*3];
+                data.asFloatBuffer().get(rest);
+                long indexAddress = api.GetIndices(handle);
+                if (indexAddress == 0) return null;
+                api.CopyDataToByteBuffer(data,indexAddress,count*width);
+                int[] indices = new int[count];
+                for (int i = 0; i < count; i++) {
+                    int index = switch (width) {
+                        case 1 -> Byte.toUnsignedInt(data.get(i));
+                        case 2 -> Short.toUnsignedInt(data.getShort(i*2));
+                        default -> data.getInt(i*4);
+                    };
+                    if (index < 0 || index >= n) return null;
+                    indices[i] = index;
+                }
+                if (api.CopyOriginalUvsToBuffer(handle,data) != n) return null;
+                float[] uv = new float[n*2];
+                data.asFloatBuffer().get(uv);
+                cached = new RestMesh(rest,uv,indices,new HashMap<>());
+                REST.put(draw.model(),cached);
+            }
+            float[] posed = new float[n*3];
             if (draw.positionBuffer() == 0) {
                 long source = api.GetPoss(handle);
                 if (source == 0) return null;
@@ -228,22 +329,7 @@ public final class ClothFragmentApi {
                 }
             }
             data.asFloatBuffer().get(posed);
-            long uvAddress = api.GetUVs(handle), indexAddress = api.GetIndices(handle);
-            if (uvAddress == 0 || indexAddress == 0) return null;
-            api.CopyDataToByteBuffer(data,uvAddress,n*8);
-            data.asFloatBuffer().get(uv);
-            api.CopyDataToByteBuffer(data,indexAddress,count*width);
-            int[] indices = new int[count];
-            for (int i = 0; i < count; i++) {
-                int index = switch (width) {
-                    case 1 -> Byte.toUnsignedInt(data.get(i));
-                    case 2 -> Short.toUnsignedInt(data.getShort(i*2));
-                    default -> data.getInt(i*4);
-                };
-                if (index < 0 || index >= n) return null;
-                indices[i] = index;
-            }
-            return new Mesh(rest,posed,uv,indices);
+            return new Mesh(cached,posed);
         } finally {
             MemoryUtil.memFree(data);
         }
@@ -254,52 +340,73 @@ public final class ClothFragmentApi {
         changeLevel();
         var world = Minecraft.getInstance().level;
         if (world == null || ACTIVE.isEmpty()) return;
-        long tick = world.getGameTime();
+        double tick = world.getGameTime() + partialTick;
         ACTIVE.removeIf(f -> {
             if (tick - f.start < LIFETIME) return false;
             release(f);
             return true;
         });
         if (ACTIVE.isEmpty()) return;
-        Map<String,List<Vertex>> groups = new HashMap<>();
+        Map<DrawMaterial,List<DrawFace>> groups = new HashMap<>();
         for (Fragment f : ACTIVE) {
-            double age = Math.max(0,tick - f.start + partialTick);
+            double age = Math.max(0,tick - f.start);
             double damping = (1-Math.pow(0.9,age))/0.1;
             Vec3 displacement = f.velocity.scale(damping).add(0,-0.0022*age*age,0);
             Vec3 position = f.origin.add(displacement).subtract(x,y,z);
             var spin = new Quaternionf().rotateAxis((float) age * f.spin,f.axis);
-            float size = (float) Math.min(1,(LIFETIME-age)/5);
-            if (size <= 0) continue;
-            append(groups,f.front,false,spin,position,size);
-            append(groups,f.back == null ? f.front : f.back,true,spin,position,size);
+            int alpha = (int) Math.round(255 * Math.min(1,(LIFETIME-age)/FADE));
+            float bend = (float) (1.8 * Math.min(age/4,1) * Math.sin(age*0.45));
+            var matrix = new Matrix4f(pose).translate((float) position.x,(float) position.y,(float) position.z).rotate(spin);
+            append(groups,f.front,matrix,bend,alpha,f.back != null);
+            if (f.back != null) append(groups,f.back,matrix,bend,alpha,true);
         }
-        RenderSystem.setShader(GameRenderer::getPositionTexShader);
+        var shader = RenderSystem.getShader();
+        RenderSystem.setShader(GameRenderer::getPositionTexColorShader);
         int previous = RenderSystem.getShaderTexture(0);
         boolean cull = GL46C.glIsEnabled(GL46C.GL_CULL_FACE);
-        RenderSystem.enableCull();
+        boolean blend = GL46C.glIsEnabled(GL46C.GL_BLEND);
+        int srcRgb = GL46C.glGetInteger(GL46C.GL_BLEND_SRC_RGB), dstRgb = GL46C.glGetInteger(GL46C.GL_BLEND_DST_RGB);
+        int srcAlpha = GL46C.glGetInteger(GL46C.GL_BLEND_SRC_ALPHA), dstAlpha = GL46C.glGetInteger(GL46C.GL_BLEND_DST_ALPHA);
+        boolean depthWrite = GL46C.glGetBoolean(GL46C.GL_DEPTH_WRITEMASK);
         try {
             for (var entry : groups.entrySet()) {
-                var texture = TextureRepository.getDiffuseTexture(entry.getKey());
+                var texture = TextureRepository.getDiffuseTexture(entry.getKey().texture);
                 if (texture == null) continue;
+                if (entry.getKey().cull) RenderSystem.enableCull();
+                else RenderSystem.disableCull();
+                if (entry.getKey().fading) {
+                    RenderSystem.enableBlend();
+                    RenderSystem.defaultBlendFunc();
+                } else RenderSystem.disableBlend();
+                RenderSystem.depthMask(depthWrite && !entry.getKey().fading);
                 RenderSystem.setShaderTexture(0,texture.tex);
                 var builder = Tesselator.getInstance().getBuilder();
-                builder.begin(VertexFormat.Mode.TRIANGLES,DefaultVertexFormat.POSITION_TEX);
-                for (Vertex v : entry.getValue()) builder.vertex(pose,v.position.x,v.position.y,v.position.z).uv(v.u,v.v).endVertex();
+                builder.begin(VertexFormat.Mode.TRIANGLES,DefaultVertexFormat.POSITION_TEX_COLOR);
+                for (var piece : entry.getValue()) for (Vertex v : piece.face.vertices) {
+                    float xPos = v.position.x, zPos = v.position.z;
+                    if (Math.abs(piece.bend) > 0.0001f) {
+                        double angle = xPos * piece.bend;
+                        xPos = (float) (Math.sin(angle) / piece.bend);
+                        zPos += (float) ((1 - Math.cos(angle)) / piece.bend);
+                    }
+                    builder.vertex(piece.matrix,xPos,v.position.y,zPos).uv(v.u,v.v).color(255,255,255,piece.alpha).endVertex();
+                }
                 BufferUploader.drawWithShader(builder.end());
             }
         } finally {
+            RenderSystem.setShader(() -> shader);
             RenderSystem.setShaderTexture(0,previous);
-            if (!cull) RenderSystem.disableCull();
+            RenderSystem.depthMask(depthWrite);
+            RenderSystem.blendFuncSeparate(srcRgb,dstRgb,srcAlpha,dstAlpha);
+            if (blend) RenderSystem.enableBlend();
+            else RenderSystem.disableBlend();
+            if (cull) RenderSystem.enableCull();
+            else RenderSystem.disableCull();
         }
     }
 
-    private static void append(Map<String,List<Vertex>> groups, Face face, boolean back, Quaternionf spin, Vec3 position, float size) {
-        var batch = groups.computeIfAbsent(face.texture,ignored -> new ArrayList<>());
-        for (int i = 0; i < 3; i++) {
-            Vertex v = face.vertices[back ? 2-i : i];
-            var p = new Vector3f(v.position).mul(size).rotate(spin).add((float)position.x,(float)position.y,(float)position.z);
-            batch.add(new Vertex(p,v.u,v.v));
-        }
+    private static void append(Map<DrawMaterial,List<DrawFace>> groups, Face face, Matrix4f matrix, float bend, int alpha, boolean cull) {
+        groups.computeIfAbsent(new DrawMaterial(face.texture,cull,alpha<255),ignored -> new ArrayList<>()).add(new DrawFace(face,matrix,bend,alpha));
     }
 
     private static void changeLevel() {
@@ -307,6 +414,7 @@ public final class ClothFragmentApi {
         if (level != next) {
             ACTIVE.forEach(ClothFragmentApi::release);
             ACTIVE.clear();
+            REST.clear();
             level = next;
         }
     }
