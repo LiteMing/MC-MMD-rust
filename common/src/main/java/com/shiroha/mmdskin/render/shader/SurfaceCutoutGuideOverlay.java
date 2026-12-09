@@ -41,6 +41,10 @@ public final class SurfaceCutoutGuideOverlay {
     private static int depthPassLocation, materialGroupLocation, radiiLocation;
     private static final int[] PATCH_GROUP_LOCATIONS = new int[SurfaceCutoutUniforms.LEGACY_LIMIT];
     private static SurfaceCutoutUniforms cutouts;
+    /** Guide group per grid table row, uploaded for each guided material on this unit. */
+    static final int GROUP_UNIT = 14;
+    private static int groupTexture;
+    private static int[] rowGroups = new int[64];
 
     private SurfaceCutoutGuideOverlay() {}
 
@@ -148,6 +152,8 @@ public final class SurfaceCutoutGuideOverlay {
             float factor = glGetFloat(GL_POLYGON_OFFSET_FACTOR), units = glGetFloat(GL_POLYGON_OFFSET_UNITS);
             boolean clampSupported = caps.OpenGL46 || caps.GL_EXT_polygon_offset_clamp;
             float clamp = clampSupported ? glGetFloat(GL46C.GL_POLYGON_OFFSET_CLAMP) : 0f;
+            glActiveTexture(GL_TEXTURE0 + GROUP_UNIT);
+            int groupBinding = glGetInteger(GL_TEXTURE_BINDING_2D);
             glActiveTexture(GL_TEXTURE0);
             int texture = glGetInteger(GL_TEXTURE_BINDING_2D), sampler = glGetInteger(GL_SAMPLER_BINDING);
             try {
@@ -192,7 +198,10 @@ public final class SurfaceCutoutGuideOverlay {
                         selection, patchMaterials, patchGroups);
                 captured = selection;
             } finally {
-                cutouts.select(List.of(), null);
+                cutouts.clear();
+                glActiveTexture(GL_TEXTURE0 + GROUP_UNIT);
+                glBindTexture(GL_TEXTURE_2D, groupBinding);
+                glActiveTexture(GL_TEXTURE0);
                 glBindFramebuffer(GL_DRAW_FRAMEBUFFER, draw);
                 glBindRenderbuffer(GL_RENDERBUFFER, renderbuffer);
                 viewport(caps.OpenGL41, viewport.get(0), viewport.get(1), viewport.get(2), viewport.get(3));
@@ -224,8 +233,13 @@ public final class SurfaceCutoutGuideOverlay {
                                    ByteBuffer meshes, int count, AlphaResolver alpha, boolean hasUv,
                                    Selection selection, Set<String> patchMaterials, Map<String, Integer> patchGroups) {
         boolean depthPass = selection == null;
-        ObjIntConsumer<SurfaceCutoutApi.Patch> bindGroup = (patch, slot) ->
-                glUniform1i(PATCH_GROUP_LOCATIONS[slot], patchGroups.getOrDefault(patch.key(), 0));
+        int[] rows = {0};
+        // Grid path: slot is the table row, gathered into a texture. Loop path: slot is the uniform index.
+        ObjIntConsumer<SurfaceCutoutApi.Patch> gatherGroup = (patch, slot) -> {
+            if (slot >= rowGroups.length) rowGroups = java.util.Arrays.copyOf(rowGroups, Math.max(slot + 1, rowGroups.length * 2));
+            rowGroups[slot] = patchGroups.getOrDefault(patch.key(), 0);
+            rows[0] = Math.max(rows[0], slot + 1);
+        };
         for (int i = 0; i < count; i++) {
             int base = i * 20;
             int id = meshes.getInt(base);
@@ -240,7 +254,11 @@ public final class SurfaceCutoutGuideOverlay {
                 boolean hasHoles = opacity >= 0.001f && material.name != null && patchMaterials.contains(material.name);
                 if (group == 0 && !hasHoles) continue;
                 glUniform1i(materialGroupLocation, group);
-                cutouts.bind(hasHoles ? material.name : null, bindGroup);
+                rows[0] = 0;
+                cutouts.bind(hasHoles ? material.name : null, gatherGroup);
+                if (cutouts.boundGrid()) SurfaceCutoutGrid.uploadColumn(groupTexture, GROUP_UNIT, rowGroups, rows[0]);
+                else for (int slot = 0; slot < rows[0] && slot < PATCH_GROUP_LOCATIONS.length; slot++)
+                    glUniform1i(PATCH_GROUP_LOCATIONS[slot], rowGroups[slot]);
             }
             setEnabled(GL_CULL_FACE, meshes.get(base + 17) == 0);
             int diffuse = hasUv ? material.tex : 0;
@@ -264,7 +282,15 @@ public final class SurfaceCutoutGuideOverlay {
         for (int i = 0; i < PATCH_GROUP_LOCATIONS.length; i++) {
             PATCH_GROUP_LOCATIONS[i] = glGetUniformLocation(captureProgram, "patchGroups[" + i + "]");
         }
-        cutouts = new SurfaceCutoutUniforms(captureProgram);
+        cutouts = new SurfaceCutoutUniforms(captureProgram, SurfaceCutoutUniforms.GRID_UNIT, SurfaceCutoutUniforms.TABLE_UNIT);
+        groupTexture = glGenTextures();
+        int groups = glGetUniformLocation(captureProgram, "patchGroupTable");
+        if (groups >= 0) {
+            int previous = glGetInteger(GL_CURRENT_PROGRAM);
+            glUseProgram(captureProgram);
+            glUniform1i(groups, GROUP_UNIT);
+            glUseProgram(previous);
+        }
     }
 
     private static int compile(String shader, String label) {
@@ -373,7 +399,8 @@ public final class SurfaceCutoutGuideOverlay {
         if (vao != 0) glDeleteVertexArrays(vao);
         if (captureProgram > 0) glDeleteProgram(captureProgram);
         if (compositeProgram > 0) glDeleteProgram(compositeProgram);
-        vao = captureProgram = compositeProgram = 0;
+        if (groupTexture != 0) glDeleteTextures(groupTexture);
+        vao = captureProgram = compositeProgram = groupTexture = 0;
         cutouts = null;
     }
 

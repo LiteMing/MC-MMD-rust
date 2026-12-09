@@ -67,9 +67,11 @@ class SurfaceCutoutGridShaderTest {
 
     private static List<Patch> holes(int count) {
         var patches = new ArrayList<Patch>();
+        int side = count <= 36 ? 6 : 20;
+        float step = 14f / (side - 1), r = count <= 36 ? .6f : .22f;
         for (int i = 0; i < count; i++) {
-            float x = -7 + (i % 6) * 2.8f, y = -7 + (i / 6) * 2.8f;
-            patches.add(new Patch("m", "h" + i, java.util.Set.of("cloth"), x, y, 0, .6f, .6f, .6f, .5f, i % 2 == 0 ? .3f : 0,
+            float x = -7 + (i % side) * step, y = -7 + (i / side) * step;
+            patches.add(new Patch("m", "h" + i, java.util.Set.of("cloth"), x, y, 0, r, r, r, .5f, i % 2 == 0 ? .3f : 0,
                     .15f, 0xff0000, i * 7919));
         }
         return patches;
@@ -112,6 +114,7 @@ class SurfaceCutoutGridShaderTest {
 
     @Test
     void gridMatchesTheUniformLoopAndDrawsPastTwentyFourHoles() {
+        SurfaceCutoutGrid.clear();
         int program = ShaderCompiler.compileRenderProgram(VERTEX, SurfaceShaderSource.expand(FRAGMENT), "cutout grid test");
         assertNotEquals(0, program);
         try {
@@ -125,7 +128,7 @@ class SurfaceCutoutGridShaderTest {
             for (int i = 0; i < viaGrid.length; i++) if (Math.abs(viaGrid[i] - viaLoop[i]) > 2) differ++;
             assertEquals(0, differ, "grid and uniform loop disagree on " + differ + " pixels");
 
-            var all = holes(36);
+            var all = holes(300);
             render(program, grid, all);
             glUseProgram(program);
             grid.select(all, "m");
@@ -139,7 +142,7 @@ class SurfaceCutoutGridShaderTest {
             glClear(GL_COLOR_BUFFER_BIT);
             glDrawArrays(GL_TRIANGLES, 0, 6);
             for (var p : all) assertEquals(0, pixel(p.x(), p.y()), "hole " + p.key() + " is drawn");
-            assertEquals(255, pixel(-5.6f, -5.6f), "cloth between holes stays");
+            assertEquals(255, pixel(-7 + 14f / 19 / 2, -7 + 14f / 19 / 2), "cloth between holes stays");
             glDeleteBuffers(vbo);
             glDeleteVertexArrays(vao);
             assertEquals(GL_NO_ERROR, glGetError());

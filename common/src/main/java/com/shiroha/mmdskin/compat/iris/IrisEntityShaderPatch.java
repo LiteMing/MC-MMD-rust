@@ -80,45 +80,59 @@ public final class IrisEntityShaderPatch {
             var uv = Pattern.compile("\\bin\\s+vec[234]\\s+(iris_UV0|UV0)\\s*;").matcher(vertex);
             boolean hasUv = uv.find();
             String patchedVertex = patchVertex(vertex, hasUv ? uv.group(1) + ".xy" : "vec2(0.0)");
-            String materialSource = SurfaceShaderSource.load("iris_entity_material.glsl");
-            if (!hasUv) materialSource = materialSource.replace("uniform ivec2 mmdPbrMaps;",
+            String baseMaterial = SurfaceShaderSource.load("iris_entity_material.glsl");
+            if (!hasUv) baseMaterial = baseMaterial.replace("uniform ivec2 mmdPbrMaps;",
                     "const ivec2 mmdPbrMaps = ivec2(0);").replace("texture(mmdEmissionMap, uv)", "vec4(0.0)");
-            FragmentHooks hooks = adaptFragment(fragment);
-            String patchedFragment = patchFragment(hooks, materialSource);
-            if (patchedVertex == null || patchedFragment == null) {
-                LOGGER.warn("MMD Iris material skipped for unsupported entities_translucent source");
-                return null;
-            }
+            // The rest-space cutout grid has no hole limit; a pack that cannot compile it keeps the 24-hole loop.
+            for (boolean grid : new boolean[]{true, false}) {
+                String materialSource = grid ? GRID_DEFINE + baseMaterial : baseMaterial;
+                FragmentHooks hooks = adaptFragment(fragment);
+                String patchedFragment = patchFragment(hooks, materialSource);
+                if (patchedVertex == null || patchedFragment == null) {
+                    LOGGER.warn("MMD Iris material skipped for unsupported entities_translucent source");
+                    return null;
+                }
 
-            int validation = ShaderCompiler.compileRenderProgram(patchedVertex, patchedFragment, "MMD Iris material");
-            if (validation == 0 && !hooks.source().equals(fragment)) {
-                hooks = FragmentHooks.base(fragment);
-                patchedFragment = patchFragment(hooks, materialSource);
-                if (patchedFragment == null) return null;
-                validation = ShaderCompiler.compileRenderProgram(patchedVertex, patchedFragment, "MMD Iris material fallback");
+                int validation = ShaderCompiler.compileRenderProgram(patchedVertex, patchedFragment, "MMD Iris material");
+                if (validation == 0 && !hooks.source().equals(fragment)) {
+                    hooks = FragmentHooks.base(fragment);
+                    patchedFragment = patchFragment(hooks, materialSource);
+                    if (patchedFragment == null) return null;
+                    validation = ShaderCompiler.compileRenderProgram(patchedVertex, patchedFragment, "MMD Iris material fallback");
+                }
+                if (validation == 0) continue;
+                GL46C.glDeleteProgram(validation);
+                LOGGER.info("Injected MMD Toon, outline and precipitation into Iris entities_translucent ({}, {} cutouts)",
+                        hooks.description(), grid ? "grid" : "24-hole");
+                return new Sources(patchedVertex, patchedFragment);
             }
-            if (validation == 0) return null;
-            GL46C.glDeleteProgram(validation);
-            LOGGER.info("Injected MMD Toon, outline and precipitation into Iris entities_translucent ({})", hooks.description());
-            return new Sources(patchedVertex, patchedFragment);
+            return null;
         } catch (RuntimeException e) {
             LOGGER.warn("Could not add MMD material to Iris entities_translucent", e);
             return null;
         }
     }
 
+    private static final String GRID_DEFINE = "#define MMD_CUTOUT_GRID\n";
+
     private static Sources patchShadow(String vertex, String fragment) {
         String patchedVertex = insert(vertex, """
                 in vec3 mmdShadowReference;
                 out vec3 mmdShadowRest;
                 """, "mmdShadowRest = mmdShadowReference;");
-        String patchedFragment = insert(fragment, SurfaceShaderSource.load("iris_entity_shadow_cutout.glsl"),
-                "if (mmdCutoutCount > 0) mmdApplyShadowCutout();");
-        if (patchedVertex == null || patchedFragment == null) return null;
-        int validation = ShaderCompiler.compileRenderProgram(patchedVertex, patchedFragment, "MMD Iris cutout shadow");
-        if (validation == 0) return null;
-        GL46C.glDeleteProgram(validation);
-        return new Sources(patchedVertex, patchedFragment);
+        if (patchedVertex == null) return null;
+        String cutout = SurfaceShaderSource.load("iris_entity_shadow_cutout.glsl");
+        for (boolean grid : new boolean[]{true, false}) {
+            String patchedFragment = insert(fragment, grid ? GRID_DEFINE + cutout : cutout,
+                    grid ? "if (mmdCutoutCount > 0 || mmdCutoutGridOn != 0) mmdApplyShadowCutout();"
+                         : "if (mmdCutoutCount > 0) mmdApplyShadowCutout();");
+            if (patchedFragment == null) return null;
+            int validation = ShaderCompiler.compileRenderProgram(patchedVertex, patchedFragment, "MMD Iris cutout shadow");
+            if (validation == 0) continue;
+            GL46C.glDeleteProgram(validation);
+            return new Sources(patchedVertex, patchedFragment);
+        }
+        return null;
     }
 
     private static String patchVertex(String source, String uvExpression) {

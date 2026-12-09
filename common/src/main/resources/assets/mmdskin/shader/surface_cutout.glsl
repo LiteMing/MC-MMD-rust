@@ -39,13 +39,29 @@ bool mmdCutoutApply(vec3 rest, vec4 center, vec4 shape, vec2 edge, inout vec3 al
 }
 
 #ifdef MMD_CUTOUT_GRID
-// Rest-space index grid: each cell lists up to four patches whose edge band reaches it (255 = none).
+// Rest-space index grid: each cell lists up to four patch rows whose edge band reaches it (65535 = none).
+// The grid is a 2D RGBA16 normalized texture laid out x + y * nx by z, read through a plain sampler2D.
 uniform int mmdCutoutGridOn;
-uniform usampler3D mmdCutoutGrid;
+uniform sampler2D mmdCutoutGrid;
 uniform sampler2D mmdCutoutTable; // three texels per patch: center/strength, shape, edge
 uniform vec3 mmdCutoutGridOrigin;
 uniform float mmdCutoutGridInvCell;
 uniform ivec3 mmdCutoutGridSize;
+
+bool mmdCutoutGridCell(vec3 rest, out uvec4 ids) {
+    ivec3 cell = ivec3(floor((rest - mmdCutoutGridOrigin) * mmdCutoutGridInvCell));
+    ids = uvec4(65535u);
+    if (any(lessThan(cell, ivec3(0))) || any(greaterThanEqual(cell, mmdCutoutGridSize))) return false;
+    ids = uvec4(texelFetch(mmdCutoutGrid, ivec2(cell.x + cell.y * mmdCutoutGridSize.x, cell.z), 0) * 65535.0 + 0.5);
+    return ids.x != 65535u;
+}
+
+float mmdCutoutTableDistance(vec3 rest, uint id, out vec4 center) {
+    int row = int(id);
+    center = texelFetch(mmdCutoutTable, ivec2(0, row), 0);
+    return mmdCutoutEffective(rest, center, texelFetch(mmdCutoutTable, ivec2(1, row), 0),
+            texelFetch(mmdCutoutTable, ivec2(2, row), 0).xy);
+}
 
 bool mmdCutoutTableApply(vec3 rest, uint id, inout vec3 albedo) {
     int row = int(id);
@@ -54,16 +70,14 @@ bool mmdCutoutTableApply(vec3 rest, uint id, inout vec3 albedo) {
 }
 
 bool mmdGridCutout(vec3 rest, inout vec3 albedo) {
-    ivec3 cell = ivec3(floor((rest - mmdCutoutGridOrigin) * mmdCutoutGridInvCell));
-    if (any(lessThan(cell, ivec3(0))) || any(greaterThanEqual(cell, mmdCutoutGridSize))) return false;
-    uvec4 ids = texelFetch(mmdCutoutGrid, cell, 0);
-    if (ids.x == 255u) return false;
+    uvec4 ids;
+    if (!mmdCutoutGridCell(rest, ids)) return false;
     if (mmdCutoutTableApply(rest, ids.x, albedo)) return true;
-    if (ids.y == 255u) return false;
+    if (ids.y == 65535u) return false;
     if (mmdCutoutTableApply(rest, ids.y, albedo)) return true;
-    if (ids.z == 255u) return false;
+    if (ids.z == 65535u) return false;
     if (mmdCutoutTableApply(rest, ids.z, albedo)) return true;
-    if (ids.w == 255u) return false;
+    if (ids.w == 65535u) return false;
     return mmdCutoutTableApply(rest, ids.w, albedo);
 }
 #endif

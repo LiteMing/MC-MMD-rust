@@ -1,8 +1,9 @@
 package com.shiroha.mmdskin.render.shader;
 
 import com.shiroha.mmdskin.api.SurfaceCutoutApi;
-import java.nio.ByteBuffer;
 import java.nio.FloatBuffer;
+import java.nio.IntBuffer;
+import java.nio.ShortBuffer;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Iterator;
@@ -15,31 +16,44 @@ import static org.lwjgl.opengl.GL33C.*;
 /**
  * Rest-space index grid of the cutouts on one material. Each cell names up to {@link #SLOTS} patches whose
  * edge band can reach it, so a fragment evaluates at most four analytic holes whatever the patch count.
+ * Patch indices are 16-bit and the cell count has a fixed budget, so memory does not grow with the hole count.
+ * The grid is a plain 2D RGBA16 (normalized) texture, x + y * nx by z, so it is read through a {@code sampler2D}:
+ * shader-pack programs leave unassigned samplers on unit 0, where a different sampler type would be invalid.
  */
 public final class SurfaceCutoutGrid {
-    static final int SLOTS = 4, NONE = 255, MAX_DIM = 64, MAX_PATCHES = 255, CACHE = 48;
+    static final int SLOTS = 4, NONE = 0xffff, MAX_DIM = 64, MAX_CELLS = 65536, CACHE = 48;
+    /** Rows of the patch table; also bounded by GL_MAX_TEXTURE_SIZE, which OpenGL 3.3 guarantees to be 1024+. */
+    static final int MAX_PATCHES = SurfaceCutoutApi.LIMIT;
     static final float MIN_CELL = .05f;
     /** Largest drop of the jagged noise term in {@code mmdCutoutEffective}. */
     static final float NOISE_REACH = .475f;
 
-    /** CPU result: cell indices (x fastest, then y, then z) and a three-texel table row per patch. */
-    record Build(float[] origin, float cell, int nx, int ny, int nz, byte[] ids, float[] table, int count) {
+    /** CPU result: cell indices (x fastest, then y, then z), a three-texel table row per patch, and those patches. */
+    record Build(float[] origin, float cell, int nx, int ny, int nz, short[] ids, float[] table, int count,
+                 List<SurfaceCutoutApi.Patch> rows) {
         int at(int x, int y, int z, int slot) {
-            return Byte.toUnsignedInt(ids[(((z * ny) + y) * nx + x) * SLOTS + slot]);
+            return Short.toUnsignedInt(ids[(((z * ny) + y) * nx + x) * SLOTS + slot]);
         }
     }
 
-    record Grid(int texture, int table, float ox, float oy, float oz, float invCell, int nx, int ny, int nz) {}
+    /** {@code rows} lists the patches in table order, so callers can attach per-row data such as guide groups. */
+    record Grid(int texture, int table, float ox, float oy, float oz, float invCell, int nx, int ny, int nz,
+                List<SurfaceCutoutApi.Patch> rows) {}
 
     private record Entry(List<SurfaceCutoutApi.Patch> patches, Grid grid) {}
 
     private static final Map<String, Entry> GRIDS = new LinkedHashMap<>(16, .75f, true);
+    private static int maxRows = -1, maxWidth = -1;
 
     private SurfaceCutoutGrid() {}
 
     static Build build(List<SurfaceCutoutApi.Patch> patches) {
+        return build(patches, MAX_PATCHES);
+    }
+
+    static Build build(List<SurfaceCutoutApi.Patch> patches, int limit) {
         var active = new ArrayList<SurfaceCutoutApi.Patch>();
-        for (var patch : patches) if (patch.strength() > 0 && active.size() < MAX_PATCHES) active.add(patch);
+        for (var patch : patches) if (patch.strength() > 0 && active.size() < limit) active.add(patch);
         if (active.isEmpty()) return null;
         float[] lo = {Float.MAX_VALUE, Float.MAX_VALUE, Float.MAX_VALUE};
         float[] hi = {-Float.MAX_VALUE, -Float.MAX_VALUE, -Float.MAX_VALUE};
@@ -48,17 +62,23 @@ public final class SurfaceCutoutGrid {
             float[] c = {p.x(), p.y(), p.z()}, r = {p.rx() * s, p.ry() * s, p.rz() * s};
             for (int a = 0; a < 3; a++) { lo[a] = Math.min(lo[a], c[a] - r[a]); hi[a] = Math.max(hi[a], c[a] + r[a]); }
         }
-        float extent = Math.max(hi[0] - lo[0], Math.max(hi[1] - lo[1], hi[2] - lo[2]));
-        float cell = Math.max(MIN_CELL, extent / MAX_DIM);
-        int nx = dim(hi[0] - lo[0], cell), ny = dim(hi[1] - lo[1], cell), nz = dim(hi[2] - lo[2], cell);
-        byte[] ids = new byte[nx * ny * nz * SLOTS];
+        float ex = hi[0] - lo[0], ey = hi[1] - lo[1], ez = hi[2] - lo[2];
+        float extent = Math.max(ex, Math.max(ey, ez));
+        float volume = Math.max(ex, MIN_CELL) * Math.max(ey, MIN_CELL) * Math.max(ez, MIN_CELL);
+        float cell = Math.max(MIN_CELL, Math.max(extent / MAX_DIM, (float) Math.cbrt(volume / MAX_CELLS)));
+        int nx = dim(ex, cell), ny = dim(ey, cell), nz = dim(ez, cell);
+        while ((long) nx * ny * nz > MAX_CELLS) {
+            cell *= 1.05f;
+            nx = dim(ex, cell); ny = dim(ey, cell); nz = dim(ez, cell);
+        }
+        short[] ids = new short[nx * ny * nz * SLOTS];
         float[] scores = new float[ids.length];
-        Arrays.fill(ids, (byte) NONE);
+        Arrays.fill(ids, (short) NONE);
         Arrays.fill(scores, Float.MAX_VALUE);
         float[] table = new float[active.size() * 12];
         for (int i = 0; i < active.size(); i++) {
             var p = active.get(i);
-            float limit = reach(p), s = (float) Math.sqrt(limit);
+            float limitD = reach(p), s = (float) Math.sqrt(limitD);
             int x0 = clamp((int) Math.floor((p.x() - p.rx() * s - lo[0]) / cell), nx), x1 = clamp((int) Math.floor((p.x() + p.rx() * s - lo[0]) / cell), nx);
             int y0 = clamp((int) Math.floor((p.y() - p.ry() * s - lo[1]) / cell), ny), y1 = clamp((int) Math.floor((p.y() + p.ry() * s - lo[1]) / cell), ny);
             int z0 = clamp((int) Math.floor((p.z() - p.rz() * s - lo[2]) / cell), nz), z1 = clamp((int) Math.floor((p.z() + p.rz() * s - lo[2]) / cell), nz);
@@ -68,7 +88,7 @@ public final class SurfaceCutoutGrid {
                 float dy = (closest(p.y(), lo[1] + y * cell, cell) - p.y()) / p.ry();
                 float dz = (closest(p.z(), lo[2] + z * cell, cell) - p.z()) / p.rz();
                 float d2 = dx * dx + dy * dy + dz * dz;
-                if (d2 >= limit) continue;
+                if (d2 >= limitD) continue;
                 insert(ids, scores, ((z * ny + y) * nx + x) * SLOTS, i, d2 - p.strength());
             }
             int seed = (p.seed() ^ p.seed() >>> 12 ^ p.seed() >>> 24) & 4095;
@@ -76,7 +96,7 @@ public final class SurfaceCutoutGrid {
             System.arraycopy(new float[]{p.x(), p.y(), p.z(), p.strength(), 1f / p.rx(), 1f / p.ry(), 1f / p.rz(),
                     seed * 4096 + jagged, p.edgeRgb(), p.edgeWidth(), 0, 0}, 0, table, i * 12, 12);
         }
-        return new Build(lo, cell, nx, ny, nz, ids, table, active.size());
+        return new Build(lo, cell, nx, ny, nz, ids, table, active.size(), List.copyOf(active));
     }
 
     /** Matching patches for one material, built and uploaded once per patch-list revision. Binds both units. */
@@ -88,7 +108,13 @@ public final class SurfaceCutoutGrid {
             if (entry != null) delete(entry.grid);
             var matching = new ArrayList<SurfaceCutoutApi.Patch>();
             for (var patch : patches) if (patch.matches(model, material)) matching.add(patch);
-            var build = matching.isEmpty() ? null : build(matching);
+            if (maxRows < 0) {
+                maxWidth = glGetInteger(GL_MAX_TEXTURE_SIZE);
+                maxRows = Math.min(MAX_PATCHES, maxWidth);
+            }
+            var build = matching.isEmpty() ? null : build(matching, maxRows);
+            // The grid is nx * ny texels wide; a GPU below that width keeps the uniform loop.
+            if (build != null && build.nx() * build.ny() > maxWidth) build = null;
             entry = new Entry(patches, build == null ? null : upload(build, gridUnit, tableUnit));
             GRIDS.put(key, entry);
             evict();
@@ -97,7 +123,7 @@ public final class SurfaceCutoutGrid {
         if (grid != null) {
             int active = glGetInteger(GL_ACTIVE_TEXTURE);
             glActiveTexture(GL_TEXTURE0 + gridUnit);
-            glBindTexture(GL_TEXTURE_3D, grid.texture);
+            glBindTexture(GL_TEXTURE_2D, grid.texture);
             glActiveTexture(GL_TEXTURE0 + tableUnit);
             glBindTexture(GL_TEXTURE_2D, grid.table);
             glActiveTexture(active);
@@ -109,12 +135,47 @@ public final class SurfaceCutoutGrid {
     public static void clear() {
         for (var entry : GRIDS.values()) delete(entry.grid);
         GRIDS.clear();
+        maxRows = maxWidth = -1;
     }
 
     static int cached() { return GRIDS.size(); }
 
+    /** Uploads one signed integer per row into a 1-wide R32I texture on {@code unit}; leaves it bound there. */
+    static void uploadColumn(int texture, int unit, int[] values, int count) {
+        int active = glGetInteger(GL_ACTIVE_TEXTURE);
+        withUnpackDefaults(() -> {
+            glActiveTexture(GL_TEXTURE0 + unit);
+            glBindTexture(GL_TEXTURE_2D, texture);
+            nearest(GL_TEXTURE_2D);
+            IntBuffer rows = BufferUtils.createIntBuffer(Math.max(1, count)).put(values, 0, Math.max(1, count)).flip();
+            glTexImage2D(GL_TEXTURE_2D, 0, GL_R32I, 1, Math.max(1, count), 0, GL_RED_INTEGER, GL_INT, rows);
+        });
+        glActiveTexture(active);
+    }
+
     private static Grid upload(Build build, int gridUnit, int tableUnit) {
         int active = glGetInteger(GL_ACTIVE_TEXTURE);
+        int[] textures = new int[2];
+        withUnpackDefaults(() -> {
+            glActiveTexture(GL_TEXTURE0 + gridUnit);
+            textures[0] = glGenTextures();
+            glBindTexture(GL_TEXTURE_2D, textures[0]);
+            nearest(GL_TEXTURE_2D);
+            ShortBuffer ids = BufferUtils.createShortBuffer(build.ids.length).put(build.ids).flip();
+            glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16, build.nx * build.ny, build.nz, 0, GL_RGBA, GL_UNSIGNED_SHORT, ids);
+            glActiveTexture(GL_TEXTURE0 + tableUnit);
+            textures[1] = glGenTextures();
+            glBindTexture(GL_TEXTURE_2D, textures[1]);
+            nearest(GL_TEXTURE_2D);
+            FloatBuffer rows = BufferUtils.createFloatBuffer(build.table.length).put(build.table).flip();
+            glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA32F, 3, build.count, 0, GL_RGBA, GL_FLOAT, rows);
+        });
+        glActiveTexture(active);
+        return new Grid(textures[0], textures[1], build.origin[0], build.origin[1], build.origin[2], 1f / build.cell,
+                build.nx, build.ny, build.nz, build.rows);
+    }
+
+    private static void withUnpackDefaults(Runnable upload) {
         int unpackBuffer = glGetInteger(GL_PIXEL_UNPACK_BUFFER_BINDING);
         int[] params = {GL_UNPACK_ROW_LENGTH, GL_UNPACK_SKIP_ROWS, GL_UNPACK_SKIP_PIXELS, GL_UNPACK_IMAGE_HEIGHT,
                 GL_UNPACK_SKIP_IMAGES, GL_UNPACK_ALIGNMENT, GL_UNPACK_SWAP_BYTES};
@@ -123,24 +184,10 @@ public final class SurfaceCutoutGrid {
         try {
             glBindBuffer(GL_PIXEL_UNPACK_BUFFER, 0);
             for (int i = 0; i < params.length; i++) glPixelStorei(params[i], params[i] == GL_UNPACK_ALIGNMENT ? 4 : 0);
-            glActiveTexture(GL_TEXTURE0 + gridUnit);
-            int texture = glGenTextures();
-            glBindTexture(GL_TEXTURE_3D, texture);
-            nearest(GL_TEXTURE_3D);
-            ByteBuffer ids = BufferUtils.createByteBuffer(build.ids.length).put(build.ids).flip();
-            glTexImage3D(GL_TEXTURE_3D, 0, GL_RGBA8UI, build.nx, build.ny, build.nz, 0, GL_RGBA_INTEGER, GL_UNSIGNED_BYTE, ids);
-            glActiveTexture(GL_TEXTURE0 + tableUnit);
-            int table = glGenTextures();
-            glBindTexture(GL_TEXTURE_2D, table);
-            nearest(GL_TEXTURE_2D);
-            FloatBuffer rows = BufferUtils.createFloatBuffer(build.table.length).put(build.table).flip();
-            glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA32F, 3, build.count, 0, GL_RGBA, GL_FLOAT, rows);
-            return new Grid(texture, table, build.origin[0], build.origin[1], build.origin[2], 1f / build.cell,
-                    build.nx, build.ny, build.nz);
+            upload.run();
         } finally {
             for (int i = 0; i < params.length; i++) glPixelStorei(params[i], saved[i]);
             glBindBuffer(GL_PIXEL_UNPACK_BUFFER, unpackBuffer);
-            glActiveTexture(active);
         }
     }
 
@@ -176,7 +223,7 @@ public final class SurfaceCutoutGrid {
     private static float closest(float c, float lo, float cell) { return Math.max(lo, Math.min(lo + cell, c)); }
 
     /** Keep the four lowest scores, most deeply inside first. */
-    private static void insert(byte[] ids, float[] scores, int base, int patch, float score) {
+    private static void insert(short[] ids, float[] scores, int base, int patch, float score) {
         int slot = SLOTS;
         while (slot > 0 && score < scores[base + slot - 1]) slot--;
         if (slot >= SLOTS) return;
@@ -184,7 +231,7 @@ public final class SurfaceCutoutGrid {
             ids[base + s] = ids[base + s - 1];
             scores[base + s] = scores[base + s - 1];
         }
-        ids[base + slot] = (byte) patch;
+        ids[base + slot] = (short) patch;
         scores[base + slot] = score;
     }
 }

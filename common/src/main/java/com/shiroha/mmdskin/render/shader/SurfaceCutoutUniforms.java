@@ -1,28 +1,33 @@
 package com.shiroha.mmdskin.render.shader;
 
 import com.shiroha.mmdskin.api.SurfaceCutoutApi;
+import java.util.Arrays;
 import java.util.List;
 import java.util.function.ObjIntConsumer;
+import org.lwjgl.system.MemoryStack;
 import static org.lwjgl.opengl.GL33C.*;
 
 /**
  * Binds per-material cutouts for one program. Programs compiled with {@code MMD_CUTOUT_GRID} read a rest-space
- * index grid, so their fragment cost does not grow with the hole count. Others (Iris passes, the mending guide)
- * keep the uniform loop over the first {@link #LEGACY_LIMIT} matching patches.
- * Both packed integers are exactly representable as floats.
+ * index grid, so their fragment cost does not grow with the hole count and there is no per-material limit.
+ * A program without the grid (or without free texture units for it) falls back to the uniform loop over the
+ * first {@link #LEGACY_LIMIT} matching patches. Both packed integers are exactly representable as floats.
  */
 final class SurfaceCutoutUniforms {
     static final int LEGACY_LIMIT = 24;
-    /** Texture units for the grid path; the Toon canvas uses 11. */
+    /** Texture units for our own programs; the Toon canvas uses 11. Iris programs get free units instead. */
     static final int GRID_UNIT = 12, TABLE_UNIT = 13;
-    private final int count;
+    private final int program, count;
     private final int[] centers = new int[LEGACY_LIMIT];
     private final int[] shapes = new int[LEGACY_LIMIT];
     private final int[] edges = new int[LEGACY_LIMIT];
-    private final int gridOn, gridOrigin, gridInvCell, gridSize, gridUnit, tableUnit;
+    private final int onLocation, gridSampler, tableSampler, gridOrigin, gridInvCell, gridSize;
+    private int gridOn = -1, gridUnit = -1, tableUnit = -1;
     private List<SurfaceCutoutApi.Patch> patches = List.of();
     private String model;
     private int previousCount = -1, previousGrid = -1;
+    private boolean saved, lastGrid;
+    private int savedGrid, savedTable;
 
     SurfaceCutoutUniforms(int program) {
         this(program, -1, -1);
@@ -30,33 +35,48 @@ final class SurfaceCutoutUniforms {
 
     /** With units, a program that declares the grid uniforms uses the grid path. */
     SurfaceCutoutUniforms(int program, int gridUnit, int tableUnit) {
+        this.program = program;
         count = glGetUniformLocation(program, "mmdCutoutCount");
         for (int i = 0; i < centers.length; i++) {
             centers[i] = glGetUniformLocation(program, "mmdCutoutCenter[" + i + "]");
             shapes[i] = glGetUniformLocation(program, "mmdCutoutShape[" + i + "]");
             edges[i] = glGetUniformLocation(program, "mmdCutoutEdge[" + i + "]");
         }
-        int on = gridUnit >= 0 ? glGetUniformLocation(program, "mmdCutoutGridOn") : -1;
-        int gridSampler = glGetUniformLocation(program, "mmdCutoutGrid");
-        int tableSampler = glGetUniformLocation(program, "mmdCutoutTable");
+        onLocation = glGetUniformLocation(program, "mmdCutoutGridOn");
+        gridSampler = glGetUniformLocation(program, "mmdCutoutGrid");
+        tableSampler = glGetUniformLocation(program, "mmdCutoutTable");
         gridOrigin = glGetUniformLocation(program, "mmdCutoutGridOrigin");
         gridInvCell = glGetUniformLocation(program, "mmdCutoutGridInvCell");
         gridSize = glGetUniformLocation(program, "mmdCutoutGridSize");
-        gridOn = on >= 0 && gridSampler >= 0 && tableSampler >= 0 ? on : -1;
-        this.gridUnit = gridUnit;
-        this.tableUnit = tableUnit;
-        if (gridSampler >= 0 || tableSampler >= 0) {
-            // Samplers of different types must never share a unit, even when unused, so assign them up front.
-            int previous = glGetInteger(GL_CURRENT_PROGRAM);
-            glUseProgram(program);
-            if (gridSampler >= 0) glUniform1i(gridSampler, gridUnit >= 0 ? gridUnit : GRID_UNIT);
-            if (tableSampler >= 0) glUniform1i(tableSampler, tableUnit >= 0 ? tableUnit : TABLE_UNIT);
-            if (on >= 0) glUniform1i(on, 0);
-            glUseProgram(previous);
-        }
+        // Shader-pack programs get their units later from freeUnits(); both samplers are plain sampler2D, so the
+        // default unit 0 never mixes sampler types in the meantime.
+        if (gridUnit >= 0 && tableUnit >= 0) setUnits(gridUnit, tableUnit, true);
+    }
+
+    /** Units chosen at draw time, e.g. free units of a shader pack program. Enables the grid path when possible. */
+    void setUnits(int gridUnit, int tableUnit) {
+        setUnits(gridUnit, tableUnit, gridUnit >= 0 && tableUnit >= 0 && gridUnit != tableUnit);
+    }
+
+    private void setUnits(int gridUnit, int tableUnit, boolean enable) {
+        if (gridUnit < 0 || tableUnit < 0) return;
+        int previous = glGetInteger(GL_CURRENT_PROGRAM);
+        if (previous != program) glUseProgram(program);
+        if (gridSampler >= 0) glUniform1i(gridSampler, gridUnit);
+        if (tableSampler >= 0) glUniform1i(tableSampler, tableUnit);
+        if (onLocation >= 0) glUniform1i(onLocation, 0);
+        if (previous != program) glUseProgram(previous);
+        previousGrid = 0;
+        boolean usable = enable && onLocation >= 0 && gridSampler >= 0 && tableSampler >= 0;
+        this.gridOn = usable ? onLocation : -1;
+        this.gridUnit = usable ? gridUnit : -1;
+        this.tableUnit = usable ? tableUnit : -1;
     }
 
     boolean usesGrid() { return gridOn >= 0; }
+
+    /** True when the last {@link #bind} used the grid; its {@code onBind} slots were then grid table rows. */
+    boolean boundGrid() { return lastGrid; }
 
     void select(List<SurfaceCutoutApi.Patch> patches, String model) {
         this.patches = patches;
@@ -67,9 +87,15 @@ final class SurfaceCutoutUniforms {
         bind(material, null);
     }
 
+    /**
+     * {@code onBind} receives every bound patch with its slot: the uniform array index on the loop path, or
+     * the grid table row on the grid path.
+     */
     void bind(String material, ObjIntConsumer<SurfaceCutoutApi.Patch> onBind) {
-        if (count < 0) return;
-        if (gridOn >= 0 && onBind == null) {
+        lastGrid = false;
+        if (count < 0 && gridOn < 0) return;
+        if (gridOn >= 0) {
+            if (!saved) saveBindings();
             var grid = SurfaceCutoutGrid.bind(patches, model, material, gridUnit, tableUnit);
             if (grid != null) {
                 glUniform3f(gridOrigin, grid.ox(), grid.oy(), grid.oz());
@@ -77,10 +103,13 @@ final class SurfaceCutoutUniforms {
                 glUniform3i(gridSize, grid.nx(), grid.ny(), grid.nz());
                 setGrid(1);
                 setCount(0);
+                lastGrid = true;
+                if (onBind != null) for (int i = 0; i < grid.rows().size(); i++) onBind.accept(grid.rows().get(i), i);
                 return;
             }
             setGrid(0);
         }
+        if (count < 0) return;
         int n = 0;
         for (var patch : patches) {
             if (n >= LEGACY_LIMIT) break;
@@ -96,11 +125,32 @@ final class SurfaceCutoutUniforms {
         setCount(n);
     }
 
+    /** Clears the uniforms and restores whatever the grid units held before this draw. */
     void clear() {
         setCount(0);
         setGrid(0);
+        lastGrid = false;
         patches = List.of();
         model = null;
+        if (saved) {
+            int active = glGetInteger(GL_ACTIVE_TEXTURE);
+            glActiveTexture(GL_TEXTURE0 + gridUnit);
+            glBindTexture(GL_TEXTURE_2D, savedGrid);
+            glActiveTexture(GL_TEXTURE0 + tableUnit);
+            glBindTexture(GL_TEXTURE_2D, savedTable);
+            glActiveTexture(active);
+            saved = false;
+        }
+    }
+
+    private void saveBindings() {
+        int active = glGetInteger(GL_ACTIVE_TEXTURE);
+        glActiveTexture(GL_TEXTURE0 + gridUnit);
+        savedGrid = glGetInteger(GL_TEXTURE_BINDING_2D);
+        glActiveTexture(GL_TEXTURE0 + tableUnit);
+        savedTable = glGetInteger(GL_TEXTURE_BINDING_2D);
+        glActiveTexture(active);
+        saved = true;
     }
 
     private void setCount(int value) {
@@ -115,5 +165,58 @@ final class SurfaceCutoutUniforms {
             glUniform1i(gridOn, value);
             previousGrid = value;
         }
+    }
+
+    /**
+     * Highest texture units that no active sampler of {@code program} uses, skipping {@code skipLocations}.
+     * Call after the pack or Iris has assigned its sampler units. Missing units are -1.
+     */
+    static int[] freeUnits(int program, int wanted, int... skipLocations) {
+        boolean[] used = new boolean[glGetInteger(GL_MAX_COMBINED_TEXTURE_IMAGE_UNITS)];
+        Arrays.fill(used, 0, Math.min(3, used.length), true);
+        try (var stack = MemoryStack.stackPush()) {
+            var size = stack.mallocInt(1);
+            var type = stack.mallocInt(1);
+            int uniforms = glGetProgrami(program, GL_ACTIVE_UNIFORMS);
+            for (int i = 0; i < uniforms; i++) {
+                String name = glGetActiveUniform(program, i, size, type);
+                if (!isSampler(type.get(0))) continue;
+                int base = name.indexOf("[0]");
+                for (int element = 0; element < size.get(0); element++) {
+                    String sampler = base < 0 ? name : name.substring(0, base) + "[" + element + "]" + name.substring(base + 3);
+                    int location = glGetUniformLocation(program, sampler);
+                    boolean skip = location < 0;
+                    for (int s : skipLocations) skip |= location == s;
+                    if (skip) continue;
+                    int unit = glGetUniformi(program, location);
+                    if (unit >= 0 && unit < used.length) used[unit] = true;
+                }
+            }
+        }
+        int[] result = new int[wanted];
+        Arrays.fill(result, -1);
+        int found = 0;
+        for (int i = used.length - 1; i >= 3 && found < wanted; i--) if (!used[i]) result[found++] = i;
+        return result;
+    }
+
+    int gridSamplerLocation() { return gridSampler; }
+    int tableSamplerLocation() { return tableSampler; }
+
+    private static boolean isSampler(int type) {
+        return switch (type) {
+            case GL_SAMPLER_1D, GL_SAMPLER_2D, GL_SAMPLER_3D, GL_SAMPLER_CUBE,
+                 GL_SAMPLER_1D_SHADOW, GL_SAMPLER_2D_SHADOW, GL_SAMPLER_2D_RECT, GL_SAMPLER_2D_RECT_SHADOW,
+                 GL_SAMPLER_1D_ARRAY, GL_SAMPLER_2D_ARRAY, GL_SAMPLER_BUFFER, GL_SAMPLER_1D_ARRAY_SHADOW,
+                 GL_SAMPLER_2D_ARRAY_SHADOW, GL_SAMPLER_CUBE_SHADOW, GL_SAMPLER_2D_MULTISAMPLE, GL_SAMPLER_2D_MULTISAMPLE_ARRAY,
+                 GL_INT_SAMPLER_1D, GL_INT_SAMPLER_2D, GL_INT_SAMPLER_3D, GL_INT_SAMPLER_CUBE, GL_INT_SAMPLER_2D_RECT,
+                 GL_INT_SAMPLER_1D_ARRAY, GL_INT_SAMPLER_2D_ARRAY, GL_INT_SAMPLER_BUFFER,
+                 GL_INT_SAMPLER_2D_MULTISAMPLE, GL_INT_SAMPLER_2D_MULTISAMPLE_ARRAY,
+                 GL_UNSIGNED_INT_SAMPLER_1D, GL_UNSIGNED_INT_SAMPLER_2D, GL_UNSIGNED_INT_SAMPLER_3D,
+                 GL_UNSIGNED_INT_SAMPLER_CUBE, GL_UNSIGNED_INT_SAMPLER_2D_RECT, GL_UNSIGNED_INT_SAMPLER_1D_ARRAY,
+                 GL_UNSIGNED_INT_SAMPLER_2D_ARRAY, GL_UNSIGNED_INT_SAMPLER_BUFFER,
+                 GL_UNSIGNED_INT_SAMPLER_2D_MULTISAMPLE, GL_UNSIGNED_INT_SAMPLER_2D_MULTISAMPLE_ARRAY -> true;
+            default -> false;
+        };
     }
 }

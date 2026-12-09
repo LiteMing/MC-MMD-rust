@@ -9,11 +9,13 @@ import java.util.Set;
 import net.minecraft.world.entity.Entity;
 
 /**
- * Client-side cutouts in the same undeformed model space as rest space. The Toon passes draw every patch through a
- * rest-space index grid; Iris passes and the mending guide draw the first 24 per material.
+ * Client-side cutouts in the same undeformed model space as rest space. Every pass (Toon, outline, Iris material and
+ * shadow, mending guide) draws them through a rest-space index grid, so the count does not affect fragment cost.
+ * A shader pack that cannot compile the grid keeps a uniform loop over the first 24 per material.
  */
 public final class SurfaceCutoutApi {
-    public static final int LIMIT = 64;
+    /** Guard against runaway callers only; it is not a rendering budget. */
+    public static final int LIMIT = 4096;
     private static final Map<Entity, List<Patch>> PATCHES = new MapMaker().weakKeys().makeMap();
 
     private SurfaceCutoutApi() {}

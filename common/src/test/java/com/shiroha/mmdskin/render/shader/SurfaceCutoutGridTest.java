@@ -43,6 +43,23 @@ class SurfaceCutoutGridTest {
     }
 
     @Test
+    void hundredsOfHolesUseSixteenBitRowsWithinTheCellBudget() {
+        var patches = new ArrayList<Patch>();
+        for (int i = 0; i < 600; i++) patches.add(patch("p" + i, (i % 30) * .4f - 6, (i / 30) * .5f, (i % 7) * .3f, .2f, .5f));
+        var build = SurfaceCutoutGrid.build(patches);
+        assertEquals(600, build.count());
+        assertEquals(600, build.rows().size());
+        assertTrue((long) build.nx() * build.ny() * build.nz() <= SurfaceCutoutGrid.MAX_CELLS);
+        var last = patches.get(599);
+        int row = -1;
+        for (int s = 0; s < SurfaceCutoutGrid.SLOTS; s++) {
+            int id = build.at(cell(build, last.x(), 0), cell(build, last.y(), 1), cell(build, last.z(), 2), s);
+            if (id == 599) row = id;
+        }
+        assertEquals(599, row, "row indices above 255 survive");
+    }
+
+    @Test
     void largeSpreadsStayWithinTheDimensionCap() {
         var build = SurfaceCutoutGrid.build(List.of(patch("a", -20, 0, 0, .2f, .5f), patch("b", 20, 30, 10, .2f, .5f)));
         assertTrue(build.nx() <= SurfaceCutoutGrid.MAX_DIM && build.ny() <= SurfaceCutoutGrid.MAX_DIM && build.nz() <= SurfaceCutoutGrid.MAX_DIM);

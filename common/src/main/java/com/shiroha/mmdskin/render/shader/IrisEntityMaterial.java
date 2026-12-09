@@ -43,7 +43,8 @@ public final class IrisEntityMaterial {
     private final Matrix3f headRotation = new Matrix3f();
     private final Matrix3f faceNormalMatrix = new Matrix3f();
     private final Vector3f transformed = new Vector3f();
-    private final int[] textureUnits = {-1, -1, -1, -1, -1, -1, -1, -1};
+    // 0 rain trail, 1 rain normal, 2 Toon, 3-6 PBR, 7 surface canvas, 8-9 cutout grid and table.
+    private final int[] textureUnits = {-1, -1, -1, -1, -1, -1, -1, -1, -1, -1};
     private PbrTextureBindings pbrTextures;
     private final int[] savedTextures = new int[textureUnits.length];
     private final int[] savedSamplers = new int[textureUnits.length];
@@ -349,7 +350,8 @@ public final class IrisEntityMaterial {
                     String sampler = base < 0 ? name : name.substring(0, base) + "[" + element + "]" + name.substring(base + 3);
                     int location = location(sampler);
                     if (location < 0 || location == trailSampler || location == normalSampler || location == toonSampler
-                            || location == canvasSampler) continue;
+                            || location == canvasSampler || location == cutouts.gridSamplerLocation()
+                            || location == cutouts.tableSamplerLocation()) continue;
                     if (location == pbrTextures.normalSampler || location == pbrTextures.packedSampler
                             || location == pbrTextures.emissionSampler || location == pbrTextures.styleSampler) continue;
                     int unit = glGetUniformi(program, location);
@@ -370,6 +372,8 @@ public final class IrisEntityMaterial {
             glUniform1i(toonSampler, textureUnits[2] >= 0 ? textureUnits[2] : textureUnits[0]);
         }
         pbrTextures.setUnits(textureUnits[3], textureUnits[4], textureUnits[5], textureUnits[6]);
+        // Without two spare units the pack program keeps the 24-hole uniform loop.
+        cutouts.setUnits(textureUnits[8], textureUnits[9]);
         if (found < 2) LogManager.getLogger().warn("Iris entity program has too few unused texture units for the MMD rain atlas");
     }
 

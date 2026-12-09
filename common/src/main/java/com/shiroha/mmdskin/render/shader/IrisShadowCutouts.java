@@ -13,6 +13,7 @@ public final class IrisShadowCutouts {
     private static final Map<ShaderInstance, IrisShadowCutouts> PROGRAMS = new WeakHashMap<>();
     private final SurfaceCutoutUniforms cutouts;
     private final int anchor;
+    private boolean unitsResolved;
 
     private IrisShadowCutouts(ShaderInstance shader) {
         anchor = glGetAttribLocation(shader.getId(), "mmdShadowReference");
@@ -25,6 +26,13 @@ public final class IrisShadowCutouts {
         if (patches.stream().noneMatch(patch -> patch.model().equals(model))) return null;
         var binding = PROGRAMS.computeIfAbsent(shader, IrisShadowCutouts::new);
         if (binding.cutouts == null) return null;
+        if (!binding.unitsResolved) {
+            // Iris has assigned the pack's sampler units by now; take two free ones for the cutout grid.
+            binding.unitsResolved = true;
+            int[] units = SurfaceCutoutUniforms.freeUnits(shader.getId(), 2, binding.cutouts.gridSamplerLocation(),
+                    binding.cutouts.tableSamplerLocation());
+            binding.cutouts.setUnits(units[0], units[1]);
+        }
         int previous = glGetInteger(GL_ARRAY_BUFFER_BINDING);
         glBindBuffer(GL_ARRAY_BUFFER, reference);
         glVertexAttribPointer(binding.anchor, 3, GL_FLOAT, false, 0, 0);
