@@ -23,8 +23,10 @@ public final class SurfaceCanvasBindings {
     public static void bind(UUID entity, String model, String materialName, int unit, int samplerLocation, int flagsLocation) {
         int active = GL33C.glGetInteger(GL33C.GL_ACTIVE_TEXTURE);
         SurfaceCanvasClient.bind(entity, model, materialName, unit);
-        GL33C.glUniform1i(samplerLocation, unit);
-        GL33C.glUniform1i(flagsLocation, SurfaceCanvasClient.flags(entity, model, materialName));
+        if (GL33C.glGetInteger(GL33C.GL_CURRENT_PROGRAM) != 0) {
+            if (samplerLocation >= 0) GL33C.glUniform1i(samplerLocation, unit);
+            if (flagsLocation >= 0) GL33C.glUniform1i(flagsLocation, SurfaceCanvasClient.flags(entity, model, materialName));
+        }
         GL33C.glActiveTexture(active);
     }
 

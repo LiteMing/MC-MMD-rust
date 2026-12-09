@@ -57,10 +57,19 @@ public final class SurfaceCanvasClient {
         ListTag strokes = snapshot.getList("strokes", 10);
         strokes.add(strokeTag.copy());
         snapshot.put("strokes", strokes);
+        ModelKey modelKey = new ModelKey(entity, model);
         String material = strokeTag.getString("m");
-        Canvas canvas = CANVASES.computeIfAbsent(new CanvasKey(new ModelKey(entity, model), material), ignored -> new Canvas());
-        canvas.pending.add(strokeTag.copy());
-        canvas.flags = flags(snapshot, material);
+        if ("*".equals(material)) {
+            for (var entry : CANVASES.entrySet()) {
+                if (!entry.getKey().model.equals(modelKey)) continue;
+                entry.getValue().pending.add(strokeTag.copy());
+                entry.getValue().flags = flags(snapshot, entry.getKey().material);
+            }
+        } else {
+            Canvas canvas = CANVASES.computeIfAbsent(new CanvasKey(modelKey, material), ignored -> new Canvas());
+            canvas.pending.add(strokeTag.copy());
+            canvas.flags = flags(snapshot, material);
+        }
     }
 
     public static synchronized void receiveSetDecals(UUID entity, String model, ListTag decals) {
@@ -186,16 +195,28 @@ public final class SurfaceCanvasClient {
         ModelKey modelKey = new ModelKey(entity, model);
         CompoundTag snapshot = SNAPSHOTS.get(modelKey);
         if (snapshot == null || subMeshes == null || materials == null) return;
+        for (ModelMaterial mat : materials) {
+            if (mat == null || mat.name == null || mat.name.isEmpty()) continue;
+            int matFlags = flags(snapshot, mat.name);
+            if (matFlags == 0) continue;
+            Canvas canvas = CANVASES.computeIfAbsent(new CanvasKey(modelKey, mat.name), ignored -> new Canvas());
+            canvas.flags = matFlags;
+            if (canvas.texture == 0) { canvas.texture = allocate(SIZE, SIZE); canvas.dirty = true; }
+        }
         for (var entry : CANVASES.entrySet()) {
             CanvasKey key = entry.getKey(); Canvas canvas = entry.getValue();
-            if (!key.model.equals(modelKey) || canvas.texture == 0 || canvas.flags == 0) continue;
+            if (!key.model.equals(modelKey) || "*".equals(key.material) || canvas.texture == 0 || canvas.flags == 0) continue;
             if (canvas.dirty) {
                 SurfaceCanvasStamper.clearLayers(canvas.texture, 0, 6);
                 SurfaceCanvasStamper.stampBands(canvas.texture, key.material, materials, subMeshes,
                         restPosVbo, uv0Vbo, indexVbo, indexType, indexElementSize, snapshot);
                 ListTag strokes = snapshot.getList("strokes", 10);
-                for (int i = 0; i < strokes.size(); i++) SurfaceCanvasStamper.stamp(canvas.texture, key.material,
-                        materials, subMeshes, restPosVbo, uv0Vbo, indexVbo, indexType, indexElementSize, strokes.getCompound(i), false);
+                for (int i = 0; i < strokes.size(); i++) {
+                    CompoundTag st = strokes.getCompound(i);
+                    if (!matches(key.material, st.getString("m"))) continue;
+                    SurfaceCanvasStamper.stamp(canvas.texture, key.material,
+                            materials, subMeshes, restPosVbo, uv0Vbo, indexVbo, indexType, indexElementSize, st, false);
+                }
                 SurfaceCanvasStamper.stampDecals(canvas.texture, key.material, materials, subMeshes,
                         restPosVbo, uv0Vbo, indexVbo, indexType, indexElementSize, snapshot.getList("decals", 10));
                 canvas.dirty = false; canvas.decalsDirty = false; canvas.pending.clear(); canvas.clearMask = 0;

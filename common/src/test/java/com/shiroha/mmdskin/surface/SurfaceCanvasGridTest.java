@@ -19,7 +19,8 @@ class SurfaceCanvasGridTest {
         grid.deposit(0, 19, 1, true);
         assertEquals(6, grid.ambientBands().length);
         assertTrue(grid.coverage(1) > 0);
-        for (int i = 0; i < 10; i++) grid.erase("*", 1, 4, 0, 0, 0, 0, 19, 0, 0, .1, i);
+        assertTrue(grid.erase("body", 1, 4, 0, 9.0, 0, 0, 9.0, 0, .42, .55, 100).hitAny());
+        for (int i = 0; i < 55; i++) grid.erase("*", 1, 4, 0, 0, 0, 0, 19, 0, 0, .55, i);
         for (float band : grid.ambientBands()) assertEquals(0, band, .0001);
     }
 

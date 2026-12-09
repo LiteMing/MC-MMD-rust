@@ -69,10 +69,12 @@ public final class SurfaceCanvasGrid {
                 strokes.removeIf(stroke -> stroke.channel == channel);
             }
         }
+        double minY = Math.min(ay, by) - eraseRadius, maxY = Math.max(ay, by) + eraseRadius;
         for (int i = 0; i < 6; i++) {
-            double h = (HEIGHT_EDGES[i] + HEIGHT_EDGES[i + 1]) * .5;
-            if ((mask & 1) != 0 && h >= Math.min(ay, by) - eraseRadius && h <= Math.max(ay, by) + eraseRadius) {
-                float before = ambient[i]; ambient[i] = Math.max(0, before - (float) strength);
+            if ((mask & 1) != 0 && HEIGHT_EDGES[i + 1] >= minY && HEIGHT_EDGES[i] <= maxY && ambient[i] > 0) {
+                float before = ambient[i];
+                float step = Math.max(0.02f, (float) strength * 0.08f);
+                ambient[i] = Math.max(0, before - step);
                 if (before != ambient[i]) { removedDirt += before - ambient[i]; hit = true; }
                 if (ambient[i] < .03f) ambient[i] = 0;
             }
