@@ -57,7 +57,7 @@ final class OpenGlModelRenderer {
 
         prepareMaterials(target);
 
-        boolean hasCanvas = SurfaceCanvasClient.hasCanvas(entityIn.getUUID(), target.surfaceModelId());
+        boolean hasCanvas = SurfaceCanvasClient.hasCanvas(SurfaceCanvasClient.owner(entityIn), target.surfaceModelId());
         if (scene != RenderScene.ITEM && !IrisCompat.isRenderingShadows() && hasCanvas) {
             int reference = target.surfaceRain.ensureReferenceBuffer(target.nativeBackendPort(), target.nativeModelHandle(), target.vertexCount, 0);
             java.util.ArrayList<com.shiroha.mmdskin.render.material.SubMeshSpan> spans = new java.util.ArrayList<>();
@@ -67,8 +67,8 @@ final class OpenGlModelRenderer {
                         target.subMeshDataBuf.getInt(base + 4), target.subMeshDataBuf.getInt(base + 8)));
             }
             for (var material : target.mats) {
-                SurfaceCanvasClient.texture(entityIn.getUUID(), target.surfaceModelId(), material.name);
-                SurfaceCanvasClient.flush(entityIn.getUUID(), target.surfaceModelId(), reference, target.texcoordBufferObject,
+                SurfaceCanvasClient.texture(SurfaceCanvasClient.owner(entityIn), target.surfaceModelId(), material.name);
+                SurfaceCanvasClient.flush(SurfaceCanvasClient.owner(entityIn), target.surfaceModelId(), reference, target.texcoordBufferObject,
                         target.indexBufferObject, target.indexType, target.indexElementSize, spans, target.mats,
                         entityIn.level().getGameTime());
             }
@@ -217,7 +217,7 @@ final class OpenGlModelRenderer {
                         target.vertexCount, target.mats, target.subMeshDataBuf, target.subMeshCount, target.surfaceRain);
                 SurfaceRain water = updateRain(target, entity, scene, pitch, glideRotation);
                 var cameraFade = ToonRenderHelper.cameraFadeParams(target, entity, scene, target.modelViewMatBuff, 0, 0);
-                if (!SurfaceCutoutApi.forDraw(entity).isEmpty() || SurfaceCanvasClient.hasCanvas(entity.getUUID(), target.surfaceModelId()))
+                if (!SurfaceCutoutApi.forDraw(entity).isEmpty() || SurfaceCanvasClient.hasCanvas(SurfaceCanvasClient.owner(entity), target.surfaceModelId()))
                     target.surfaceRain.ensureReferenceBuffer(target.nativeBackendPort(), target.nativeModelHandle(), target.vertexCount, 0);
                 irisMaterial.selectSurfaceWeatherMasks(entity, target.surfaceModelId());
                 irisMaterial.begin(target.modelViewMatBuff, target.projMatBuff, target.light0Direction,
@@ -483,8 +483,8 @@ final class OpenGlModelRenderer {
         }
         SubMeshDrawHelper.MaterialBinder binder = null;
         if (shadowCutouts != null) binder = (id, alpha) -> shadowCutouts.bind(target.mats[id].name);
-        if (irisMaterial != null) binder = (id, alpha) -> { irisMaterial.bindMaterial(target.mats[id], alpha); SurfaceCanvasBindings.bind(entity.getUUID(), target.surfaceModelId(), target.mats[id].name, irisMaterial.canvasTextureUnit(), irisMaterial.canvasSamplerLocation(), irisMaterial.canvasFlagsLocation()); };
-        else binder = (id, alpha) -> OpenGlModelInstance.toonShaderCpu.bindSurfaceCanvas(entity.getUUID(), target.surfaceModelId(), target.mats[id].name);
+        if (irisMaterial != null) binder = (id, alpha) -> { irisMaterial.bindMaterial(target.mats[id], alpha); SurfaceCanvasBindings.bind(SurfaceCanvasClient.owner(entity), target.surfaceModelId(), target.mats[id].name, irisMaterial.canvasTextureUnit(), irisMaterial.canvasSamplerLocation(), irisMaterial.canvasFlagsLocation()); };
+        else binder = (id, alpha) -> OpenGlModelInstance.toonShaderCpu.bindSurfaceCanvas(SurfaceCanvasClient.owner(entity), target.surfaceModelId(), target.mats[id].name);
         if (irisMaterial != null) {
             SubMeshDrawHelper.drawFaceLayers(target.mats, target.subMeshDataBuf, target.subMeshCount,
                     target.indexElementSize, target.indexType, textures, target::effectiveMaterialAlpha, binder, null, binder);
@@ -550,7 +550,7 @@ final class OpenGlModelRenderer {
         ToonRenderHelper.resolveNeckFaceBlend(target, target.nativeBackendPort(), target.nativeModelHandle(),
                 target.vertexCount, target.mats, target.subMeshDataBuf, target.subMeshCount, target.surfaceRain);
         SurfaceRain water = updateRain(target, entity, scene, pitch, glideRotation);
-        if (!SurfaceCutoutApi.forDraw(entity).isEmpty() || SurfaceCanvasClient.hasCanvas(entity.getUUID(), target.surfaceModelId()))
+        if (!SurfaceCutoutApi.forDraw(entity).isEmpty() || SurfaceCanvasClient.hasCanvas(SurfaceCanvasClient.owner(entity), target.surfaceModelId()))
             target.surfaceRain.ensureReferenceBuffer(target.nativeBackendPort(), target.nativeModelHandle(), target.vertexCount, 0);
         OpenGlModelInstance.toonShaderCpu.selectSurfaceWeatherMasks(entity, target.surfaceModelId());
         boolean outline = !light.glowing() && ConfigManager.isToonRenderingEnabled()

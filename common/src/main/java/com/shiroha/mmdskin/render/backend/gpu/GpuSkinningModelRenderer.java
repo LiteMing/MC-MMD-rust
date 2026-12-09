@@ -66,7 +66,7 @@ final class GpuSkinningModelRenderer {
         target.light1Direction.rotate(workingQuat.identity().rotateY(yawRad));
 
         boolean irisActive = IrisCompat.isIrisShaderActive();
-        boolean hasCanvas = SurfaceCanvasClient.hasCanvas(entityIn.getUUID(), target.surfaceModelId());
+        boolean hasCanvas = SurfaceCanvasClient.hasCanvas(SurfaceCanvasClient.owner(entityIn), target.surfaceModelId());
         boolean useToon = !irisActive && initializeToonShaderIfNeeded(hasCanvas || light.glowing()
                 || SurfaceCutoutApi.forDraw(entityIn).stream().anyMatch(patch -> patch.model().equals(target.surfaceModelId())));
         IrisEntityMaterial irisMaterial = irisActive && !IrisCompat.isRenderingShadows()
@@ -81,8 +81,8 @@ final class GpuSkinningModelRenderer {
                         target.subMeshDataBuf.getInt(base + 4), target.subMeshDataBuf.getInt(base + 8)));
             }
             for (var material : target.mats) {
-                SurfaceCanvasClient.texture(entityIn.getUUID(), target.surfaceModelId(), material.name);
-                SurfaceCanvasClient.flush(entityIn.getUUID(), target.surfaceModelId(), reference, target.uv0BufferObject,
+                SurfaceCanvasClient.texture(SurfaceCanvasClient.owner(entityIn), target.surfaceModelId(), material.name);
+                SurfaceCanvasClient.flush(SurfaceCanvasClient.owner(entityIn), target.surfaceModelId(), reference, target.uv0BufferObject,
                         target.indexBufferObject, target.indexType, target.indexElementSize, spans, target.mats,
                         entityIn.level().getGameTime());
             }
@@ -440,7 +440,7 @@ final class GpuSkinningModelRenderer {
 
     private static void renderToon(GpuSkinningModelInstance target, LightingHelper.LightData light, SurfaceRain water,
                                     RenderScene scene, Entity entity) {
-        if (!SurfaceCutoutApi.forDraw(entity).isEmpty() || SurfaceCanvasClient.hasCanvas(entity.getUUID(), target.surfaceModelId()))
+        if (!SurfaceCutoutApi.forDraw(entity).isEmpty() || SurfaceCanvasClient.hasCanvas(SurfaceCanvasClient.owner(entity), target.surfaceModelId()))
             target.surfaceRain.ensureReferenceBuffer(target.nativeBackendPort(), target.nativeModelHandle(),
                     target.vertexCount, target.positionBufferObject);
         GpuSkinningModelInstance.toonShaderCpu.selectSurfaceWeatherMasks(entity, target.surfaceModelId());
@@ -581,8 +581,8 @@ final class GpuSkinningModelRenderer {
         }
         SubMeshDrawHelper.MaterialBinder binder = null;
         if (shadowCutouts != null) binder = (id, alpha) -> shadowCutouts.bind(target.mats[id].name);
-        if (irisMaterial != null) binder = (id, alpha) -> { irisMaterial.bindMaterial(target.mats[id], alpha); SurfaceCanvasBindings.bind(entity.getUUID(), target.surfaceModelId(), target.mats[id].name, irisMaterial.canvasTextureUnit(), irisMaterial.canvasSamplerLocation(), irisMaterial.canvasFlagsLocation()); };
-        else binder = (id, alpha) -> GpuSkinningModelInstance.toonShaderCpu.bindSurfaceCanvas(entity.getUUID(), target.surfaceModelId(), target.mats[id].name);
+        if (irisMaterial != null) binder = (id, alpha) -> { irisMaterial.bindMaterial(target.mats[id], alpha); SurfaceCanvasBindings.bind(SurfaceCanvasClient.owner(entity), target.surfaceModelId(), target.mats[id].name, irisMaterial.canvasTextureUnit(), irisMaterial.canvasSamplerLocation(), irisMaterial.canvasFlagsLocation()); };
+        else binder = (id, alpha) -> GpuSkinningModelInstance.toonShaderCpu.bindSurfaceCanvas(SurfaceCanvasClient.owner(entity), target.surfaceModelId(), target.mats[id].name);
         if (irisMaterial != null) {
             SubMeshDrawHelper.drawFaceLayers(target.mats, target.subMeshDataBuf, target.subMeshCount,
                     target.indexElementSize, target.indexType, textures, target::effectiveMaterialAlpha, binder, null, binder);

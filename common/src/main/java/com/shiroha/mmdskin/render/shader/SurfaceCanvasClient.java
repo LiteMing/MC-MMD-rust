@@ -10,6 +10,7 @@ import com.shiroha.mmdskin.render.material.SubMeshSpan;
 import com.shiroha.mmdskin.surface.SurfaceCanvasPacket;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
+import net.minecraft.world.entity.Entity;
 import org.lwjgl.BufferUtils;
 import org.lwjgl.opengl.GL33C;
 
@@ -25,6 +26,9 @@ public final class SurfaceCanvasClient {
     private static int boundUnit = -1;
 
     private SurfaceCanvasClient() {}
+
+    /** Canvas owner for a draw. Placed scene models and previews render without an entity and own no canvas. */
+    public static UUID owner(Entity entity) { return entity == null ? null : entity.getUUID(); }
 
     public static synchronized void receive(UUID entity, String model, CompoundTag snapshot) {
         receiveFullSync(entity, model, snapshot);
@@ -111,6 +115,7 @@ public final class SurfaceCanvasClient {
     }
 
     public static synchronized boolean hasCanvas(UUID entity, String model) {
+        if (entity == null) return false;
         CompoundTag snapshot = SNAPSHOTS.get(new ModelKey(entity, model));
         return snapshot != null && flags(snapshot, "*") != 0;
     }

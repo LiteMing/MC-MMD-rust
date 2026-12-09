@@ -28,6 +28,15 @@ class SurfaceCanvasClientTest {
         assertTrue(SurfaceCanvasClient.state(entity,"m","coat").fullRebuild());
     }
 
+    /** Placed scene models (e.g. a 夜雀堂 PMX scene) draw with a null entity and must not NPE. */
+    @Test void sceneDrawsWithoutEntityHaveNoCanvas() {
+        assertNull(SurfaceCanvasClient.owner(null));
+        assertFalse(SurfaceCanvasClient.hasCanvas(null, "scene"));
+        CompoundTag full = new CompoundTag(); ListTag strokes = new ListTag(); strokes.add(stroke("wall")); full.put("strokes", strokes);
+        SurfaceCanvasClient.receiveFullSync(entity,"scene",full);
+        assertFalse(SurfaceCanvasClient.hasCanvas(null, "scene"));
+    }
+
     @Test void wildcardHeightBandsSkipFacialFeatureMaterials() {
         ModelMaterial face = new ModelMaterial(); face.name = "eyes";
         ModelMaterial body = new ModelMaterial(); body.name = "body";
