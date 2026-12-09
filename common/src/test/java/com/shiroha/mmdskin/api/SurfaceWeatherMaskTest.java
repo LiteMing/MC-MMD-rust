@@ -67,4 +67,33 @@ class SurfaceWeatherMaskTest {
         weather(true,false,1,0);
         assertTrue(skin.segments().isEmpty());
     }
+
+    @Test void dousedWaterHoldsDriesAndIsSoakedUpByAWipe() {
+        var water = new SurfaceWeatherMaskApi.Water("model");
+        long t0 = 5_000_000_000L, second = 1_000_000_000L;
+        assertTrue(water.add(3, "pour", new Vec3(0,0,0), new Vec3(.2,0,0), .4f, 1, t0));
+        assertTrue(water.add(3, "pour", new Vec3(.2,0,0), new Vec3(.5,0,0), .4f, 1, t0));
+        assertEquals(1, water.puddles().size(), "one straight pour extends one capsule");
+        assertTrue(water.wet(t0 + 10 * second));
+        assertEquals(1, water.amount(water.puddles().get(0)), 1e-6);
+        long half = t0 + (long) ((SurfaceWeatherMaskApi.WATER_HOLD_SECONDS + SurfaceWeatherMaskApi.WATER_DRY_SECONDS / 2) * second);
+        assertTrue(water.wet(half));
+        assertEquals(.5f, water.amount(water.puddles().get(0)), 1e-3);
+        assertFalse(water.absorb(4, new Vec3(0,0,0), new Vec3(.5,0,0), .4f, 1, half), "another material is untouched");
+        assertTrue(water.absorb(3, new Vec3(.1,.3,0), new Vec3(.3,.3,0), .3f, .4f, half));
+        assertEquals(.3f, water.amount(water.puddles().get(0)), 1e-3);
+        long dry = t0 + (long) ((SurfaceWeatherMaskApi.WATER_HOLD_SECONDS + SurfaceWeatherMaskApi.WATER_DRY_SECONDS) * second)
+                + 60 * second;
+        assertFalse(water.wet(dry));
+        assertTrue(water.puddles().isEmpty());
+    }
+
+    @Test void dousingIsBoundedPerMaterialAndEvictsTheDriest() {
+        var water = new SurfaceWeatherMaskApi.Water("model");
+        for (int i = 0; i < SurfaceWeatherMaskApi.WATER_LIMIT + 4; i++)
+            water.add(1, "k" + i, new Vec3(i * 3,0,0), new Vec3(i * 3,0,0), .3f, .1f + i * .01f, 1_000L);
+        water.add(2, "other", new Vec3(0,0,0), new Vec3(0,0,0), .3f, .5f, 1_000L);
+        assertEquals(SurfaceWeatherMaskApi.WATER_LIMIT, water.puddles().stream().filter(p -> p.material == 1).count());
+        assertEquals(1, water.puddles().stream().filter(p -> p.material == 2).count());
+    }
 }

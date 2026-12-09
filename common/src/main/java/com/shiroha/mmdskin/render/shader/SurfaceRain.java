@@ -65,6 +65,7 @@ public final class SurfaceRain {
     private float drawWetness;
     private float droplets;
     private float snowSpecks;
+    private boolean water;
     private int referenceBuffer;
     private int ownedReferenceBuffer;
     private boolean referenceUnavailable;
@@ -139,7 +140,9 @@ public final class SurfaceRain {
                 - (1f - exposure.rain()) / 12f), 0f, 1f);
         SurfaceWeatherMaskApi.sampleWeather(entity, model, now, wetness > 0.002f, snowSpecks >= 0.005f,
                 exposure.rain(), exposure.snow());
-        if (wetness <= 0.002f && droplets < 0.005f && snowSpecks < 0.005f) {
+        // Doused water uses the rain material even under a dry sky.
+        water = SurfaceWeatherMaskApi.hasWater(entity, model);
+        if (wetness <= 0.002f && droplets < 0.005f && snowSpecks < 0.005f && !water) {
             clearWetSurface();
             return null;
         }
@@ -240,6 +243,8 @@ public final class SurfaceRain {
     public float wetness() { return drawWetness; }
     public float droplets() { return droplets; }
     public float snowSpecks() { return snowSpecks; }
+    /** Doused water is on this model, so the rain material and its atlas must run without rain. */
+    public boolean hasWater() { return water; }
     public int referenceBuffer() { return referenceBuffer; }
     public float phase() { return phase; }
     public Vector3f up() { return up; }

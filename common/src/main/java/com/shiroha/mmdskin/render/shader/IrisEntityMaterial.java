@@ -195,7 +195,7 @@ public final class IrisEntityMaterial {
         // Iris has assigned its sampler uniforms in ShaderInstance.apply() by this point.
         if (!unitsResolved) resolveTextureUnits();
         if (referenceBound && weather != null && density > 0
-                && Math.max(weather.droplets(), weather.snowSpecks()) >= 0.005f
+                && (Math.max(weather.droplets(), weather.snowSpecks()) >= 0.005f || weather.hasWater())
                 && textureUnits[1] >= 0 && loadAtlas()) {
             bindAtlas();
         }
@@ -261,6 +261,7 @@ public final class IrisEntityMaterial {
     public void selectSurfaceWeatherMasks(Entity entity, String model) {
         cutouts.select(SurfaceCutoutApi.forDraw(entity), model);
         weatherMasks.select(SurfaceWeatherMaskApi.forDraw(entity, model));
+        weatherMasks.selectWater(entity == null ? null : SurfaceWeatherMaskApi.waterForDraw(entity, model));
         canvasEntity = entity == null ? null : entity.getUUID();
         canvasModel = model;
     }

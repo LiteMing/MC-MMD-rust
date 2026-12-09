@@ -11,6 +11,11 @@ final class SurfaceWeatherMaskUniforms {
     private final int[] channels = new int[SurfaceWeatherMaskApi.LIMIT];
     private SurfaceWeatherMaskApi.Surface weather;
     private int previousStrokes = -1;
+    private final int waterCount;
+    private final int[] waterStarts = new int[SurfaceWeatherMaskApi.WATER_LIMIT];
+    private final int[] waterEnds = new int[SurfaceWeatherMaskApi.WATER_LIMIT];
+    private SurfaceWeatherMaskApi.Water water;
+    private int previousWater = -1;
 
     SurfaceWeatherMaskUniforms(int program) {
         strokeCount = glGetUniformLocation(program, "mmdStrokeCount");
@@ -19,9 +24,17 @@ final class SurfaceWeatherMaskUniforms {
             ends[i] = glGetUniformLocation(program, "mmdStrokeEnd[" + i + "]");
             channels[i] = glGetUniformLocation(program, "mmdStrokeChannels[" + i + "]");
         }
+        waterCount = glGetUniformLocation(program, "mmdWaterCount");
+        for (int i = 0; i < waterStarts.length; i++) {
+            waterStarts[i] = glGetUniformLocation(program, "mmdWaterStart[" + i + "]");
+            waterEnds[i] = glGetUniformLocation(program, "mmdWaterEnd[" + i + "]");
+        }
     }
 
     void select(SurfaceWeatherMaskApi.Surface weather) { this.weather = weather; }
+
+    /** Doused water of the drawn model; null when dry. */
+    void selectWater(SurfaceWeatherMaskApi.Water water) { this.water = water; }
 
     void bind(int material) {
         int n = 0;
@@ -37,5 +50,16 @@ final class SurfaceWeatherMaskUniforms {
             n++;
         }
         if (n != previousStrokes) { glUniform1i(strokeCount, n); previousStrokes = n; }
+        int w = 0;
+        if (water != null && waterCount >= 0) for (var puddle : water.puddles()) {
+            if (puddle.material != material || w >= waterStarts.length) continue;
+            float amount = water.amount(puddle);
+            if (amount <= 0) continue;
+            var end = puddle.end();
+            glUniform4f(waterStarts[w], (float) puddle.a.x, (float) puddle.a.y, (float) puddle.a.z, puddle.radius);
+            glUniform4f(waterEnds[w], (float) end.x, (float) end.y, (float) end.z, amount);
+            w++;
+        }
+        if (waterCount >= 0 && w != previousWater) { glUniform1i(waterCount, w); previousWater = w; }
     }
 }

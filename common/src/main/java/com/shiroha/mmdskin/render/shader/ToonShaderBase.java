@@ -247,7 +247,7 @@ public abstract class ToonShaderBase {
         GL46C.glUniform1f(snowSpecksLocation, rain == null ? 0f : rain.snowSpecks());
         float density = ConfigManager.getRainDropDensity();
         sampleRainAtlas = rainAtlas != null && rain != null && rain.referenceBuffer() != 0
-                && Math.max(rain.droplets(), rain.snowSpecks()) >= 0.005f && density > 0f;
+                && (Math.max(rain.droplets(), rain.snowSpecks()) >= 0.005f || rain.hasWater()) && density > 0f;
         GL46C.glUniform1i(rainAtlasLocation, sampleRainAtlas ? 1 : 0);
         if (rain == null) return;
         int buffer = rain.buffer();
@@ -281,6 +281,7 @@ public abstract class ToonShaderBase {
         mainCutouts.select(cutouts, model);
         outlineCutouts.select(cutouts, model);
         weatherMasks.select(SurfaceWeatherMaskApi.forDraw(entity, model));
+        weatherMasks.selectWater(entity == null ? null : SurfaceWeatherMaskApi.waterForDraw(entity, model));
         canvasEntity = entity == null ? null : entity.getUUID();
         canvasModel = model;
     }

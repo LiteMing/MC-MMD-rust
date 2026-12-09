@@ -74,6 +74,7 @@ final class OpenGlModelRenderer {
             }
         }
         boolean useToon = !IrisCompat.isIrisShaderActive() && initializeToonShaderIfNeeded(hasCanvas || light.glowing()
+                || com.shiroha.mmdskin.api.SurfaceWeatherMaskApi.hasWater(entityIn, target.surfaceModelId())
                 || SurfaceCutoutApi.forDraw(entityIn).stream().anyMatch(patch -> patch.model().equals(target.surfaceModelId())));
         if (useToon) {
             long drawTimer = RenderPerformanceProfiler.get().startTimer();

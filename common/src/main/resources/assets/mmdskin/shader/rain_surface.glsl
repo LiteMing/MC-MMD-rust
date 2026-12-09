@@ -46,6 +46,29 @@ vec4 surfaceWeatherMask(vec3 rest) {
     return mask;
 }
 
+// Doused water (a bucket or a wet tool) as rest-space capsules: start.w radius, end.w wetness.
+uniform int mmdWaterCount;
+uniform vec4 mmdWaterStart[16];
+uniform vec4 mmdWaterEnd[16];
+
+float surfaceDousedWater(vec3 rest) {
+    float water = 0.0;
+    for (int i = 0; i < mmdWaterCount; i++) {
+        vec3 a = mmdWaterStart[i].xyz, b = mmdWaterEnd[i].xyz;
+        vec3 ab = b - a;
+        float r = max(mmdWaterStart[i].w, 1e-5);
+        float t = clamp(dot(rest - a, ab) / max(dot(ab, ab), 1e-10), 0.0, 1.0);
+        float d = length(rest - (a + t * ab)) / r;
+        // Water runs down, so the rim reaches a little further below the capsule than above it.
+        float below = clamp((a.y + t * ab.y - rest.y) / r, 0.0, 1.0);
+        water = max(water, mmdWaterEnd[i].w * (1.0 - smoothstep(0.55, 1.0 + 0.25 * below, d)));
+    }
+    return water;
+}
+
+// Droplet density for this fragment: rain, or the doused water left on the surface.
+float mmdDropDensity = 0.0;
+
 struct RainChart {
     vec2 uv;
     vec2 dx;
@@ -140,12 +163,12 @@ void sampleRainOctave(RainChart chart, float repeatScale, vec2 shift, float spee
         float snow = smoothstep(0.045, 0.48, tracks.b) * rainCoverage(tracks.a, snowDensity, footprint);
         rain.snowMask += chartWeight * snowVisibility * snow * speckPulse(seed, tile, shift, true);
     }
-    if (RainDroplets < 0.005 || RainWetness <= 0.0) return;
+    if (mmdDropDensity < 0.005) return;
 
     vec4 bakedNormal = textureGrad(RainNormalSampler, uv, ax, ay);
     vec2 slopes = (bakedNormal.rg * 255.0 - 128.0) / 127.0;
 
-    float density = RainDroplets * RainDropSettings.y;
+    float density = mmdDropDensity * RainDropSettings.y;
     float beadProbability = (face ? 0.55 : 0.92) * density;
     float spark = hasSpeck ? speckPulse(seed, tile, shift, false) : 0.0;
     // Static beads and the wet track residue share the atlas, but only drops affect the lip.
@@ -215,12 +238,17 @@ void impactSplash(RainChart chart, float visibility, inout RainSurfaceState rain
 RainSurfaceState evaluateRainSurface(vec3 normal, vec3 position, vec3 anchor, vec3 rainUp,
                                     float surfaceWater, int faceShading, float faceWeight) {
     RainSurfaceState rain = RainSurfaceState(0.0, vec3(0.0), 0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
-    if ((RainWetness <= 0.0 && SnowSpecks < 0.005) || MaterialNoRain || faceShading == 2) return rain;
+    if (MaterialNoRain || faceShading == 2) return rain;
+    float doused = HasRainReference && mmdWaterCount > 0 ? surfaceDousedWater(anchor) : 0.0;
+    if (RainWetness <= 0.0 && SnowSpecks < 0.005 && doused <= 0.002) return rain;
     vec4 wipe = HasRainReference ? surfaceWeatherMask(anchor) : vec4(0.0);
     float localWater = clamp(surfaceWater, 0.0, 1.0);
-    float film = RainWetness * (HasRainMesh ? mix(0.32, 1.0, smoothstep(0.02, 0.65, localWater)) : 0.92);
-    rain.albedoDarken = mix(0.065, 0.035, faceWeight) * film * (1.0 - wipe.y);
-    rain.wetFilm = film * (1.0 - wipe.y);
+    float rainFilm = RainWetness * (HasRainMesh ? mix(0.32, 1.0, smoothstep(0.02, 0.65, localWater)) : 0.92);
+    // Wipes clear the rain film; doused water dries or is soaked up on the CPU side.
+    float film = max(rainFilm * (1.0 - wipe.y), doused);
+    rain.albedoDarken = mix(0.065, 0.035, faceWeight) * film;
+    rain.wetFilm = film;
+    mmdDropDensity = max(RainDroplets, 0.85 * doused);
     if (!HasRainAtlas || !HasRainReference || RainDropSettings.y <= 0.0) return rain;
 
     vec3 dx = dFdx(position), dy = dFdy(position);
@@ -242,7 +270,9 @@ RainSurfaceState evaluateRainSurface(vec3 normal, vec3 position, vec3 anchor, ve
     float distanceToEye = length(position);
     float exposed = smoothstep(-0.34, 0.06, facing);
     float localDropletMask = HasRainMesh ? smoothstep(0.08, 0.36, localWater) : 1.0;
-    float wet = RainDroplets * smoothstep(0.015, 0.64, film) * exposed * localDropletMask;
+    // Rain beads only where the sky reaches; doused water beads on every face it covers.
+    float wet = max(RainDroplets * smoothstep(0.015, 0.64, rainFilm) * exposed * localDropletMask,
+                    0.85 * doused * smoothstep(0.015, 0.64, doused));
     bool face = faceShading == 1;
     float beadDistance = face ? 1.0 - smoothstep(2.6, 4.8, distanceToEye)
                               : 1.0 - smoothstep(4.5, 8.0, distanceToEye);

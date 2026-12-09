@@ -68,6 +68,7 @@ final class GpuSkinningModelRenderer {
         boolean irisActive = IrisCompat.isIrisShaderActive();
         boolean hasCanvas = SurfaceCanvasClient.hasCanvas(SurfaceCanvasClient.owner(entityIn), target.surfaceModelId());
         boolean useToon = !irisActive && initializeToonShaderIfNeeded(hasCanvas || light.glowing()
+                || com.shiroha.mmdskin.api.SurfaceWeatherMaskApi.hasWater(entityIn, target.surfaceModelId())
                 || SurfaceCutoutApi.forDraw(entityIn).stream().anyMatch(patch -> patch.model().equals(target.surfaceModelId())));
         IrisEntityMaterial irisMaterial = irisActive && !IrisCompat.isRenderingShadows()
                 ? IrisEntityMaterial.forShader(RenderSystem.getShader()) : null;
