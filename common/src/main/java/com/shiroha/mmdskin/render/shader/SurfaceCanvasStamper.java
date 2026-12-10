@@ -18,9 +18,25 @@ public final class SurfaceCanvasStamper {
     public static final int WIDTH = 512, HEIGHT = 512;
     /** Edge of each canvas texture by GL name; canvases holding only whole-body dirt are smaller than WIDTH. */
     private static final java.util.Map<Integer, Integer> SIZES = new java.util.concurrent.ConcurrentHashMap<>();
-    public static void registerSize(int texture, int size) { if (texture != 0) SIZES.put(texture, size); }
-    public static void forgetSize(int texture) { SIZES.remove(texture); }
+    /** Canvases whose material keeps one layer per group because no UV region is shared by both body halves. */
+    private static final java.util.Set<Integer> SINGLE = java.util.concurrent.ConcurrentHashMap.newKeySet();
+    /** Layer groups: mask RGBA (dirt, blood, heat, soot), paint, wet film. Decals are drawn by the material shaders. */
+    public static final int MASK = 0, PAINT = 1, WET = 2, GROUPS = 3;
+    public static void registerSize(int texture, int size) { registerLayout(texture, size, true); }
+    /** Records a canvas texture's edge and whether each group holds a layer per body half (rest x below / above 0). */
+    public static void registerLayout(int texture, int size, boolean split) {
+        if (texture == 0) return;
+        SIZES.put(texture, size);
+        if (split) SINGLE.remove(texture); else SINGLE.add(texture);
+    }
+    public static void forgetSize(int texture) { SIZES.remove(texture); SINGLE.remove(texture); }
     static int size(int texture) { return SIZES.getOrDefault(texture, WIDTH); }
+    /** Unregistered textures keep the split layout, as before. */
+    public static boolean split(int texture) { return !SINGLE.contains(texture); }
+    public static int sides(int texture) { return split(texture) ? 2 : 1; }
+    public static int layer(int texture, int group, int side) { return split(texture) ? group * 2 + side : group; }
+    /** Layers a canvas allocates for the groups it uses. */
+    public static int layers(int groups, boolean split) { return groups * (split ? 2 : 1); }
     public static final String VERTEX_SHADER = "surface_canvas_stamp.vert.glsl";
     public static final String GEOMETRY_SHADER = "surface_canvas_stamp.geom.glsl";
     public static final String FRAGMENT_SHADER = "surface_canvas_stamp.frag.glsl";
@@ -49,15 +65,17 @@ public final class SurfaceCanvasStamper {
         });
     }
 
+    public static void clearGroup(int texId, int group) {
+        clearLayers(texId, layer(texId, group, 0), sides(texId));
+    }
+
     public static void clearChannels(int texId, int channelMask) {
         int clearBits = channelMask & 15;
         for (int channel = 0; channel < 4; channel++) if ((clearBits & (1 << channel)) != 0) {
-            int layer = channel < 2 ? 0 : 0;
-            clearChannel(texId, layer, channel);
-            clearChannel(texId, 1, channel);
+            for (int side = 0; side < sides(texId); side++) clearChannel(texId, layer(texId, MASK, side), channel);
         }
-        if ((channelMask & 16) != 0) clearLayers(texId, 2, 2);
-        if ((channelMask & 32) != 0) clearLayers(texId, 4, 2);
+        if ((channelMask & 16) != 0) clearGroup(texId, PAINT);
+        // 32 (decals) has no layers: decals are drawn by the material shaders from the snapshot.
     }
 
     private static void clearChannel(int texId, int layer, int channel) {
@@ -83,27 +101,24 @@ public final class SurfaceCanvasStamper {
     public static void stamp(int tex, String material, ModelMaterial[] mats, List<SubMeshSpan> spans,
             int rest, int uv, int indices, int indexType, int indexSize, CompoundTag stroke, boolean bands) {
         int channel = stroke.getInt("c"), op = bands ? 1 : stroke.getInt("op");
-        int decal = stroke.getInt("style");
-        if (decal != 0) {
-            runPass(tex, material, mats, spans, rest, uv, indices, indexType, indexSize, stroke, bands, 4, 2, channel, decal);
-            return;
-        }
+        // Wound and bandage decals are no longer baked; the material shaders evaluate them per fragment.
+        if (stroke.getInt("style") != 0) return;
         if (op == 3 || op == 4) {
             if ((channel & 15) != 0) {
-                runPass(tex, material, mats, spans, rest, uv, indices, indexType, indexSize, stroke, false, 0, 4, channel & 15, 0);
+                runPass(tex, material, mats, spans, rest, uv, indices, indexType, indexSize, stroke, false, MASK, 4, channel & 15, 0);
             }
             if ((channel & 16) != 0) {
-                runPass(tex, material, mats, spans, rest, uv, indices, indexType, indexSize, stroke, false, 2, 3, 16, 0);
+                runPass(tex, material, mats, spans, rest, uv, indices, indexType, indexSize, stroke, false, PAINT, 3, 16, 0);
             }
             return;
         }
-        int sideLayer = op == 5 ? 6 : channel == 16 ? 2 : 0;
-        runPass(tex, material, mats, spans, rest, uv, indices, indexType, indexSize, stroke, bands, sideLayer, op, channel, 0);
+        int group = op == 5 ? WET : channel == 16 ? PAINT : MASK;
+        runPass(tex, material, mats, spans, rest, uv, indices, indexType, indexSize, stroke, bands, group, op, channel, 0);
     }
 
     private static void runPass(int tex, String material, ModelMaterial[] mats, List<SubMeshSpan> spans,
             int rest, int uv, int indices, int indexType, int indexSize, CompoundTag stroke, boolean bands,
-            int sideLayer, int stampOperation, int channel, int decal) {
+            int group, int stampOperation, int channel, int decal) {
         boolean maskR = (channel & 1) != 0, maskG = (channel & 2) != 0, maskB = (channel & 4) != 0, maskA = (channel & 8) != 0;
         TextureAtlasSprite sprite = stampOperation == 5 ? liquidSprite.apply(stroke.getString("fluid")) : null;
         withState(() -> {
@@ -140,11 +155,13 @@ public final class SurfaceCanvasStamper {
             else if(channel==16 || decal!=0){GL33C.glBlendFunc(GL33C.GL_ONE,GL33C.GL_ONE_MINUS_SRC_ALPHA);GL33C.glColorMask(true,true,true,true);}
             else {GL33C.glBlendFunc(GL33C.GL_ONE_MINUS_DST_COLOR,GL33C.GL_ONE);GL33C.glColorMask(maskR,maskG,maskB,maskA);}
             GL33C.glEnable(GL33C.GL_BLEND);
-            for (int side=0;side<2;side++) {
-                GL33C.glFramebufferTextureLayer(GL33C.GL_FRAMEBUFFER,GL33C.GL_COLOR_ATTACHMENT0,tex,0,sideLayer+side);
+            // A split canvas stamps each body half into its own layer; a single-layer one (no shared UVs) stamps all.
+            boolean split = split(tex);
+            for (int side=0;side<(split ? 2 : 1);side++) {
+                GL33C.glFramebufferTextureLayer(GL33C.GL_FRAMEBUFFER,GL33C.GL_COLOR_ATTACHMENT0,tex,0,layer(tex,group,side));
                 GL33C.glDepthMask(true);
                 GL33C.glClearBufferfv(GL33C.GL_DEPTH,0,clearDepth);
-                set1i("uSide",side);
+                set1i("uSide",split ? side : 2);
                 for(SubMeshSpan span:spans) {
                     if(span.materialIndex()<0||span.materialIndex()>=mats.length) continue;
                     ModelMaterial mat=mats[span.materialIndex()];
@@ -159,14 +176,6 @@ public final class SurfaceCanvasStamper {
         });
     }
 
-    public static void stampDecals(int tex,String material,ModelMaterial[] mats,List<SubMeshSpan> spans,int rest,int uv,int indices,int type,int size,ListTag decals) {
-        for(int i=0;i<decals.size();i++){ CompoundTag decal=decals.getCompound(i); if(!material.equals("*")&&!material.equals(decal.getString("m")))continue;
-            CompoundTag data=decal.copy(); data.putInt("style",decal.getInt("style")); data.putInt("rgb",decal.getInt("rgb"));
-            data.putDouble("strength",decal.getDouble("opacity")); data.putDouble("ax",decal.getDouble("x"));data.putDouble("ay",decal.getDouble("y"));data.putDouble("az",decal.getDouble("z"));
-            data.putDouble("bx",0); data.putDouble("by",0); data.putDouble("bz",decal.getDouble("rz"));
-            stamp(tex,decal.getString("m"),mats,spans,rest,uv,indices,type,size,data,false);
-        }
-    }
     public static void decayHeat(int texture) {
         withState(() -> {
             if (!ensureObjects()) return; ensureDecayProgram();
@@ -175,8 +184,8 @@ public final class SurfaceCanvasStamper {
             GL33C.glColorMask(false,false,true,false); GL33C.glUseProgram(decayProgram); GL33C.glBindVertexArray(vao);
             GL33C.glUniform4f(GL33C.glGetUniformLocation(decayProgram, "fadeColor"), 0, 0, 2f / 255f, 0);
             GL33C.glBlendEquation(GL33C.GL_FUNC_REVERSE_SUBTRACT); GL33C.glBlendFunc(GL33C.GL_ONE,GL33C.GL_ONE); GL33C.glEnable(GL33C.GL_BLEND);
-            for (int layer=0;layer<2;layer++) {
-                GL33C.glFramebufferTextureLayer(GL33C.GL_FRAMEBUFFER,GL33C.GL_COLOR_ATTACHMENT0,texture,0,layer);
+            for (int side=0;side<sides(texture);side++) {
+                GL33C.glFramebufferTextureLayer(GL33C.GL_FRAMEBUFFER,GL33C.GL_COLOR_ATTACHMENT0,texture,0,layer(texture,MASK,side));
                 GL33C.glDrawArrays(GL33C.GL_TRIANGLES,0,3);
             }
         });
@@ -199,8 +208,8 @@ public final class SurfaceCanvasStamper {
             GL33C.glUniform4f(GL33C.glGetUniformLocation(decayProgram, "fadeColor"), remaining, remaining, remaining, remaining);
             GL33C.glBlendFunc(GL33C.GL_ZERO, GL33C.GL_SRC_COLOR);
             GL33C.glEnable(GL33C.GL_BLEND);
-            for (int layer = 6; layer < 8; layer++) {
-                GL33C.glFramebufferTextureLayer(GL33C.GL_FRAMEBUFFER, GL33C.GL_COLOR_ATTACHMENT0, texture, 0, layer);
+            for (int side = 0; side < sides(texture); side++) {
+                GL33C.glFramebufferTextureLayer(GL33C.GL_FRAMEBUFFER, GL33C.GL_COLOR_ATTACHMENT0, texture, 0, layer(texture, WET, side));
                 GL33C.glDrawArrays(GL33C.GL_TRIANGLES, 0, 3);
             }
         });

@@ -21,11 +21,26 @@ public final class SurfaceCanvasBindings {
     }
 
     public static void bind(UUID entity, String model, String materialName, int unit, int samplerLocation, int flagsLocation) {
+        bind(entity, model, materialName, unit, samplerLocation, flagsLocation, null);
+    }
+
+    public static void bind(UUID entity, String model, String materialName, int samplerLocation, int flagsLocation,
+                            SurfaceDecalUniforms decals) {
+        bind(entity, model, materialName, TOON_TEXTURE_UNIT, samplerLocation, flagsLocation, decals);
+    }
+
+    /** Binds the material's canvas and, when the program declares them, uploads its wound and bandage decals. */
+    public static void bind(UUID entity, String model, String materialName, int unit, int samplerLocation, int flagsLocation,
+                            SurfaceDecalUniforms decals) {
         int active = GL33C.glGetInteger(GL33C.GL_ACTIVE_TEXTURE);
         SurfaceCanvasClient.bind(entity, model, materialName, unit);
         if (GL33C.glGetInteger(GL33C.GL_CURRENT_PROGRAM) != 0) {
             if (samplerLocation >= 0) GL33C.glUniform1i(samplerLocation, unit);
-            if (flagsLocation >= 0) GL33C.glUniform1i(flagsLocation, SurfaceCanvasClient.flags(entity, model, materialName));
+            int flags = SurfaceCanvasClient.shaderFlags(entity, model, materialName);
+            // A program bound without its decal uniforms would draw the previous material's decals: skip them.
+            if (decals == null || !decals.present()) flags &= ~4;
+            if (flagsLocation >= 0) GL33C.glUniform1i(flagsLocation, flags);
+            if (decals != null) decals.upload((flags & 4) != 0 ? SurfaceCanvasClient.decals(entity, model, materialName) : null);
         }
         GL33C.glActiveTexture(active);
     }

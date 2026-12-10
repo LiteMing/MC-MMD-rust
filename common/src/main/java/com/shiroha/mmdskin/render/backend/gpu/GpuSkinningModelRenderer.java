@@ -585,7 +585,8 @@ final class GpuSkinningModelRenderer {
             SubMeshDrawHelper.MaterialBinder binder = (id, alpha) -> {
                 irisMaterial.bindMaterial(target.mats[id], alpha);
                 SurfaceCanvasBindings.bind(SurfaceCanvasClient.owner(entity), target.surfaceModelId(), target.mats[id].name,
-                        irisMaterial.canvasTextureUnit(), irisMaterial.canvasSamplerLocation(), irisMaterial.canvasFlagsLocation());
+                        irisMaterial.canvasTextureUnit(), irisMaterial.canvasSamplerLocation(), irisMaterial.canvasFlagsLocation(),
+                        irisMaterial.decalUniforms());
             };
             SubMeshDrawHelper.drawFaceLayers(target.mats, target.subMeshDataBuf, target.subMeshCount,
                     target.indexElementSize, target.indexType, textures, target::effectiveMaterialAlpha, binder, null, binder);

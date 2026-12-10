@@ -51,6 +51,7 @@ public final class IrisEntityMaterial {
     private boolean unitsResolved, atlasBound, toonBound, referenceBound, waterBound;
     private int boundToonTexture;
     private int canvasSampler, canvasFlags;
+    private SurfaceDecalUniforms decals;
     private java.util.UUID canvasEntity;
     private String canvasModel;
 
@@ -88,6 +89,7 @@ public final class IrisEntityMaterial {
         hasMesh = location("HasRainMesh");
         canvasSampler = location("mmdSurfaceCanvas");
         canvasFlags = location("mmdSurfaceCanvasFlags");
+        decals = new SurfaceDecalUniforms(program);
         weatherMasks = new SurfaceWeatherMaskUniforms(program);
         cutouts = new SurfaceCutoutUniforms(program);
         noRain = location("MaterialNoRain");
@@ -314,6 +316,7 @@ public final class IrisEntityMaterial {
     public int canvasTextureUnit() { return textureUnits[7]; }
     public int canvasSamplerLocation() { return canvasSampler; }
     public int canvasFlagsLocation() { return canvasFlags; }
+    public SurfaceDecalUniforms decalUniforms() { return decals; }
 
     public void end() {
         cutouts.clear();

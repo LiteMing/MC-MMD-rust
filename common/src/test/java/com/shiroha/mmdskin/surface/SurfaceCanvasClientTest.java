@@ -119,9 +119,41 @@ class SurfaceCanvasClientTest {
         assertEquals(1, SurfaceCanvasClient.flags(other, "m", "eyes"), "wildcard content other than dirt still reaches facial materials");
     }
 
-    @Test void dirtOnlyCanvasesUseTwoLayersAndEverythingElseAllEight() {
+    /** Groups: mask, paint, wet film. Decals take no layers (the material shaders draw them). */
+    @Test void layersFollowContentGroupsAndTheMirrorLayout() {
+        assertEquals(0, SurfaceCanvasClient.layersFor(4), "decals alone need no canvas");
         assertEquals(2, SurfaceCanvasClient.layersFor(1));
-        for (int flags : new int[]{2, 3, 4, 5, 8, 9, 15}) assertEquals(8, SurfaceCanvasClient.layersFor(flags), "flags " + flags);
+        assertEquals(2, SurfaceCanvasClient.layersFor(1 | 4));
+        for (int flags : new int[]{2, 3, 8, 9, 15}) assertEquals(6, SurfaceCanvasClient.layersFor(flags), "flags " + flags);
+        assertEquals(1, SurfaceCanvasClient.layersFor(1, false), "one layer per group without shared mirrored UVs");
+        assertEquals(3, SurfaceCanvasClient.layersFor(15, false));
+    }
+
+    /** Only materials whose UV regions both body halves share keep a layer per half. */
+    @Test void mirroredUvMaterialsAreDetectedFromRestAndUv() {
+        // Two quads per material: left (x = -1) and right (x = +1) halves. "sleeve" maps both to the same UVs,
+        // "coat" gives each half its own UV region.
+        float[] rest = new float[16 * 3];
+        float[] uv = new float[16 * 2];
+        float[][] quad = {{0, 0}, {.4f, 0}, {.4f, .4f}, {0, .4f}};
+        int v = 0;
+        for (int m = 0; m < 2; m++) for (int side = 0; side < 2; side++) for (float[] corner : quad) {
+            rest[v * 3] = side == 0 ? -1 : 1; rest[v * 3 + 1] = corner[1] * 5; rest[v * 3 + 2] = corner[0] * 5;
+            float shift = m == 1 && side == 1 ? .5f : 0;
+            uv[v * 2] = corner[0] + shift; uv[v * 2 + 1] = corner[1] + shift;
+            v++;
+        }
+        int[] indices = new int[24];
+        for (int q = 0; q < 4; q++) {
+            int b = q * 4, i = q * 6;
+            indices[i] = b; indices[i + 1] = b + 1; indices[i + 2] = b + 2; indices[i + 3] = b; indices[i + 4] = b + 2; indices[i + 5] = b + 3;
+        }
+        ModelMaterial sleeve = new ModelMaterial(); sleeve.name = "sleeve";
+        ModelMaterial coat = new ModelMaterial(); coat.name = "coat";
+        var spans = java.util.List.of(new com.shiroha.mmdskin.render.material.SubMeshSpan(0, 0, 12),
+                new com.shiroha.mmdskin.render.material.SubMeshSpan(1, 12, 12));
+        var shared = SurfaceCanvasClient.sharedUvMaterials(rest, uv, indices, spans, new ModelMaterial[]{sleeve, coat});
+        assertEquals(java.util.Set.of("sleeve"), shared);
     }
 
     @Test void onlyWholeBodyDirtGetsTheSmallCanvas() {
@@ -148,7 +180,7 @@ class SurfaceCanvasClientTest {
         CompoundTag erase = stroke("coat"); erase.putInt("c", 1 | 2 | 16); erase.putInt("op", 4);
         SurfaceCanvasClient.receiveStroke(entity, "m", erase);
         assertEquals(3, SurfaceCanvasClient.flags(entity, "m", "coat"));
-        assertEquals(8, SurfaceCanvasClient.layersFor(SurfaceCanvasClient.flags(entity, "m", "coat")));
+        assertEquals(6, SurfaceCanvasClient.layersFor(SurfaceCanvasClient.flags(entity, "m", "coat")));
     }
 
     @Test void statsCountNoTexturesBeforeAnyDraw() {

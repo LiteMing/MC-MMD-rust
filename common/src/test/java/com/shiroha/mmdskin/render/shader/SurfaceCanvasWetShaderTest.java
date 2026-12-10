@@ -37,8 +37,8 @@ class SurfaceCanvasWetShaderTest {
             glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, indices);
             glBufferData(GL_ELEMENT_ARRAY_BUFFER, new int[]{0, 1, 2}, GL_STATIC_DRAW);
             glBindTexture(GL_TEXTURE_2D_ARRAY, texture);
-            glTexImage3D(GL_TEXTURE_2D_ARRAY, 0, GL_RGBA8, 512, 512, 8, 0, GL_RGBA, GL_UNSIGNED_BYTE, 0L);
-            SurfaceCanvasStamper.clearLayers(texture, 0, 8);
+            glTexImage3D(GL_TEXTURE_2D_ARRAY, 0, GL_RGBA8, 512, 512, 6, 0, GL_RGBA, GL_UNSIGNED_BYTE, 0L);
+            SurfaceCanvasStamper.clearLayers(texture, 0, 6);
 
             ModelMaterial material = new ModelMaterial();
             material.name = "coat";
@@ -61,12 +61,13 @@ class SurfaceCanvasWetShaderTest {
             stroke.putDouble("s", .56);
             SurfaceCanvasStamper.stamp(texture, "coat", materials, spans, rest, uv, indices, GL_UNSIGNED_INT, 4, stroke, false);
             int pigment = alpha(texture, 3);
-            int wet = alpha(texture, 7);
+            // Unregistered canvases keep the split layout: wet film group 2, side 1 (rest x > 0) is layer 5.
+            int wet = alpha(texture, 5);
             assertTrue(pigment > 0);
             assertTrue(wet > pigment);
             SurfaceCanvasStamper.decayWet(texture, .5f);
             assertEquals(pigment, alpha(texture, 3));
-            assertEquals(wet / 2f, alpha(texture, 7), 1);
+            assertEquals(wet / 2f, alpha(texture, 5), 1);
             assertEquals(GL_NO_ERROR, glGetError());
         } finally {
             if (window != 0) {

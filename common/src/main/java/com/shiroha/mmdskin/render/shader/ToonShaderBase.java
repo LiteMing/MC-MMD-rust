@@ -181,6 +181,7 @@ public abstract class ToonShaderBase {
         weatherMasks = new SurfaceWeatherMaskUniforms(mainProgram);
         surfaceCanvasSampler = GL46C.glGetUniformLocation(mainProgram, "mmdSurfaceCanvas");
         surfaceCanvasFlags = GL46C.glGetUniformLocation(mainProgram, "mmdSurfaceCanvasFlags");
+        surfaceDecals = new SurfaceDecalUniforms(mainProgram);
         if (surfaceCanvasSampler >= 0) GL46C.glUniform1i(surfaceCanvasSampler, SurfaceCanvasBindings.TOON_TEXTURE_UNIT);
         mainCutouts = new SurfaceCutoutUniforms(mainProgram, SurfaceCutoutUniforms.GRID_UNIT, SurfaceCutoutUniforms.TABLE_UNIT);
         outlineCutouts = new SurfaceCutoutUniforms(outlineProgram, SurfaceCutoutUniforms.GRID_UNIT, SurfaceCutoutUniforms.TABLE_UNIT);
@@ -270,6 +271,7 @@ public abstract class ToonShaderBase {
 
     private SurfaceWeatherMaskUniforms weatherMasks;
     private int surfaceCanvasSampler, surfaceCanvasFlags;
+    private SurfaceDecalUniforms surfaceDecals;
     private UUID canvasEntity;
     private String canvasModel;
     private SurfaceCutoutUniforms mainCutouts;
@@ -287,7 +289,7 @@ public abstract class ToonShaderBase {
     }
 
     public void bindMaterial(ModelMaterial material, float alpha) {
-        SurfaceCanvasBindings.bind(canvasEntity, canvasModel, material.name, surfaceCanvasSampler, surfaceCanvasFlags);
+        SurfaceCanvasBindings.bind(canvasEntity, canvasModel, material.name, surfaceCanvasSampler, surfaceCanvasFlags, surfaceDecals);
         weatherMasks.bind(material.materialIndex);
         mainCutouts.bind(material.name);
         GL46C.glUniform1i(faceShadingLocation, material.faceShading());
@@ -362,11 +364,11 @@ public abstract class ToonShaderBase {
 
     public void restoreSurfaceCanvas() { SurfaceCanvasBindings.restore(); }
     public void bindSurfaceCanvas(UUID entity, String model) {
-        SurfaceCanvasBindings.bind(entity, model, surfaceCanvasSampler, surfaceCanvasFlags);
+        SurfaceCanvasBindings.bind(entity, model, "*", surfaceCanvasSampler, surfaceCanvasFlags, surfaceDecals);
     }
 
     public void bindSurfaceCanvas(UUID entity, String model, String materialName) {
-        SurfaceCanvasBindings.bind(entity, model, materialName, surfaceCanvasSampler, surfaceCanvasFlags);
+        SurfaceCanvasBindings.bind(entity, model, materialName, surfaceCanvasSampler, surfaceCanvasFlags, surfaceDecals);
     }
 
     public void setFaceDecalPass() {

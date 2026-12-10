@@ -20,10 +20,14 @@ public final class SurfaceCanvasClient {
     private static final int SIZE = 512;
     /** A canvas holding only whole-body dirt: low-frequency bands, noise added in the shader. */
     private static final int DIRT_SIZE = 256;
-    /** Shader flag bits: 1 mask layers, 2 paint layers, 4 decal layers (wounds, bandages), 8 wet film. */
-    private static final int DECAL_FLAG = 4, WET_FLAG = 8;
-    /** Layers 0/1 hold the mask channels; paint, decals and wet film need layers 2-7 as well. */
-    private static final int MASK_LAYERS = 2, FULL_LAYERS = 8;
+    /**
+     * Shader flag bits: 1 mask layers, 2 paint layers, 4 decals (wounds, bandages; drawn by the material shaders
+     * from uniforms, no layers), 8 wet film, 16 single layout (each group is one layer; without it a group holds a
+     * layer per body half, the layout of every canvas before 0.9.50).
+     */
+    private static final int DECAL_FLAG = 4, WET_FLAG = 8, SINGLE_FLAG = 16;
+    /** The shaders draw at most this many decals per material, newest last. */
+    public static final int DECAL_LIMIT = 24;
     private static final int WET_LIFETIME = 80;
     private static final Map<ModelKey, CompoundTag> SNAPSHOTS = new HashMap<>();
     private static final Map<CanvasKey, Canvas> CANVASES = new HashMap<>();
@@ -31,6 +35,11 @@ public final class SurfaceCanvasClient {
     private static final Map<ModelKey, MaterialFlags> FLAGS = new HashMap<>();
     /** Facial-feature and hair materials of each model; whole-body dirt gives them no canvas. */
     private static final Map<String, Set<String>> FACIAL = new HashMap<>();
+    /**
+     * Materials of each model whose UV regions no two body halves share. Their canvases keep one layer per group:
+     * the split layout exists only because mirrored halves would otherwise stamp into the same texels.
+     */
+    private static final Map<String, Set<String>> SINGLE_LAYER = new HashMap<>();
     private static final ConcurrentLinkedQueue<Integer> pendingDeletes = new ConcurrentLinkedQueue<>();
     private static int emptyTexture;
     private static int previousTexture;
@@ -161,15 +170,171 @@ public final class SurfaceCanvasClient {
         CanvasKey key = new CanvasKey(new ModelKey(entity, model), material == null ? "" : material);
         CompoundTag snapshot = SNAPSHOTS.get(key.model);
         int flags = flags(key, snapshot);
-        if (flags == 0) return emptyTexture();
+        int content = flags & ~DECAL_FLAG;
+        if (content == 0) return emptyTexture();
         Canvas canvas = CANVASES.computeIfAbsent(key, ignored -> new Canvas());
-        canvas.flags = flags;
-        ensureTexture(canvas, sizeFor(key, flags));
+        canvas.flags = content;
+        ensureTexture(canvas, sizeFor(key, content), split(key.model.model, key.material));
         return canvas.texture;
     }
 
-    /** Layers a canvas needs for its content flags. Whole-body dirt alone needs only the two mask layers. */
-    public static int layersFor(int flags) { return (flags & ~1) == 0 ? MASK_LAYERS : FULL_LAYERS; }
+    /** Layer groups a canvas needs: none for decals alone, the mask group for mask content alone, else all three. */
+    public static int groupsFor(int flags) {
+        int content = flags & ~DECAL_FLAG;
+        return content == 0 ? 0 : (content & ~1) == 0 ? 1 : SurfaceCanvasStamper.GROUPS;
+    }
+    public static int layersFor(int flags, boolean split) { return SurfaceCanvasStamper.layers(groupsFor(flags), split); }
+    public static int layersFor(int flags) { return layersFor(flags, true); }
+
+    /** Whether a material's canvas keeps a layer per body half. Unknown models and materials stay split. */
+    public static synchronized boolean split(String model, String material) {
+        Set<String> single = SINGLE_LAYER.get(model);
+        return single == null || !single.contains(material);
+    }
+
+    /** Whether the allocated canvas of a material uses the split layout; true when it has none. */
+    public static synchronized boolean split(UUID entity, String model, String material) {
+        Canvas canvas = CANVASES.get(new CanvasKey(new ModelKey(entity, model), material == null ? "" : material));
+        return canvas == null || canvas.texture == 0 || canvas.split;
+    }
+
+    /** Flags for the material shaders: content flags plus SINGLE_FLAG when the bound canvas is not split. */
+    public static synchronized int shaderFlags(UUID entity, String model, String material) {
+        int flags = flags(entity, model, material);
+        return flags != 0 && !split(entity, model, material) ? flags | SINGLE_FLAG : flags;
+    }
+
+    /** Packed wound and bandage decals for one material: three vec4 per decal (see SurfaceDecalUniforms). */
+    public record Decals(int count, float[] center, float[] shape, float[] color) {
+        public static final Decals EMPTY = new Decals(0, new float[0], new float[0], new float[0]);
+    }
+
+    public static synchronized Decals decals(UUID entity, String model, String material) {
+        if (entity == null) return Decals.EMPTY;
+        ModelKey key = new ModelKey(entity, model);
+        CompoundTag snapshot = SNAPSHOTS.get(key);
+        if (snapshot == null) return Decals.EMPTY;
+        if (snapshotFlags(key, snapshot, material == null ? "" : material) == 0) return Decals.EMPTY;
+        return FLAGS.get(key).decals(material == null ? "" : material);
+    }
+
+    /** Packs one decal tag: center xyz + style and seed, inverse radii + jaggedness, colour + opacity. */
+    static void packDecal(CompoundTag tag, float[] center, float[] shape, float[] color, int i) {
+        int style = Math.max(0, Math.min(15, tag.getInt("style")));
+        int seed = Math.floorMod(tag.getInt("seed"), 1 << 19);
+        center[i * 4] = (float) tag.getDouble("x"); center[i * 4 + 1] = (float) tag.getDouble("y");
+        center[i * 4 + 2] = (float) tag.getDouble("z"); center[i * 4 + 3] = style + 16f * seed;
+        shape[i * 4] = 1f / (float) Math.max(tag.getDouble("rx"), 1e-4); shape[i * 4 + 1] = 1f / (float) Math.max(tag.getDouble("ry"), 1e-4);
+        shape[i * 4 + 2] = 1f / (float) Math.max(tag.getDouble("rz"), 1e-4); shape[i * 4 + 3] = (float) Math.max(0, tag.getDouble("jagged"));
+        int rgb = tag.getInt("rgb");
+        color[i * 4] = ((rgb >> 16) & 255) / 255f; color[i * 4 + 1] = ((rgb >> 8) & 255) / 255f; color[i * 4 + 2] = (rgb & 255) / 255f;
+        color[i * 4 + 3] = (float) (tag.contains("opacity") ? Math.max(0, Math.min(1, tag.getDouble("opacity"))) : 1);
+    }
+
+    /**
+     * Materials whose UV regions both body halves share (mirrored halves), from rest positions (x, y, z per vertex),
+     * UVs (u, v per vertex) and triangle indices. A UV cell is marked by the side (rest x beyond +-0.08) of each
+     * triangle touching it at a vertex or its centroid; a material is shared when enough cells carry both sides.
+     */
+    public static Set<String> sharedUvMaterials(float[] rest, float[] uv, int[] indices, List<SubMeshSpan> spans,
+                                                ModelMaterial[] materials) {
+        final int n = 128;
+        Map<String, byte[]> cells = new HashMap<>();
+        int vertices = Math.min(rest.length / 3, uv.length / 2);
+        for (SubMeshSpan span : spans) {
+            int m = span.materialIndex();
+            if (m < 0 || m >= materials.length || materials[m] == null || materials[m].name == null) continue;
+            byte[] grid = cells.computeIfAbsent(materials[m].name, ignored -> new byte[n * n]);
+            int end = Math.min(indices.length, span.beginIndex() + span.indexCount());
+            for (int t = span.beginIndex(); t + 2 < end; t += 3) {
+                int a = indices[t], b = indices[t + 1], c = indices[t + 2];
+                if (a < 0 || b < 0 || c < 0 || a >= vertices || b >= vertices || c >= vertices) continue;
+                float x = (rest[a * 3] + rest[b * 3] + rest[c * 3]) / 3f;
+                int bit = x > 0.08f ? 2 : x < -0.08f ? 1 : 0;
+                if (bit == 0) continue;
+                mark(grid, n, uv[a * 2], uv[a * 2 + 1], bit);
+                mark(grid, n, uv[b * 2], uv[b * 2 + 1], bit);
+                mark(grid, n, uv[c * 2], uv[c * 2 + 1], bit);
+                mark(grid, n, (uv[a * 2] + uv[b * 2] + uv[c * 2]) / 3f, (uv[a * 2 + 1] + uv[b * 2 + 1] + uv[c * 2 + 1]) / 3f, bit);
+            }
+        }
+        java.util.HashSet<String> shared = new java.util.HashSet<>();
+        cells.forEach((name, grid) -> {
+            int marked = 0, both = 0;
+            for (byte cell : grid) { if (cell != 0) marked++; if (cell == 3) both++; }
+            if (both >= Math.max(4, marked * 0.02)) shared.add(name);
+        });
+        return shared;
+    }
+
+    private static void mark(byte[] grid, int n, float u, float v, int bit) {
+        if (!Float.isFinite(u) || !Float.isFinite(v)) return;
+        int x = Math.min(n - 1, (int) ((u - Math.floor(u)) * n)), y = Math.min(n - 1, (int) ((v - Math.floor(v)) * n));
+        grid[y * n + x] |= (byte) bit;
+    }
+
+    /** Reads the model's rest positions, UVs and indices once and records which materials need no split layout. */
+    private static void detectMirrors(String model, int restVbo, int uvVbo, int indexVbo, int indexElementSize,
+                                      List<SubMeshSpan> spans, ModelMaterial[] materials) {
+        if (SINGLE_LAYER.containsKey(model)) return;
+        Set<String> single = Set.of();
+        try {
+            float[] rest = readFloats(restVbo), uv = readFloats(uvVbo);
+            int[] indices = readIndices(indexVbo, indexElementSize);
+            if (rest != null && uv != null && indices != null) {
+                Set<String> shared = sharedUvMaterials(rest, uv, indices, spans, materials);
+                java.util.HashSet<String> names = new java.util.HashSet<>();
+                for (ModelMaterial mat : materials)
+                    if (mat != null && mat.name != null && !mat.name.isEmpty() && !shared.contains(mat.name)) names.add(mat.name);
+                single = Set.copyOf(names);
+            }
+        } catch (RuntimeException error) {
+            single = Set.of();
+        }
+        SINGLE_LAYER.put(model, single);
+    }
+
+    private static float[] readFloats(int buffer) {
+        if (buffer == 0) return null;
+        int previous = GL33C.glGetInteger(GL33C.GL_COPY_READ_BUFFER);
+        GL33C.glBindBuffer(GL33C.GL_COPY_READ_BUFFER, buffer);
+        java.nio.FloatBuffer data = null;
+        try {
+            int bytes = GL33C.glGetBufferParameteri(GL33C.GL_COPY_READ_BUFFER, GL33C.GL_BUFFER_SIZE);
+            if (bytes <= 0 || bytes > 64 * 1024 * 1024) return null;
+            data = MemoryUtil.memAllocFloat(bytes / 4);
+            GL33C.glGetBufferSubData(GL33C.GL_COPY_READ_BUFFER, 0, data);
+            float[] out = new float[bytes / 4];
+            data.get(0, out);
+            return out;
+        } finally {
+            if (data != null) MemoryUtil.memFree(data);
+            GL33C.glBindBuffer(GL33C.GL_COPY_READ_BUFFER, previous);
+        }
+    }
+
+    private static int[] readIndices(int buffer, int size) {
+        if (buffer == 0 || (size != 1 && size != 2 && size != 4)) return null;
+        int previous = GL33C.glGetInteger(GL33C.GL_COPY_READ_BUFFER);
+        GL33C.glBindBuffer(GL33C.GL_COPY_READ_BUFFER, buffer);
+        java.nio.ByteBuffer data = null;
+        try {
+            int bytes = GL33C.glGetBufferParameteri(GL33C.GL_COPY_READ_BUFFER, GL33C.GL_BUFFER_SIZE);
+            if (bytes <= 0 || bytes > 64 * 1024 * 1024) return null;
+            data = MemoryUtil.memAlloc(bytes);
+            GL33C.glGetBufferSubData(GL33C.GL_COPY_READ_BUFFER, 0, data);
+            int[] out = new int[bytes / size];
+            for (int i = 0; i < out.length; i++) out[i] = switch (size) {
+                case 1 -> Byte.toUnsignedInt(data.get(i));
+                case 2 -> Short.toUnsignedInt(data.getShort(i * 2));
+                default -> data.getInt(i * 4);
+            };
+            return out;
+        } finally {
+            if (data != null) MemoryUtil.memFree(data);
+            GL33C.glBindBuffer(GL33C.GL_COPY_READ_BUFFER, previous);
+        }
+    }
 
     /** Records which materials of a model are facial features or hair. Called on every flush, before allocation. */
     public static synchronized void useMaterials(String model, ModelMaterial[] materials) {
@@ -190,7 +355,7 @@ public final class SurfaceCanvasClient {
     private static int sizeFor(CanvasKey key, int flags) {
         MaterialFlags cached = FLAGS.get(key.model);
         if (cached == null) return SIZE;
-        return sizeFor(flags, cached.wildcardDirtOnly(), cached.byMaterial().getOrDefault(key.material, 0) != 0);
+        return sizeFor(flags, cached.wildcardDirtOnly(), (cached.byMaterial().getOrDefault(key.material, 0) & ~DECAL_FLAG) != 0);
     }
 
     public record CanvasStats(int canvases, long bytes) {}
@@ -271,28 +436,32 @@ public final class SurfaceCanvasClient {
         CompoundTag snapshot = SNAPSHOTS.get(modelKey);
         if (subMeshes == null || materials == null) return;
         useMaterials(model, materials);
+        detectMirrors(model, restPosVbo, uv0Vbo, indexVbo, indexElementSize, subMeshes, materials);
         for (ModelMaterial mat : materials) {
             if (mat == null || mat.name == null || mat.name.isEmpty()) continue;
             CanvasKey key = new CanvasKey(modelKey, mat.name);
-            int matFlags = flags(key, snapshot);
+            // Decals need no canvas: the material shaders draw them from uniforms.
+            int matFlags = flags(key, snapshot) & ~DECAL_FLAG;
             if (matFlags == 0) {
                 // Release textures whose content was cleared or never shows here (facial features under body dirt).
                 Canvas idle = CANVASES.get(key);
                 if (idle != null && idle.texture != 0) {
-                    queueDelete(idle.texture); idle.texture = 0; idle.layers = 0; idle.size = 0; idle.flags = 0; idle.dirty = true;
+                    queueDelete(idle.texture); idle.texture = 0; idle.layers = 0; idle.groups = 0; idle.size = 0; idle.flags = 0; idle.dirty = true;
                 }
                 continue;
             }
             Canvas canvas = CANVASES.computeIfAbsent(key, ignored -> new Canvas());
             canvas.flags = matFlags;
-            ensureTexture(canvas, sizeFor(key, matFlags));
+            ensureTexture(canvas, sizeFor(key, matFlags), split(model, mat.name));
         }
         for (var entry : CANVASES.entrySet()) {
             CanvasKey key = entry.getKey(); Canvas canvas = entry.getValue();
             if (!key.model.equals(modelKey) || "*".equals(key.material) || canvas.texture == 0 || canvas.flags == 0) continue;
-            boolean full = canvas.layers >= FULL_LAYERS;
+            boolean full = canvas.groups >= SurfaceCanvasStamper.GROUPS;
             if (canvas.dirty) {
-                SurfaceCanvasStamper.clearLayers(canvas.texture, 0, full ? 6 : MASK_LAYERS);
+                // The wet film is transient and not in the snapshot: keep it across a rebuild.
+                SurfaceCanvasStamper.clearGroup(canvas.texture, SurfaceCanvasStamper.MASK);
+                if (full) SurfaceCanvasStamper.clearGroup(canvas.texture, SurfaceCanvasStamper.PAINT);
                 if (snapshot != null) {
                     SurfaceCanvasStamper.stampBands(canvas.texture, key.material, materials, subMeshes,
                             restPosVbo, uv0Vbo, indexVbo, indexType, indexElementSize, snapshot);
@@ -303,28 +472,17 @@ public final class SurfaceCanvasClient {
                         SurfaceCanvasStamper.stamp(canvas.texture, key.material,
                                 materials, subMeshes, restPosVbo, uv0Vbo, indexVbo, indexType, indexElementSize, st, false);
                     }
-                    if (full) SurfaceCanvasStamper.stampDecals(canvas.texture, key.material, materials, subMeshes,
-                            restPosVbo, uv0Vbo, indexVbo, indexType, indexElementSize, snapshot.getList("decals", 10));
                 }
                 canvas.dirty = false; canvas.decalsDirty = false; canvas.pending.clear(); canvas.clearMask = 0;
             } else {
                 if (canvas.clearMask != 0) {
-                    if (!full) SurfaceCanvasStamper.clearChannels(canvas.texture, canvas.clearMask & 15);
-                    else if ((canvas.clearMask & 32) != 0) SurfaceCanvasStamper.clearLayers(canvas.texture, 4, 2);
-                    else SurfaceCanvasStamper.clearChannels(canvas.texture, canvas.clearMask);
+                    SurfaceCanvasStamper.clearChannels(canvas.texture, full ? canvas.clearMask & ~32 : canvas.clearMask & 15);
                     canvas.clearMask = 0;
                 }
                 for (CompoundTag stroke : canvas.pending) SurfaceCanvasStamper.stamp(canvas.texture, key.material,
                         materials, subMeshes, restPosVbo, uv0Vbo, indexVbo, indexType, indexElementSize, stroke, false);
                 canvas.pending.clear();
-                if (canvas.decalsDirty) {
-                    if (full) {
-                        SurfaceCanvasStamper.clearLayers(canvas.texture, 4, 2);
-                        SurfaceCanvasStamper.stampDecals(canvas.texture, key.material, materials, subMeshes,
-                                restPosVbo, uv0Vbo, indexVbo, indexType, indexElementSize, snapshot.getList("decals", 10));
-                    }
-                    canvas.decalsDirty = false;
-                }
+                canvas.decalsDirty = false;
             }
             if (canvas.heatActive && (canvas.heatTick == Long.MIN_VALUE || gameTick - canvas.heatTick >= 2)) {
                 SurfaceCanvasStamper.decayHeat(canvas.texture);
@@ -335,7 +493,7 @@ public final class SurfaceCanvasClient {
             }
             if (full && canvas.wet && gameTick - canvas.wetTick >= 2) {
                 if (gameTick - canvas.wetAt >= WET_LIFETIME) {
-                    SurfaceCanvasStamper.clearLayers(canvas.texture, 6, 2);
+                    SurfaceCanvasStamper.clearGroup(canvas.texture, SurfaceCanvasStamper.WET);
                     canvas.wet = false;
                 } else SurfaceCanvasStamper.decayWet(canvas.texture, (float) Math.pow(.91, (gameTick - canvas.wetTick) / 2.0));
                 canvas.wetTick = gameTick;
@@ -362,6 +520,7 @@ public final class SurfaceCanvasClient {
         FLAGS.clear();
         CANVASES.clear();
         FACIAL.clear();
+        SINGLE_LAYER.clear();
     }
 
     private static void removeCanvases(ModelKey key) {
@@ -390,11 +549,26 @@ public final class SurfaceCanvasClient {
      * Mask (1), paint (2) and decal (4) presence per stored material; "*" entries apply to every material,
      * except that whole-body dirt alone skips facial features, which surface_canvas.glsl never dirties.
      */
-    private record MaterialFlags(Map<String, Integer> byMaterial, int wildcard, boolean wildcardDirtOnly, int any) {
+    private record MaterialFlags(Map<String, Integer> byMaterial, int wildcard, boolean wildcardDirtOnly, int any,
+                                 Map<String, List<CompoundTag>> decalTags, Map<String, Decals> packed) {
         int get(String material, boolean facial) {
             if ("*".equals(material)) return any;
             int own = byMaterial.getOrDefault(material, 0);
             return facial && wildcardDirtOnly ? own : own | wildcard;
+        }
+
+        /** The material's own decals plus "*" ones, in snapshot order, at most DECAL_LIMIT; "*" asks for all. */
+        Decals decals(String material) {
+            return packed.computeIfAbsent(material, name -> {
+                java.util.ArrayList<CompoundTag> rows = new java.util.ArrayList<>();
+                decalTags.forEach((stored, tags) -> { if (matches(name, stored)) rows.addAll(tags); });
+                rows.sort(java.util.Comparator.comparingInt(tag -> tag.getInt("#")));
+                int n = Math.min(DECAL_LIMIT, rows.size());
+                if (n == 0) return Decals.EMPTY;
+                float[] center = new float[n * 4], shape = new float[n * 4], color = new float[n * 4];
+                for (int i = 0; i < n; i++) packDecal(rows.get(i), center, shape, color, i);
+                return new Decals(n, center, shape, color);
+            });
         }
 
         static MaterialFlags scan(CompoundTag snapshot) {
@@ -425,15 +599,19 @@ public final class SurfaceCanvasClient {
                 add.accept(stroke.getString("m"), ((channel & 16) != 0 ? 2 : 0) | ((channel & ~16) != 0 || channel == 0 ? 1 : 0));
             }
             ListTag decals = snapshot.getList("decals", 10);
-            // Decals live on their own layers; surface_canvas.glsl only samples them under flag 4.
+            // Decals take no layers; flag 4 marks that the material shaders draw decals for this material.
+            Map<String, List<CompoundTag>> decalTags = new HashMap<>();
             for (int i = 0; i < decals.size(); i++) {
-                String material = decals.getCompound(i).getString("m");
+                CompoundTag tag = decals.getCompound(i).copy();
+                tag.putInt("#", i);
+                String material = tag.getString("m");
                 if ("*".equals(material)) dirtOnly[0] = false;
                 add.accept(material, DECAL_FLAG);
+                if (tag.getInt("style") > 0) decalTags.computeIfAbsent(material, ignored -> new java.util.ArrayList<>()).add(tag);
             }
             int any = shared[0];
             for (int bits : byMaterial.values()) any |= bits;
-            return new MaterialFlags(Map.copyOf(byMaterial), shared[0], dirtOnly[0], any);
+            return new MaterialFlags(Map.copyOf(byMaterial), shared[0], dirtOnly[0], any, decalTags, new HashMap<>());
         }
     }
 
@@ -461,20 +639,30 @@ public final class SurfaceCanvasClient {
         snapshot.put("strokes", remaining);
     }
 
-    /** Allocates, or grows in layers or size, before anything stamps into layers or texels the texture lacks. */
-    private static void ensureTexture(Canvas canvas, int size) {
-        int needed = Math.max(canvas.layers, layersFor(canvas.flags | (canvas.hasWet() ? WET_FLAG : 0)));
+    /**
+     * Allocates, or grows in groups or size, before anything stamps into layers or texels the texture lacks. A change
+     * of layout (split or single) reallocates too; the next flush rebuilds the content from the snapshot.
+     */
+    private static void ensureTexture(Canvas canvas, int size, boolean split) {
+        int groups = Math.max(canvas.groups, groupsFor(canvas.flags | (canvas.hasWet() ? WET_FLAG : 0)));
+        if (groups == 0) return;
         int edge = Math.max(canvas.size, canvas.hasWet() ? SIZE : size);
-        if (canvas.texture != 0 && canvas.layers >= needed && canvas.size >= edge) return;
+        if (canvas.texture != 0 && canvas.groups >= groups && canvas.size >= edge && canvas.split == split) return;
         queueDelete(canvas.texture);
-        canvas.texture = allocate(edge, edge, needed);
-        SurfaceCanvasStamper.registerSize(canvas.texture, edge);
-        canvas.layers = needed;
+        int layers = SurfaceCanvasStamper.layers(groups, split);
+        canvas.texture = allocate(edge, edge, layers);
+        SurfaceCanvasStamper.registerLayout(canvas.texture, edge, split);
+        canvas.layers = layers;
+        canvas.groups = groups;
+        canvas.split = split;
         canvas.size = edge;
         canvas.dirty = true;
     }
 
-    private static int emptyTexture() { if (emptyTexture == 0) emptyTexture = allocate(1, 1, FULL_LAYERS); return emptyTexture; }
+    private static int emptyTexture() {
+        if (emptyTexture == 0) emptyTexture = allocate(1, 1, SurfaceCanvasStamper.layers(SurfaceCanvasStamper.GROUPS, true));
+        return emptyTexture;
+    }
     private static int allocate(int width, int height, int layers) {
         int active = GL33C.glGetInteger(GL33C.GL_ACTIVE_TEXTURE);
         int texture = GL33C.glGenTextures();
@@ -499,7 +687,7 @@ public final class SurfaceCanvasClient {
     private record CanvasKey(ModelKey model, String material) {}
     private record Heat(float x, float y, float z, float radius, float strength) {}
     private static final class Canvas {
-        int texture, layers, size, flags, clearMask; boolean dirty = true, decalsDirty, heatActive; long heatTick;
+        int texture, layers, groups, size, flags, clearMask; boolean dirty = true, decalsDirty, heatActive, split = true; long heatTick;
         Heat heat; final java.util.ArrayList<CompoundTag> pending = new java.util.ArrayList<>();
         boolean wet;
         long wetAt, wetTick;

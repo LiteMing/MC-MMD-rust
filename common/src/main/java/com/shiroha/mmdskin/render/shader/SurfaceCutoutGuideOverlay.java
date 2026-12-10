@@ -60,7 +60,9 @@ public final class SurfaceCutoutGuideOverlay {
         int canvasMask(UUID owner, String material) {
             if (canvasChannels == 0 || owner == null || material == null) return 0;
             int flags = SurfaceCanvasClient.flags(owner, model, material);
-            return canvasChannels & (((flags & 1) != 0 ? 1 | 2 | 8 : 0) | ((flags & 2) != 0 ? 16 : 0));
+            int mask = canvasChannels & (((flags & 1) != 0 ? 1 | 2 | 8 : 0) | ((flags & 2) != 0 ? 16 : 0));
+            // 32 tells the shader the canvas keeps one layer per group (see surface_cutout_guide.frag.glsl).
+            return mask != 0 && !SurfaceCanvasClient.split(owner, model, material) ? mask | 32 : mask;
         }
 
         boolean matches(Entity candidate, String model) {

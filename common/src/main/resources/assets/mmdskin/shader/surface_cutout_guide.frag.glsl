@@ -34,17 +34,19 @@ int mmdGridGroup(vec3 rest) {
     return hole;
 }
 
-// Layers match surface_canvas.glsl: 0/1 mask RGBA (dirt, blood, heat, soot), 2/3 paint; the side is rest x.
+// Layers match surface_canvas.glsl: mask RGBA (dirt, blood, heat, soot) then paint, one layer per body half
+// (rest x) unless canvasMask has 32, the single layout of a material without shared mirrored UVs.
 bool canvasMarked(vec2 uv, vec3 rest) {
-    if (canvasMask == 0) return false;
+    if ((canvasMask & 27) == 0) return false;
     const float visible = 4.0 / 255.0;
+    bool single = (canvasMask & 32) != 0;
     float side = rest.x >= 0.0 ? 1.0 : 0.0;
     if ((canvasMask & 11) != 0) {
-        vec4 mask = texture(canvas, vec3(uv, side));
+        vec4 mask = texture(canvas, vec3(uv, single ? 0.0 : side));
         if (((canvasMask & 1) != 0 && mask.r >= visible) || ((canvasMask & 2) != 0 && mask.g >= visible)
                 || ((canvasMask & 8) != 0 && mask.a >= visible)) return true;
     }
-    return (canvasMask & 16) != 0 && texture(canvas, vec3(uv, 2.0 + side)).a >= visible;
+    return (canvasMask & 16) != 0 && texture(canvas, vec3(uv, single ? 1.0 : 2.0 + side)).a >= visible;
 }
 
 void main() {
