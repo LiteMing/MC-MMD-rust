@@ -24,10 +24,10 @@ class SurfaceCutoutGridTest {
         assertEquals(0, build.at(cell(build, 0, 0), cell(build, 0, 1), cell(build, 0, 2), 0));
         assertEquals(1, build.at(cell(build, 4, 0), cell(build, 1, 1), cell(build, 0, 2), 0));
         assertEquals(SurfaceCutoutGrid.NONE, build.at(cell(build, 2, 0), cell(build, .5f, 1), cell(build, 0, 2), 0));
-        assertEquals(4f, build.table()[16], 0);
-        assertEquals(.5f, build.table()[19], 0);
-        assertEquals(1 / .2f, build.table()[20], 1e-5);
-        assertEquals(0x332211, build.table()[24], 0);
+        assertEquals(4f, build.table()[24], 0);
+        assertEquals(.5f, build.table()[27], 0);
+        assertEquals(1 / .2f, build.table()[28], 1e-5);
+        assertEquals(0x332211, build.table()[32], 0);
     }
 
     @Test

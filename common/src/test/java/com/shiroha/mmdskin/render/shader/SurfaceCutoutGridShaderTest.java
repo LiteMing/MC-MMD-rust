@@ -182,4 +182,88 @@ class SurfaceCutoutGridShaderTest {
             glDeleteProgram(program);
         }
     }
+
+    private static final String EMBER = """
+            #version 330 core
+            #define MMD_CUTOUT_GRID
+            in vec3 rest;
+            out vec4 color;
+            /* MMD_SURFACE_NOISE */
+            /* MMD_SURFACE_CUTOUT */
+            void main() {
+                vec3 albedo = vec3(1.0);
+                if (mmdSurfaceCutout(rest, albedo)) discard;
+                color = vec4(mmdErosionEmission, 1.0);
+            }
+            """;
+
+    /** 0.9.52: an animated patch grows in the shader from the clock and its edge glows only while hot. */
+    @Test
+    void animatedPatchesGrowAndGlowFromTheClockWithoutANewPatchList() {
+        SurfaceCutoutGrid.clear();
+        double[] now = {1000};
+        com.shiroha.mmdskin.api.SurfaceCutoutApi.setClock(() -> now[0]);
+        int cut = ShaderCompiler.compileRenderProgram(VERTEX, SurfaceShaderSource.expand(FRAGMENT), "grow test");
+        int glow = ShaderCompiler.compileRenderProgram(VERTEX, SurfaceShaderSource.expand(EMBER), "ember test");
+        assertNotEquals(0, cut);
+        assertNotEquals(0, glow);
+        try {
+            var grid = new SurfaceCutoutUniforms(cut, SurfaceCutoutUniforms.GRID_UNIT, SurfaceCutoutUniforms.TABLE_UNIT);
+            var embers = new SurfaceCutoutUniforms(glow, SurfaceCutoutUniforms.GRID_UNIT, SurfaceCutoutUniforms.TABLE_UNIT);
+            var still = new Patch("m", "f", java.util.Set.of("cloth"), 0, 0, 0, 3, 3, 3, .5f, 0, .3f, 0x221100, 9);
+            var fire = still.animatedForTest(new com.shiroha.mmdskin.api.SurfaceCutoutApi.Animation(1000, 20, .2f, 10,
+                    0xef2e10, 0xffeb86, 1));
+            var list = List.of(fire);
+            // Hole radius at e = 0.5 is 3 * sqrt(.5) = 2.12 at full size, 0.42 at the start scale 0.2.
+            render(cut, grid, list);
+            assertEquals(0, pixel(0, 0), "the center is open from the start");
+            redraw(cut, grid, list);
+            assertEquals(255, pixel(1.4f, 0), "at the start the hole is still small");
+            now[0] = 1030;
+            redraw(cut, grid, list);
+            assertEquals(0, pixel(1.4f, 0), "the same patch list has grown to full size");
+            assertEquals(255, pixel(3.5f, 0), "and no further");
+            // Ember: hot while growing, cold after cooling.
+            now[0] = 1010;
+            int hot = maxRed(glow, embers, list);
+            now[0] = 1045;
+            int cold = maxRed(glow, embers, list);
+            assertTrue(hot > 60, "the growing edge glows (" + hot + ")");
+            assertEquals(0, cold, "a cooled edge emits nothing");
+            assertEquals(0, maxRed(glow, embers, List.of(still)), "a still patch never glows");
+            assertEquals(GL_NO_ERROR, glGetError());
+        } finally {
+            com.shiroha.mmdskin.api.SurfaceCutoutApi.setClock(null);
+            glUseProgram(0);
+            glDeleteProgram(cut);
+            glDeleteProgram(glow);
+        }
+    }
+
+    private static void redraw(int program, SurfaceCutoutUniforms cutouts, List<Patch> patches) {
+        glUseProgram(program);
+        cutouts.select(patches, "m");
+        cutouts.bind("cloth");
+        int vao = glGenVertexArrays(), vbo = glGenBuffers();
+        glBindVertexArray(vao);
+        glBindBuffer(GL_ARRAY_BUFFER, vbo);
+        glBufferData(GL_ARRAY_BUFFER, new float[]{-1, -1, 1, -1, 1, 1, -1, -1, 1, 1, -1, 1}, GL_STATIC_DRAW);
+        glVertexAttribPointer(0, 2, GL_FLOAT, false, 0, 0);
+        glEnableVertexAttribArray(0);
+        glClearColor(0, 0, 0, 1);
+        glClear(GL_COLOR_BUFFER_BIT);
+        glDrawArrays(GL_TRIANGLES, 0, 6);
+        glDeleteBuffers(vbo);
+        glDeleteVertexArrays(vao);
+    }
+
+    private static int maxRed(int program, SurfaceCutoutUniforms cutouts, List<Patch> patches) {
+        redraw(program, cutouts, patches);
+        var rgba = org.lwjgl.BufferUtils.createByteBuffer(SIZE * SIZE * 4);
+        glReadPixels(0, 0, SIZE, SIZE, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
+        int best = 0;
+        for (int i = 0; i < SIZE * SIZE; i++) best = Math.max(best, Byte.toUnsignedInt(rgba.get(i * 4)));
+        cutouts.clear();
+        return best;
+    }
 }

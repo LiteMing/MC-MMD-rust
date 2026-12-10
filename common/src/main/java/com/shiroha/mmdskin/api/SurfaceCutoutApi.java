@@ -6,6 +6,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.DoubleSupplier;
 import net.minecraft.world.entity.Entity;
 
 /**
@@ -21,14 +22,109 @@ public final class SurfaceCutoutApi {
     private SurfaceCutoutApi() {}
 
     /**
+     * Time-driven growth and edge glow, evaluated by the shaders so the patch list (and its index grid) stays the same
+     * while it plays. Radii scale from {@code growFrom} to 1 over {@code growTicks} from {@code start} (ease-out).
+     * The edge band glows between the two packed RGB24 colours with a flowing noise while growing and fades over
+     * {@code coolTicks} after; {@code glow} scales the emission (0 = colour only, no glow).
+     * Times are client game ticks including the partial tick.
+     */
+    public record Animation(double start, float growTicks, float growFrom, float coolTicks, int glowLow, int glowHigh, float glow) {
+        public float scaleAt(double now) {
+            if (!(growTicks > 0)) return 1;
+            double t = Math.max(0, Math.min(1, (now - start) / growTicks));
+            double ease = 1 - (1 - t) * (1 - t);
+            return (float) (growFrom + (1 - growFrom) * ease);
+        }
+        public float heatAt(double now) {
+            double age = now - start;
+            if (age < 0) return 1;
+            if (age < growTicks) return 1;
+            return coolTicks > 0 ? (float) Math.max(0, 1 - (age - growTicks) / coolTicks) : 0;
+        }
+        public boolean finishedAt(double now) { return now - start >= growTicks + Math.max(0, coolTicks); }
+    }
+
+    private static DoubleSupplier clock = SurfaceCutoutApi::clientTicks;
+    private static double timeBase = Double.NaN;
+
+    /** Client game time plus the partial tick; 0 without a client level. */
+    private static double clientTicks() {
+        try {
+            var mc = net.minecraft.client.Minecraft.getInstance();
+            if (mc == null || mc.level == null) return 0;
+            return mc.level.getGameTime() + mc.getFrameTime();
+        } catch (RuntimeException | LinkageError serverSide) {
+            return 0;
+        }
+    }
+
+    /** Replaces the animation clock, for tests and embedding; null restores the client clock. */
+    public static synchronized void setClock(DoubleSupplier ticks) {
+        clock = ticks == null ? SurfaceCutoutApi::clientTicks : ticks;
+        timeBase = Double.NaN;
+    }
+
+    public static synchronized double now() { return clock.getAsDouble(); }
+
+    /**
+     * Origin of the float time the shaders see: animation starts are uploaded relative to it so floats keep tick
+     * precision. Moves (and the caller must rebuild uploads) when the clock leaves +-4M ticks of it.
+     */
+    public static synchronized double timeBase() {
+        double now = now();
+        if (Double.isNaN(timeBase) || Math.abs(now - timeBase) > 4_000_000) timeBase = Math.floor(now);
+        return timeBase;
+    }
+
+    /**
+     * Starts growth and glow on an existing patch, from now. Returns false when no patch has this model and key.
+     * Calling it again restarts the animation; {@link #putMaterials} replaces the patch and drops it.
+     */
+    public static boolean animate(Entity entity, String model, String key, float growFrom, float growTicks,
+                                  float coolTicks, int glowLow, int glowHigh, float glow) {
+        if (entity == null || !validName(model) || !validName(key)
+                || !(growFrom > 0 && growFrom <= 1) || !(growTicks >= 0 && growTicks <= 1200)
+                || !(coolTicks >= 0 && coolTicks <= 1200) || !(glow >= 0 && glow <= 4)
+                || (glowLow & 0xff000000) != 0 || (glowHigh & 0xff000000) != 0) return false;
+        var animation = new Animation(now(), growTicks, growFrom, coolTicks, glowLow, glowHigh, glow);
+        synchronized (PATCHES) {
+            var current = PATCHES.get(entity);
+            if (current == null) return false;
+            var next = new ArrayList<Patch>(current.size());
+            boolean found = false;
+            for (var p : current) {
+                if (p.model().equals(model) && p.key().equals(key)) { next.add(p.animated(animation)); found = true; }
+                else next.add(p);
+            }
+            if (found) PATCHES.put(entity, List.copyOf(next));
+            return found;
+        }
+    }
+
+    /**
      * {@code nx, ny, nz} is the unit surface normal at the hit and {@code thickness} the half-thickness of the
      * cut along it. Thickness 0 cuts the whole ellipsoid, as patches did before 0.9.40.
      */
     public record Patch(String model, String key, Set<String> materials, float x, float y, float z,
                         float rx, float ry, float rz, float strength, float jagged,
-                        float edgeWidth, int edgeRgb, int seed, float nx, float ny, float nz, float thickness) {
+                        float edgeWidth, int edgeRgb, int seed, float nx, float ny, float nz, float thickness,
+                        Animation animation) {
         public Patch {
             materials = Set.copyOf(materials);
+        }
+
+        public Patch(String model, String key, Set<String> materials, float x, float y, float z,
+                     float rx, float ry, float rz, float strength, float jagged, float edgeWidth, int edgeRgb, int seed,
+                     float nx, float ny, float nz, float thickness) {
+            this(model, key, materials, x, y, z, rx, ry, rz, strength, jagged, edgeWidth, edgeRgb, seed, nx, ny, nz, thickness, null);
+        }
+
+        /** A copy with this animation; for tests and callers that build patch lists themselves. */
+        public Patch animatedForTest(Animation next) { return animated(next); }
+
+        Patch animated(Animation next) {
+            return new Patch(model, key, materials, x, y, z, rx, ry, rz, strength, jagged, edgeWidth, edgeRgb, seed,
+                    nx, ny, nz, thickness, next);
         }
 
         public Patch(String model, String key, Set<String> materials, float x, float y, float z,

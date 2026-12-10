@@ -23,7 +23,7 @@ final class SurfaceCutoutUniforms {
     private final int[] shapes = new int[LEGACY_LIMIT];
     private final int[] edges = new int[LEGACY_LIMIT];
     private final int[] planes = new int[LEGACY_LIMIT];
-    private final int onLocation, gridSampler, tableSampler, gridOrigin, gridInvCell, gridSize;
+    private final int onLocation, gridSampler, tableSampler, gridOrigin, gridInvCell, gridSize, gridTime;
     private int gridOn = -1, gridUnit = -1, tableUnit = -1;
     private List<SurfaceCutoutApi.Patch> patches = List.of();
     private String model;
@@ -54,6 +54,7 @@ final class SurfaceCutoutUniforms {
         gridOrigin = glGetUniformLocation(program, "mmdCutoutGridOrigin");
         gridInvCell = glGetUniformLocation(program, "mmdCutoutGridInvCell");
         gridSize = glGetUniformLocation(program, "mmdCutoutGridSize");
+        gridTime = glGetUniformLocation(program, "mmdCutoutTime");
         // Shader-pack programs get their units later from freeUnits(); both samplers are plain sampler2D, so the
         // default unit 0 never mixes sampler types in the meantime.
         if (gridUnit >= 0 && tableUnit >= 0) {
@@ -119,6 +120,8 @@ final class SurfaceCutoutUniforms {
                 glUniform3f(gridOrigin, grid.ox(), grid.oy(), grid.oz());
                 glUniform1f(gridInvCell, grid.invCell());
                 glUniform3i(gridSize, grid.nx(), grid.ny(), grid.nz());
+                // Animated patches grow and glow in the shader against this clock (ticks since the time base).
+                if (gridTime >= 0) glUniform1f(gridTime, (float) (SurfaceCutoutApi.now() - SurfaceCutoutApi.timeBase()));
                 setGrid(1);
                 setCount(0);
                 lastGrid = true;

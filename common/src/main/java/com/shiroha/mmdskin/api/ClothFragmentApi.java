@@ -89,8 +89,8 @@ public final class ClothFragmentApi {
             }
         }
     }
-    private record RestMesh(float[] positions, float[] uv, int[] indices, Map<Integer,ClothFragmentGeometry.Bounds[]> bounds) {}
-    private record Mesh(RestMesh rest, float[] posed) {
+    record RestMesh(float[] positions, float[] uv, int[] indices, Map<Integer,ClothFragmentGeometry.Bounds[]> bounds) {}
+    record Mesh(RestMesh rest, float[] posed) {
         ClothFragmentGeometry.Vertex vertex(int i) {
             return new ClothFragmentGeometry.Vertex(point(rest.positions, i), point(posed, i), rest.uv[2*i], rest.uv[2*i+1]);
         }
@@ -328,7 +328,8 @@ public final class ClothFragmentApi {
         return null;
     }
 
-    private static Mesh readMesh(NativeFunc api, PlayerBoneRenderFrame.SurfaceDraw draw) {
+    /** Rest mesh (cached per model instance) and this frame's posed positions, from the same world draw. */
+    static Mesh readMesh(NativeFunc api, PlayerBoneRenderFrame.SurfaceDraw draw) {
         long handle = draw.handle();
         int n = Math.toIntExact(api.GetVertexCount(handle)), count = Math.toIntExact(api.GetIndexCount(handle));
         int width = (int) api.GetIndexElementSize(handle);

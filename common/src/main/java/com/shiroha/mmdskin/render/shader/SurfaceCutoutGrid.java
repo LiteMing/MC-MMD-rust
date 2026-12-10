@@ -27,6 +27,10 @@ public final class SurfaceCutoutGrid {
     static final float MIN_CELL = .05f;
     /** Largest drop of the jagged noise term in {@code mmdCutoutEffective}. */
     static final float NOISE_REACH = .475f;
+    /** Floats per table row: center/strength, shape, edge, plane, animation (start, grow, from, cool), glow. */
+    static final int ROW = 24;
+    /** An animated edge band widens by up to this factor while it glows. */
+    static final float EMBER_WIDEN = 1.8f;
 
     /** CPU result: cell indices (x fastest, then y, then z), a three-texel table row per patch, and those patches. */
     record Build(float[] origin, float cell, int nx, int ny, int nz, short[] ids, float[] table, int count,
@@ -40,7 +44,7 @@ public final class SurfaceCutoutGrid {
     record Grid(int texture, int table, float ox, float oy, float oz, float invCell, int nx, int ny, int nz,
                 List<SurfaceCutoutApi.Patch> rows) {}
 
-    private record Entry(List<SurfaceCutoutApi.Patch> patches, Grid grid) {}
+    private record Entry(List<SurfaceCutoutApi.Patch> patches, Grid grid, double base) {}
 
     private static final Map<String, Entry> GRIDS = new LinkedHashMap<>(16, .75f, true);
     private static int maxRows = -1, maxWidth = -1;
@@ -75,7 +79,8 @@ public final class SurfaceCutoutGrid {
         float[] scores = new float[ids.length];
         Arrays.fill(ids, (short) NONE);
         Arrays.fill(scores, Float.MAX_VALUE);
-        float[] table = new float[active.size() * 16];
+        float base = (float) SurfaceCutoutApi.timeBase();
+        float[] table = new float[active.size() * ROW];
         for (int i = 0; i < active.size(); i++) {
             var p = active.get(i);
             float limitD = reach(p), s = (float) Math.sqrt(limitD);
@@ -96,9 +101,13 @@ public final class SurfaceCutoutGrid {
             }
             int seed = (p.seed() ^ p.seed() >>> 12 ^ p.seed() >>> 24) & 4095;
             int jagged = Math.round(p.jagged() * 4095);
+            var a = p.animation();
             System.arraycopy(new float[]{p.x(), p.y(), p.z(), p.strength(), 1f / p.rx(), 1f / p.ry(), 1f / p.rz(),
                     seed * 4096 + jagged, p.edgeRgb(), p.edgeWidth(), 0, 0,
-                    p.nx(), p.ny(), p.nz(), p.thickness() > 0 ? 1f / p.thickness() : 0}, 0, table, i * 16, 16);
+                    p.nx(), p.ny(), p.nz(), p.thickness() > 0 ? 1f / p.thickness() : 0,
+                    a == null ? 0 : (float) (a.start() - base), a == null ? 0 : a.growTicks(), a == null ? 1 : a.growFrom(),
+                    a == null ? 0 : a.coolTicks(),
+                    a == null ? 0 : a.glowLow(), a == null ? 0 : a.glowHigh(), a == null ? 0 : a.glow(), 0}, 0, table, i * ROW, ROW);
         }
         return new Build(lo, cell, nx, ny, nz, ids, table, active.size(), List.copyOf(active));
     }
@@ -108,7 +117,9 @@ public final class SurfaceCutoutGrid {
         if (material == null || patches.isEmpty()) return null;
         String key = System.identityHashCode(patches) + "\u0000" + model + "\u0000" + material;
         Entry entry = GRIDS.get(key);
-        if (entry == null || entry.patches != patches) {
+        double base = SurfaceCutoutApi.timeBase();
+        // Animation starts are uploaded relative to the time base; a moved base re-uploads the table.
+        if (entry == null || entry.patches != patches || entry.base != base) {
             if (entry != null) delete(entry.grid);
             var matching = new ArrayList<SurfaceCutoutApi.Patch>();
             for (var patch : patches) if (patch.matches(model, material)) matching.add(patch);
@@ -119,7 +130,7 @@ public final class SurfaceCutoutGrid {
             var build = matching.isEmpty() ? null : build(matching, maxRows);
             // The grid is nx * ny texels wide; a GPU below that width keeps the uniform loop.
             if (build != null && build.nx() * build.ny() > maxWidth) build = null;
-            entry = new Entry(patches, build == null ? null : upload(build, gridUnit, tableUnit));
+            entry = new Entry(patches, build == null ? null : upload(build, gridUnit, tableUnit), base);
             GRIDS.put(key, entry);
             evict();
         }
@@ -172,7 +183,7 @@ public final class SurfaceCutoutGrid {
             glBindTexture(GL_TEXTURE_2D, textures[1]);
             nearest(GL_TEXTURE_2D);
             FloatBuffer rows = BufferUtils.createFloatBuffer(build.table.length).put(build.table).flip();
-            glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA32F, 4, build.count, 0, GL_RGBA, GL_FLOAT, rows);
+            glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA32F, ROW / 4, build.count, 0, GL_RGBA, GL_FLOAT, rows);
         });
         glActiveTexture(active);
         return new Grid(textures[0], textures[1], build.origin[0], build.origin[1], build.origin[2], 1f / build.cell,
@@ -218,7 +229,10 @@ public final class SurfaceCutoutGrid {
         glDeleteTextures(grid.table);
     }
 
-    private static float reach(SurfaceCutoutApi.Patch p) { return p.strength() + p.edgeWidth() + NOISE_REACH; }
+    private static float reach(SurfaceCutoutApi.Patch p) {
+        var a = p.animation();
+        return p.strength() + p.edgeWidth() * (a != null && a.glow() > 0 ? EMBER_WIDEN : 1) + NOISE_REACH;
+    }
 
     private static int dim(float extent, float cell) { return Math.max(1, Math.min(MAX_DIM, (int) Math.ceil(extent / cell))); }
 

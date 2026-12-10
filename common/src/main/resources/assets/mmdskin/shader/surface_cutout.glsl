@@ -53,23 +53,30 @@ bool mmdApplyErosion(vec3 rest, inout vec3 albedo) {
     return false;
 }
 
-float mmdCutoutEffective(vec3 rest, vec4 center, vec4 shape, vec2 edge, vec4 plane) {
+// scale < 1 shrinks the hole about its center (animated growth). The edge noise stays fixed on the cloth, so a
+// growing hole advances through the same ragged contour instead of stretching it.
+float mmdCutoutEffectiveScaled(vec3 rest, vec4 center, vec4 shape, vec2 edge, vec4 plane, float scale, float band) {
     // A hole cuts only the cloth layer it was made in: the slab of its half-thickness around the hit surface.
     // The opposite wall of a sleeve or skirt lies beyond it, so the hole never shows through the far side.
     if (plane.w > 0.0 && abs(dot(rest - center.xyz, plane.xyz)) * plane.w >= 1.0) return 1e9;
-    vec3 delta = (rest - center.xyz) * shape.xyz;
+    vec3 full = (rest - center.xyz) * shape.xyz;
+    vec3 delta = full / max(scale, 0.02);
     float effectiveD = dot(delta, delta);
     // The noise offset can reduce distance by at most 0.475.
-    if (effectiveD >= center.w + edge.y + 0.475) return effectiveD;
+    if (effectiveD >= center.w + band + 0.475) return effectiveD;
     float packedShape = shape.w;
     float seed = floor(packedShape / 4096.0);
     float jagged = (packedShape - seed * 4096.0) / 4095.0;
     if (jagged > 0.0) {
-        float n = 0.65 * mmdSurfaceNoise(delta * 3.2 + seed)
-                + 0.35 * mmdSurfaceNoise(delta * 7.1 + seed * 1.37);
+        float n = 0.65 * mmdSurfaceNoise(full * 3.2 + seed)
+                + 0.35 * mmdSurfaceNoise(full * 7.1 + seed * 1.37);
         effectiveD += (n - 0.5) * jagged * 0.95;
     }
     return effectiveD;
+}
+
+float mmdCutoutEffective(vec3 rest, vec4 center, vec4 shape, vec2 edge, vec4 plane) {
+    return mmdCutoutEffectiveScaled(rest, center, shape, edge, plane, 1.0, edge.y);
 }
 
 float mmdCutoutDistance(vec3 rest, int i) {
@@ -96,7 +103,53 @@ bool mmdCutoutApply(vec3 rest, vec4 center, vec4 shape, vec2 edge, vec4 plane, i
 // The grid is a 2D RGBA16 normalized texture laid out x + y * nx by z, read through a plain sampler2D.
 uniform int mmdCutoutGridOn;
 uniform sampler2D mmdCutoutGrid;
-uniform sampler2D mmdCutoutTable; // four texels per patch: center/strength, shape, edge, plane
+uniform sampler2D mmdCutoutTable; // six texels per patch: center/strength, shape, edge, plane, animation, glow
+// Ticks since SurfaceCutoutApi.timeBase(), including the partial tick.
+uniform float mmdCutoutTime;
+
+vec3 mmdCutoutRgb(float rgb24) {
+    uint rgb = uint(rgb24);
+    return vec3((rgb >> 16u) & 255u, (rgb >> 8u) & 255u, rgb & 255u) / 255.0;
+}
+
+// anim: start, grow ticks, start scale, cool ticks. Growth eases out; heat is 1 while growing, then fades.
+float mmdCutoutGrowth(vec4 anim) {
+    if (anim.y <= 0.0) return 1.0;
+    float t = clamp((mmdCutoutTime - anim.x) / anim.y, 0.0, 1.0);
+    return mix(anim.z, 1.0, 1.0 - (1.0 - t) * (1.0 - t));
+}
+float mmdCutoutHeat(vec4 anim) {
+    if (anim.y <= 0.0 && anim.w <= 0.0) return 0.0;
+    float age = mmdCutoutTime - anim.x;
+    if (age < anim.y) return 1.0;
+    return anim.w > 0.0 ? clamp(1.0 - (age - anim.y) / anim.w, 0.0, 1.0) : 0.0;
+}
+
+// An animated patch: grows, and while hot its widened edge band glows with flowing ember noise (glow: low and
+// high packed RGB24, emission). The cooled band keeps the patch's own edge colour (char).
+bool mmdCutoutApplyAnimated(vec3 rest, vec4 center, vec4 shape, vec2 edge, vec4 plane, vec4 anim, vec4 glow,
+                            inout vec3 albedo) {
+    float cut = center.w;
+    if (cut <= 0.0) return false;
+    float heat = glow.z > 0.0 ? mmdCutoutHeat(anim) : 0.0;
+    float width = edge.y * (1.0 + 0.8 * heat);
+    float d = mmdCutoutEffectiveScaled(rest, center, shape, edge, plane, mmdCutoutGrowth(anim), width);
+    if (d < cut) return true;
+    if (width <= 0.0 || d >= cut + width) return false;
+    float band = 1.0 - smoothstep(cut, cut + width, d);
+    albedo = mix(albedo, mmdCutoutRgb(edge.x), band);
+    if (heat > 0.0) {
+        float phase = mmdCutoutTime * 0.19;
+        float flow = 0.7 * mmdSurfaceNoise(rest * vec3(11.0, 5.5, 11.0) - vec3(phase * 0.46, phase, 0.0))
+                + 0.3 * mmdSurfaceNoise(rest * 24.0 + vec3(0.0, -phase * 1.75, phase));
+        float rim = 1.0 - smoothstep(cut, cut + width * 0.75, d);
+        float ember = rim * smoothstep(0.24, 0.78, flow) * heat;
+        vec3 color = mix(mmdCutoutRgb(glow.x), mmdCutoutRgb(glow.y), smoothstep(0.38, 0.8, flow));
+        albedo = mix(albedo, color, ember);
+        mmdErosionEmission = max(mmdErosionEmission, color * ember * glow.z);
+    }
+    return false;
+}
 uniform vec3 mmdCutoutGridOrigin;
 uniform float mmdCutoutGridInvCell;
 uniform ivec3 mmdCutoutGridSize;
@@ -118,8 +171,12 @@ float mmdCutoutTableDistance(vec3 rest, uint id, out vec4 center) {
 
 bool mmdCutoutTableApply(vec3 rest, uint id, inout vec3 albedo) {
     int row = int(id);
-    return mmdCutoutApply(rest, texelFetch(mmdCutoutTable, ivec2(0, row), 0), texelFetch(mmdCutoutTable, ivec2(1, row), 0),
-            texelFetch(mmdCutoutTable, ivec2(2, row), 0).xy, texelFetch(mmdCutoutTable, ivec2(3, row), 0), albedo);
+    vec4 anim = texelFetch(mmdCutoutTable, ivec2(4, row), 0), glow = texelFetch(mmdCutoutTable, ivec2(5, row), 0);
+    if (anim.y <= 0.0 && glow.z <= 0.0)
+        return mmdCutoutApply(rest, texelFetch(mmdCutoutTable, ivec2(0, row), 0), texelFetch(mmdCutoutTable, ivec2(1, row), 0),
+                texelFetch(mmdCutoutTable, ivec2(2, row), 0).xy, texelFetch(mmdCutoutTable, ivec2(3, row), 0), albedo);
+    return mmdCutoutApplyAnimated(rest, texelFetch(mmdCutoutTable, ivec2(0, row), 0), texelFetch(mmdCutoutTable, ivec2(1, row), 0),
+            texelFetch(mmdCutoutTable, ivec2(2, row), 0).xy, texelFetch(mmdCutoutTable, ivec2(3, row), 0), anim, glow, albedo);
 }
 
 bool mmdGridCutout(vec3 rest, inout vec3 albedo) {
