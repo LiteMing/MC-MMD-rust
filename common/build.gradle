@@ -151,4 +151,11 @@ test {
         outputs.upToDateWhen { false }
         testLogging { showStandardStreams = true }
     }
+    // Optional island cleanup + shader grid replay for SurfaceCutoutDrawCasesTest: -PdrawCases=<directory>.
+    if (project.hasProperty('drawCases')) {
+        systemProperty 'mmdskin.drawCases', project.property('drawCases')
+        if (project.hasProperty('drawOnly')) systemProperty 'mmdskin.drawOnly', project.property('drawOnly')
+        outputs.upToDateWhen { false }
+        testLogging { showStandardStreams = true }
+    }
 }

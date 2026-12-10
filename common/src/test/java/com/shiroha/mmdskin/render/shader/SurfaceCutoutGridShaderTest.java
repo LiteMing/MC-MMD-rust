@@ -152,6 +152,34 @@ class SurfaceCutoutGridShaderTest {
         }
     }
 
+    /**
+     * 0.9.57: a cell crowded by six deeper holes still cuts with its seventh, read from the second texel row.
+     * With four slots that hole was dropped and its cloth drawn although the CPU checks had it cut.
+     */
+    @Test
+    void aCrowdedCellCutsWithItsFifthToEighthSlot() {
+        SurfaceCutoutGrid.clear();
+        int program = ShaderCompiler.compileRenderProgram(VERTEX, SurfaceShaderSource.expand(FRAGMENT), "crowded cell test");
+        assertNotEquals(0, program);
+        try {
+            var grid = new SurfaceCutoutUniforms(program, SurfaceCutoutUniforms.GRID_UNIT, SurfaceCutoutUniforms.TABLE_UNIT);
+            // Pixel 80 has its center at rest 2.0625.
+            float at = 2.0625f;
+            var patches = SurfaceCutoutGridTest.crowdedCell(at, at);
+            assertEquals(6, SurfaceCutoutGridTest.slotOf(SurfaceCutoutGrid.build(patches), at, at, 6));
+            render(program, grid, patches);
+            redraw(program, grid, patches);
+            assertEquals(0, pixel(at, at), "the seventh hole of the cell cuts");
+            assertEquals(0, pixel(at + .125f, at), "and around it");
+            assertEquals(255, pixel(at + .5f, at), "cloth beyond it stays");
+            grid.clear();
+            assertEquals(GL_NO_ERROR, glGetError());
+        } finally {
+            glUseProgram(0);
+            glDeleteProgram(program);
+        }
+    }
+
     /** A thin-shell hole made 0.6 in front of this layer (the far wall of a sleeve) must not cut it. */
     @Test
     void thinShellHolesCutOnlyTheirOwnLayerOnBothPaths() {

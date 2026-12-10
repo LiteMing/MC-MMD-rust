@@ -99,8 +99,9 @@ bool mmdCutoutApply(vec3 rest, vec4 center, vec4 shape, vec2 edge, vec4 plane, i
 }
 
 #ifdef MMD_CUTOUT_GRID
-// Rest-space index grid: each cell lists up to four patch rows whose edge band reaches it (65535 = none).
-// The grid is a 2D RGBA16 normalized texture laid out x + y * nx by z, read through a plain sampler2D.
+// Rest-space index grid: each cell lists up to eight patch rows whose edge band reaches it (65535 = none), the
+// deepest first. The grid is a 2D RGBA16 normalized texture read through a plain sampler2D: column x + y * nx,
+// row 2z holds a cell's slots 0-3 and row 2z + 1 its slots 4-7.
 uniform int mmdCutoutGridOn;
 uniform sampler2D mmdCutoutGrid;
 uniform sampler2D mmdCutoutTable; // six texels per patch: center/strength, shape, edge, plane, animation, glow
@@ -154,12 +155,20 @@ uniform vec3 mmdCutoutGridOrigin;
 uniform float mmdCutoutGridInvCell;
 uniform ivec3 mmdCutoutGridSize;
 
-bool mmdCutoutGridCell(vec3 rest, out uvec4 ids) {
+bool mmdCutoutGridCell(vec3 rest, out uvec4 ids, out uvec4 more) {
     ivec3 cell = ivec3(floor((rest - mmdCutoutGridOrigin) * mmdCutoutGridInvCell));
     ids = uvec4(65535u);
+    more = uvec4(65535u);
     if (any(lessThan(cell, ivec3(0))) || any(greaterThanEqual(cell, mmdCutoutGridSize))) return false;
-    ids = uvec4(texelFetch(mmdCutoutGrid, ivec2(cell.x + cell.y * mmdCutoutGridSize.x, cell.z), 0) * 65535.0 + 0.5);
+    ivec2 texel = ivec2(cell.x + cell.y * mmdCutoutGridSize.x, cell.z * 2);
+    ids = uvec4(texelFetch(mmdCutoutGrid, texel, 0) * 65535.0 + 0.5);
+    if (ids.w != 65535u) more = uvec4(texelFetch(mmdCutoutGrid, texel + ivec2(0, 1), 0) * 65535.0 + 0.5);
     return ids.x != 65535u;
+}
+
+// Slot s (0-7) of a cell read by mmdCutoutGridCell.
+uint mmdCutoutGridSlot(uvec4 ids, uvec4 more, int s) {
+    return s < 4 ? ids[s] : more[s - 4];
 }
 
 float mmdCutoutTableDistance(vec3 rest, uint id, out vec4 center) {
@@ -180,15 +189,14 @@ bool mmdCutoutTableApply(vec3 rest, uint id, inout vec3 albedo) {
 }
 
 bool mmdGridCutout(vec3 rest, inout vec3 albedo) {
-    uvec4 ids;
-    if (!mmdCutoutGridCell(rest, ids)) return false;
-    if (mmdCutoutTableApply(rest, ids.x, albedo)) return true;
-    if (ids.y == 65535u) return false;
-    if (mmdCutoutTableApply(rest, ids.y, albedo)) return true;
-    if (ids.z == 65535u) return false;
-    if (mmdCutoutTableApply(rest, ids.z, albedo)) return true;
-    if (ids.w == 65535u) return false;
-    return mmdCutoutTableApply(rest, ids.w, albedo);
+    uvec4 ids, more;
+    if (!mmdCutoutGridCell(rest, ids, more)) return false;
+    for (int s = 0; s < 8; s++) {
+        uint id = mmdCutoutGridSlot(ids, more, s);
+        if (id == 65535u) return false;
+        if (mmdCutoutTableApply(rest, id, albedo)) return true;
+    }
+    return false;
 }
 #endif
 

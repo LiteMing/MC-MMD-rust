@@ -15,13 +15,19 @@ import static org.lwjgl.opengl.GL33C.*;
 
 /**
  * Rest-space index grid of the cutouts on one material. Each cell names up to {@link #SLOTS} patches whose
- * edge band can reach it, so a fragment evaluates at most four analytic holes whatever the patch count.
+ * edge band can reach it, so a fragment evaluates at most eight analytic holes whatever the patch count.
+ * Eight, not four: a heavy burn stacks a dozen overlapping holes, server fills and island patches on one cell, and
+ * the slots keep those that reach deepest anywhere in the cell. With four, a patch that alone covers another corner
+ * of the cell was dropped and that cloth was drawn although every CPU check (island cleanup, fragments) had it cut.
  * Patch indices are 16-bit and the cell count has a fixed budget, so memory does not grow with the hole count.
- * The grid is a plain 2D RGBA16 (normalized) texture, x + y * nx by z, so it is read through a {@code sampler2D}:
- * shader-pack programs leave unassigned samplers on unit 0, where a different sampler type would be invalid.
+ * The grid is a plain 2D RGBA16 (normalized) texture, column x + y * nx, rows 2z (slots 0-3) and 2z + 1 (slots
+ * 4-7), so it is read through a {@code sampler2D}: shader-pack programs leave unassigned samplers on unit 0, where
+ * a different sampler type would be invalid.
  */
 public final class SurfaceCutoutGrid {
-    static final int SLOTS = 4, NONE = 0xffff, MAX_DIM = 64, MAX_CELLS = 65536, CACHE = 48;
+    static final int SLOTS = 8, NONE = 0xffff, MAX_DIM = 64, MAX_CELLS = 65536, CACHE = 48;
+    /** Texel rows per z slice: four slots per RGBA16 texel. */
+    static final int ROWS_PER_CELL = SLOTS / 4;
     /** Rows of the patch table; also bounded by GL_MAX_TEXTURE_SIZE, which OpenGL 3.3 guarantees to be 1024+. */
     static final int MAX_PATCHES = SurfaceCutoutApi.LIMIT;
     static final float MIN_CELL = .05f;
@@ -176,8 +182,10 @@ public final class SurfaceCutoutGrid {
             textures[0] = glGenTextures();
             glBindTexture(GL_TEXTURE_2D, textures[0]);
             nearest(GL_TEXTURE_2D);
-            ShortBuffer ids = BufferUtils.createShortBuffer(build.ids.length).put(build.ids).flip();
-            glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16, build.nx * build.ny, build.nz, 0, GL_RGBA, GL_UNSIGNED_SHORT, ids);
+            short[] texels = texels(build);
+            ShortBuffer ids = BufferUtils.createShortBuffer(texels.length).put(texels).flip();
+            glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16, build.nx * build.ny, build.nz * ROWS_PER_CELL, 0, GL_RGBA,
+                    GL_UNSIGNED_SHORT, ids);
             glActiveTexture(GL_TEXTURE0 + tableUnit);
             textures[1] = glGenTextures();
             glBindTexture(GL_TEXTURE_2D, textures[1]);
@@ -188,6 +196,18 @@ public final class SurfaceCutoutGrid {
         glActiveTexture(active);
         return new Grid(textures[0], textures[1], build.origin[0], build.origin[1], build.origin[2], 1f / build.cell,
                 build.nx, build.ny, build.nz, build.rows);
+    }
+
+    /**
+     * The cell slots in texture order: row {@code z * ROWS_PER_CELL + k}, column {@code x + y * nx}, holding slots
+     * {@code 4k .. 4k + 3} of that cell.
+     */
+    static short[] texels(Build build) {
+        int width = build.nx * build.ny;
+        short[] out = new short[build.ids.length];
+        for (int z = 0; z < build.nz; z++) for (int k = 0; k < ROWS_PER_CELL; k++) for (int c = 0; c < width; c++)
+            System.arraycopy(build.ids, ((z * width) + c) * SLOTS + k * 4, out, (((z * ROWS_PER_CELL + k) * width) + c) * 4, 4);
+        return out;
     }
 
     private static void withUnpackDefaults(Runnable upload) {
@@ -240,7 +260,7 @@ public final class SurfaceCutoutGrid {
 
     private static float closest(float c, float lo, float cell) { return Math.max(lo, Math.min(lo + cell, c)); }
 
-    /** Keep the four lowest scores, most deeply inside first. */
+    /** Keep the {@link #SLOTS} lowest scores, most deeply inside first. */
     private static void insert(short[] ids, float[] scores, int base, int patch, float score) {
         int slot = SLOTS;
         while (slot > 0 && score < scores[base + slot - 1]) slot--;

@@ -17,11 +17,11 @@ const int CANVAS_GROUP = 60;
 /* MMD_SURFACE_CUTOUT */
 
 int mmdGridGroup(vec3 rest) {
-    uvec4 ids;
-    if (!mmdCutoutGridCell(rest, ids)) return 0;
+    uvec4 ids, more;
+    if (!mmdCutoutGridCell(rest, ids, more)) return 0;
     int hole = 0;
-    for (int s = 0; s < 4; s++) {
-        uint id = ids[s];
+    for (int s = 0; s < 8; s++) {
+        uint id = mmdCutoutGridSlot(ids, more, s);
         if (id == 65535u) break;
         vec4 center;
         if (mmdCutoutTableDistance(rest, id, center) >= center.w) continue;

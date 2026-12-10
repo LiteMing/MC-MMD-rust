@@ -31,15 +31,57 @@ class SurfaceCutoutGridTest {
     }
 
     @Test
-    void overlappingHolesKeepTheFourDeepestAndSkipZeroStrength() {
+    void overlappingHolesKeepTheEightDeepestAndSkipZeroStrength() {
         var patches = new ArrayList<Patch>();
-        for (int i = 0; i < 6; i++) patches.add(patch("p" + i, i * .01f, 0, 0, .5f, .2f + i * .1f));
+        for (int i = 0; i < 10; i++) patches.add(patch("p" + i, i * .005f, 0, 0, .5f, .1f + i * .05f));
         patches.add(patch("off", 0, 0, 0, .5f, 0));
         var build = SurfaceCutoutGrid.build(patches);
-        assertEquals(6, build.count());
+        assertEquals(10, build.count());
         int x = cell(build, .025f, 0), y = cell(build, 0, 1), z = cell(build, 0, 2);
-        for (int slot = 0; slot < SurfaceCutoutGrid.SLOTS; slot++) assertEquals(5 - slot, build.at(x, y, z, slot), "slot " + slot);
+        assertEquals(8, SurfaceCutoutGrid.SLOTS);
+        for (int slot = 0; slot < SurfaceCutoutGrid.SLOTS; slot++) assertEquals(9 - slot, build.at(x, y, z, slot), "slot " + slot);
         assertNull(SurfaceCutoutGrid.build(List.of(patch("off", 0, 0, 0, .5f, 0))));
+    }
+
+    /** Six tiny holes beside a seventh: it lands in slot 6, which a four-slot cell dropped (0.9.57). */
+    static List<Patch> crowdedCell(float x, float y) {
+        var patches = new ArrayList<Patch>();
+        for (int i = 0; i < 6; i++) {
+            double a = i * Math.PI / 3;
+            patches.add(new Patch("m", "decoy" + i, Set.of("cloth"), x + .02f * (float) Math.cos(a), y + .02f * (float) Math.sin(a), 0,
+                    .004f, .004f, .004f, 1f, 0, 0, 0, i));
+        }
+        patches.add(new Patch("m", "real", Set.of("cloth"), x, y, 0, .3f, .3f, .3f, .5f, 0, 0, 0, 7));
+        // A far hole widens the grid so its cells are about one test pixel.
+        patches.add(new Patch("m", "far", Set.of("cloth"), -6, -6, 0, .3f, .3f, .3f, .5f, 0, 0, 0, 8));
+        return patches;
+    }
+
+    static int slotOf(SurfaceCutoutGrid.Build build, float x, float y, int row) {
+        for (int s = 0; s < SurfaceCutoutGrid.SLOTS; s++) if (build.at(cell(build, x, 0), cell(build, y, 1), cell(build, 0, 2), s) == row) return s;
+        return -1;
+    }
+
+    @Test
+    void aCrowdedCellKeepsItsSeventhPatch() {
+        var build = SurfaceCutoutGrid.build(crowdedCell(2.0625f, 2.0625f));
+        assertEquals(6, slotOf(build, 2.0625f, 2.0625f, 6), "the real hole sits behind six deeper decoys");
+    }
+
+    @Test
+    void texelsPutSlotsFourToSevenOnTheRowAboveEachSlice() {
+        var patches = new ArrayList<Patch>();
+        for (int i = 0; i < 10; i++) patches.add(patch("p" + i, i * .005f, 0, 0, .5f, .1f + i * .05f));
+        patches.add(patch("far", 3, 2, 1, .2f, .5f));
+        var build = SurfaceCutoutGrid.build(patches);
+        short[] texels = SurfaceCutoutGrid.texels(build);
+        assertEquals(build.ids().length, texels.length);
+        int width = build.nx() * build.ny();
+        for (int z = 0; z < build.nz(); z++) for (int y = 0; y < build.ny(); y++) for (int x = 0; x < build.nx(); x++)
+            for (int s = 0; s < SurfaceCutoutGrid.SLOTS; s++) {
+                int row = z * SurfaceCutoutGrid.ROWS_PER_CELL + s / 4, column = x + y * build.nx();
+                assertEquals(build.at(x, y, z, s), Short.toUnsignedInt(texels[(row * width + column) * 4 + s % 4]));
+            }
     }
 
     @Test
