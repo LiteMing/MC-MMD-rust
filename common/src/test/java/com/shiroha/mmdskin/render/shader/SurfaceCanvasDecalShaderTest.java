@@ -61,18 +61,11 @@ class SurfaceCanvasDecalShaderTest {
         if (glfwReady) glfwTerminate();
     }
 
-    private static SurfaceCanvasClient.Decals decal(int style, int seed, double x, double radius, int rgb) {
-        CompoundTag tag = new CompoundTag();
-        tag.putInt("style", style); tag.putInt("seed", seed); tag.putInt("rgb", rgb);
-        tag.putDouble("x", x); tag.putDouble("y", 0); tag.putDouble("z", 0);
-        tag.putDouble("rx", radius); tag.putDouble("ry", radius); tag.putDouble("rz", radius);
-        tag.putDouble("jagged", 0); tag.putDouble("opacity", 1);
-        float[] c = new float[4], s = new float[4], k = new float[4];
-        SurfaceCanvasClient.packDecal(tag, c, s, k, 0);
-        return new SurfaceCanvasClient.Decals(1, c, s, k);
+    private static SurfaceCanvasClient.DecalSet decal(int style, int seed, double x, double radius, int rgb) {
+        return SurfaceCanvasClient.DecalSet.of(java.util.List.of(
+                com.shiroha.mmdskin.surface.Decal.mark("m", style, x, 0, 0, radius, radius, radius, rgb, 1, 0, seed)));
     }
-
-    private static int[] draw(int program, int flags, SurfaceCanvasClient.Decals decals, int texture) {
+    private static int[] draw(int program, int flags, SurfaceCanvasClient.DecalSet decals, int texture) {
         glClearColor(0, 0, 0, 1);
         glClear(GL_COLOR_BUFFER_BIT);
         glUseProgram(program);
@@ -80,7 +73,7 @@ class SurfaceCanvasDecalShaderTest {
         glBindTexture(GL_TEXTURE_2D_ARRAY, texture);
         glUniform1i(glGetUniformLocation(program, "mmdSurfaceCanvas"), 0);
         glUniform1i(glGetUniformLocation(program, "mmdSurfaceCanvasFlags"), flags);
-        new SurfaceCanvasUniforms(program).upload(decals);
+        new SurfaceCanvasUniforms(program).upload(decals, "test");
         int vao = glGenVertexArrays(), vbo = glGenBuffers();
         glBindVertexArray(vao);
         glBindBuffer(GL_ARRAY_BUFFER, vbo);
@@ -134,7 +127,7 @@ class SurfaceCanvasDecalShaderTest {
             assertTrue(bandage[0] > 215 && bandage[1] > 200 && bandage[2] > 180 && bandage[0] < 255, java.util.Arrays.toString(bandage));
             // Without the decal flag, or with no decals, nothing draws.
             assertArrayEquals(new int[]{255, 255, 255}, at(draw(program, 0, decal(4, 7, .6, .5, 0), texture), .6f, 0));
-            assertArrayEquals(new int[]{255, 255, 255}, at(draw(program, 4, SurfaceCanvasClient.Decals.EMPTY, texture), .6f, 0));
+            assertArrayEquals(new int[]{255, 255, 255}, at(draw(program, 4, SurfaceCanvasClient.DecalSet.EMPTY, texture), .6f, 0));
         } finally {
             glDeleteTextures(texture);
             glUseProgram(0);
@@ -155,9 +148,9 @@ class SurfaceCanvasDecalShaderTest {
             green.flip();
             glBindTexture(GL_TEXTURE_2D_ARRAY, texture);
             glTexSubImage3D(GL_TEXTURE_2D_ARRAY, 0, 0, 0, 1, 8, 8, 1, GL_RGBA, GL_UNSIGNED_BYTE, green);
-            int[] single = at(draw(program, 2 | 16, SurfaceCanvasClient.Decals.EMPTY, texture), 1, 0);
+            int[] single = at(draw(program, 2 | 16, SurfaceCanvasClient.DecalSet.EMPTY, texture), 1, 0);
             assertTrue(single[1] > 200 && single[0] < 40, "single layout: paint is layer 1 " + java.util.Arrays.toString(single));
-            int[] split = at(draw(program, 2, SurfaceCanvasClient.Decals.EMPTY, texture), 1, 0);
+            int[] split = at(draw(program, 2, SurfaceCanvasClient.DecalSet.EMPTY, texture), 1, 0);
             assertArrayEquals(new int[]{255, 255, 255}, split, "split layout: right-half paint is layer 3, still empty");
         } finally {
             glDeleteTextures(texture);

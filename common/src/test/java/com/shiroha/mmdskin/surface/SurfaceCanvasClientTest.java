@@ -48,7 +48,7 @@ class SurfaceCanvasClientTest {
     /** surface_canvas.glsl draws decal layers only under flag 4; wounds were invisible while decals set flag 2. */
     @Test void woundDecalsUseTheShaderDecalFlag() throws Exception {
         CompoundTag full = new CompoundTag(); ListTag decals = new ListTag();
-        CompoundTag cut = new CompoundTag(); cut.putString("m", "skin"); cut.putInt("style", 1); decals.add(cut);
+        CompoundTag cut = Decal.mark("skin", 1, 0, 0, 0, .2, .2, .2, 0x880000, 1, 0, 1).toTag(); decals.add(cut);
         full.put("decals", decals);
         SurfaceCanvasClient.receiveFullSync(entity, "m", full);
         assertEquals(4, SurfaceCanvasClient.flags(entity, "m", "skin"));
@@ -83,7 +83,7 @@ class SurfaceCanvasClientTest {
         SurfaceCanvasClient.receiveStroke(entity, "m", stroke("*"));
         assertEquals(3, SurfaceCanvasClient.flags(entity, "m", "skin"));
         assertEquals(1, SurfaceCanvasClient.flags(entity, "m", "hair"));
-        ListTag decals = new ListTag(); CompoundTag decal = new CompoundTag(); decal.putString("m", "hair"); decals.add(decal);
+        ListTag decals = new ListTag(); CompoundTag decal = Decal.mark("hair", 2, 0, 0, 0, .2, .2, .2, 0x553366, 1, 0, 1).toTag(); decals.add(decal);
         SurfaceCanvasClient.receiveSetDecals(entity, "m", decals);
         assertEquals(1 | 4, SurfaceCanvasClient.flags(entity, "m", "hair"), "a wound decal sets the decal layer flag");
         assertEquals(3, SurfaceCanvasClient.flags(entity, "m", "skin"), "and never the paint flag of another material");

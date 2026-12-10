@@ -93,21 +93,16 @@ class SurfaceCanvasGoldenShaderTest {
         return texture;
     }
 
-    private static SurfaceCanvasClient.Decals decals() {
+    private static SurfaceCanvasClient.DecalSet decals() {
         int[][] rows = {{1, 11, -12, -12}, {2, 23, 12, -12}, {3, 37, -12, 12}, {4, 41, 12, 12}, {5, 53, 0, 0}};
-        float[] center = new float[rows.length * 4], shape = new float[rows.length * 4], color = new float[rows.length * 4];
-        for (int i = 0; i < rows.length; i++) {
-            CompoundTag tag = new CompoundTag();
-            tag.putInt("style", rows[i][0]); tag.putInt("seed", rows[i][1]); tag.putInt("rgb", 0x6a3a7c);
-            tag.putDouble("x", rows[i][2] / 10.0); tag.putDouble("y", rows[i][3] / 10.0); tag.putDouble("z", 0);
-            tag.putDouble("rx", .7); tag.putDouble("ry", .55); tag.putDouble("rz", .9);
-            tag.putDouble("jagged", .3); tag.putDouble("opacity", .9);
-            SurfaceCanvasClient.packDecal(tag, center, shape, color, i);
-        }
-        return new SurfaceCanvasClient.Decals(rows.length, center, shape, color);
+        var list = new java.util.ArrayList<com.shiroha.mmdskin.surface.Decal>();
+        for (int[] row : rows)
+            list.add(com.shiroha.mmdskin.surface.Decal.mark("m", row[0], row[2] / 10.0, row[3] / 10.0, 0, .7, .55, .9, 0x6a3a7c, .9, .3, row[1]));
+        return SurfaceCanvasClient.DecalSet.of(list);
     }
+    private static int[] draw(int program, int texture, int flags, int face) { return draw(program, texture, flags, face, false); }
 
-    private static int[] draw(int program, int texture, int flags, int face) {
+    private static int[] draw(int program, int texture, int flags, int face, boolean grid) {
         glClearColor(0, 0, 0, 1);
         glClear(GL_COLOR_BUFFER_BIT);
         glUseProgram(program);
@@ -116,7 +111,9 @@ class SurfaceCanvasGoldenShaderTest {
         glUniform1i(glGetUniformLocation(program, "mmdSurfaceCanvas"), 0);
         glUniform1i(glGetUniformLocation(program, "mmdSurfaceCanvasFlags"), flags);
         glUniform1i(glGetUniformLocation(program, "uFace"), face);
-        new SurfaceCanvasUniforms(program).upload(decals());
+        var uniforms = new SurfaceCanvasUniforms(program);
+        if (grid) uniforms.setUnits(5, -1);
+        uniforms.upload(decals(), "golden");
         int vao = glGenVertexArrays(), vbo = glGenBuffers();
         glBindVertexArray(vao);
         glBindBuffer(GL_ARRAY_BUFFER, vbo);
@@ -145,8 +142,11 @@ class SurfaceCanvasGoldenShaderTest {
         int texture = canvas();
         try {
             int[] plain = null;
-            for (int flags : new int[]{1, 2, 4, 8, 15, 15 | 16}) for (int face : new int[]{0, 2}) {
-                int[] a = draw(before, texture, flags, face), b = draw(after, texture, flags, face);
+            // The decal grid path (0.9.54) must draw preset decals without normals exactly as the uniforms did.
+            for (boolean grid : new boolean[]{false, true}) for (int flags : new int[]{1, 2, 4, 8, 15, 15 | 16}) for (int face : new int[]{0, 2}) {
+                if (grid && (flags & 4) == 0) continue;
+                int[] a = draw(before, texture, flags, face), b = draw(after, texture, flags, face, grid);
+                SurfaceDecalGrid.restore();
                 int worst = 0, off = 0, changed = 0;
                 for (int i = 0; i < a.length; i++) {
                     int diff = Math.abs(a[i] - b[i]);
@@ -155,7 +155,7 @@ class SurfaceCanvasGoldenShaderTest {
                 }
                 if (plain == null) plain = draw(after, texture, 0, 0);
                 for (int i = 0; i < b.length; i++) if (b[i] != plain[i]) changed++;
-                String what = "flags " + flags + " face " + face;
+                String what = (grid ? "grid " : "uniforms ") + "flags " + flags + " face " + face;
                 assertTrue(changed > a.length / 20, what + ": the canvas changes the image (" + changed + ")");
                 assertTrue(worst <= 2, what + ": worst channel difference " + worst);
                 assertTrue(off <= a.length / 500, what + ": " + off + " channels differ by more than 1");

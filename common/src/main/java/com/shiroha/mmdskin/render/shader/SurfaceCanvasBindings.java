@@ -43,11 +43,13 @@ public final class SurfaceCanvasBindings {
             // A program bound without its decal uniforms would draw the previous material's decals: skip them.
             if (decals == null || !decals.present()) flags &= ~4;
             if (flagsLocation >= 0) GL33C.glUniform1i(flagsLocation, flags);
-            if (decals != null) decals.upload((flags & 4) != 0 ? SurfaceCanvasClient.decals(entity, model, materialName) : null);
+            if (decals != null) decals.upload((flags & 4) != 0 ? SurfaceCanvasClient.decals(entity, model, materialName) : null,
+                    entity + "\u0000" + model + "\u0000" + materialName);
         }
         GL33C.glActiveTexture(active);
     }
 
-    public static void restore() { SurfaceCanvasClient.restoreBinding(TOON_TEXTURE_UNIT); }
-    public static void restore(int unit) { SurfaceCanvasClient.restoreBinding(unit); }
+    /** Restores the canvas unit and every unit the decal grid bound for this draw. */
+    public static void restore() { SurfaceCanvasClient.restoreBinding(TOON_TEXTURE_UNIT); SurfaceDecalGrid.restore(); }
+    public static void restore(int unit) { SurfaceCanvasClient.restoreBinding(unit); SurfaceDecalGrid.restore(); }
 }

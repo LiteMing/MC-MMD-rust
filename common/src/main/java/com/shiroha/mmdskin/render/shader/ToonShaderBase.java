@@ -182,6 +182,9 @@ public abstract class ToonShaderBase {
         surfaceCanvasSampler = GL46C.glGetUniformLocation(mainProgram, "mmdSurfaceCanvas");
         surfaceCanvasFlags = GL46C.glGetUniformLocation(mainProgram, "mmdSurfaceCanvasFlags");
         surfaceDecals = new SurfaceCanvasUniforms(mainProgram);
+        // Decal grid on 14 (16 for strip textures where the GPU has more than 16 fragment units).
+        surfaceDecals.setUnits(SurfaceDecalGrid.TOON_DATA_UNIT, GL46C.glGetInteger(GL46C.GL_MAX_TEXTURE_IMAGE_UNITS) > SurfaceDecalGrid.TOON_STRIP_UNIT
+                ? SurfaceDecalGrid.TOON_STRIP_UNIT : -1);
         if (surfaceCanvasSampler >= 0) GL46C.glUniform1i(surfaceCanvasSampler, SurfaceCanvasBindings.TOON_TEXTURE_UNIT);
         mainCutouts = new SurfaceCutoutUniforms(mainProgram, SurfaceCutoutUniforms.GRID_UNIT, SurfaceCutoutUniforms.TABLE_UNIT);
         outlineCutouts = new SurfaceCutoutUniforms(outlineProgram, SurfaceCutoutUniforms.GRID_UNIT, SurfaceCutoutUniforms.TABLE_UNIT);

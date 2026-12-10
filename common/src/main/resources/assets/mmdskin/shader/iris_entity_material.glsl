@@ -44,6 +44,7 @@ float mmdWetFilm = 0.0;
 float mmdWetDetail = 0.0;
 float mmdFaceWeight = 0.0;
 vec3 mmdResolvedShadingNormal = vec3(0.0, 0.0, 1.0);
+vec3 mmdDecalSlope = vec3(0.0);
 float mmdCelFactor = 1.0;
 
 /* MMD_RAIN_SURFACE */
@@ -173,8 +174,9 @@ void mmdEvaluateSurface(vec3 packLight, vec3 packUp) {
 }
 
 vec3 mmdShadingNormal(vec3 original) {
-    if (!mmdMaterialEnabled || mmdOutlineWidth > 0.0 || mmdFaceWeight <= 0.001) return original;
-    return mmdResolvedShadingNormal;
+    if (!mmdMaterialEnabled || mmdOutlineWidth > 0.0) return original;
+    vec3 base = mmdFaceWeight <= 0.001 ? original : mmdResolvedShadingNormal;
+    return dot(mmdDecalSlope, mmdDecalSlope) > 0.0 ? normalize(base + mmdDecalSlope) : base;
 }
 
 float mmdDirectionalLightFactor() {
@@ -192,6 +194,7 @@ vec3 mmdWetNormalInSpace(vec3 normal, mat3 viewToScene) {
     // A resolved model normal replaces that sample before weather is layered on.
     if (mmdPbrMaps.x != 0 || mmdSuppressPackNormal)
         normal = normalize(viewToScene * normalize(mmdResolvedShadingNormal + mmdDetailOffset));
+    if (dot(mmdDecalSlope, mmdDecalSlope) > 0.0) normal = normalize(normalize(normal) + viewToScene * mmdDecalSlope);
     if (mmdWetDetail <= 0.001) return normal;
     float lengthSquared = dot(normal, normal);
     if (lengthSquared < 1e-10) return normal;
@@ -306,6 +309,8 @@ vec4 mmdApplyMaterial(vec4 color) {
         if (mmdSurfaceCutout(mmdRainData.xyz, color.rgb)) discard;
     }
     if (HasRainReference) color.rgb = mmdSurfaceCanvasColor(color.rgb, mmdMaterialUv, mmdRainData.xyz, mmdFaceShading);
+    // Decal relief for the normals the pack lights with (mmdShadingNormal, mmdWetNormal); the Toon ramp above is unbumped.
+    if (HasRainReference) mmdDecalSlope = mmdDecalNormalOffset(normalize(mmdViewNormal), mmdViewPosition, mmdRainData.xyz);
     mmdEmission = mmdReadEmission(mmdMaterialUv, color.rgb * mmdDiffuse);
     if (mmdEntityGlowing) {
         vec3 albedo = clamp(color.rgb * mmdDiffuse, 0.0, 1.0);

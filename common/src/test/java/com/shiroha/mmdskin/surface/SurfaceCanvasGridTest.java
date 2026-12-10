@@ -73,7 +73,7 @@ class SurfaceCanvasGridTest {
         SurfaceCanvasGrid grid = new SurfaceCanvasGrid();
         grid.deposit(0, 3, .5, true);
         grid.stamp("skin", 16, 3, 0, 1, 0, .5, 1, 0, .2, .7, 0xFF0000, 42);
-        grid.setDecals(java.util.List.of(new Decal("skin", 1, 0, 1, 0, .1, .1, .1, 0x990000, .8, .2, 4)));
+        grid.setDecals(java.util.List.of(Decal.mark("skin", 1, 0, 1, 0, .1, .1, .1, 0x990000, .8, .2, 4)));
         var restored = SurfaceCanvasGrid.load(grid.save());
         assertArrayEquals(grid.ambientBands(), restored.ambientBands());
         assertEquals(grid.strokes(), restored.strokes());

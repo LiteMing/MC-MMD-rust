@@ -11,6 +11,8 @@ import net.minecraft.nbt.ListTag;
 public final class SurfaceCanvasGrid {
     public static final float CELL_SIZE = .5f;
     public static final int DIRT_CAP = 128, BLOOD_CAP = 128, PAINT_CAP = 512;
+    /** Guard against runaway callers only; the shaders draw every decal through a rest-space index grid. */
+    public static final int DECAL_CAP = 4096;
     public static final double[] HEIGHT_EDGES = {0, 3, 6, 9, 12, 15, 19};
     private final LinkedHashMap<CellKey, Cell> cells = new LinkedHashMap<>(32, .75f, true);
     private final float[] ambient = new float[6];
@@ -128,7 +130,7 @@ public final class SurfaceCanvasGrid {
         }
         return value;
     }
-    public synchronized void setDecals(List<Decal> value) { decals = List.copyOf(value); }
+    public synchronized void setDecals(List<Decal> value) { decals = List.copyOf(value.size() > DECAL_CAP ? value.subList(value.size() - DECAL_CAP, value.size()) : value); }
     public synchronized List<Decal> decals() { return decals; }
     public synchronized float[] ambientBands() { return ambient.clone(); }
     public synchronized List<Stroke> strokes() { return List.copyOf(strokes); }
@@ -205,13 +207,8 @@ public final class SurfaceCanvasGrid {
         }
         root.put("strokes", strokeList);
         ListTag decalList = new ListTag();
-        for (Decal decal : decals) {
-            CompoundTag tag = new CompoundTag(); tag.putString("m", decal.material()); tag.putInt("style", decal.style());
-            tag.putDouble("x", decal.x()); tag.putDouble("y", decal.y()); tag.putDouble("z", decal.z());
-            tag.putDouble("rx", decal.rx()); tag.putDouble("ry", decal.ry()); tag.putDouble("rz", decal.rz());
-            tag.putInt("rgb", decal.rgb()); tag.putDouble("opacity", decal.opacity()); tag.putDouble("jagged", decal.jagged());
-            tag.putInt("seed", decal.seed()); decalList.add(tag);
-        }
+        for (Decal decal : decals) decalList.add(decal.toTag());
+
         root.put("decals", decalList);
         return root;
     }
@@ -236,10 +233,9 @@ public final class SurfaceCanvasGrid {
         SurfaceCanvasCompaction.compact(grid.strokes, java.util.List.of(), java.util.List.of(), true);
         ListTag decalList = root.getList("decals", 10);
         grid.decals = new ArrayList<>();
-        for (int i = 0; i < decalList.size(); i++) {
-            CompoundTag t = decalList.getCompound(i);
-            grid.decals.add(new Decal(t.getString("m"),t.getInt("style"),t.getDouble("x"),t.getDouble("y"),t.getDouble("z"),
-                    t.getDouble("rx"),t.getDouble("ry"),t.getDouble("rz"),t.getInt("rgb"),t.getDouble("opacity"),t.getDouble("jagged"),t.getInt("seed")));
+        for (int i = 0; i < decalList.size() && grid.decals.size() < DECAL_CAP; i++) {
+            Decal decal = Decal.fromTag(decalList.getCompound(i));
+            if (decal != null) grid.decals.add(decal);
         }
         return grid;
     }

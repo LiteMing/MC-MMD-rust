@@ -7,12 +7,15 @@ import org.lwjgl.opengl.GL33C;
 
 /**
  * Per-program uniforms of surface_canvas.glsl besides the canvas sampler and flags: the channel looks and decal
- * palette from {@link SurfaceChannels} (uploaded once per registry revision), and the per-material wound and
- * bandage decals (three vec4 each: center xyz + style + 16 * seed, inverse radii + jaggedness, colour + opacity).
+ * palette from {@link SurfaceChannels} (uploaded once per registry revision), and the per-material decals. With
+ * units for the decal grid (see {@link #setUnits}) every decal draws through {@link SurfaceDecalGrid}; otherwise the
+ * newest 24 preset decals go to the uniform arrays (three vec4 each: center xyz + style + 16 * seed, inverse radii +
+ * jaggedness, colour + opacity), without normals or strips.
  */
 public final class SurfaceCanvasUniforms {
     private final int program, count, center, shape, color, lookCount, look, palette;
-    private int uploadedRevision = -1;
+    private final int gridOn, dataSampler, stripSampler, stripTextured, origin, invCell, size, width;
+    private int dataUnit = -1, stripUnit = -1, uploadedRevision = -1;
     /** Fallback for programs bound without their own instance; cleared with {@link #forget}. */
     private static final Map<Integer, SurfaceCanvasUniforms> BY_PROGRAM = new HashMap<>();
 
@@ -25,6 +28,14 @@ public final class SurfaceCanvasUniforms {
         lookCount = GL33C.glGetUniformLocation(program, "mmdCanvasLookCount");
         look = GL33C.glGetUniformLocation(program, "mmdCanvasLook");
         palette = GL33C.glGetUniformLocation(program, "mmdDecalPalette");
+        gridOn = GL33C.glGetUniformLocation(program, "mmdDecalGridOn");
+        dataSampler = GL33C.glGetUniformLocation(program, "mmdDecalData");
+        stripSampler = GL33C.glGetUniformLocation(program, "mmdDecalStripTexture");
+        stripTextured = GL33C.glGetUniformLocation(program, "mmdDecalStripTextured");
+        origin = GL33C.glGetUniformLocation(program, "mmdDecalGridOrigin");
+        invCell = GL33C.glGetUniformLocation(program, "mmdDecalGridInvCell");
+        size = GL33C.glGetUniformLocation(program, "mmdDecalGridSize");
+        width = GL33C.glGetUniformLocation(program, "mmdDecalDataWidth");
     }
 
     /** The instance for the current program, for callers that bind a canvas without one. */
@@ -48,6 +59,27 @@ public final class SurfaceCanvasUniforms {
     /** Whether the program draws canvas mask channels through registry looks. */
     public boolean hasLooks() { return lookCount >= 0 && look >= 0; }
 
+    public int dataSamplerLocation() { return dataSampler; }
+    public int stripSamplerLocation() { return stripSampler; }
+
+    /**
+     * Texture units for the decal grid and the strip texture, e.g. free units of a shader-pack program. A data unit
+     * below 0 keeps the uniform fallback; a strip unit below 0 draws strips untextured.
+     */
+    public void setUnits(int data, int strip) {
+        boolean usable = data >= 0 && gridOn >= 0 && dataSampler >= 0 && data != strip;
+        dataUnit = usable ? data : -1;
+        stripUnit = usable && strip >= 0 && stripSampler >= 0 ? strip : -1;
+        int previous = GL33C.glGetInteger(GL33C.GL_CURRENT_PROGRAM);
+        if (previous != program) GL33C.glUseProgram(program);
+        if (dataSampler >= 0 && dataUnit >= 0) GL33C.glUniform1i(dataSampler, dataUnit);
+        if (stripSampler >= 0) GL33C.glUniform1i(stripSampler, stripUnit >= 0 ? stripUnit : (dataUnit >= 0 ? dataUnit : 0));
+        if (gridOn >= 0) GL33C.glUniform1i(gridOn, 0);
+        if (previous != program) GL33C.glUseProgram(previous);
+    }
+
+    public boolean usesGrid() { return dataUnit >= 0; }
+
     private boolean isCurrent() { return GL33C.glGetInteger(GL33C.GL_CURRENT_PROGRAM) == program; }
 
     /** Uploads the channel looks and decal palette when the registry changed since the last upload. */
@@ -63,15 +95,42 @@ public final class SurfaceCanvasUniforms {
         uploadedRevision = revision;
     }
 
-    /** Uploads the decals for the material about to draw; the program must be current. */
-    public void upload(SurfaceCanvasClient.Decals decals) {
-        if (count < 0 || !isCurrent()) return;
-        ensureLooks();
-        int n = decals == null || !present() ? 0 : decals.count();
-        GL33C.glUniform1i(count, n);
-        if (n == 0) return;
-        GL33C.glUniform4fv(center, decals.center());
-        GL33C.glUniform4fv(shape, decals.shape());
-        GL33C.glUniform4fv(color, decals.color());
+    /** Uploads the decals for the material about to draw ({@code key} names it for the grid cache). */
+    public void upload(SurfaceCanvasClient.DecalSet decals, String key) {
+        upload(decals, key, SurfaceDecalGrid.Textures::resolve);
     }
+
+    /** As {@link #upload(SurfaceCanvasClient.DecalSet, String)} with another strip texture source (tests). */
+    void upload(SurfaceCanvasClient.DecalSet decals, String key,
+                java.util.function.Function<String, SurfaceDecalGrid.StripTexture> textures) {
+        if (!isCurrent() || (count < 0 && gridOn < 0)) return;
+        ensureLooks();
+        if (decals == null || decals.isEmpty() || !present()) {
+            setGrid(0);
+            if (count >= 0) GL33C.glUniform1i(count, 0);
+            return;
+        }
+        if (dataUnit >= 0) {
+            var grid = SurfaceDecalGrid.bind(decals.all(), key, dataUnit, stripUnit, textures);
+            if (grid != null) {
+                GL33C.glUniform3f(origin, grid.ox(), grid.oy(), grid.oz());
+                GL33C.glUniform1f(invCell, grid.invCell());
+                GL33C.glUniform3i(size, grid.nx(), grid.ny(), grid.nz());
+                GL33C.glUniform1i(width, SurfaceDecalGrid.WIDTH);
+                if (stripTextured >= 0) GL33C.glUniform1i(stripTextured, grid.strip() != null ? 1 : 0);
+                setGrid(1);
+                GL33C.glUniform1i(count, 0);
+                return;
+            }
+        }
+        setGrid(0);
+        var fallback = decals.fallback();
+        GL33C.glUniform1i(count, fallback.count());
+        if (fallback.count() == 0) return;
+        GL33C.glUniform4fv(center, fallback.center());
+        GL33C.glUniform4fv(shape, fallback.shape());
+        GL33C.glUniform4fv(color, fallback.color());
+    }
+
+    private void setGrid(int value) { if (gridOn >= 0) GL33C.glUniform1i(gridOn, value); }
 }

@@ -43,8 +43,9 @@ public final class IrisEntityMaterial {
     private final Matrix3f headRotation = new Matrix3f();
     private final Matrix3f faceNormalMatrix = new Matrix3f();
     private final Vector3f transformed = new Vector3f();
-    // 0 rain trail, 1 rain normal, 2 Toon, 3-6 PBR, 7 surface canvas, 8-9 cutout grid and table.
-    private final int[] textureUnits = {-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1};
+    // 0 rain trail, 1 rain normal, 2 Toon, 3-6 PBR, 7 surface canvas, 8-9 cutout grid and table, 10 erosion,
+    // 11 decal grid, 12 decal strip texture.
+    private final int[] textureUnits = {-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1};
     private PbrTextureBindings pbrTextures;
     private final int[] savedTextures = new int[textureUnits.length];
     private final int[] savedSamplers = new int[textureUnits.length];
@@ -355,7 +356,8 @@ public final class IrisEntityMaterial {
                     int location = location(sampler);
                     if (location < 0 || location == trailSampler || location == normalSampler || location == toonSampler
                             || location == canvasSampler || location == cutouts.gridSamplerLocation()
-                            || location == cutouts.tableSamplerLocation() || location == cutouts.erosionSamplerLocation()) continue;
+                            || location == cutouts.tableSamplerLocation() || location == cutouts.erosionSamplerLocation()
+                            || location == decals.dataSamplerLocation() || location == decals.stripSamplerLocation()) continue;
                     if (location == pbrTextures.normalSampler || location == pbrTextures.packedSampler
                             || location == pbrTextures.emissionSampler || location == pbrTextures.styleSampler) continue;
                     int unit = glGetUniformi(program, location);
@@ -379,6 +381,8 @@ public final class IrisEntityMaterial {
         // Without two spare units the pack program keeps the 24-hole uniform loop.
         cutouts.setUnits(textureUnits[8], textureUnits[9]);
         cutouts.setErosionUnit(textureUnits[10]);
+        // Without a spare unit for it the pack program keeps the newest 24 preset decals in uniforms.
+        decals.setUnits(textureUnits[11], textureUnits[12]);
         if (found < 2) LogManager.getLogger().warn("Iris entity program has too few unused texture units for the MMD rain atlas");
     }
 

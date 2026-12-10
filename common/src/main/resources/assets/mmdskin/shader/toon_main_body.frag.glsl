@@ -155,6 +155,13 @@ void main() {
     }
     vec3 albedo = texColor.rgb * (PmxMaterial ? MaterialDiffuse : vec3(1.0));
     albedo = mmdSurfaceCanvasColor(albedo, texCoord0, rainAnchor, FaceShading);
+    // Raised strips and sunken wounds tilt the shading normals (no-op where no decal has relief).
+    vec3 decalOffset = mmdDecalNormalOffset(normal, viewPos, rainAnchor);
+    if (dot(decalOffset, decalOffset) > 0.0) {
+        normal = normalize(normal + decalOffset);
+        shadingNormal = normalize(shadingNormal + decalOffset);
+        detailNormal = normalize(detailNormal + decalOffset);
+    }
     vec4 emission = mmdReadEmission(diffuseUV, albedo);
     if (FaceShading == 0 && faceWeight > 0.0) {
         albedo *= mix(vec3(1.0), FaceColorMatch, faceWeight);

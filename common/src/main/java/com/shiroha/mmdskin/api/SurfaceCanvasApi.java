@@ -23,7 +23,7 @@ public final class SurfaceCanvasApi {
     public static final int CHANNEL_DIRT=1, CHANNEL_BLOOD=2, CHANNEL_HEAT=4, CHANNEL_SOOT=8, CHANNEL_PAINT=16;
     public static final int BRUSH_SOFT=0, BRUSH_SPLATTER=1, BRUSH_DRIP=2, BRUSH_PEN=3, BRUSH_SPONGE=4;
     private static final int BRUSH_LIQUID=5;
-    public static final int DECAL_CUT=1, DECAL_BRUISE=2, DECAL_BURN=3, DECAL_PUNCTURE=4, DECAL_BANDAGE=5;
+    public static final int DECAL_CUT=1, DECAL_BRUISE=2, DECAL_BURN=3, DECAL_PUNCTURE=4, DECAL_BANDAGE=5, DECAL_STRIP=Decal.STRIP;
     private static BiConsumer<LivingEntity, Update> transport = (entity, update) -> {};
 
     private SurfaceCanvasApi() {}
@@ -107,22 +107,59 @@ public final class SurfaceCanvasApi {
         if(!valid(entity,model,"*"))return empty(); var grid=grid(entity,model,true); grid.deposit(yMin,yMax,amount,true);
         ambientUpdate(entity,model,yMin,yMax,amount,seed); return new StrokeResult(true,0,0,0,grid.coverage(1),grid.coverage(2),grid.coverage(16),0);
     }
+    /**
+     * Replaces every decal of this entity and model (at most {@link SurfaceCanvasGrid#DECAL_CAP}, the newest kept).
+     * The shaders draw all of them; see {@link Decal} for styles, normals and strips.
+     */
     public static void setDecals(LivingEntity entity,String model,List<Decal> decals) {
-        if(!valid(entity,model,"*"))return; grid(entity,model,true).setDecals(decals == null ? List.of() : decals.stream().limit(24).toList());
+        if(!valid(entity,model,"*"))return; grid(entity,model,true).setDecals(decals == null ? List.of() : decals);
         changed(entity,model,Update.SET_DECALS);
     }
+
+    /**
+     * JSON array of decals: {@code material, style, x, y, z, rx, ry, rz, rgb, opacity, jagged, seed} and optionally
+     * {@code normal [x, y, z]} and {@code relief}; a strip (style 6) gives {@code points [x, y, z, ...]},
+     * {@code pointNormals}, {@code halfWidth} and optionally {@code texture} (a resource location) with
+     * {@code uv [u0, v0, u1, v1]} instead of the centre and radii. Invalid entries are skipped; text that is not a
+     * JSON array changes nothing.
+     */
     public static void setDecalsJson(LivingEntity entity,String model,String decalsJson) {
         ArrayList<Decal> decals=new ArrayList<>();
-        try {
-            JsonArray array=JsonParser.parseString(decalsJson).getAsJsonArray();
-            for(JsonElement element:array) { if(decals.size()>=24)break; var o=element.getAsJsonObject();
-                decals.add(new Decal(o.get("material").getAsString(),o.get("style").getAsInt(),o.get("x").getAsDouble(),
-                        o.get("y").getAsDouble(),o.get("z").getAsDouble(),o.get("rx").getAsDouble(),o.get("ry").getAsDouble(),
-                        o.get("rz").getAsDouble(),o.get("rgb").getAsInt(),o.get("opacity").getAsDouble(),
-                        o.get("jagged").getAsDouble(),o.get("seed").getAsInt()));
-            }
-        } catch (RuntimeException ignored) { return; }
+        JsonArray array;
+        try { array=JsonParser.parseString(decalsJson).getAsJsonArray(); }
+        catch (RuntimeException ignored) { return; }
+        for(JsonElement element:array) {
+            Decal decal = decalFromJson(element);
+            if (decal != null) decals.add(decal);
+        }
         setDecals(entity,model,decals);
+    }
+
+    static Decal decalFromJson(JsonElement element) {
+        try {
+            var o=element.getAsJsonObject();
+            int style=o.get("style").getAsInt();
+            boolean strip=style==Decal.STRIP;
+            return new Decal(o.get("material").getAsString(),style,
+                    strip?0:o.get("x").getAsDouble(),strip?0:o.get("y").getAsDouble(),strip?0:o.get("z").getAsDouble(),
+                    strip?1:o.get("rx").getAsDouble(),strip?1:o.get("ry").getAsDouble(),strip?1:o.get("rz").getAsDouble(),
+                    o.get("rgb").getAsInt(),o.get("opacity").getAsDouble(),
+                    o.has("jagged")?o.get("jagged").getAsDouble():0,o.has("seed")?o.get("seed").getAsInt():0,
+                    floats(o,"normal"),floats(o,"points"),floats(o,"pointNormals"),
+                    o.has("halfWidth")?o.get("halfWidth").getAsDouble():0,
+                    o.has("texture")&&!o.get("texture").isJsonNull()?o.get("texture").getAsString():null,
+                    floats(o,"uv"),o.has("relief")?o.get("relief").getAsDouble():0);
+        } catch (RuntimeException invalid) {
+            return null;
+        }
+    }
+
+    private static float[] floats(com.google.gson.JsonObject o,String key) {
+        if(!o.has(key)||o.get(key).isJsonNull())return null;
+        JsonArray a=o.getAsJsonArray(key);
+        float[] out=new float[a.size()];
+        for(int i=0;i<out.length;i++)out[i]=a.get(i).getAsFloat();
+        return out;
     }
     public static void stampHeat(LivingEntity entity,String model,String material,double x,double y,double z,double radius,double strength) {
         if(valid(entity,model,material)) transport.accept(entity,new Update(Update.HEAT,model,material,null,x,y,z,radius,strength));

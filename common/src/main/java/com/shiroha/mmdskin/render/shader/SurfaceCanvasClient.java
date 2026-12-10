@@ -1,5 +1,6 @@
 package com.shiroha.mmdskin.render.shader;
 
+import com.shiroha.mmdskin.surface.Decal;
 import com.shiroha.mmdskin.surface.SurfaceChannels;
 import java.util.HashMap;
 import java.util.Map;
@@ -27,7 +28,7 @@ public final class SurfaceCanvasClient {
      * layer per body half, the layout of every canvas before 0.9.50).
      */
     private static final int DECAL_FLAG = 4, WET_FLAG = 8, SINGLE_FLAG = 16;
-    /** The shaders draw at most this many decals per material, newest last. */
+    /** Without spare texture units the shaders fall back to this many preset decals per material, the newest. */
     public static final int DECAL_LIMIT = 24;
     private static final int WET_LIFETIME = 80;
     private static final Map<ModelKey, CompoundTag> SNAPSHOTS = new HashMap<>();
@@ -205,31 +206,50 @@ public final class SurfaceCanvasClient {
         return flags != 0 && !split(entity, model, material) ? flags | SINGLE_FLAG : flags;
     }
 
-    /** Packed wound and bandage decals for one material: three vec4 per decal (see SurfaceCanvasUniforms). */
+    /** Preset decals packed for the uniform fallback: three vec4 per decal (see SurfaceCanvasUniforms). */
     public record Decals(int count, float[] center, float[] shape, float[] color) {
         public static final Decals EMPTY = new Decals(0, new float[0], new float[0], new float[0]);
     }
 
-    public static synchronized Decals decals(UUID entity, String model, String material) {
-        if (entity == null) return Decals.EMPTY;
+    /**
+     * One material's decals: all of them in order (oldest first) for the grid path, and the newest
+     * {@link #DECAL_LIMIT} preset ones packed for programs without spare texture units. The list is the same object
+     * until the snapshot changes, which is what the GPU grid cache keys on.
+     */
+    public record DecalSet(List<Decal> all, Decals fallback) {
+        public static final DecalSet EMPTY = new DecalSet(List.of(), Decals.EMPTY);
+        public boolean isEmpty() { return all.isEmpty(); }
+
+        public static DecalSet of(List<Decal> all) {
+            if (all.isEmpty()) return EMPTY;
+            var presets = all.stream().filter(d -> !d.isStrip()).toList();
+            int n = Math.min(DECAL_LIMIT, presets.size()), from = presets.size() - n;
+            if (n == 0) return new DecalSet(List.copyOf(all), Decals.EMPTY);
+            float[] center = new float[n * 4], shape = new float[n * 4], color = new float[n * 4];
+            for (int i = 0; i < n; i++) packDecal(presets.get(from + i), center, shape, color, i);
+            return new DecalSet(List.copyOf(all), new Decals(n, center, shape, color));
+        }
+    }
+
+    public static synchronized DecalSet decals(UUID entity, String model, String material) {
+        if (entity == null) return DecalSet.EMPTY;
         ModelKey key = new ModelKey(entity, model);
         CompoundTag snapshot = SNAPSHOTS.get(key);
-        if (snapshot == null) return Decals.EMPTY;
-        if (snapshotFlags(key, snapshot, material == null ? "" : material) == 0) return Decals.EMPTY;
+        if (snapshot == null) return DecalSet.EMPTY;
+        if (snapshotFlags(key, snapshot, material == null ? "" : material) == 0) return DecalSet.EMPTY;
         return FLAGS.get(key).decals(material == null ? "" : material);
     }
 
-    /** Packs one decal tag: center xyz + style and seed, inverse radii + jaggedness, colour + opacity. */
-    static void packDecal(CompoundTag tag, float[] center, float[] shape, float[] color, int i) {
-        int style = Math.max(0, Math.min(15, tag.getInt("style")));
-        int seed = Math.floorMod(tag.getInt("seed"), 1 << 19);
-        center[i * 4] = (float) tag.getDouble("x"); center[i * 4 + 1] = (float) tag.getDouble("y");
-        center[i * 4 + 2] = (float) tag.getDouble("z"); center[i * 4 + 3] = style + 16f * seed;
-        shape[i * 4] = 1f / (float) Math.max(tag.getDouble("rx"), 1e-4); shape[i * 4 + 1] = 1f / (float) Math.max(tag.getDouble("ry"), 1e-4);
-        shape[i * 4 + 2] = 1f / (float) Math.max(tag.getDouble("rz"), 1e-4); shape[i * 4 + 3] = (float) Math.max(0, tag.getDouble("jagged"));
-        int rgb = tag.getInt("rgb");
+    /** Packs one preset decal: center xyz + style and seed, inverse radii + jaggedness, colour + opacity. */
+    static void packDecal(Decal d, float[] center, float[] shape, float[] color, int i) {
+        int seed = Math.floorMod(d.seed(), 1 << 19);
+        center[i * 4] = (float) d.x(); center[i * 4 + 1] = (float) d.y(); center[i * 4 + 2] = (float) d.z();
+        center[i * 4 + 3] = d.style() + 16f * seed;
+        shape[i * 4] = 1f / (float) d.rx(); shape[i * 4 + 1] = 1f / (float) d.ry(); shape[i * 4 + 2] = 1f / (float) d.rz();
+        shape[i * 4 + 3] = (float) d.jagged();
+        int rgb = d.rgb();
         color[i * 4] = ((rgb >> 16) & 255) / 255f; color[i * 4 + 1] = ((rgb >> 8) & 255) / 255f; color[i * 4 + 2] = (rgb & 255) / 255f;
-        color[i * 4 + 3] = (float) (tag.contains("opacity") ? Math.max(0, Math.min(1, tag.getDouble("opacity"))) : 1);
+        color[i * 4 + 3] = (float) d.opacity();
     }
 
     /**
@@ -552,25 +572,17 @@ public final class SurfaceCanvasClient {
      * except that whole-body dirt alone skips facial features, which surface_canvas.glsl never dirties.
      */
     private record MaterialFlags(Map<String, Integer> byMaterial, int wildcard, boolean wildcardDirtOnly, int any,
-                                 Map<String, List<CompoundTag>> decalTags, Map<String, Decals> packed) {
+                                 List<Decal> decals, Map<String, DecalSet> packed) {
         int get(String material, boolean facial) {
             if ("*".equals(material)) return any;
             int own = byMaterial.getOrDefault(material, 0);
             return facial && wildcardDirtOnly ? own : own | wildcard;
         }
 
-        /** The material's own decals plus "*" ones, in snapshot order, at most DECAL_LIMIT; "*" asks for all. */
-        Decals decals(String material) {
-            return packed.computeIfAbsent(material, name -> {
-                java.util.ArrayList<CompoundTag> rows = new java.util.ArrayList<>();
-                decalTags.forEach((stored, tags) -> { if (matches(name, stored)) rows.addAll(tags); });
-                rows.sort(java.util.Comparator.comparingInt(tag -> tag.getInt("#")));
-                int n = Math.min(DECAL_LIMIT, rows.size());
-                if (n == 0) return Decals.EMPTY;
-                float[] center = new float[n * 4], shape = new float[n * 4], color = new float[n * 4];
-                for (int i = 0; i < n; i++) packDecal(rows.get(i), center, shape, color, i);
-                return new Decals(n, center, shape, color);
-            });
+        /** The material's own decals plus "*" ones, in snapshot order; "*" asks for all. */
+        DecalSet decals(String material) {
+            return packed.computeIfAbsent(material, name ->
+                    DecalSet.of(decals.stream().filter(d -> matches(name, d.material())).toList()));
         }
 
         static MaterialFlags scan(CompoundTag snapshot) {
@@ -603,18 +615,17 @@ public final class SurfaceCanvasClient {
             }
             ListTag decals = snapshot.getList("decals", 10);
             // Decals take no layers; flag 4 marks that the material shaders draw decals for this material.
-            Map<String, List<CompoundTag>> decalTags = new HashMap<>();
+            List<Decal> parsed = new java.util.ArrayList<>();
             for (int i = 0; i < decals.size(); i++) {
-                CompoundTag tag = decals.getCompound(i).copy();
-                tag.putInt("#", i);
-                String material = tag.getString("m");
-                if ("*".equals(material)) dirtOnly[0] = false;
-                add.accept(material, DECAL_FLAG);
-                if (tag.getInt("style") > 0) decalTags.computeIfAbsent(material, ignored -> new java.util.ArrayList<>()).add(tag);
+                Decal decal = Decal.fromTag(decals.getCompound(i));
+                if (decal == null) continue;
+                if ("*".equals(decal.material())) dirtOnly[0] = false;
+                add.accept(decal.material(), DECAL_FLAG);
+                parsed.add(decal);
             }
             int any = shared[0];
             for (int bits : byMaterial.values()) any |= bits;
-            return new MaterialFlags(Map.copyOf(byMaterial), shared[0], dirtOnly[0], any, decalTags, new HashMap<>());
+            return new MaterialFlags(Map.copyOf(byMaterial), shared[0], dirtOnly[0], any, List.copyOf(parsed), new HashMap<>());
         }
     }
 

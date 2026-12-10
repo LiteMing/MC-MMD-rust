@@ -3,12 +3,22 @@ uniform sampler2DArray mmdSurfaceCanvas;
 // 16 single layout: each group is one layer. Without 16 each group holds a layer per body half (rest x < 0 / >= 0),
 // for materials whose mirrored halves share UVs. Groups: 0 mask RGBA, 1 paint, 2 wet film.
 uniform int mmdSurfaceCanvasFlags;
-// Wound and bandage decals of this material, evaluated per fragment in rest space (no canvas layers).
-// center: xyz + style + 16 * seed; shape: inverse radii + jaggedness; color: rgb + opacity. Newest last.
+// Decals of this material (wounds, pads, strips), evaluated per fragment in rest space (no canvas layers).
+// Grid path: a rest-space index grid in mmdDecalData (RGBA32F, read with texelFetch) names, per cell, up to
+// eight decals newest last; their rows follow the cells in the same texture, so the count costs no fragment time.
+// Fallback (no spare texture units): the newest 24 preset decals from uniforms, without normals or strips.
 uniform int mmdDecalCount;
 uniform vec4 mmdDecalCenter[24];
 uniform vec4 mmdDecalShape[24];
 uniform vec4 mmdDecalColor[24];
+uniform int mmdDecalGridOn;
+uniform sampler2D mmdDecalData;
+uniform sampler2D mmdDecalStripTexture;
+uniform int mmdDecalStripTextured;
+uniform vec3 mmdDecalGridOrigin;
+uniform float mmdDecalGridInvCell;
+uniform ivec3 mmdDecalGridSize;
+uniform int mmdDecalDataWidth;
 // Looks of the mask channels (SurfaceChannels), applied in order. Four vec4 per slot:
 // (mode, component, strength, skipFacial), (colorA, noise1), (colorB, noise2), (amp, threshold, rim, cover).
 // Modes: 1 grain tint, 2 mix, 3 contour. MmdSkin gives the channels no meaning; the presets are dirt, heat, soot, blood.
@@ -16,6 +26,9 @@ uniform int mmdCanvasLookCount;
 uniform vec4 mmdCanvasLook[16];
 // Decal style colours: style s colour k at (s - 1) * 3 + k.
 uniform vec4 mmdDecalPalette[15];
+
+// Relief of the decals at this fragment in rest units (raised positive), set by mmdDecals; see mmdDecalNormalOffset.
+float mmdDecalRelief = 0.0;
 
 float mmdCanvasLayer(int group, float side) {
     return (mmdSurfaceCanvasFlags & 16) != 0 ? float(group) : float(group * 2) + side;
@@ -27,17 +40,29 @@ float mmdDecalRoundedBox(vec2 p, vec2 halfSize, float radius) {
     return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - radius;
 }
 
-// One decal, as the canvas stamper used to bake it (surface_canvas_stamp.frag.glsl, operation 2): premultiplied.
-vec4 mmdDecal(vec3 rest, int i) {
-    vec4 c = mmdDecalCenter[i], s = mmdDecalShape[i], tint = mmdDecalColor[i];
-    vec3 delta = (rest - c.xyz) * s.xyz;
+// Offset from a decal centre in its surface frame: x along the horizontal tangent, y along the surface towards
+// up, z along the normal. Without a normal (|n| < 0.5) the rest axes, so such decals lie in the rest xy plane.
+vec3 mmdDecalLocal(vec3 rest, vec3 center, vec3 n) {
+    vec3 d = rest - center;
+    if (dot(n, n) < 0.25) return d;
+    vec3 t = cross(vec3(0.0, 1.0, 0.0), n);
+    if (dot(t, t) < 0.09) t = vec3(1.0, 0.0, 0.0) - n * n.x;
+    t = normalize(t);
+    vec3 b = cross(n, t);
+    return vec3(dot(d, t), dot(d, b), dot(d, n));
+}
+
+// One preset decal, as the canvas stamper used to bake it (surface_canvas_stamp.frag.glsl, operation 2):
+// premultiplied. delta is the scaled local offset; relief sets height (pads raise, the other styles sink).
+vec4 mmdDecalPreset(vec3 delta, float packedStyle, vec4 tint, float jaggedness, float relief, out float height) {
+    height = 0.0;
     // Every style fades out before |delta| = 1.15 plus the jagged noise (at most half the jaggedness).
-    float reach = 1.15 + 0.5 * s.w;
+    float reach = 1.15 + 0.5 * jaggedness;
     if (dot(delta, delta) >= reach * reach) return vec4(0.0);
-    float seed = floor(c.w / 16.0);
-    int style = int(c.w - seed * 16.0 + 0.5);
+    float seed = floor(packedStyle / 16.0);
+    int style = int(packedStyle - seed * 16.0 + 0.5);
     float depthFade = 1.0 - smoothstep(0.55, 1.0, delta.z * delta.z);
-    float jag = (mmdDecalFbm(delta * 7.0 + seed) - 0.5) * max(s.w, 0.0);
+    float jag = (mmdDecalFbm(delta * 7.0 + seed) - 0.5) * max(jaggedness, 0.0);
     float radial = length(delta);
     float core = 0.0, rim = 0.0, coverage = 0.0;
     vec3 color = tint.rgb;
@@ -83,18 +108,133 @@ vec4 mmdDecal(vec3 rest, int i) {
         coverage = core;
     }
     float amount = clamp(coverage * clamp(tint.a, 0.0, 1.0), 0.0, 1.0);
+    height = relief * 0.03 * coverage * (style == 5 ? 1.0 : -1.0);
     return amount <= 0.001 ? vec4(0.0) : vec4(color * amount, amount);
 }
 
+// Uniform path: preset decal i, without a surface frame.
+vec4 mmdDecal(vec3 rest, int i) {
+    vec4 c = mmdDecalCenter[i], s = mmdDecalShape[i];
+    float height;
+    return mmdDecalPreset((rest - c.xyz) * s.xyz, c.w, mmdDecalColor[i], s.w, 0.0, height);
+}
+
+vec4 mmdDecalTexel(int index) {
+    int width = max(mmdDecalDataWidth, 1);
+    return texelFetch(mmdDecalData, ivec2(index - (index / width) * width, index / width), 0);
+}
+
+// A band along a polyline. Row: (first point, style + 16 seed), (half width, points, relief, textured),
+// (tint, opacity), (uv rect), (tile length, length), then per point (xyz, arc length) and (normal).
+// The nearest segment whose cloth slab holds the fragment gives (u along the band, v across it in -1..1).
+vec4 mmdDecalStrip(vec3 rest, int base, float restPerPixel, out float height) {
+    height = 0.0;
+    vec4 head = mmdDecalTexel(base + 1), tint = mmdDecalTexel(base + 2);
+    float halfWidth = head.x, relief = head.z;
+    int count = int(head.y + 0.5);
+    float best = 1e9, bestU = 0.0, bestV = 0.0;
+    for (int i = 0; i + 1 < count && i < 31; i++) {
+        vec4 a = mmdDecalTexel(base + 5 + 2 * i), b = mmdDecalTexel(base + 7 + 2 * i);
+        vec3 ab = b.xyz - a.xyz;
+        float length2 = dot(ab, ab);
+        if (length2 < 1e-10) continue;
+        float t = clamp(dot(rest - a.xyz, ab) / length2, 0.0, 1.0);
+        vec3 n = mmdDecalTexel(base + 6 + 2 * i).xyz * (1.0 - t) + mmdDecalTexel(base + 8 + 2 * i).xyz * t;
+        float nl = dot(n, n);
+        if (nl < 1e-6) continue;
+        n *= inversesqrt(nl);
+        vec3 d = rest - (a.xyz + ab * t);
+        float depth = dot(d, n);
+        // The band lies on this layer of skin or cloth only, not on the far side of a limb.
+        if (abs(depth) > max(halfWidth, 0.12)) continue;
+        vec3 planar = d - n * depth;
+        float distance = length(planar);
+        if (distance >= best) continue;
+        vec3 side = cross(n, ab);
+        float sideLength = length(side);
+        best = distance;
+        bestU = a.w + t * sqrt(length2);
+        bestV = sideLength > 1e-6 ? dot(planar, side) / (sideLength * halfWidth) : 0.0;
+    }
+    float across = best / max(halfWidth, 1e-4);
+    if (across >= 1.0) return vec4(0.0);
+    float soft = max(restPerPixel / max(halfWidth, 1e-4), 0.04);
+    float coverage = 1.0 - smoothstep(1.0 - soft, 1.0, across);
+    float profile = sqrt(max(0.0, 1.0 - bestV * bestV));
+    vec3 color = tint.rgb * (0.92 + 0.08 * profile);
+    float alpha = coverage * clamp(tint.a, 0.0, 1.0);
+    float lift = 0.6 * profile;
+    if (head.w > 0.5 && mmdDecalStripTextured != 0) {
+        vec4 rect = mmdDecalTexel(base + 3), tile = mmdDecalTexel(base + 4);
+        vec2 size = vec2(textureSize(mmdDecalStripTexture, 0));
+        float u = rect.x + fract(bestU / max(tile.x, 1e-4)) * (rect.z - rect.x);
+        float v = mix(rect.y, rect.w, clamp(bestV * 0.5 + 0.5, 0.0, 1.0));
+        // Mip level from the screen footprint in rest units: no derivatives inside this loop-selected branch.
+        float texelsPerRest = (rect.w - rect.y) * size.y / (2.0 * max(halfWidth, 1e-4));
+        float lod = log2(max(restPerPixel * texelsPerRest, 1e-6));
+        vec4 sampled = textureLod(mmdDecalStripTexture, vec2(u, v), max(lod, 0.0));
+        color = sampled.rgb * tint.rgb;
+        alpha *= sampled.a;
+        lift += 0.8 * (dot(sampled.rgb, vec3(0.299, 0.587, 0.114)) - 0.85);
+    }
+    height = relief * 0.03 * lift;
+    alpha = clamp(alpha, 0.0, 1.0);
+    return alpha <= 0.001 ? vec4(0.0) : vec4(color * alpha, alpha);
+}
+
+// Grid row at base: a preset decal (four texels) or a strip.
+vec4 mmdDecalRow(vec3 rest, int base, float restPerPixel, out float height) {
+    vec4 c = mmdDecalTexel(base);
+    float seed = floor(c.w / 16.0);
+    int style = int(c.w - seed * 16.0 + 0.5);
+    if (style == 6) return mmdDecalStrip(rest, base, restPerPixel, height);
+    vec4 s = mmdDecalTexel(base + 1), tint = mmdDecalTexel(base + 2), frame = mmdDecalTexel(base + 3);
+    return mmdDecalPreset(mmdDecalLocal(rest, c.xyz, frame.xyz) * s.xyz, c.w, tint, s.w, frame.w, height);
+}
+
 // All decals composited in order (src over, premultiplied), as the stamper blended them into the decal layer.
-vec4 mmdDecals(vec3 rest) {
+// restPerPixel is the screen footprint in rest units (length(fwidth(rest))) for soft strip edges and mip levels.
+vec4 mmdDecals(vec3 rest, float restPerPixel) {
     vec4 sum = vec4(0.0);
+    mmdDecalRelief = 0.0;
+    if (mmdDecalGridOn != 0) {
+        ivec3 cell = ivec3(floor((rest - mmdDecalGridOrigin) * mmdDecalGridInvCell));
+        if (any(lessThan(cell, ivec3(0))) || any(greaterThanEqual(cell, mmdDecalGridSize))) return sum;
+        int index = (cell.z * mmdDecalGridSize.y + cell.y) * mmdDecalGridSize.x + cell.x;
+        vec4 first = mmdDecalTexel(index * 2), second = mmdDecalTexel(index * 2 + 1);
+        for (int k = 0; k < 8; k++) {
+            float slot = k < 4 ? first[k] : second[k - 4];
+            if (slot < 0.5) break;
+            float height;
+            vec4 d = mmdDecalRow(rest, int(slot + 0.5) - 1, restPerPixel, height);
+            sum = d + sum * (1.0 - d.a);
+            mmdDecalRelief = mix(mmdDecalRelief, height, d.a);
+        }
+        return sum;
+    }
     int n = min(mmdDecalCount, 24);
     for (int i = 0; i < n; i++) {
         vec4 d = mmdDecal(rest, i);
         sum = d + sum * (1.0 - d.a);
     }
     return sum;
+}
+
+// Shading-normal offset (add, then normalize) from the decal relief at this fragment, by screen-space derivatives
+// (bump mapping without tangents). viewNormal and viewPos are in the same space; rest is the rest position.
+// Call in uniform control flow after mmdSurfaceCanvasColor; zero where no decal has relief.
+vec3 mmdDecalNormalOffset(vec3 viewNormal, vec3 viewPos, vec3 rest) {
+    vec3 dpx = dFdx(viewPos), dpy = dFdy(viewPos);
+    float scale = length(dpx) / max(length(dFdx(rest)), 1e-6);
+    float h = mmdDecalRelief * scale;
+    float hx = dFdx(h), hy = dFdy(h);
+    vec3 r1 = cross(dpy, viewNormal), r2 = cross(viewNormal, dpx);
+    float det = dot(dpx, r1);
+    if (abs(det) < 1e-12 || (hx == 0.0 && hy == 0.0)) return vec3(0.0);
+    vec3 offset = -sign(det) * (hx * r1 + hy * r2) / abs(det);
+    // A steep step at a band edge would flip the normal: limit the tilt.
+    float tilt = length(offset);
+    return tilt > 0.8 ? offset * (0.8 / tilt) : offset;
 }
 
 vec2 mmdSmoothCanvasUv(vec2 uv) {
@@ -143,7 +283,7 @@ vec3 mmdSurfaceCanvasColor(vec3 albedo, vec2 uv, vec3 rest, int faceShading) {
         }
     }
     if ((mmdSurfaceCanvasFlags & 4) != 0) {
-        vec4 decal = mmdDecals(rest);
+        vec4 decal = mmdDecals(rest, length(fwidth(rest)));
         float decalAa = max(fwidth(decal.a) * 1.15, 0.02);
         if (decal.a >= 2.0 / 255.0) {
             vec3 decalRgb = clamp(decal.rgb / max(decal.a, 1e-4), 0.0, 1.0);

@@ -9,7 +9,7 @@ class SurfaceCanvasSavedDataTest {
         SurfaceCanvasGrid grid = new SurfaceCanvasGrid();
         grid.deposit(0, 3, .45, true);
         grid.stamp("coat", 16, 3, 0, 1, 0, .6, 1, 0, .3, .8, 0x34AACC, 99);
-        grid.setDecals(java.util.List.of(new Decal("coat", 1, 1,2,3,.2,.3,.4,0xAA2211,.9,.2,17)));
+        grid.setDecals(java.util.List.of(Decal.mark("coat", 1, 1,2,3,.2,.3,.4,0xAA2211,.9,.2,17)));
         SurfaceCanvasGrid restored = SurfaceCanvasGrid.load(grid.save());
         assertArrayEquals(grid.ambientBands(), restored.ambientBands());
         assertEquals(grid.strokes(), restored.strokes());
