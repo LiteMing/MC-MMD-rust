@@ -120,8 +120,10 @@ public final class SurfaceCanvasApi {
      * JSON array of decals: {@code material, style, x, y, z, rx, ry, rz, rgb, opacity, jagged, seed} and optionally
      * {@code normal [x, y, z]} and {@code relief}; a strip (style 6) gives {@code points [x, y, z, ...]},
      * {@code pointNormals}, {@code halfWidth} and optionally {@code texture} (a resource location) with
-     * {@code uv [u0, v0, u1, v1]} instead of the centre and radii. Invalid entries are skipped; text that is not a
-     * JSON array changes nothing.
+     * {@code uv [u0, v0, u1, v1]} instead of the centre and radii, and optionally {@code fillGaps}: the largest area
+     * (rest units squared, at most {@link Decal#MAX_FILL_GAPS}) of an uncovered patch of its material that strips
+     * asking for it enclose and the client then draws over in their look (see {@link Decal}). Invalid entries are
+     * skipped; text that is not a JSON array changes nothing.
      */
     public static void setDecalsJson(LivingEntity entity,String model,String decalsJson) {
         ArrayList<Decal> decals=new ArrayList<>();
@@ -148,7 +150,9 @@ public final class SurfaceCanvasApi {
                     floats(o,"normal"),floats(o,"points"),floats(o,"pointNormals"),
                     o.has("halfWidth")?o.get("halfWidth").getAsDouble():0,
                     o.has("texture")&&!o.get("texture").isJsonNull()?o.get("texture").getAsString():null,
-                    floats(o,"uv"),o.has("relief")?o.get("relief").getAsDouble():0);
+                    floats(o,"uv"),o.has("relief")?o.get("relief").getAsDouble():0,
+                    o.has("fillGaps")&&!o.get("fillGaps").isJsonNull()
+                            ?Math.max(0,Math.min(Decal.MAX_FILL_GAPS,o.get("fillGaps").getAsDouble())):0);
         } catch (RuntimeException invalid) {
             return null;
         }

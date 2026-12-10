@@ -158,4 +158,10 @@ test {
         outputs.upToDateWhen { false }
         testLogging { showStandardStreams = true }
     }
+    // Optional real wrapped mesh for SurfaceDecalGapsEvidenceTest: -PgapCase=<file.json>.
+    if (project.hasProperty('gapCase')) {
+        systemProperty 'mmdskin.gapCase', project.property('gapCase')
+        outputs.upToDateWhen { false }
+        testLogging { showStandardStreams = true }
+    }
 }

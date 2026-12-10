@@ -227,6 +227,26 @@ class SurfaceDecalGridShaderTest {
     }
 
     @Test
+    void besideABendTheBandKeepsItsMiddleOnItsLine() {
+        int program = program(), texture = stripTexture();
+        try {
+            // A right-angle bend at the origin: along +x, then up +y. Outside the corner (x > 0, y < 0) both segments
+            // end at the joint; the band's middle (the texture's dark line) must not run on past it along +x.
+            var bend = new Decal("m", Decal.STRIP, 0, 0, 0, 1, 1, 1, 0xffffff, 1, 0, 1, null,
+                    new float[]{-1.6f, 0, 0, 0, 0, 0, 0, 1.6f, 0}, new float[]{0, 0, 1, 0, 0, 1, 0, 0, 1}, .4,
+                    "test:strip", new float[]{0, 0, 1, 1}, 0);
+            int[] image = draw(program, List.of(bend), true, 0, false, texture);
+            int[] past = at(image, .3, -.02), middle = at(image, -.8, 0), rim = at(image, .2, -.2);
+            assertTrue(middle[1] < 90, "on the line the middle row is the dark line: " + java.util.Arrays.toString(middle));
+            assertTrue(past[1] > 180, "0.3 past the joint is 0.75 across the band, not its middle: " + java.util.Arrays.toString(past));
+            assertTrue(rim[1] > 180 && !white(rim), "the round outer corner is band: " + java.util.Arrays.toString(rim));
+        } finally {
+            glDeleteTextures(texture);
+            glDeleteProgram(program);
+        }
+    }
+
+    @Test
     void reliefTiltsTheNormalOnlyWhereTheBandIs() {
         int program = program(), texture = stripTexture();
         try {

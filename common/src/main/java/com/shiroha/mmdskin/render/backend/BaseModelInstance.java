@@ -398,6 +398,8 @@ public abstract class BaseModelInstance implements ModelInstance {
         boolean drawn = drawModel(entityIn, entityYaw, entityPitch, entityTrans, mat, packedLight, context, glideRotation);
         if (drawn && interactivePmx && context != null && context.isWorldScene()) {
             PlayerBoneRenderFrame.recordDraw(entityIn, playerPmxModelId, this, mat.last().pose(), context);
+            // The rest mesh can be read now: gap fills of decals that changed are computed from it.
+            com.shiroha.mmdskin.api.SurfaceDecalGaps.observe(entityIn, playerPmxModelId);
         }
     }
 

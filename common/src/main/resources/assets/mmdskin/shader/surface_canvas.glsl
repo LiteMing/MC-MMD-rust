@@ -154,7 +154,9 @@ vec4 mmdDecalStrip(vec3 rest, int base, float restPerPixel, out float height) {
         float sideLength = length(side);
         best = distance;
         bestU = a.w + t * sqrt(length2);
-        bestV = sideLength > 1e-6 ? dot(planar, side) / (sideLength * halfWidth) : 0.0;
+        // Across the band by the coverage distance itself, signed by the side: beside a bend's joint (t clamped)
+        // the side projection alone would put the band's middle at its rim and run the middle on past the joint.
+        bestV = sideLength > 1e-6 ? (dot(planar, side) < 0.0 ? -distance : distance) / halfWidth : 0.0;
     }
     float across = best / max(halfWidth, 1e-4);
     if (across >= 1.0) return vec4(0.0);

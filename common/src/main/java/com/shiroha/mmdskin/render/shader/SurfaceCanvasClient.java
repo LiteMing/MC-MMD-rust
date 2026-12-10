@@ -38,7 +38,8 @@ public final class SurfaceCanvasClient {
     /** Client-local decals drawn after the synced ones (tool previews); never saved or sent. */
     private static final Map<ModelKey, List<Decal>> PREVIEWS = new HashMap<>();
     private static final Map<CanvasKey, PreviewSet> PREVIEW_SETS = new HashMap<>();
-    private record PreviewSet(DecalSet base, List<Decal> preview, DecalSet combined) {}
+    /** A material's synced decals with the previews and the derived gap fills joined in, cached by identity. */
+    private record PreviewSet(DecalSet base, List<Decal> preview, List<Decal> fills, DecalSet combined) {}
     /** Facial-feature and hair materials of each model; whole-body dirt gives them no canvas. */
     private static final Map<String, Set<String>> FACIAL = new HashMap<>();
     /**
@@ -242,16 +243,40 @@ public final class SurfaceCanvasClient {
         CompoundTag snapshot = SNAPSHOTS.get(key);
         DecalSet base = snapshot == null || snapshotFlags(key, snapshot, name) == 0 ? DecalSet.EMPTY : FLAGS.get(key).decals(name);
         List<Decal> preview = PREVIEWS.get(key);
-        if (preview == null) return base;
+        List<Decal> fills = com.shiroha.mmdskin.api.SurfaceDecalGaps.fills(entity, model, name);
+        if (preview == null && fills.isEmpty()) return base;
         // Same list objects while nothing changed, so the GPU grid cache keeps its upload.
         CanvasKey canvasKey = new CanvasKey(key, name);
         PreviewSet cached = PREVIEW_SETS.get(canvasKey);
-        if (cached != null && cached.base == base && cached.preview == preview) return cached.combined;
+        if (cached != null && cached.base == base && cached.preview == preview && cached.fills == fills) return cached.combined;
         var all = new java.util.ArrayList<Decal>(base.all());
-        for (Decal decal : preview) if (matches(name, decal.material())) all.add(decal);
+        if (preview != null) for (Decal decal : preview) if (matches(name, decal.material())) all.add(decal);
+        if (!fills.isEmpty()) {
+            // Just before the oldest gap-filling strip: over older marks, under every strip.
+            int at = 0;
+            while (at < all.size() && !all.get(at).fillsGaps()) at++;
+            all.addAll(at == all.size() ? 0 : at, fills);
+        }
         DecalSet combined = all.size() == base.all().size() ? base : DecalSet.of(all);
-        PREVIEW_SETS.put(canvasKey, new PreviewSet(base, preview, combined));
+        PREVIEW_SETS.put(canvasKey, new PreviewSet(base, preview, fills, combined));
         return combined;
+    }
+
+    /** Every synced decal of an entity's model in snapshot order, the same list until its snapshot changes. */
+    public static synchronized List<Decal> syncedDecals(UUID entity, String model) {
+        if (entity == null || model == null) return List.of();
+        ModelKey key = new ModelKey(entity, model);
+        CompoundTag snapshot = SNAPSHOTS.get(key);
+        if (snapshot == null) return List.of();
+        snapshotFlags(key, snapshot, "*");
+        MaterialFlags flags = FLAGS.get(key);
+        return flags == null ? List.of() : flags.decals();
+    }
+
+    /** The client-local preview decals of an entity's model, the same list until they are replaced. */
+    public static synchronized List<Decal> previewDecals(UUID entity, String model) {
+        if (entity == null || model == null) return List.of();
+        return PREVIEWS.getOrDefault(new ModelKey(entity, model), List.of());
     }
 
     /** Packs one preset decal: center xyz + style and seed, inverse radii + jaggedness, colour + opacity. */
@@ -465,6 +490,7 @@ public final class SurfaceCanvasClient {
     }
 
     public static synchronized void remove(UUID entity) {
+        com.shiroha.mmdskin.api.SurfaceDecalGaps.forget(entity);
         SNAPSHOTS.keySet().removeIf(key -> key.entity.equals(entity));
         PREVIEWS.keySet().removeIf(key -> key.entity.equals(entity));
         PREVIEW_SETS.keySet().removeIf(key -> key.model.entity.equals(entity));
@@ -572,6 +598,7 @@ public final class SurfaceCanvasClient {
 
     public static synchronized void clear() {
         disposeTextures();
+        com.shiroha.mmdskin.api.SurfaceDecalGaps.clear();
         SNAPSHOTS.clear();
         FLAGS.clear();
         PREVIEWS.clear();

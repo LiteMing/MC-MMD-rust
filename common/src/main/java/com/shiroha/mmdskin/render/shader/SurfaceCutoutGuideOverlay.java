@@ -165,7 +165,7 @@ public final class SurfaceCutoutGuideOverlay {
         String key = owner + "\u0000" + selection.model() + "\u0000" + material;
         GuideDecals cached = GUIDE_DECALS.get(key);
         if (cached != null && cached.source() == source.all() && cached.selection() == selection) return cached.set();
-        var picked = source.all().stream().filter(selection::decalSelected).toList();
+        var picked = source.all().stream().filter(d -> !d.isGapFill() && selection.decalSelected(d)).toList();
         var set = picked.isEmpty() ? SurfaceCanvasClient.DecalSet.EMPTY : SurfaceCanvasClient.DecalSet.of(picked);
         if (GUIDE_DECALS.size() >= 64) GUIDE_DECALS.clear();
         GUIDE_DECALS.put(key, new GuideDecals(source.all(), selection, set));

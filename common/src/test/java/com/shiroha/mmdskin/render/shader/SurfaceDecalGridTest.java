@@ -60,6 +60,30 @@ class SurfaceDecalGridTest {
         assertEquals(rows.subList(4, 12), slots(b, cell(b, 1, 1, 0)));
     }
 
+    private static Decal layer(float y, double fillGaps) {
+        return new Decal("skin", Decal.STRIP, 0, 0, 0, 1, 1, 1, 0xffffff, 1, 0, 3, null, new float[]{0, y, 0, 2, y, 0},
+                new float[]{0, 0, 1, 0, 0, 1}, .3, null, null, 0, fillGaps);
+    }
+
+    @Test
+    void aCrowdOfCoveringLayersDropsTheOneReachingTheCellLeast() {
+        // The oldest band runs through the cell; the second only grazes it; eight more run close by.
+        var decals = new ArrayList<Decal>(List.of(layer(0, .1), layer(.3f, .1)));
+        for (int i = 0; i < 8; i++) decals.add(layer(.01f * (i + 1), i % 2 == 0 ? .1 : Decal.GAP_FILL));
+        var b = SurfaceDecalGrid.build(decals, null, null);
+        var rows = SurfaceDecalGrid.rows(b);
+        var kept = slots(b, cell(b, 1, 0, 0));
+        assertEquals(8, kept.size());
+        assertTrue(kept.contains(rows.get(0)), "the band through the cell stays");
+        assertFalse(kept.contains(rows.get(1)), "the one grazing it gives way");
+        assertEquals(kept.stream().sorted().toList(), kept, "still in compositing order");
+        // Plain strips keep the old rule: the oldest gives way.
+        var plain = new ArrayList<Decal>();
+        for (Decal d : decals) plain.add(layer(d.points()[1], 0));
+        var p = SurfaceDecalGrid.build(plain, null, null);
+        assertEquals(SurfaceDecalGrid.rows(p).subList(2, 10), slots(p, cell(p, 1, 0, 0)));
+    }
+
     @Test
     void stripsAreNamedAlongTheirWholeLineAndCarryPointsAndTile() {
         var line = strip(0, 0, 0, 2, 0, 0, 2, 2, 0);

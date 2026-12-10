@@ -17,12 +17,19 @@ import net.minecraft.resources.ResourceLocation;
  * matching {@code pointNormals}, a {@code halfWidth}, an optional resource-pack {@code texture} with its
  * {@code uv} rectangle (u0, v0, u1, v1; the v span runs across the band, the u span repeats along it), and a
  * {@code relief} that bumps the shading normal by the band's profile and the texture's lightness (0 = flat).
+ *
+ * <p>{@code fillGaps} (strips only, rest units squared, 0 = off) opts a strip into gap filling: small patches of
+ * its material that no such strip covers but that they enclose are drawn over too, with the look of the nearest
+ * one (see {@code SurfaceDecalGaps}). {@link #GAP_FILL} marks those derived fills on the client; they are never
+ * saved or sent.
  */
 public record Decal(String material, int style, double x, double y, double z,
                     double rx, double ry, double rz, int rgb, double opacity, double jagged, int seed,
                     float[] normal, float[] points, float[] pointNormals, double halfWidth,
-                    String texture, float[] uv, double relief) {
+                    String texture, float[] uv, double relief, double fillGaps) {
     public static final int STRIP = 6, MAX_POINTS = 32;
+    /** Largest gap area a strip may ask to fill, and the value marking a derived fill. */
+    public static final double MAX_FILL_GAPS = 4, GAP_FILL = -1;
     private static final float[] NONE = new float[0];
 
     public Decal {
@@ -50,8 +57,19 @@ public record Decal(String material, int style, double x, double y, double z,
             if (!(rx > 0 && ry > 0 && rz > 0 && rx <= 8 && ry <= 8 && rz <= 8)) throw new IllegalArgumentException("decal radii");
         }
         if (!(relief >= 0 && relief <= 4)) throw new IllegalArgumentException("decal relief");
+        if (!(fillGaps == GAP_FILL || fillGaps >= 0 && fillGaps <= MAX_FILL_GAPS)) throw new IllegalArgumentException("decal fillGaps");
+        if (style != STRIP) fillGaps = 0;
         opacity = Math.max(0, Math.min(1, opacity));
         jagged = Math.max(0, Math.min(1, jagged));
+    }
+
+    /** A decal that does not take part in gap filling. */
+    public Decal(String material, int style, double x, double y, double z,
+                 double rx, double ry, double rz, int rgb, double opacity, double jagged, int seed,
+                 float[] normal, float[] points, float[] pointNormals, double halfWidth,
+                 String texture, float[] uv, double relief) {
+        this(material, style, x, y, z, rx, ry, rz, rgb, opacity, jagged, seed, normal, points, pointNormals, halfWidth,
+                texture, uv, relief, 0);
     }
 
     /** A preset-style mark without a surface normal: lies in the rest xy plane. */
@@ -60,12 +78,18 @@ public record Decal(String material, int style, double x, double y, double z,
         return new Decal(material, style, x, y, z, rx, ry, rz, rgb, opacity, jagged, seed, null, null, null, 0, null, null, 0);
     }
 
+    /** A strip that asks for gap filling: {@link #fillGaps} above 0. */
+    public boolean fillsGaps() { return fillGaps > 0; }
+    /** A fill derived on the client for the gaps of {@link #fillsGaps} strips. */
+    public boolean isGapFill() { return fillGaps == GAP_FILL; }
+
     @Override public boolean equals(Object o) {
         return o instanceof Decal d && style == d.style && rgb == d.rgb && seed == d.seed && material.equals(d.material)
                 && Double.compare(x, d.x) == 0 && Double.compare(y, d.y) == 0 && Double.compare(z, d.z) == 0
                 && Double.compare(rx, d.rx) == 0 && Double.compare(ry, d.ry) == 0 && Double.compare(rz, d.rz) == 0
                 && Double.compare(opacity, d.opacity) == 0 && Double.compare(jagged, d.jagged) == 0
                 && Double.compare(halfWidth, d.halfWidth) == 0 && Double.compare(relief, d.relief) == 0
+                && Double.compare(fillGaps, d.fillGaps) == 0
                 && java.util.Objects.equals(texture, d.texture) && java.util.Arrays.equals(normal, d.normal)
                 && java.util.Arrays.equals(points, d.points) && java.util.Arrays.equals(pointNormals, d.pointNormals)
                 && java.util.Arrays.equals(uv, d.uv);
@@ -86,6 +110,7 @@ public record Decal(String material, int style, double x, double y, double z,
         tag.putInt("rgb", rgb); tag.putDouble("opacity", opacity); tag.putDouble("jagged", jagged); tag.putInt("seed", seed);
         if (normal.length == 3) tag.put("n", floats(normal));
         if (relief > 0) tag.putDouble("relief", relief);
+        if (fillGaps > 0) tag.putDouble("fill", fillGaps);
         if (style == STRIP) {
             tag.put("pts", floats(points)); tag.put("pns", floats(pointNormals)); tag.putDouble("w", halfWidth);
             if (texture != null) { tag.putString("tex", texture); tag.put("uv", floats(uv)); }
@@ -100,7 +125,7 @@ public record Decal(String material, int style, double x, double y, double z,
                     t.getDouble("rx"), t.getDouble("ry"), t.getDouble("rz"), t.getInt("rgb"), t.getDouble("opacity"),
                     t.getDouble("jagged"), t.getInt("seed"), floats(t, "n"), floats(t, "pts"), floats(t, "pns"),
                     t.getDouble("w"), t.contains("tex", Tag.TAG_STRING) ? t.getString("tex") : null, floats(t, "uv"),
-                    t.getDouble("relief"));
+                    t.getDouble("relief"), Math.max(0, t.getDouble("fill")));
         } catch (IllegalArgumentException invalid) {
             return null;
         }

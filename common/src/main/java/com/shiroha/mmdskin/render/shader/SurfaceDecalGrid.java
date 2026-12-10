@@ -15,8 +15,10 @@ import static org.lwjgl.opengl.GL33C.*;
  * Rest-space index grid of one material's decals, in a single RGBA32F texture read with texelFetch: first two
  * texels per cell naming up to {@link #SLOTS} decals (row offset + 1, 0 = none, oldest first so they composite in
  * order), then the decal rows. A fragment evaluates at most eight decals whatever the count. When more reach a
- * cell, the newest stay. Strips may sample one texture per material draw: the newest strip's; strips naming
- * another texture draw untextured.
+ * cell, the oldest gives way; when that one is a gap-filling strip or a derived fill ({@link Decal#fillGaps} not
+ * 0, layers of one covering), the one of those whose line passes farthest from the cell gives way instead, so a
+ * crowd of overlapping wraps does not lose the band that covers the cell for one that barely reaches it. Strips
+ * may sample one texture per material draw: the newest strip's; strips naming another texture draw untextured.
  */
 public final class SurfaceDecalGrid {
     static final int SLOTS = 8, MAX_DIM = 48, MAX_CELLS = 32768, CACHE = 48, WIDTH = 1024;
@@ -75,6 +77,9 @@ public final class SurfaceDecalGrid {
         int count = cells * 2 + rows;
         float[] texels = new float[count * 4];
         int[] filled = new int[cells];
+        // Per slot: how far the named decal's line passes from the cell centre, and whether it is a covering layer.
+        float[] distance = new float[cells * SLOTS];
+        boolean[] covering = new boolean[cells * SLOTS];
         int base = cells * 2;
         boolean textured = false;
         for (var d : decals) {
@@ -82,20 +87,23 @@ public final class SurfaceDecalGrid {
             base += write(d, texels, row, texture, size);
             textured |= d.isStrip() && texture != null && texture.equals(d.texture());
             float r = reach(d);
+            boolean layer = d.isStrip() && d.fillGaps() != 0;
             if (d.isStrip()) {
                 float[] p = d.points();
                 for (int i = 0; i + 5 < p.length; i += 3)
-                    mark(texels, filled, row, lo, cell, nx, ny, nz, p[i], p[i + 1], p[i + 2], p[i + 3], p[i + 4], p[i + 5], r);
+                    mark(texels, filled, distance, covering, layer, row, lo, cell, nx, ny, nz,
+                            p[i], p[i + 1], p[i + 2], p[i + 3], p[i + 4], p[i + 5], r);
             } else {
                 float x = (float) d.x(), y = (float) d.y(), z = (float) d.z();
-                mark(texels, filled, row, lo, cell, nx, ny, nz, x, y, z, x, y, z, r);
+                mark(texels, filled, distance, covering, false, row, lo, cell, nx, ny, nz, x, y, z, x, y, z, r);
             }
         }
         return new Build(lo[0], lo[1], lo[2], cell, nx, ny, nz, texels, count, textured);
     }
 
-    /** Names {@code row} in every cell within {@code r} of segment a-b. A full cell drops its oldest decal. */
-    private static void mark(float[] texels, int[] filled, int row, float[] lo, float cell, int nx, int ny, int nz,
+    /** Names {@code row} in every cell within {@code r} of segment a-b. A full cell drops a decal (see the class). */
+    private static void mark(float[] texels, int[] filled, float[] distance, boolean[] covering, boolean layer, int row,
+                             float[] lo, float cell, int nx, int ny, int nz,
                              float ax, float ay, float az, float bx, float by, float bz, float r) {
         int x0 = clamp((int) Math.floor((Math.min(ax, bx) - r - lo[0]) / cell), nx), x1 = clamp((int) Math.floor((Math.max(ax, bx) + r - lo[0]) / cell), nx);
         int y0 = clamp((int) Math.floor((Math.min(ay, by) - r - lo[1]) / cell), ny), y1 = clamp((int) Math.floor((Math.max(ay, by) + r - lo[1]) / cell), ny);
@@ -106,17 +114,42 @@ public final class SurfaceDecalGrid {
             float cx = lo[0] + (x + .5f) * cell, cy = lo[1] + (y + .5f) * cell, cz = lo[2] + (z + .5f) * cell;
             float t = length2 > 1e-12f ? Math.max(0, Math.min(1, ((cx - ax) * abx + (cy - ay) * aby + (cz - az) * abz) / length2)) : 0;
             float dx = cx - (ax + abx * t), dy = cy - (ay + aby * t), dz = cz - (az + abz * t);
-            if (dx * dx + dy * dy + dz * dz > limit * limit) continue;
+            float d2 = dx * dx + dy * dy + dz * dz;
+            if (d2 > limit * limit) continue;
+            float away = (float) Math.sqrt(d2);
             int index = (z * ny + y) * nx + x, at = index * 8;
             float value = row + 1;
             int n = filled[index];
-            // A strip's segments revisit cells: name it once.
-            if (n > 0 && texels[at + n - 1] == value) continue;
+            // A strip's segments revisit cells: name it once, at its nearest pass.
+            if (n > 0 && texels[at + n - 1] == value) {
+                distance[index * SLOTS + n - 1] = Math.min(distance[index * SLOTS + n - 1], away);
+                continue;
+            }
             if (n == SLOTS) {
-                System.arraycopy(texels, at + 1, texels, at, SLOTS - 1);
+                int drop = 0;
+                if (covering[index * SLOTS]) {
+                    // Among the covering layers here (the newcomer too), the farthest gives way.
+                    float farthest = layer ? away : -1;
+                    drop = layer ? SLOTS : -1;
+                    for (int k = 0; k < SLOTS; k++) {
+                        if (covering[index * SLOTS + k] && distance[index * SLOTS + k] > farthest) {
+                            farthest = distance[index * SLOTS + k];
+                            drop = k;
+                        }
+                    }
+                    if (drop == SLOTS) continue;
+                }
+                int tail = SLOTS - 1 - drop;
+                System.arraycopy(texels, at + drop + 1, texels, at + drop, tail);
+                System.arraycopy(distance, index * SLOTS + drop + 1, distance, index * SLOTS + drop, tail);
+                System.arraycopy(covering, index * SLOTS + drop + 1, covering, index * SLOTS + drop, tail);
                 texels[at + SLOTS - 1] = value;
+                distance[index * SLOTS + SLOTS - 1] = away;
+                covering[index * SLOTS + SLOTS - 1] = layer;
             } else {
                 texels[at + n] = value;
+                distance[index * SLOTS + n] = away;
+                covering[index * SLOTS + n] = layer;
                 filled[index] = n + 1;
             }
         }
