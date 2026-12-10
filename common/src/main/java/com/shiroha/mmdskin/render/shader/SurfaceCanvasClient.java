@@ -35,6 +35,10 @@ public final class SurfaceCanvasClient {
     private static final Map<CanvasKey, Canvas> CANVASES = new HashMap<>();
     /** Per-material flags of each snapshot, rebuilt once after the snapshot changes instead of per draw. */
     private static final Map<ModelKey, MaterialFlags> FLAGS = new HashMap<>();
+    /** Client-local decals drawn after the synced ones (tool previews); never saved or sent. */
+    private static final Map<ModelKey, List<Decal>> PREVIEWS = new HashMap<>();
+    private static final Map<CanvasKey, PreviewSet> PREVIEW_SETS = new HashMap<>();
+    private record PreviewSet(DecalSet base, List<Decal> preview, DecalSet combined) {}
     /** Facial-feature and hair materials of each model; whole-body dirt gives them no canvas. */
     private static final Map<String, Set<String>> FACIAL = new HashMap<>();
     /**
@@ -153,7 +157,7 @@ public final class SurfaceCanvasClient {
         if (entity == null) return false;
         ModelKey key = new ModelKey(entity, model);
         CompoundTag snapshot = SNAPSHOTS.get(key);
-        return snapshotFlags(key, snapshot, "*") != 0 || CANVASES.entrySet().stream().anyMatch(entry ->
+        return snapshotFlags(key, snapshot, "*") != 0 || PREVIEWS.containsKey(key) || CANVASES.entrySet().stream().anyMatch(entry ->
                 entry.getKey().model.equals(key) && entry.getValue().hasWet());
     }
 
@@ -234,10 +238,20 @@ public final class SurfaceCanvasClient {
     public static synchronized DecalSet decals(UUID entity, String model, String material) {
         if (entity == null) return DecalSet.EMPTY;
         ModelKey key = new ModelKey(entity, model);
+        String name = material == null ? "" : material;
         CompoundTag snapshot = SNAPSHOTS.get(key);
-        if (snapshot == null) return DecalSet.EMPTY;
-        if (snapshotFlags(key, snapshot, material == null ? "" : material) == 0) return DecalSet.EMPTY;
-        return FLAGS.get(key).decals(material == null ? "" : material);
+        DecalSet base = snapshot == null || snapshotFlags(key, snapshot, name) == 0 ? DecalSet.EMPTY : FLAGS.get(key).decals(name);
+        List<Decal> preview = PREVIEWS.get(key);
+        if (preview == null) return base;
+        // Same list objects while nothing changed, so the GPU grid cache keeps its upload.
+        CanvasKey canvasKey = new CanvasKey(key, name);
+        PreviewSet cached = PREVIEW_SETS.get(canvasKey);
+        if (cached != null && cached.base == base && cached.preview == preview) return cached.combined;
+        var all = new java.util.ArrayList<Decal>(base.all());
+        for (Decal decal : preview) if (matches(name, decal.material())) all.add(decal);
+        DecalSet combined = all.size() == base.all().size() ? base : DecalSet.of(all);
+        PREVIEW_SETS.put(canvasKey, new PreviewSet(base, preview, combined));
+        return combined;
     }
 
     /** Packs one preset decal: center xyz + style and seed, inverse radii + jaggedness, colour + opacity. */
@@ -400,7 +414,26 @@ public final class SurfaceCanvasClient {
     private static int flags(CanvasKey key, CompoundTag snapshot) {
         Canvas canvas = CANVASES.get(key);
         return snapshotFlags(key.model, snapshot, key.material)
-                | (canvas != null && canvas.hasWet() ? WET_FLAG : 0);
+                | (canvas != null && canvas.hasWet() ? WET_FLAG : 0) | previewFlag(key.model, key.material);
+    }
+
+    private static int previewFlag(ModelKey key, String material) {
+        List<Decal> preview = PREVIEWS.get(key);
+        if (preview == null) return 0;
+        for (Decal decal : preview) if (matches(material, decal.material())) return DECAL_FLAG;
+        return 0;
+    }
+
+    /**
+     * Replaces the client-local preview decals of an entity's model (null or empty clears them). They draw after the
+     * synced decals with the same shaders, and are neither saved nor sent anywhere.
+     */
+    public static synchronized void setPreview(UUID entity, String model, List<Decal> decals) {
+        if (entity == null || model == null) return;
+        ModelKey key = new ModelKey(entity, model);
+        if (decals == null || decals.isEmpty()) PREVIEWS.remove(key);
+        else PREVIEWS.put(key, List.copyOf(decals));
+        PREVIEW_SETS.keySet().removeIf(canvas -> canvas.model.equals(key));
     }
 
     public static synchronized void bind(UUID entity, String model, int unit) { bind(entity, model, "*", unit); }
@@ -433,6 +466,8 @@ public final class SurfaceCanvasClient {
 
     public static synchronized void remove(UUID entity) {
         SNAPSHOTS.keySet().removeIf(key -> key.entity.equals(entity));
+        PREVIEWS.keySet().removeIf(key -> key.entity.equals(entity));
+        PREVIEW_SETS.keySet().removeIf(key -> key.model.entity.equals(entity));
         FLAGS.keySet().removeIf(key -> key.entity.equals(entity));
         CANVASES.entrySet().removeIf(entry -> {
             if (!entry.getKey().model.entity.equals(entity)) return false;
@@ -539,6 +574,8 @@ public final class SurfaceCanvasClient {
         disposeTextures();
         SNAPSHOTS.clear();
         FLAGS.clear();
+        PREVIEWS.clear();
+        PREVIEW_SETS.clear();
         CANVASES.clear();
         FACIAL.clear();
         SINGLE_LAYER.clear();

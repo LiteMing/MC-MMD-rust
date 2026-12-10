@@ -192,4 +192,26 @@ class SurfaceCanvasClientTest {
         CompoundTag stroke = new CompoundTag(); stroke.putString("m",material); stroke.putInt("c",2);
         stroke.putDouble("r",.2); stroke.putDouble("s",1); return stroke;
     }
+    /** 0.9.55: client-local preview decals draw after the synced ones and need no snapshot. */
+    @Test void previewDecalsJoinTheSyncedOnesAndClear() {
+        UUID entity = UUID.randomUUID();
+        var band = new Decal("skin", Decal.STRIP, 0, 0, 0, 1, 1, 1, 0xffffff, .5, 0, 3, null,
+                new float[]{0, 0, 0, 1, 0, 0}, new float[]{0, 0, 1, 0, 0, 1}, .2, null, null, 0);
+        assertFalse(SurfaceCanvasClient.hasCanvas(entity, "m"));
+        SurfaceCanvasClient.setPreview(entity, "m", java.util.List.of(band));
+        assertTrue(SurfaceCanvasClient.hasCanvas(entity, "m"), "a preview alone is drawn");
+        assertEquals(4, SurfaceCanvasClient.flags(entity, "m", "skin") & 4);
+        assertEquals(0, SurfaceCanvasClient.flags(entity, "m", "coat") & 4, "only on its own material");
+        var first = SurfaceCanvasClient.decals(entity, "m", "skin");
+        assertEquals(java.util.List.of(band), first.all());
+        assertSame(first, SurfaceCanvasClient.decals(entity, "m", "skin"), "stable while nothing changes");
+        ListTag synced = new ListTag(); synced.add(Decal.mark("skin", 1, 0, 1, 0, .2, .2, .2, 0x880000, 1, 0, 1).toTag());
+        SurfaceCanvasClient.receiveSetDecals(entity, "m", synced);
+        var both = SurfaceCanvasClient.decals(entity, "m", "skin").all();
+        assertEquals(2, both.size());
+        assertEquals(band, both.get(1), "the preview draws on top");
+        SurfaceCanvasClient.setPreview(entity, "m", null);
+        assertEquals(1, SurfaceCanvasClient.decals(entity, "m", "skin").all().size());
+        SurfaceCanvasClient.remove(entity);
+    }
 }
