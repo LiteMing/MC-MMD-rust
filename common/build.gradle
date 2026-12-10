@@ -145,4 +145,10 @@ tasks.named("sourcesJar").configure {
 
 test {
     useJUnitPlatform()
+    // Optional real-garment cases for SurfaceCutoutIslandsCasesTest: -PislandCases=<directory>.
+    if (project.hasProperty('islandCases')) {
+        systemProperty 'mmdskin.islandCases', project.property('islandCases')
+        outputs.upToDateWhen { false }
+        testLogging { showStandardStreams = true }
+    }
 }

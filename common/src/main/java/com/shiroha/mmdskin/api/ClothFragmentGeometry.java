@@ -262,7 +262,7 @@ final class ClothFragmentGeometry {
 
     private static float mix(float a,float b,float t) { return a+(b-a)*t; }
 
-    private static float noise(float x,float y,float z) {
+    static float noise(float x,float y,float z) {
         float a=(float)Math.floor(x),b=(float)Math.floor(y),c=(float)Math.floor(z);
         float u=x-a,v=y-b,w=z-c;
         u=u*u*(3-2*u); v=v*v*(3-2*v); w=w*w*(3-2*w);

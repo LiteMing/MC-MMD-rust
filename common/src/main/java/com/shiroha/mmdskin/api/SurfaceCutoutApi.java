@@ -200,7 +200,7 @@ public final class SurfaceCutoutApi {
     public static void clear(Entity entity, String model, String key) {
         if (entity == null) return;
         synchronized (PATCHES) {
-            var next = forDraw(entity).stream()
+            var next = PATCHES.getOrDefault(entity, List.of()).stream()
                     .filter(p -> !(p.model().equals(model) && p.key().equals(key))).toList();
             if (next.isEmpty()) PATCHES.remove(entity);
             else PATCHES.put(entity, next);
@@ -210,17 +210,39 @@ public final class SurfaceCutoutApi {
     public static void clearModel(Entity entity, String model) {
         if (entity == null) return;
         synchronized (PATCHES) {
-            var next = forDraw(entity).stream().filter(p -> !p.model().equals(model)).toList();
+            var next = PATCHES.getOrDefault(entity, List.of()).stream().filter(p -> !p.model().equals(model)).toList();
             if (next.isEmpty()) PATCHES.remove(entity);
             else PATCHES.put(entity, next);
         }
     }
 
-    public static List<Patch> forDraw(Entity entity) {
+    /**
+     * Declares one piece of fabric of {@code model}: the materials that form it and rest-space points (x, y, z, ...)
+     * where it hangs. Visible cloth of these materials that the entity's patches sever from every anchor is cut away
+     * too, at mesh precision, by derived patches that {@link #forDraw} adds (see {@link SurfaceCutoutIslands}).
+     * Without anchors, each intact piece of the mesh keeps its largest visible bit. The same material set again
+     * replaces the declaration. Client side; returns false for invalid input.
+     */
+    public static boolean setCloth(String model, String[] materials, float[] anchors) {
+        return SurfaceCutoutIslands.setCloth(model, materials, anchors);
+    }
+
+    /** Removes every cloth declared for {@code model}; its severed bits are then drawn as before. */
+    public static void clearCloths(String model) {
+        SurfaceCutoutIslands.clearCloths(model);
+    }
+
+    /** The caller's own patches, without derived ones. */
+    public static List<Patch> patches(Entity entity) {
         if (entity == null) return List.of();
         synchronized (PATCHES) {
             return PATCHES.getOrDefault(entity, List.of());
         }
+    }
+
+    /** What every pass draws: the entity's patches plus those cutting away cloth they severed (declared cloths). */
+    public static List<Patch> forDraw(Entity entity) {
+        return SurfaceCutoutIslands.withIslands(entity, patches(entity));
     }
 
     private static boolean validName(String name) {

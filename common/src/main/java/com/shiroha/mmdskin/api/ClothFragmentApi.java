@@ -319,7 +319,7 @@ public final class ClothFragmentApi {
         return new Vertex(new Vector3f((float) p.x, (float) p.y, (float) p.z), v.u(), v.v());
     }
 
-    private static int[] materialRange(NativeFunc api, long handle, int material) {
+    static int[] materialRange(NativeFunc api, long handle, int material) {
         for (long i = 0, n = api.GetSubMeshCount(handle); i < n; i++) {
             if (api.GetSubMeshMaterialID(handle,i) != material) continue;
             int first = api.GetSubMeshBeginIndex(handle,i);
@@ -328,38 +328,53 @@ public final class ClothFragmentApi {
         return null;
     }
 
-    /** Rest mesh (cached per model instance) and this frame's posed positions, from the same world draw. */
-    static Mesh readMesh(NativeFunc api, PlayerBoneRenderFrame.SurfaceDraw draw) {
+    /** Rest mesh of a draw's model instance: positions, UVs and indices, read once and cached. */
+    static RestMesh restMesh(NativeFunc api, PlayerBoneRenderFrame.SurfaceDraw draw) {
+        synchronized (REST) {
+            var cached = REST.get(draw.model());
+            if (cached != null) return cached;
+        }
         long handle = draw.handle();
         int n = Math.toIntExact(api.GetVertexCount(handle)), count = Math.toIntExact(api.GetIndexCount(handle));
         int width = (int) api.GetIndexElementSize(handle);
         if (n <= 0 || n > 500000 || count <= 0 || count > 3000000 || (width != 1 && width != 2 && width != 4)) return null;
-        var cached = REST.get(draw.model());
-        ByteBuffer data = MemoryUtil.memAlloc(cached == null ? Math.max(n*12,count*width) : n*12);
+        ByteBuffer data = MemoryUtil.memAlloc(Math.max(n*12,count*width));
         try {
-            if (cached == null) {
-                if (api.CopyOriginalPositionsToBuffer(handle,data,n) == 0) return null;
-                float[] rest = new float[n*3];
-                data.asFloatBuffer().get(rest);
-                long indexAddress = api.GetIndices(handle);
-                if (indexAddress == 0) return null;
-                api.CopyDataToByteBuffer(data,indexAddress,count*width);
-                int[] indices = new int[count];
-                for (int i = 0; i < count; i++) {
-                    int index = switch (width) {
-                        case 1 -> Byte.toUnsignedInt(data.get(i));
-                        case 2 -> Short.toUnsignedInt(data.getShort(i*2));
-                        default -> data.getInt(i*4);
-                    };
-                    if (index < 0 || index >= n) return null;
-                    indices[i] = index;
-                }
-                if (api.CopyOriginalUvsToBuffer(handle,data) != n) return null;
-                float[] uv = new float[n*2];
-                data.asFloatBuffer().get(uv);
-                cached = new RestMesh(rest,uv,indices,new HashMap<>());
-                REST.put(draw.model(),cached);
+            if (api.CopyOriginalPositionsToBuffer(handle,data,n) == 0) return null;
+            float[] rest = new float[n*3];
+            data.asFloatBuffer().get(rest);
+            long indexAddress = api.GetIndices(handle);
+            if (indexAddress == 0) return null;
+            api.CopyDataToByteBuffer(data,indexAddress,count*width);
+            int[] indices = new int[count];
+            for (int i = 0; i < count; i++) {
+                int index = switch (width) {
+                    case 1 -> Byte.toUnsignedInt(data.get(i));
+                    case 2 -> Short.toUnsignedInt(data.getShort(i*2));
+                    default -> data.getInt(i*4);
+                };
+                if (index < 0 || index >= n) return null;
+                indices[i] = index;
             }
+            if (api.CopyOriginalUvsToBuffer(handle,data) != n) return null;
+            float[] uv = new float[n*2];
+            data.asFloatBuffer().get(uv);
+            var mesh = new RestMesh(rest,uv,indices,new java.util.concurrent.ConcurrentHashMap<>());
+            synchronized (REST) { REST.put(draw.model(),mesh); }
+            return mesh;
+        } finally {
+            MemoryUtil.memFree(data);
+        }
+    }
+
+    /** Rest mesh (cached per model instance) and this frame's posed positions, from the same world draw. */
+    static Mesh readMesh(NativeFunc api, PlayerBoneRenderFrame.SurfaceDraw draw) {
+        var cached = restMesh(api, draw);
+        if (cached == null) return null;
+        long handle = draw.handle();
+        int n = cached.positions().length / 3;
+        ByteBuffer data = MemoryUtil.memAlloc(n*12);
+        try {
             float[] posed = new float[n*3];
             if (draw.positionBuffer() == 0) {
                 long source = api.GetPoss(handle);
@@ -495,7 +510,7 @@ public final class ClothFragmentApi {
         if (level != next) {
             ACTIVE.forEach(ClothFragmentApi::release);
             ACTIVE.clear();
-            REST.clear();
+            synchronized (REST) { REST.clear(); }
             level = next;
         }
     }
