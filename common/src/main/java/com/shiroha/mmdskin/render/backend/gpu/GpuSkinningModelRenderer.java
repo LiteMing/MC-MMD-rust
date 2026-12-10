@@ -583,11 +583,12 @@ final class GpuSkinningModelRenderer {
             irisMaterial.drawOutline(target.mats, target.subMeshDataBuf, target.subMeshCount,
                     target.indexElementSize, target.indexType, textures, target::effectiveMaterialAlpha);
         }
-        SubMeshDrawHelper.MaterialBinder binder = null;
-        if (shadowCutouts != null) binder = (id, alpha) -> shadowCutouts.bind(target.mats[id].name);
-        if (irisMaterial != null) binder = (id, alpha) -> { irisMaterial.bindMaterial(target.mats[id], alpha); SurfaceCanvasBindings.bind(SurfaceCanvasClient.owner(entity), target.surfaceModelId(), target.mats[id].name, irisMaterial.canvasTextureUnit(), irisMaterial.canvasSamplerLocation(), irisMaterial.canvasFlagsLocation()); };
-        else binder = (id, alpha) -> GpuSkinningModelInstance.toonShaderCpu.bindSurfaceCanvas(SurfaceCanvasClient.owner(entity), target.surfaceModelId(), target.mats[id].name);
         if (irisMaterial != null) {
+            SubMeshDrawHelper.MaterialBinder binder = (id, alpha) -> {
+                irisMaterial.bindMaterial(target.mats[id], alpha);
+                SurfaceCanvasBindings.bind(SurfaceCanvasClient.owner(entity), target.surfaceModelId(), target.mats[id].name,
+                        irisMaterial.canvasTextureUnit(), irisMaterial.canvasSamplerLocation(), irisMaterial.canvasFlagsLocation());
+            };
             SubMeshDrawHelper.drawFaceLayers(target.mats, target.subMeshDataBuf, target.subMeshCount,
                     target.indexElementSize, target.indexType, textures, target::effectiveMaterialAlpha, binder, null, binder);
             return;
@@ -599,7 +600,7 @@ final class GpuSkinningModelRenderer {
                 target.indexType,
                 textures,
                 target::effectiveMaterialAlpha,
-                binder);
+                shadowCutouts == null ? null : (id, alpha) -> shadowCutouts.bind(target.mats[id].name));
     }
 
 }
