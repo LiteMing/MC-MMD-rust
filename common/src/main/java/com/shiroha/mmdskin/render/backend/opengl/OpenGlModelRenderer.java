@@ -67,12 +67,10 @@ final class OpenGlModelRenderer {
                 spans.add(new com.shiroha.mmdskin.render.material.SubMeshSpan(target.subMeshDataBuf.getInt(base),
                         target.subMeshDataBuf.getInt(base + 4), target.subMeshDataBuf.getInt(base + 8)));
             }
-            for (var material : target.mats) {
-                SurfaceCanvasClient.texture(SurfaceCanvasClient.owner(entityIn), target.surfaceModelId(), material.name);
-                SurfaceCanvasClient.flush(SurfaceCanvasClient.owner(entityIn), target.surfaceModelId(), reference, target.texcoordBufferObject,
-                        target.indexBufferObject, target.indexType, target.indexElementSize, spans, target.mats,
-                        entityIn.level().getGameTime());
-            }
+            // One flush allocates and updates every material's canvas; it used to run once per material.
+            SurfaceCanvasClient.flush(SurfaceCanvasClient.owner(entityIn), target.surfaceModelId(), reference, target.texcoordBufferObject,
+                    target.indexBufferObject, target.indexType, target.indexElementSize, spans, target.mats,
+                    entityIn.level().getGameTime());
         }
         boolean useToon = !IrisCompat.isIrisShaderActive() && initializeToonShaderIfNeeded(hasCanvas || light.glowing()
                 || com.shiroha.mmdskin.api.SurfaceWeatherMaskApi.hasWater(entityIn, target.surfaceModelId())

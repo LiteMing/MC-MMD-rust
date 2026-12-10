@@ -127,6 +127,9 @@ public class PerformanceHud {
         } else {
             addLine(String.format("  Textures %d  VRAM %s", textureCount, fmtB(textureVram)), VALUE_COLOR);
         }
+        var canvases = com.shiroha.mmdskin.render.shader.SurfaceCanvasClient.stats();
+        addLine(String.format("  Canvas   %d  VRAM %s", canvases.canvases(), fmtB(canvases.bytes())),
+                canvases.bytes() > 256L * 1024 * 1024 ? WARN_COLOR : VALUE_COLOR);
 
         long totalRam = 0L;
         long totalVram = 0L;
@@ -135,7 +138,8 @@ public class PerformanceHud {
             totalVram += managedModel.modelInstance().getVramUsage();
         }
         addLine(String.format("  RAM    %s", fmtB(totalRam)), VALUE_COLOR);
-        addLine(String.format("  VRAM   %s (models %s + textures %s)", fmtB(totalVram + textureVram), fmtB(totalVram), fmtB(textureVram)), VALUE_COLOR);
+        addLine(String.format("  VRAM   %s (models %s + textures %s + canvas %s)", fmtB(totalVram + textureVram + canvases.bytes()),
+                fmtB(totalVram), fmtB(textureVram), fmtB(canvases.bytes())), VALUE_COLOR);
 
         addLine("", VALUE_COLOR);
         addLine("Cloth Collision", TITLE_COLOR);

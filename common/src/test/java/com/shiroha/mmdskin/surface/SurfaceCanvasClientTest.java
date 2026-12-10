@@ -97,6 +97,46 @@ class SurfaceCanvasClientTest {
         assertTrue(System.nanoTime() - start < 500_000_000L, "per-draw flag lookups must not rescan 1500 strokes");
     }
 
+    /** Whole-body dirt used to give every material, eyes included, its own 8 MiB canvas. */
+    @Test void wholeBodyDirtSkipsFacialMaterialsUntilTheyHaveTheirOwnMarks() {
+        ModelMaterial eyes = new ModelMaterial(); eyes.name = "eyes";
+        ModelMaterial body = new ModelMaterial(); body.name = "body";
+        CompoundTag full = new CompoundTag(); ListTag bands = new ListTag();
+        bands.add(net.minecraft.nbt.FloatTag.valueOf(.4f)); full.put("bands", bands);
+        SurfaceCanvasClient.receiveFullSync(entity, "m", full);
+        SurfaceCanvasClient.useMaterials("m", new ModelMaterial[]{eyes, body});
+        assertEquals(0, SurfaceCanvasClient.flags(entity, "m", "eyes"));
+        assertEquals(1, SurfaceCanvasClient.flags(entity, "m", "body"));
+        assertTrue(SurfaceCanvasClient.hasCanvas(entity, "m"));
+        SurfaceCanvasClient.receiveStroke(entity, "m", stroke("eyes"));
+        assertEquals(1, SurfaceCanvasClient.flags(entity, "m", "eyes"), "a mark on the eyes themselves still draws");
+
+        UUID other = UUID.randomUUID();
+        SurfaceCanvasClient.receiveFullSync(other, "m", full);
+        assertEquals(0, SurfaceCanvasClient.flags(other, "m", "eyes"));
+        CompoundTag blood = stroke("*"); blood.putInt("c", 2);
+        SurfaceCanvasClient.receiveStroke(other, "m", blood);
+        assertEquals(1, SurfaceCanvasClient.flags(other, "m", "eyes"), "wildcard content other than dirt still reaches facial materials");
+    }
+
+    @Test void dirtOnlyCanvasesUseTwoLayersAndEverythingElseAllEight() {
+        assertEquals(2, SurfaceCanvasClient.layersFor(1));
+        for (int flags : new int[]{2, 3, 4, 5, 8, 9, 15}) assertEquals(8, SurfaceCanvasClient.layersFor(flags), "flags " + flags);
+    }
+
+    /** An erase over mask and paint channels stamps the paint layers, so the canvas must hold them. */
+    @Test void eraseAcrossMaskAndPaintSetsBothFlags() {
+        CompoundTag erase = stroke("coat"); erase.putInt("c", 1 | 2 | 16); erase.putInt("op", 4);
+        SurfaceCanvasClient.receiveStroke(entity, "m", erase);
+        assertEquals(3, SurfaceCanvasClient.flags(entity, "m", "coat"));
+        assertEquals(8, SurfaceCanvasClient.layersFor(SurfaceCanvasClient.flags(entity, "m", "coat")));
+    }
+
+    @Test void statsCountNoTexturesBeforeAnyDraw() {
+        SurfaceCanvasClient.receiveStroke(entity, "m", stroke("coat"));
+        assertEquals(new SurfaceCanvasClient.CanvasStats(0, 0), SurfaceCanvasClient.stats());
+    }
+
     private static CompoundTag stroke(String material) {
         CompoundTag stroke = new CompoundTag(); stroke.putString("m",material); stroke.putInt("c",2);
         stroke.putDouble("r",.2); stroke.putDouble("s",1); return stroke;
