@@ -15,6 +15,8 @@ import com.shiroha.mmdskin.render.pipeline.LightingHelper;
 import com.shiroha.mmdskin.texture.runtime.TextureRepository;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.GameRenderer;
+import net.minecraft.client.renderer.ShaderInstance;
+import net.minecraft.client.renderer.texture.OverlayTexture;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.phys.Vec3;
 import org.joml.Matrix4d;
@@ -58,7 +60,8 @@ public final class ClothFragmentApi {
         }
     }
     private record Face(Appearance appearance, Vertex[] vertices) {}
-    private record DrawFace(Face face, Matrix4f matrix, float bend, int alpha, float light) {}
+    /** {@code light} scales color (baked toon light, 1 under a shader pack); {@code packedLight} feeds the pack's lightmap. */
+    private record DrawFace(Face face, Matrix4f matrix, float bend, int alpha, float light, int packedLight) {}
     private record DrawMaterial(String texture, boolean cull, boolean fading) {}
     private record Fragment(Face front, Face back, Vec3 origin, Vec3 velocity, Vec3 direction,
                             double forwardSpeed, Vector3f axis, float spin, double start, float birthLight,
@@ -418,6 +421,7 @@ public final class ClothFragmentApi {
         changeLevel();
         var world = Minecraft.getInstance().level;
         if (world == null || ACTIVE.isEmpty()) return;
+        var lighting = ClothFragmentShading.lighting(IrisCompat.isIrisShaderActive());
         double tick = world.getGameTime() + partialTick;
         ACTIVE.removeIf(f -> {
             if (tick - f.start < LIFETIME) return false;
@@ -436,35 +440,32 @@ public final class ClothFragmentApi {
             int alpha = (int) Math.round(255 * Math.min(1,(LIFETIME-age)/FADE));
             float bend = (float) (1.8 * Math.min(age/4,1) * Math.sin(age*0.45));
             var matrix = new Matrix4f(pose).translate((float) position.x,(float) position.y,(float) position.z).rotate(spin);
-            float intensity = f.birthLight;
-            if (age > 0) {
-                int local = LightingHelper.packedLightAt(world,worldPosition);
-                float sampled = LightingHelper.sampleLight(null,Minecraft.getInstance(),local,true).intensity();
-                intensity += (sampled - intensity) * (float)Math.min(age/3,1);
+            int local = LightingHelper.packedLightAt(world,worldPosition);
+            float light = 1;
+            if (lighting == ClothFragmentShading.Lighting.BAKED) {
+                float intensity = f.birthLight;
+                if (age > 0) {
+                    float sampled = LightingHelper.sampleLight(null,Minecraft.getInstance(),local,true).intensity();
+                    intensity += (sampled - intensity) * (float)Math.min(age/3,1);
+                }
+                light = LightingHelper.toonBodyLight(intensity);
             }
-            float light = LightingHelper.toonBodyLight(intensity);
-            append(groups,f.front,matrix,bend,alpha,light,f.back != null);
-            if (f.back != null) append(groups,f.back,matrix,bend,alpha,light,true);
+            append(groups,f.front,matrix,bend,alpha,light,local,f.back != null);
+            if (f.back != null) append(groups,f.back,matrix,bend,alpha,light,local,true);
         }
+        if (lighting == ClothFragmentShading.Lighting.SHADER) drawShaderLit(groups);
+        else drawBaked(groups);
+    }
+
+    private static void drawBaked(Map<DrawMaterial,List<DrawFace>> groups) {
         var shader = RenderSystem.getShader();
         RenderSystem.setShader(GameRenderer::getPositionTexColorShader);
-        int previous = RenderSystem.getShaderTexture(0);
-        boolean cull = GL46C.glIsEnabled(GL46C.GL_CULL_FACE);
-        boolean blend = GL46C.glIsEnabled(GL46C.GL_BLEND);
-        int srcRgb = GL46C.glGetInteger(GL46C.GL_BLEND_SRC_RGB), dstRgb = GL46C.glGetInteger(GL46C.GL_BLEND_DST_RGB);
-        int srcAlpha = GL46C.glGetInteger(GL46C.GL_BLEND_SRC_ALPHA), dstAlpha = GL46C.glGetInteger(GL46C.GL_BLEND_DST_ALPHA);
-        boolean depthWrite = GL46C.glGetBoolean(GL46C.GL_DEPTH_WRITEMASK);
+        var state = DrawState.capture();
         try {
             for (var entry : groups.entrySet()) {
                 var texture = TextureRepository.getDiffuseTexture(entry.getKey().texture);
                 if (texture == null) continue;
-                if (entry.getKey().cull) RenderSystem.enableCull();
-                else RenderSystem.disableCull();
-                if (entry.getKey().fading) {
-                    RenderSystem.enableBlend();
-                    RenderSystem.defaultBlendFunc();
-                } else RenderSystem.disableBlend();
-                RenderSystem.depthMask(depthWrite && !entry.getKey().fading);
+                state.apply(entry.getKey());
                 RenderSystem.setShaderTexture(0,texture.tex);
                 var builder = Tesselator.getInstance().getBuilder();
                 builder.begin(VertexFormat.Mode.TRIANGLES,DefaultVertexFormat.POSITION_TEX_COLOR);
@@ -472,20 +473,93 @@ public final class ClothFragmentApi {
                     var color = piece.face.appearance;
                     int r = channel(color.r * piece.light), g = channel(color.g * piece.light), b = channel(color.b * piece.light);
                     for (Vertex v : piece.face.vertices) {
-                    float xPos = v.position.x, zPos = v.position.z;
-                    if (Math.abs(piece.bend) > 0.0001f) {
-                        double angle = xPos * piece.bend;
-                        xPos = (float) (Math.sin(angle) / piece.bend);
-                        zPos += (float) ((1 - Math.cos(angle)) / piece.bend);
-                    }
-                        builder.vertex(piece.matrix,xPos,v.position.y,zPos).uv(v.u,v.v).color(r,g,b,piece.alpha).endVertex();
+                        var p = ClothFragmentShading.bend(v.position,piece.bend);
+                        builder.vertex(piece.matrix,p.x,p.y,p.z).uv(v.u,v.v).color(r,g,b,piece.alpha).endVertex();
                     }
                 }
                 BufferUploader.drawWithShader(builder.end());
             }
         } finally {
             RenderSystem.setShader(() -> shader);
-            RenderSystem.setShaderTexture(0,previous);
+            state.restore();
+        }
+    }
+
+    /**
+     * Shader-pack draw through the same vanilla entity programs the model binds, which the pack replaces with its own:
+     * world lightmap coordinate, face normals after spin and bend, unlit material color.
+     */
+    private static void drawShaderLit(Map<DrawMaterial,List<DrawFace>> groups) {
+        var minecraft = Minecraft.getInstance();
+        var shader = RenderSystem.getShader();
+        var state = DrawState.capture();
+        int overlay = RenderSystem.getShaderTexture(1), lightmap = RenderSystem.getShaderTexture(2);
+        minecraft.gameRenderer.lightTexture().turnOnLightLayer();
+        minecraft.gameRenderer.overlayTexture().setupOverlayColor();
+        try {
+            for (var entry : groups.entrySet()) {
+                var texture = TextureRepository.getDiffuseTexture(entry.getKey().texture);
+                if (texture == null) continue;
+                RenderSystem.setShader(entry.getKey().fading ? GameRenderer::getRendertypeEntityTranslucentShader
+                        : GameRenderer::getRendertypeEntityCutoutNoCullShader);
+                ShaderInstance program = RenderSystem.getShader();
+                if (program == null) continue;
+                state.apply(entry.getKey());
+                RenderSystem.setShaderTexture(0,texture.tex);
+                var builder = Tesselator.getInstance().getBuilder();
+                builder.begin(VertexFormat.Mode.TRIANGLES,DefaultVertexFormat.NEW_ENTITY);
+                for (var piece : entry.getValue()) {
+                    var color = piece.face.appearance;
+                    int r = channel(color.r * piece.light), g = channel(color.g * piece.light), b = channel(color.b * piece.light);
+                    var vertices = piece.face.vertices;
+                    for (int i = 0; i + 2 < vertices.length; i += 3) {
+                        var a = ClothFragmentShading.bend(vertices[i].position,piece.bend);
+                        var bb = ClothFragmentShading.bend(vertices[i+1].position,piece.bend);
+                        var c = ClothFragmentShading.bend(vertices[i+2].position,piece.bend);
+                        var n = ClothFragmentShading.normal(piece.matrix,a,bb,c);
+                        entityVertex(builder,piece,vertices[i],a,n,r,g,b);
+                        entityVertex(builder,piece,vertices[i+1],bb,n,r,g,b);
+                        entityVertex(builder,piece,vertices[i+2],c,n,r,g,b);
+                    }
+                }
+                BufferUploader.drawWithShader(builder.end());
+            }
+        } finally {
+            RenderSystem.setShader(() -> shader);
+            RenderSystem.setShaderTexture(1,overlay);
+            RenderSystem.setShaderTexture(2,lightmap);
+            state.restore();
+        }
+    }
+
+    private static void entityVertex(com.mojang.blaze3d.vertex.BufferBuilder builder, DrawFace piece, Vertex source,
+                                     Vector3f position, Vector3f normal, int r, int g, int b) {
+        builder.vertex(piece.matrix,position.x,position.y,position.z).color(r,g,b,piece.alpha).uv(source.u,source.v)
+                .overlayCoords(OverlayTexture.NO_OVERLAY).uv2(piece.packedLight).normal(normal.x,normal.y,normal.z).endVertex();
+    }
+
+    /** GL state the fragment draws change, restored afterwards. */
+    private record DrawState(int texture, boolean cull, boolean blend, int srcRgb, int dstRgb, int srcAlpha, int dstAlpha,
+                             boolean depthWrite) {
+        static DrawState capture() {
+            return new DrawState(RenderSystem.getShaderTexture(0),GL46C.glIsEnabled(GL46C.GL_CULL_FACE),
+                    GL46C.glIsEnabled(GL46C.GL_BLEND),GL46C.glGetInteger(GL46C.GL_BLEND_SRC_RGB),
+                    GL46C.glGetInteger(GL46C.GL_BLEND_DST_RGB),GL46C.glGetInteger(GL46C.GL_BLEND_SRC_ALPHA),
+                    GL46C.glGetInteger(GL46C.GL_BLEND_DST_ALPHA),GL46C.glGetBoolean(GL46C.GL_DEPTH_WRITEMASK));
+        }
+
+        void apply(DrawMaterial material) {
+            if (material.cull) RenderSystem.enableCull();
+            else RenderSystem.disableCull();
+            if (material.fading) {
+                RenderSystem.enableBlend();
+                RenderSystem.defaultBlendFunc();
+            } else RenderSystem.disableBlend();
+            RenderSystem.depthMask(depthWrite && !material.fading);
+        }
+
+        void restore() {
+            RenderSystem.setShaderTexture(0,texture);
             RenderSystem.depthMask(depthWrite);
             RenderSystem.blendFuncSeparate(srcRgb,dstRgb,srcAlpha,dstAlpha);
             if (blend) RenderSystem.enableBlend();
@@ -500,9 +574,9 @@ public final class ClothFragmentApi {
     }
 
     private static void append(Map<DrawMaterial,List<DrawFace>> groups, Face face, Matrix4f matrix, float bend, int alpha,
-                               float light, boolean cull) {
+                               float light, int packedLight, boolean cull) {
         groups.computeIfAbsent(new DrawMaterial(face.appearance.texture,cull,alpha<255),ignored -> new ArrayList<>())
-                .add(new DrawFace(face,matrix,bend,alpha,light));
+                .add(new DrawFace(face,matrix,bend,alpha,light,packedLight));
     }
 
     private static void changeLevel() {
