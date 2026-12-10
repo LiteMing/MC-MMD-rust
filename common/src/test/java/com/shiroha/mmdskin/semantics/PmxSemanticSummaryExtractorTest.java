@@ -44,6 +44,7 @@ class PmxSemanticSummaryExtractorTest {
             assertEquals(-1, morphs.get(2).getAsJsonObject().getAsJsonArray("mats").get(1).getAsJsonObject().get("effectiveAlphaDelta").getAsFloat(), 0.0001f);
             assertEquals(1, morphs.get(2).getAsJsonObject().getAsJsonArray("mats").get(1).getAsJsonObject().get("op").getAsInt());
             assertTrue(summary.get("pmxSha256").getAsString().matches("[0-9a-f]{64}"));
+            assertEquals(List.of("BoneMove", "AlphaZero", "AlphaMinusOne"), PmxSemanticSummaryExtractor.morphNames(model));
             assertTrue(PmxSemanticSummaryExtractor.extract(model, "fixture").getBytes(StandardCharsets.UTF_8).length <= 12_000);
         }
     }
@@ -65,6 +66,7 @@ class PmxSemanticSummaryExtractorTest {
         JsonObject summary = JsonParser.parseString(json).getAsJsonObject();
         assertTrue(json.getBytes(StandardCharsets.UTF_8).length <= 12_000);
         assertTrue(summary.has("pmxSha256")); assertTrue(summary.has("humanoidBones")); assertTrue(summary.has("unresolvedJoints"));
+        assertEquals(1003, PmxSemanticSummaryExtractor.morphNames(model).size());
     }
 
     @Test void parsesInstalledCommunityPmxFiles() throws Exception {

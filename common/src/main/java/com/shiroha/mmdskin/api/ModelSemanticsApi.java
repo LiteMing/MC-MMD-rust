@@ -1,5 +1,6 @@
 package com.shiroha.mmdskin.api;
 
+import com.google.gson.Gson;
 import com.shiroha.mmdskin.asset.catalog.ModelCatalogEntry;
 import com.shiroha.mmdskin.config.PathConstants;
 import com.shiroha.mmdskin.entity.NearbyMmdEntities;
@@ -17,6 +18,7 @@ import net.minecraft.world.entity.Entity;
 
 /** Client-only KubeJS facade for asynchronous model semantic data. */
 public final class ModelSemanticsApi {
+    private static final Gson GSON = new Gson();
     private static final ConcurrentHashMap<String, String> RESULTS = new ConcurrentHashMap<>();
     private static final ConcurrentHashMap<String, Boolean> PENDING = new ConcurrentHashMap<>();
     private static final java.util.concurrent.ExecutorService EXECUTOR = Executors.newSingleThreadExecutor(r -> {
@@ -36,6 +38,11 @@ public final class ModelSemanticsApi {
         return true;
     }
     public static String pollSummary(String modelId) { String result=RESULTS.remove(modelId);return result==null?"":result; }
+    public static String getMorphNamesJson(String modelId) {
+        ModelCatalogEntry e=entry(modelId);if(e==null||e.isPMD()||e.isVRM())return "";
+        try{return GSON.toJson(PmxSemanticSummaryExtractor.morphNames(Path.of(e.getModelFilePath())));}
+        catch(Exception ex){return "";}
+    }
     public static String getPmxHash(String modelId) { ModelCatalogEntry e=entry(modelId);if(e==null||e.isPMD()||e.isVRM())return "";try{return PmxSemanticSummaryExtractor.hashPmx(Path.of(e.getModelFilePath()));}catch(IOException ex){return "";} }
     public static boolean hasCached(String modelId) { ModelCatalogEntry e=entry(modelId);if(e==null)return false;String hash=getPmxHash(modelId);return !hash.isEmpty()&&store().hasCached(hash,Path.of(e.getFolderPath())); }
     public static String getForModelJson(String modelId) { ModelCatalogEntry e=entry(modelId);if(e==null)return "";try{String hash=getPmxHash(modelId);ModelSemantics value=store().get(hash,Path.of(e.getFolderPath()));return value==null?"":store().toJson(value);}catch(Exception ex){return "";} }

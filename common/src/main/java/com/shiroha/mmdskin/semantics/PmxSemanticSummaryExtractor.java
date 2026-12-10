@@ -28,10 +28,12 @@ public final class PmxSemanticSummaryExtractor {
     private static final long MAX_FILE = 128L * 1024 * 1024;
     private static final int MAX_JSON = 12_000;
     private static final ConcurrentHashMap<Path, StampHash> HASHES = new ConcurrentHashMap<>();
+    private static final ConcurrentHashMap<Path, MorphSnapshot> MORPH_NAMES = new ConcurrentHashMap<>();
     private static final Gson GSON = new GsonBuilder().disableHtmlEscaping().create();
 
     private PmxSemanticSummaryExtractor() {}
     private record StampHash(long size, long modified, String hash) {}
+    private record MorphSnapshot(long size, long modified, List<String> names) {}
     private record Influence(int[] bones, float[] weights) {}
 
     public static String hashPmx(Path path) throws IOException {
@@ -211,6 +213,7 @@ public final class PmxSemanticSummaryExtractor {
 
             JsonArray boneChains = buildChains(boneNames, parents, bonePositions, standardNames);
             JsonArray morphs = parseMorphs(in);
+            cacheMorphNames(pmxPath, morphs);
             root.addProperty("pmxSha256", hashPmx(pmxPath)); root.add("humanoidBones", humanoid);
             root.add("unresolvedJoints", unresolved); root.add("boneChains", boneChains);
             root.add("materials", materials); root.add("morphs", morphs);
@@ -219,6 +222,26 @@ public final class PmxSemanticSummaryExtractor {
         } catch (EOFException e) {
             throw new IOException("Truncated PMX file", e);
         }
+    }
+
+    public static List<String> morphNames(Path pmxPath) throws IOException {
+        Path key = pmxPath.toAbsolutePath().normalize();
+        long size = Files.size(key), modified = Files.getLastModifiedTime(key).toMillis();
+        MorphSnapshot cached = MORPH_NAMES.get(key);
+        if (cached == null || cached.size() != size || cached.modified() != modified) {
+            extract(key, "morph-names");
+            cached = MORPH_NAMES.get(key);
+        }
+        if (cached == null) return List.of();
+        return List.copyOf(cached.names());
+    }
+
+    private static void cacheMorphNames(Path pmxPath, JsonArray morphs) throws IOException {
+        List<String> names = new ArrayList<>(morphs.size());
+        for (var item : morphs) names.add(item.getAsJsonObject().get("name").getAsString());
+        Path key = pmxPath.toAbsolutePath().normalize();
+        if (MORPH_NAMES.size() > 256) MORPH_NAMES.clear();
+        MORPH_NAMES.put(key, new MorphSnapshot(Files.size(key), Files.getLastModifiedTime(key).toMillis(), List.copyOf(names)));
     }
 
     private static JsonArray topBones(Map<Integer, Double> weights, List<String> boneNames) {
