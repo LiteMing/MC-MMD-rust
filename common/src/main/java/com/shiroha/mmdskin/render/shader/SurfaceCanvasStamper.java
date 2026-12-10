@@ -16,6 +16,11 @@ import org.lwjgl.opengl.GL33C;
 /** OpenGL 3.3 rest-space rasterizer for material canvases. */
 public final class SurfaceCanvasStamper {
     public static final int WIDTH = 512, HEIGHT = 512;
+    /** Edge of each canvas texture by GL name; canvases holding only whole-body dirt are smaller than WIDTH. */
+    private static final java.util.Map<Integer, Integer> SIZES = new java.util.concurrent.ConcurrentHashMap<>();
+    public static void registerSize(int texture, int size) { if (texture != 0) SIZES.put(texture, size); }
+    public static void forgetSize(int texture) { SIZES.remove(texture); }
+    static int size(int texture) { return SIZES.getOrDefault(texture, WIDTH); }
     public static final String VERTEX_SHADER = "surface_canvas_stamp.vert.glsl";
     public static final String GEOMETRY_SHADER = "surface_canvas_stamp.geom.glsl";
     public static final String FRAGMENT_SHADER = "surface_canvas_stamp.frag.glsl";
@@ -28,13 +33,13 @@ public final class SurfaceCanvasStamper {
     public static void setLiquidSpriteLookup(Function<String, TextureAtlasSprite> lookup) { liquidSprite = lookup; }
     public static int glVersion() { return GL33C.glGetInteger(GL33C.GL_MAJOR_VERSION) * 100 + GL33C.glGetInteger(GL33C.GL_MINOR_VERSION); }
     public static boolean includesMaterial(String requested, ModelMaterial material, boolean heightBand) {
-        return (requested.equals("*") || material.name.equals(requested)) && !(heightBand && requested.equals("*") && material.faceShading() == 2);
+        return (requested.equals("*") || material.name.equals(requested)) && !(heightBand && requested.equals("*") && (material.faceShading() == 2 || material.isAlphaHair()));
     }
 
     public static void clearLayers(int texId, int firstLayer, int count) {
         withState(() -> {
             if (!ensureObjects()) return; GL33C.glBindFramebuffer(GL33C.GL_FRAMEBUFFER, framebuffer);
-            GL33C.glViewport(0, 0, WIDTH, HEIGHT);
+            GL33C.glViewport(0, 0, size(texId), size(texId));
             GL33C.glColorMask(true, true, true, true);
             FloatBuffer zero = BufferUtils.createFloatBuffer(4).put(new float[]{0,0,0,0}).flip();
             for (int layer = firstLayer; layer < firstLayer + count; layer++) {
@@ -103,7 +108,7 @@ public final class SurfaceCanvasStamper {
         TextureAtlasSprite sprite = stampOperation == 5 ? liquidSprite.apply(stroke.getString("fluid")) : null;
         withState(() -> {
             if (!ensureObjects()) return; GL33C.glBindFramebuffer(GL33C.GL_FRAMEBUFFER, framebuffer);
-            GL33C.glViewport(0,0,WIDTH,HEIGHT); GL33C.glDisable(GL33C.GL_SCISSOR_TEST);
+            GL33C.glViewport(0,0,size(tex),size(tex)); GL33C.glDisable(GL33C.GL_SCISSOR_TEST);
             GL33C.glDisable(GL33C.GL_BLEND); GL33C.glDisable(GL33C.GL_CULL_FACE); GL33C.glDisable(GL33C.GL_STENCIL_TEST);
             GL33C.glEnable(GL33C.GL_DEPTH_TEST);
             FloatBuffer clearDepth = BufferUtils.createFloatBuffer(1).put(1f).flip();
@@ -165,7 +170,7 @@ public final class SurfaceCanvasStamper {
     public static void decayHeat(int texture) {
         withState(() -> {
             if (!ensureObjects()) return; ensureDecayProgram();
-            GL33C.glBindFramebuffer(GL33C.GL_FRAMEBUFFER, framebuffer); GL33C.glViewport(0,0,WIDTH,HEIGHT);
+            GL33C.glBindFramebuffer(GL33C.GL_FRAMEBUFFER, framebuffer); GL33C.glViewport(0,0,size(texture),size(texture));
             GL33C.glDisable(GL33C.GL_DEPTH_TEST); GL33C.glDisable(GL33C.GL_BLEND);
             GL33C.glColorMask(false,false,true,false); GL33C.glUseProgram(decayProgram); GL33C.glBindVertexArray(vao);
             GL33C.glUniform4f(GL33C.glGetUniformLocation(decayProgram, "fadeColor"), 0, 0, 2f / 255f, 0);
@@ -182,7 +187,7 @@ public final class SurfaceCanvasStamper {
             if (!ensureObjects()) return;
             ensureDecayProgram();
             GL33C.glBindFramebuffer(GL33C.GL_FRAMEBUFFER, framebuffer);
-            GL33C.glViewport(0, 0, WIDTH, HEIGHT);
+            GL33C.glViewport(0, 0, size(texture), size(texture));
             GL33C.glDisable(GL33C.GL_DEPTH_TEST);
             GL33C.glDisable(GL33C.GL_SCISSOR_TEST);
             GL33C.glDisable(GL33C.GL_STENCIL_TEST);

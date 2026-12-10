@@ -34,6 +34,10 @@ public class ConfigData {
     public boolean performanceProfilingEnabled = false;
     public int performanceLogIntervalSeconds = 5;
     public int maxVisibleModelsPerFrame = 10;
+    /** Longest texture edge on the GPU (0 = unlimited, otherwise 256-8192). Applies when textures (re)load. */
+    public int maxTextureSize = 2048;
+    /** Store large model textures S3TC-compressed. Applies when textures (re)load. */
+    public boolean textureCompression = false;
     public float animationLodMediumDistance = 24.0f;
     public float animationLodFarDistance = 48.0f;
     public int animationLodMediumUpdateInterval = 2;
@@ -149,6 +153,7 @@ public class ConfigData {
 
         performanceLogIntervalSeconds = Math.max(1, performanceLogIntervalSeconds);
         maxVisibleModelsPerFrame = Math.max(1, maxVisibleModelsPerFrame);
+        maxTextureSize = maxTextureSize <= 0 ? 0 : Math.max(256, Math.min(8192, maxTextureSize));
         animationLodMediumDistance = Math.max(0.0f, animationLodMediumDistance);
         animationLodFarDistance = Math.max(animationLodMediumDistance, animationLodFarDistance);
         animationLodMediumUpdateInterval = Math.max(1, animationLodMediumUpdateInterval);

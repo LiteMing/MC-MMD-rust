@@ -46,4 +46,10 @@ public interface IRenderConfig {
     default boolean isDebugHudEnabled() { return false; }
 
     default int getTextureCacheBudgetMB() { return 256; }
+
+    /** Longest edge a model texture keeps on the GPU; larger ones are box-downscaled on load. 0 = no limit. */
+    default int getMaxTextureSize() { return 2048; }
+
+    /** Let the driver store large model textures as S3TC (DXT1/DXT5), about a quarter of RGBA8. */
+    default boolean isTextureCompressionEnabled() { return false; }
 }

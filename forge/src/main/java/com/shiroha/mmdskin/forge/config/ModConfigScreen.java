@@ -141,6 +141,26 @@ public class ModConfigScreen {
 
         performanceCategory.addEntry(entryBuilder
             .startIntSlider(
+                Component.translatable("gui.mmdskin.mod_settings.max_texture_size"),
+                data.maxTextureSize <= 0 ? 14 : 31 - Integer.numberOfLeadingZeros(Math.max(512, data.maxTextureSize)), 9, 14)
+            .setDefaultValue(11)
+            .setTooltip(Component.translatable("gui.mmdskin.mod_settings.max_texture_size.tooltip"))
+            .setTextGetter(value -> value >= 14 ? Component.translatable("gui.mmdskin.mod_settings.max_texture_size.unlimited")
+                : Component.literal((1 << value) + " px"))
+            .setSaveConsumer(value -> data.maxTextureSize = value >= 14 ? 0 : 1 << value)
+            .build());
+
+        performanceCategory.addEntry(entryBuilder
+            .startBooleanToggle(
+                Component.translatable("gui.mmdskin.mod_settings.texture_compression"),
+                data.textureCompression)
+            .setDefaultValue(false)
+            .setTooltip(Component.translatable("gui.mmdskin.mod_settings.texture_compression.tooltip"))
+            .setSaveConsumer(value -> data.textureCompression = value)
+            .build());
+
+        performanceCategory.addEntry(entryBuilder
+            .startIntSlider(
                 Component.translatable("gui.mmdskin.mod_settings.max_visible_models"),
                 data.maxVisibleModelsPerFrame, 1, 50)
             .setDefaultValue(10)

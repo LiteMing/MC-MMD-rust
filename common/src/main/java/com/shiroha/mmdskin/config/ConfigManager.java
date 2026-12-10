@@ -112,6 +112,14 @@ public class ConfigManager {
         return provider != null ? provider.getToonLevels() : 4;
     }
 
+    public static int getMaxTextureSize() {
+        return provider != null ? provider.getMaxTextureSize() : 2048;
+    }
+
+    public static boolean isTextureCompressionEnabled() {
+        return provider != null && provider.isTextureCompressionEnabled();
+    }
+
     public static boolean isToonOutlineEnabled() {
         return provider != null && provider.isToonOutlineEnabled();
     }

@@ -124,6 +124,25 @@ class SurfaceCanvasClientTest {
         for (int flags : new int[]{2, 3, 4, 5, 8, 9, 15}) assertEquals(8, SurfaceCanvasClient.layersFor(flags), "flags " + flags);
     }
 
+    @Test void onlyWholeBodyDirtGetsTheSmallCanvas() {
+        assertEquals(256, SurfaceCanvasClient.sizeFor(1, true, false));
+        assertEquals(512, SurfaceCanvasClient.sizeFor(1, true, true), "own blood or dirt strokes keep full detail");
+        assertEquals(512, SurfaceCanvasClient.sizeFor(1, false, false), "wildcard blood or soot keeps full detail");
+        assertEquals(512, SurfaceCanvasClient.sizeFor(3, true, false));
+    }
+
+    @Test void wholeBodyDirtSkipsHair() {
+        ModelMaterial hair = new ModelMaterial(); hair.name = "前髪1"; hair.hasAlpha = true;
+        ModelMaterial body = new ModelMaterial(); body.name = "body";
+        CompoundTag full = new CompoundTag(); ListTag bands = new ListTag();
+        bands.add(net.minecraft.nbt.FloatTag.valueOf(.4f)); full.put("bands", bands);
+        SurfaceCanvasClient.receiveFullSync(entity, "h", full);
+        SurfaceCanvasClient.useMaterials("h", new ModelMaterial[]{hair, body});
+        assertEquals(0, SurfaceCanvasClient.flags(entity, "h", "前髪1"));
+        assertEquals(1, SurfaceCanvasClient.flags(entity, "h", "body"));
+        assertFalse(SurfaceCanvasStamper.includesMaterial("*", hair, true), "bands never stamp hair either");
+    }
+
     /** An erase over mask and paint channels stamps the paint layers, so the canvas must hold them. */
     @Test void eraseAcrossMaskAndPaintSetsBothFlags() {
         CompoundTag erase = stroke("coat"); erase.putInt("c", 1 | 2 | 16); erase.putInt("op", 4);

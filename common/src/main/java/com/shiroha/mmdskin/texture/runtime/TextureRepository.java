@@ -120,7 +120,7 @@ public class TextureRepository {
                 PredecodedTexture predecoded = slot.predecoded;
                 if (predecoded != null) {
                     slot.predecoded = null;
-                    Texture uploaded = TextureGpuLoader.uploadPredecoded(predecoded);
+                    Texture uploaded = TextureGpuLoader.uploadPredecoded(predecoded, true);
                     if (diffuse) configureDiffuse(filename, uploaded);
                     slot.texture = uploaded;
                     slot.retired = false;
@@ -128,7 +128,7 @@ public class TextureRepository {
                     return uploaded;
                 }
 
-                Texture loaded = TextureGpuLoader.loadToGpu(filename, texturePort);
+                Texture loaded = TextureGpuLoader.loadToGpu(filename, texturePort, true);
                 if (loaded != null) {
                     if (diffuse) configureDiffuse(filename, loaded);
                     slot.texture = loaded;
@@ -279,6 +279,8 @@ public class TextureRepository {
         public long vramSize;
         int width;
         int height;
+        /** Highest mip level uploaded with the texture (compressed textures carry their chain), else 0. */
+        int mipLevels;
         boolean diffuseFiltering;
         final AtomicInteger refCount = new AtomicInteger(0);
         volatile long lastReleaseTime;

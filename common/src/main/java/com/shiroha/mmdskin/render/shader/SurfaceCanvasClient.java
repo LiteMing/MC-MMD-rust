@@ -18,6 +18,8 @@ import org.lwjgl.system.MemoryUtil;
 /** Client RAM cache and render-thread owner for material-local canvases. */
 public final class SurfaceCanvasClient {
     private static final int SIZE = 512;
+    /** A canvas holding only whole-body dirt: low-frequency bands, noise added in the shader. */
+    private static final int DIRT_SIZE = 256;
     /** Shader flag bits: 1 mask layers, 2 paint layers, 4 decal layers (wounds, bandages), 8 wet film. */
     private static final int DECAL_FLAG = 4, WET_FLAG = 8;
     /** Layers 0/1 hold the mask channels; paint, decals and wet film need layers 2-7 as well. */
@@ -27,7 +29,7 @@ public final class SurfaceCanvasClient {
     private static final Map<CanvasKey, Canvas> CANVASES = new HashMap<>();
     /** Per-material flags of each snapshot, rebuilt once after the snapshot changes instead of per draw. */
     private static final Map<ModelKey, MaterialFlags> FLAGS = new HashMap<>();
-    /** Facial-feature materials (eyes, brows) of each model; whole-body dirt never shows on them. */
+    /** Facial-feature and hair materials of each model; whole-body dirt gives them no canvas. */
     private static final Map<String, Set<String>> FACIAL = new HashMap<>();
     private static final ConcurrentLinkedQueue<Integer> pendingDeletes = new ConcurrentLinkedQueue<>();
     private static int emptyTexture;
@@ -162,21 +164,33 @@ public final class SurfaceCanvasClient {
         if (flags == 0) return emptyTexture();
         Canvas canvas = CANVASES.computeIfAbsent(key, ignored -> new Canvas());
         canvas.flags = flags;
-        ensureTexture(canvas);
+        ensureTexture(canvas, sizeFor(key, flags));
         return canvas.texture;
     }
 
     /** Layers a canvas needs for its content flags. Whole-body dirt alone needs only the two mask layers. */
     public static int layersFor(int flags) { return (flags & ~1) == 0 ? MASK_LAYERS : FULL_LAYERS; }
 
-    /** Records which materials of a model are facial features. Called on every flush, before allocation. */
+    /** Records which materials of a model are facial features or hair. Called on every flush, before allocation. */
     public static synchronized void useMaterials(String model, ModelMaterial[] materials) {
         if (model == null || materials == null || FACIAL.containsKey(model)) return;
         java.util.HashSet<String> facial = new java.util.HashSet<>();
         for (ModelMaterial mat : materials) {
-            if (mat != null && mat.name != null && !mat.name.isEmpty() && mat.faceShading() == 2) facial.add(mat.name);
+            if (mat != null && mat.name != null && !mat.name.isEmpty() && (mat.faceShading() == 2 || mat.isAlphaHair()))
+                facial.add(mat.name);
         }
         FACIAL.put(model, Set.copyOf(facial));
+    }
+
+    /** Canvas edge for its content: whole-body dirt alone (no own marks, no wet film) needs only DIRT_SIZE. */
+    public static int sizeFor(int flags, boolean wildcardDirtOnly, boolean ownContent) {
+        return flags == 1 && wildcardDirtOnly && !ownContent ? DIRT_SIZE : SIZE;
+    }
+
+    private static int sizeFor(CanvasKey key, int flags) {
+        MaterialFlags cached = FLAGS.get(key.model);
+        if (cached == null) return SIZE;
+        return sizeFor(flags, cached.wildcardDirtOnly(), cached.byMaterial().getOrDefault(key.material, 0) != 0);
     }
 
     public record CanvasStats(int canvases, long bytes) {}
@@ -186,7 +200,7 @@ public final class SurfaceCanvasClient {
         for (Canvas canvas : CANVASES.values()) {
             if (canvas.texture == 0) continue;
             count++;
-            bytes += (long) SIZE * SIZE * 4 * canvas.layers;
+            bytes += (long) canvas.size * canvas.size * 4 * canvas.layers;
         }
         return new CanvasStats(count, bytes);
     }
@@ -265,13 +279,13 @@ public final class SurfaceCanvasClient {
                 // Release textures whose content was cleared or never shows here (facial features under body dirt).
                 Canvas idle = CANVASES.get(key);
                 if (idle != null && idle.texture != 0) {
-                    queueDelete(idle.texture); idle.texture = 0; idle.layers = 0; idle.flags = 0; idle.dirty = true;
+                    queueDelete(idle.texture); idle.texture = 0; idle.layers = 0; idle.size = 0; idle.flags = 0; idle.dirty = true;
                 }
                 continue;
             }
             Canvas canvas = CANVASES.computeIfAbsent(key, ignored -> new Canvas());
             canvas.flags = matFlags;
-            ensureTexture(canvas);
+            ensureTexture(canvas, sizeFor(key, matFlags));
         }
         for (var entry : CANVASES.entrySet()) {
             CanvasKey key = entry.getKey(); Canvas canvas = entry.getValue();
@@ -359,7 +373,10 @@ public final class SurfaceCanvasClient {
     }
 
     private static void queueDelete(int texture) { if (texture != 0) pendingDeletes.add(texture); }
-    private static void drainDeletes() { Integer texture; while ((texture = pendingDeletes.poll()) != null) GL33C.glDeleteTextures(texture); }
+    private static void drainDeletes() {
+        Integer texture;
+        while ((texture = pendingDeletes.poll()) != null) { SurfaceCanvasStamper.forgetSize(texture); GL33C.glDeleteTextures(texture); }
+    }
 
     private static int snapshotFlags(ModelKey key, CompoundTag snapshot, String material) {
         if (snapshot == null) return 0;
@@ -444,13 +461,16 @@ public final class SurfaceCanvasClient {
         snapshot.put("strokes", remaining);
     }
 
-    /** Allocates, or grows to all layers, before anything stamps into layers the texture lacks. */
-    private static void ensureTexture(Canvas canvas) {
+    /** Allocates, or grows in layers or size, before anything stamps into layers or texels the texture lacks. */
+    private static void ensureTexture(Canvas canvas, int size) {
         int needed = Math.max(canvas.layers, layersFor(canvas.flags | (canvas.hasWet() ? WET_FLAG : 0)));
-        if (canvas.texture != 0 && canvas.layers >= needed) return;
+        int edge = Math.max(canvas.size, canvas.hasWet() ? SIZE : size);
+        if (canvas.texture != 0 && canvas.layers >= needed && canvas.size >= edge) return;
         queueDelete(canvas.texture);
-        canvas.texture = allocate(SIZE, SIZE, needed);
+        canvas.texture = allocate(edge, edge, needed);
+        SurfaceCanvasStamper.registerSize(canvas.texture, edge);
         canvas.layers = needed;
+        canvas.size = edge;
         canvas.dirty = true;
     }
 
@@ -479,7 +499,7 @@ public final class SurfaceCanvasClient {
     private record CanvasKey(ModelKey model, String material) {}
     private record Heat(float x, float y, float z, float radius, float strength) {}
     private static final class Canvas {
-        int texture, layers, flags, clearMask; boolean dirty = true, decalsDirty, heatActive; long heatTick;
+        int texture, layers, size, flags, clearMask; boolean dirty = true, decalsDirty, heatActive; long heatTick;
         Heat heat; final java.util.ArrayList<CompoundTag> pending = new java.util.ArrayList<>();
         boolean wet;
         long wetAt, wetTick;
