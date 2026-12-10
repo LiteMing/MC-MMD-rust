@@ -62,7 +62,8 @@ public class MmdSkinRenderer<T extends Entity> extends EntityRenderer<T> {
             model.modelInstance().render(entityIn, reusablePose.bodyYaw, 0.0f, reusablePose.translation.zero(),
                     tickDelta, matrixStackIn, packedLightIn, RenderScene.INVENTORY);
         } else {
-            matrixStackIn.scale(size[0], size[0], size[0]);
+            float world = size[0] * EntityHitboxScale.of(entityIn);
+            matrixStackIn.scale(world, world, world);
             RenderSystem.setShader(GameRenderer::getRendertypeEntityCutoutNoCullShader);
             model.modelInstance().render(entityIn, reusablePose.bodyYaw, reusablePose.bodyPitch, reusablePose.translation,
                              tickDelta, matrixStackIn, packedLightIn, RenderScene.WORLD);

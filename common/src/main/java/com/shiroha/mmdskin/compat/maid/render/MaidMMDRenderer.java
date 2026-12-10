@@ -50,16 +50,17 @@ public class MaidMMDRenderer {
             }
             Vector3f entityTrans = getEntityTranslation(modelData);
             float modelSize = modelData.renderProperties().modelScale();
+            float worldSize = modelSize * com.shiroha.mmdskin.render.entity.EntityHitboxScale.of(entity);
             float pitch = 0;
             if (!onStage && entity.isAlive() && entity.isSleeping()) {
                 var pose = new MutableRenderPose();
                 SleepRenderPlacement.apply(entity, modelData, modelData.animationLibrary().animation("sleep"),
-                        partialTicks, modelSize, pose);
+                        partialTicks, worldSize, pose);
                 entityYaw = pose.bodyYaw;
                 pitch = pose.bodyPitch;
                 entityTrans = pose.translation;
             }
-            poseStack.scale(modelSize, modelSize, modelSize);
+            poseStack.scale(worldSize, worldSize, worldSize);
 
             float originalXRot = entity.getXRot();
             float originalXRotO = entity.xRotO;

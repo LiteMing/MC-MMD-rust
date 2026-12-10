@@ -59,7 +59,7 @@ public final class EntityAnimationResolver {
                 var sleep = BodyMorphTransitionClient.sleep(living.getUUID());
                 boolean phased = sleep != null && sleep.phased(model.modelName());
                 long animation = phased ? model.animationLibrary().bundledSleepAnimation() : model.animationLibrary().animation("sleep");
-                float scale = model.renderProperties().modelScale() * (living.isBaby() ? .5f : 1f);
+                float scale = model.renderProperties().modelScale() * EntityHitboxScale.of(living) * (living.isBaby() ? .5f : 1f);
                 SleepRenderPlacement.apply(living, model, animation, tickDelta, scale, params);
                 var state = model.entityState();
                 if (state.stateLayers[0] != EntityAnimState.State.Sleep || state.sleepAnimation != animation) {

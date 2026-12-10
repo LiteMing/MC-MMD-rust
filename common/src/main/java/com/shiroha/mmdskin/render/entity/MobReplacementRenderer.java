@@ -41,7 +41,7 @@ public final class MobReplacementRenderer {
                 return false;
             }
 
-            float modelScale = model.renderProperties().modelScale();
+            float modelScale = model.renderProperties().modelScale() * EntityHitboxScale.of(entity);
 
             REUSABLE_POSE.reset();
             EntityAnimationResolver.resolve(entity, model, entityYaw, tickDelta, REUSABLE_POSE);
