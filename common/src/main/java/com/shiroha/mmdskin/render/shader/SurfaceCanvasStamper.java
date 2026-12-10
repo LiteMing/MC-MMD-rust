@@ -1,5 +1,6 @@
 package com.shiroha.mmdskin.render.shader;
 
+import com.shiroha.mmdskin.surface.SurfaceChannels;
 import com.shiroha.mmdskin.render.material.ModelMaterial;
 import com.shiroha.mmdskin.render.material.SubMeshSpan;
 import com.shiroha.mmdskin.util.AssetsUtil;
@@ -70,11 +71,12 @@ public final class SurfaceCanvasStamper {
     }
 
     public static void clearChannels(int texId, int channelMask) {
-        int clearBits = channelMask & 15;
-        for (int channel = 0; channel < 4; channel++) if ((clearBits & (1 << channel)) != 0) {
-            for (int side = 0; side < sides(texId); side++) clearChannel(texId, layer(texId, MASK, side), channel);
+        // Mask channels clear their RGBA component; any paint channel clears the paint group (see SurfaceChannels).
+        boolean[] components = SurfaceChannels.components(channelMask);
+        for (int component = 0; component < 4; component++) if (components[component]) {
+            for (int side = 0; side < sides(texId); side++) clearChannel(texId, layer(texId, MASK, side), component);
         }
-        if ((channelMask & 16) != 0) clearGroup(texId, PAINT);
+        if ((channelMask & SurfaceChannels.bits(SurfaceChannels.Group.PAINT)) != 0) clearGroup(texId, PAINT);
         // 32 (decals) has no layers: decals are drawn by the material shaders from the snapshot.
     }
 
@@ -103,23 +105,25 @@ public final class SurfaceCanvasStamper {
         int channel = stroke.getInt("c"), op = bands ? 1 : stroke.getInt("op");
         // Wound and bandage decals are no longer baked; the material shaders evaluate them per fragment.
         if (stroke.getInt("style") != 0) return;
+        int maskBits = SurfaceChannels.bits(SurfaceChannels.Group.MASK), paintBits = SurfaceChannels.bits(SurfaceChannels.Group.PAINT);
         if (op == 3 || op == 4) {
-            if ((channel & 15) != 0) {
-                runPass(tex, material, mats, spans, rest, uv, indices, indexType, indexSize, stroke, false, MASK, 4, channel & 15, 0);
+            if ((channel & maskBits) != 0) {
+                runPass(tex, material, mats, spans, rest, uv, indices, indexType, indexSize, stroke, false, MASK, 4, channel & maskBits, 0);
             }
-            if ((channel & 16) != 0) {
-                runPass(tex, material, mats, spans, rest, uv, indices, indexType, indexSize, stroke, false, PAINT, 3, 16, 0);
+            if ((channel & paintBits) != 0) {
+                runPass(tex, material, mats, spans, rest, uv, indices, indexType, indexSize, stroke, false, PAINT, 3, channel & paintBits, 0);
             }
             return;
         }
-        int group = op == 5 ? WET : channel == 16 ? PAINT : MASK;
+        int group = op == 5 ? WET : SurfaceChannels.groupOf(channel) == SurfaceChannels.Group.PAINT ? PAINT : MASK;
         runPass(tex, material, mats, spans, rest, uv, indices, indexType, indexSize, stroke, bands, group, op, channel, 0);
     }
 
     private static void runPass(int tex, String material, ModelMaterial[] mats, List<SubMeshSpan> spans,
             int rest, int uv, int indices, int indexType, int indexSize, CompoundTag stroke, boolean bands,
             int group, int stampOperation, int channel, int decal) {
-        boolean maskR = (channel & 1) != 0, maskG = (channel & 2) != 0, maskB = (channel & 4) != 0, maskA = (channel & 8) != 0;
+        boolean[] write = SurfaceChannels.components(channel);
+        boolean maskR = write[0], maskG = write[1], maskB = write[2], maskA = write[3];
         TextureAtlasSprite sprite = stampOperation == 5 ? liquidSprite.apply(stroke.getString("fluid")) : null;
         withState(() -> {
             if (!ensureObjects()) return; GL33C.glBindFramebuffer(GL33C.GL_FRAMEBUFFER, framebuffer);
@@ -139,7 +143,7 @@ public final class SurfaceCanvasStamper {
                 set1i("uLiquid", GL33C.glGetInteger(GL33C.GL_ACTIVE_TEXTURE) - GL33C.GL_TEXTURE0);
                 set4f("uLiquidUv", sprite.getU0(), sprite.getV0(), sprite.getU1(), sprite.getV1());
             }
-            set1i("strokeBrush",stroke.getInt("b")); set1i("strokeSeed",stroke.getInt("seed")); set1i("strokeChannel",channel);
+            set1i("strokeBrush",stroke.getInt("b")); set1i("strokeSeed",stroke.getInt("seed")); set1i("strokeChannel",group != MASK ? 16 : channel); // 16 tells the stamp shader to write premultiplied colour
             set1f("strokeRadius",(float)stroke.getDouble("r")); set1f("strokeStrength",stroke.contains("strength")?stroke.getFloat("strength"):(float)stroke.getDouble("s"));
             float ax=(float)stroke.getDouble("ax"), ay=(float)stroke.getDouble("ay"), az=(float)stroke.getDouble("az");
             if(decal!=0){ax=(float)stroke.getDouble("x");ay=(float)stroke.getDouble("y");az=(float)stroke.getDouble("z");}
@@ -152,7 +156,7 @@ public final class SurfaceCanvasStamper {
             GL33C.glBlendEquation(GL33C.GL_FUNC_ADD);
             if(stampOperation==3){GL33C.glBlendFunc(GL33C.GL_ZERO,GL33C.GL_ONE_MINUS_SRC_ALPHA);GL33C.glColorMask(true,true,true,true);}
             else if(stampOperation==4){GL33C.glBlendEquation(GL33C.GL_FUNC_REVERSE_SUBTRACT);GL33C.glBlendFunc(GL33C.GL_ONE,GL33C.GL_ONE);GL33C.glColorMask(maskR,maskG,maskB,maskA);}
-            else if(channel==16 || decal!=0){GL33C.glBlendFunc(GL33C.GL_ONE,GL33C.GL_ONE_MINUS_SRC_ALPHA);GL33C.glColorMask(true,true,true,true);}
+            else if(group != MASK || decal!=0){GL33C.glBlendFunc(GL33C.GL_ONE,GL33C.GL_ONE_MINUS_SRC_ALPHA);GL33C.glColorMask(true,true,true,true);}
             else {GL33C.glBlendFunc(GL33C.GL_ONE_MINUS_DST_COLOR,GL33C.GL_ONE);GL33C.glColorMask(maskR,maskG,maskB,maskA);}
             GL33C.glEnable(GL33C.GL_BLEND);
             // A split canvas stamps each body half into its own layer; a single-layer one (no shared UVs) stamps all.

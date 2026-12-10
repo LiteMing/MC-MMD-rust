@@ -181,7 +181,7 @@ public abstract class ToonShaderBase {
         weatherMasks = new SurfaceWeatherMaskUniforms(mainProgram);
         surfaceCanvasSampler = GL46C.glGetUniformLocation(mainProgram, "mmdSurfaceCanvas");
         surfaceCanvasFlags = GL46C.glGetUniformLocation(mainProgram, "mmdSurfaceCanvasFlags");
-        surfaceDecals = new SurfaceDecalUniforms(mainProgram);
+        surfaceDecals = new SurfaceCanvasUniforms(mainProgram);
         if (surfaceCanvasSampler >= 0) GL46C.glUniform1i(surfaceCanvasSampler, SurfaceCanvasBindings.TOON_TEXTURE_UNIT);
         mainCutouts = new SurfaceCutoutUniforms(mainProgram, SurfaceCutoutUniforms.GRID_UNIT, SurfaceCutoutUniforms.TABLE_UNIT);
         outlineCutouts = new SurfaceCutoutUniforms(outlineProgram, SurfaceCutoutUniforms.GRID_UNIT, SurfaceCutoutUniforms.TABLE_UNIT);
@@ -271,7 +271,7 @@ public abstract class ToonShaderBase {
 
     private SurfaceWeatherMaskUniforms weatherMasks;
     private int surfaceCanvasSampler, surfaceCanvasFlags;
-    private SurfaceDecalUniforms surfaceDecals;
+    private SurfaceCanvasUniforms surfaceDecals;
     private UUID canvasEntity;
     private String canvasModel;
     private SurfaceCutoutUniforms mainCutouts;

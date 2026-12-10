@@ -1,5 +1,6 @@
 package com.shiroha.mmdskin.render.shader;
 
+import com.shiroha.mmdskin.surface.SurfaceChannels;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.shiroha.mmdskin.api.SurfaceCutoutApi;
 import com.shiroha.mmdskin.compat.iris.IrisCompat;
@@ -60,7 +61,9 @@ public final class SurfaceCutoutGuideOverlay {
         int canvasMask(UUID owner, String material) {
             if (canvasChannels == 0 || owner == null || material == null) return 0;
             int flags = SurfaceCanvasClient.flags(owner, model, material);
-            int mask = canvasChannels & (((flags & 1) != 0 ? 1 | 2 | 8 : 0) | ((flags & 2) != 0 ? 16 : 0));
+            // Persistent mask channels (not decaying heat) and paint; the guide shader reads the preset components.
+            int mask = canvasChannels & (((flags & 1) != 0 ? SurfaceChannels.persistentBits(SurfaceChannels.Group.MASK) : 0)
+                    | ((flags & 2) != 0 ? SurfaceChannels.bits(SurfaceChannels.Group.PAINT) : 0));
             // 32 tells the shader the canvas keeps one layer per group (see surface_cutout_guide.frag.glsl).
             return mask != 0 && !SurfaceCanvasClient.split(owner, model, material) ? mask | 32 : mask;
         }

@@ -1,5 +1,6 @@
 package com.shiroha.mmdskin.render.shader;
 
+import com.shiroha.mmdskin.surface.SurfaceChannels;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Set;
@@ -204,7 +205,7 @@ public final class SurfaceCanvasClient {
         return flags != 0 && !split(entity, model, material) ? flags | SINGLE_FLAG : flags;
     }
 
-    /** Packed wound and bandage decals for one material: three vec4 per decal (see SurfaceDecalUniforms). */
+    /** Packed wound and bandage decals for one material: three vec4 per decal (see SurfaceCanvasUniforms). */
     public record Decals(int count, float[] center, float[] shape, float[] color) {
         public static final Decals EMPTY = new Decals(0, new float[0], new float[0], new float[0]);
     }
@@ -476,7 +477,7 @@ public final class SurfaceCanvasClient {
                 canvas.dirty = false; canvas.decalsDirty = false; canvas.pending.clear(); canvas.clearMask = 0;
             } else {
                 if (canvas.clearMask != 0) {
-                    SurfaceCanvasStamper.clearChannels(canvas.texture, full ? canvas.clearMask & ~32 : canvas.clearMask & 15);
+                    SurfaceCanvasStamper.clearChannels(canvas.texture, full ? canvas.clearMask & ~32 : canvas.clearMask & SurfaceChannels.bits(SurfaceChannels.Group.MASK));
                     canvas.clearMask = 0;
                 }
                 for (CompoundTag stroke : canvas.pending) SurfaceCanvasStamper.stamp(canvas.texture, key.material,
@@ -521,6 +522,7 @@ public final class SurfaceCanvasClient {
         CANVASES.clear();
         FACIAL.clear();
         SINGLE_LAYER.clear();
+        SurfaceCanvasUniforms.forget();
     }
 
     private static void removeCanvases(ModelKey key) {
@@ -596,7 +598,8 @@ public final class SurfaceCanvasClient {
                 int channel = stroke.getInt("c");
                 if ("*".equals(stroke.getString("m")) && channel != 1) dirtOnly[0] = false;
                 // An erase over several channels touches the paint layers too.
-                add.accept(stroke.getString("m"), ((channel & 16) != 0 ? 2 : 0) | ((channel & ~16) != 0 || channel == 0 ? 1 : 0));
+                int paintBits = SurfaceChannels.bits(SurfaceChannels.Group.PAINT);
+                add.accept(stroke.getString("m"), ((channel & paintBits) != 0 ? 2 : 0) | ((channel & ~paintBits) != 0 || channel == 0 ? 1 : 0));
             }
             ListTag decals = snapshot.getList("decals", 10);
             // Decals take no layers; flag 4 marks that the material shaders draw decals for this material.

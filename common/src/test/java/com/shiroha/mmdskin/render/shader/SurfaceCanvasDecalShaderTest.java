@@ -80,7 +80,7 @@ class SurfaceCanvasDecalShaderTest {
         glBindTexture(GL_TEXTURE_2D_ARRAY, texture);
         glUniform1i(glGetUniformLocation(program, "mmdSurfaceCanvas"), 0);
         glUniform1i(glGetUniformLocation(program, "mmdSurfaceCanvasFlags"), flags);
-        new SurfaceDecalUniforms(program).upload(decals);
+        new SurfaceCanvasUniforms(program).upload(decals);
         int vao = glGenVertexArrays(), vbo = glGenBuffers();
         glBindVertexArray(vao);
         glBindBuffer(GL_ARRAY_BUFFER, vbo);
