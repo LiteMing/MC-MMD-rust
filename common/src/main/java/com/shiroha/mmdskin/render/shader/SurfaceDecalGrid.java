@@ -42,6 +42,8 @@ public final class SurfaceDecalGrid {
     private static final Map<String, Entry> GRIDS = new LinkedHashMap<>(16, .75f, true);
     /** Units this class bound since the last {@link #restore}, with what they held before. */
     private static final Map<Integer, Integer> SAVED = new HashMap<>();
+    /** Off while a caller that puts its units back itself binds (the guide capture). */
+    private static boolean saving = true;
 
     private SurfaceDecalGrid() {}
 
@@ -224,9 +226,20 @@ public final class SurfaceDecalGrid {
     private static void bindUnit(int unit, int texture) {
         int active = glGetInteger(GL_ACTIVE_TEXTURE);
         glActiveTexture(GL_TEXTURE0 + unit);
-        if (!SAVED.containsKey(unit)) SAVED.put(unit, glGetInteger(GL_TEXTURE_BINDING_2D));
+        if (saving && !SAVED.containsKey(unit)) SAVED.put(unit, glGetInteger(GL_TEXTURE_BINDING_2D));
         glBindTexture(GL_TEXTURE_2D, texture);
         glActiveTexture(active);
+    }
+
+    /** Runs {@code bind} without recording the units for {@link #restore}: the caller restores them. */
+    static void withoutSaving(Runnable bind) {
+        boolean was = saving;
+        saving = false;
+        try {
+            bind.run();
+        } finally {
+            saving = was;
+        }
     }
 
     /** Puts back what the units this class bound held before; call once the model's draw is done. */

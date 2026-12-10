@@ -7,6 +7,7 @@ import com.shiroha.mmdskin.compat.iris.IrisCompat;
 import com.shiroha.mmdskin.render.material.ModelMaterial;
 import com.shiroha.mmdskin.render.material.SubMeshDrawHelper.AlphaResolver;
 import com.shiroha.mmdskin.render.scene.RenderScene;
+import com.shiroha.mmdskin.surface.Decal;
 import java.lang.ref.WeakReference;
 import java.nio.ByteBuffer;
 import java.nio.FloatBuffer;
@@ -51,12 +52,39 @@ public final class SurfaceCutoutGuideOverlay {
     static final int CANVAS_UNIT = 15;
     static final int CANVAS_CHANNELS = 1 | 2 | 8 | 16;
     private static int canvasMaskLocation;
+    /** Decal guides: the selected decals go through their own rest-space grid on these units (strip texture, data). */
+    static final int DECAL_STRIP_UNIT = 9, DECAL_DATA_UNIT = 10;
+    /** Style bits (1 << style) a decal guide may select: the preset styles and strips. */
+    static final int DECAL_STYLES = 0b1111110;
+    static final int ACTIVE_DECAL_LIMIT = 8;
+    private static int decalGuideLocation, decalActiveCountLocation;
+    private static final int[] DECAL_ACTIVE_LOCATIONS = new int[ACTIVE_DECAL_LIMIT];
+    private static SurfaceCanvasUniforms decalUniforms;
+    private record GuideDecals(List<Decal> source, Selection selection, SurfaceCanvasClient.DecalSet set) {}
+    /** The selected decals per owner, model and material, the same list while neither the decals nor the guide change. */
+    private static final Map<String, GuideDecals> GUIDE_DECALS = new HashMap<>();
 
     private SurfaceCutoutGuideOverlay() {}
 
+    /**
+     * Every surface object a guide can name: cutout patches by key, whole materials, canvas channels and decals (by
+     * style bits and seed; a null seed set takes every decal of those styles).
+     */
     record Selection(WeakReference<Entity> entity, String model, Set<String> cutoutKeys,
                      Set<String> materialNames, String activeCutoutKey, Set<String> activeMaterialNames,
-                     int canvasChannels) {
+                     int canvasChannels, int decalStyles, Set<Integer> decalSeeds, Set<Integer> activeDecalSeeds) {
+        /** Whether a decal guide selects this decal: one of its styles and, unless every seed is wanted, its seed. */
+        boolean decalSelected(Decal decal) {
+            if (decal == null || (decalStyles & (1 << decal.style())) == 0) return false;
+            return decalSeeds == null || decalSeeds.contains(decal.seed());
+        }
+
+        /** Active seeds as the shaders pack them (seed mod 2^19), at most {@link #ACTIVE_DECAL_LIMIT}. */
+        int[] activeDecalSlots() {
+            return activeDecalSeeds.stream().mapToInt(seed -> Math.floorMod(seed, 1 << 19)).distinct().sorted()
+                    .limit(ACTIVE_DECAL_LIMIT).toArray();
+        }
+
         /** Channels of {@code canvasChannels} that this material's canvas holds, by its content flags. */
         int canvasMask(UUID owner, String material) {
             if (canvasChannels == 0 || owner == null || material == null) return 0;
@@ -84,32 +112,32 @@ public final class SurfaceCutoutGuideOverlay {
         }
     }
 
-    public static void select(Entity entity, String model, String[] cutoutKeys, String[] materialNames,
-                              String activeCutoutKey, String[] activeMaterialNames) {
+    /**
+     * The one guide selection: replaces any guide before; nothing selected clears. Blank names, unknown channel and
+     * style bits are dropped; active targets outside the selection are ignored. {@code decalSeeds} null takes every
+     * decal of {@code decalStyles}, empty takes none.
+     */
+    public static void select(Entity entity, String model, String[] cutoutKeys, String[] materialNames, int canvasChannels,
+                              int decalStyles, int[] decalSeeds, String activeCutoutKey, String[] activeMaterialNames,
+                              int[] activeDecalSeeds) {
         Set<String> keys = names(cutoutKeys), materials = names(materialNames);
-        if (keys.isEmpty() && materials.isEmpty()) {
+        int channels = canvasChannels & CANVAS_CHANNELS;
+        Set<Integer> seeds = decalSeeds == null ? null : ints(decalSeeds);
+        int styles = seeds != null && seeds.isEmpty() ? 0 : decalStyles & DECAL_STYLES;
+        if (styles == 0) seeds = Set.of();
+        if (keys.isEmpty() && materials.isEmpty() && channels == 0 && styles == 0) {
             clear();
             return;
         }
         String activeKey = activeCutoutKey != null && keys.contains(activeCutoutKey) ? activeCutoutKey : null;
         var activeMaterials = new HashSet<>(names(activeMaterialNames));
         activeMaterials.retainAll(materials);
+        var activeSeeds = new HashSet<>(styles == 0 ? Set.of() : ints(activeDecalSeeds));
+        if (seeds != null) activeSeeds.retainAll(seeds);
         Selection previous = requestedGuide;
         var next = new Selection(previous != null && previous.entity().get() == entity
-                ? previous.entity() : new WeakReference<>(entity), model, keys, materials, activeKey, Set.copyOf(activeMaterials), 0);
-        if (!next.equals(previous)) requestedGuide = next;
-    }
-
-    /** Outlines the canvas marks of {@code channels} on one entity's model; replaces any other guide. */
-    public static void selectCanvas(Entity entity, String model, int channels) {
-        channels &= CANVAS_CHANNELS;
-        if (channels == 0) {
-            clear();
-            return;
-        }
-        Selection previous = requestedGuide;
-        var next = new Selection(previous != null && previous.entity().get() == entity
-                ? previous.entity() : new WeakReference<>(entity), model, Set.of(), Set.of(), null, Set.of(), channels);
+                ? previous.entity() : new WeakReference<>(entity), model, keys, materials, activeKey,
+                Set.copyOf(activeMaterials), channels, styles, seeds, Set.copyOf(activeSeeds));
         if (!next.equals(previous)) requestedGuide = next;
     }
 
@@ -120,6 +148,28 @@ public final class SurfaceCutoutGuideOverlay {
             if (value != null && !value.isBlank()) result.add(value);
         }
         return Set.copyOf(result);
+    }
+
+    private static Set<Integer> ints(int[] values) {
+        if (values == null || values.length == 0) return Set.of();
+        var result = new HashSet<Integer>();
+        for (int value : values) result.add(value);
+        return Set.copyOf(result);
+    }
+
+    /** The selected decals of one material, the same set while its decals and the guide stay the same. */
+    static SurfaceCanvasClient.DecalSet guideDecals(UUID owner, Selection selection, String material) {
+        if (owner == null || material == null || selection.decalStyles() == 0) return SurfaceCanvasClient.DecalSet.EMPTY;
+        var source = SurfaceCanvasClient.decals(owner, selection.model(), material);
+        if (source.isEmpty()) return SurfaceCanvasClient.DecalSet.EMPTY;
+        String key = owner + "\u0000" + selection.model() + "\u0000" + material;
+        GuideDecals cached = GUIDE_DECALS.get(key);
+        if (cached != null && cached.source() == source.all() && cached.selection() == selection) return cached.set();
+        var picked = source.all().stream().filter(selection::decalSelected).toList();
+        var set = picked.isEmpty() ? SurfaceCanvasClient.DecalSet.EMPTY : SurfaceCanvasClient.DecalSet.of(picked);
+        if (GUIDE_DECALS.size() >= 64) GUIDE_DECALS.clear();
+        GUIDE_DECALS.put(key, new GuideDecals(source.all(), selection, set));
+        return set;
     }
 
     public static void clear() {
@@ -149,9 +199,13 @@ public final class SurfaceCutoutGuideOverlay {
         List<SurfaceCutoutApi.Patch> patches = SurfaceCutoutApi.forDraw(entity);
         UUID canvasOwner = SurfaceCanvasClient.owner(entity);
         boolean canvas = selection.canvasChannels() != 0 && SurfaceCanvasClient.hasCanvas(canvasOwner, model);
+        boolean decals = selection.decalStyles() != 0 && SurfaceCanvasClient.hasCanvas(canvasOwner, model);
         // The canvas side (left/right layer) is chosen by the rest-space x, like the Toon shader.
-        int reference = canvas || patches.stream().anyMatch(patch -> patch.model().equals(model)) ? restPositions.getAsInt() : 0;
+        // Decals lie in rest space too.
+        int reference = canvas || decals || patches.stream().anyMatch(patch -> patch.model().equals(model))
+                ? restPositions.getAsInt() : 0;
         if (reference == 0) patches = List.of();
+        if (reference == 0) decals = false;
         var patchGroups = new HashMap<String, Integer>();
         var patchMaterials = new HashSet<String>();
         for (int i = 0; i < patches.size(); i++) {
@@ -161,7 +215,7 @@ public final class SurfaceCutoutGuideOverlay {
             patchGroups.put(patch.key(), group);
             patchMaterials.addAll(patch.materials());
         }
-        if (selection.materialNames().isEmpty() && patchGroups.isEmpty() && !canvas) return;
+        if (selection.materialNames().isEmpty() && patchGroups.isEmpty() && !canvas && !decals) return;
         if (captureProgram == 0) initCaptureProgram();
         if (captureProgram < 0) return;
 
@@ -190,6 +244,10 @@ public final class SurfaceCutoutGuideOverlay {
             int groupBinding = glGetInteger(GL_TEXTURE_BINDING_2D);
             glActiveTexture(GL_TEXTURE0 + CANVAS_UNIT);
             int canvasBinding = glGetInteger(GL_TEXTURE_BINDING_2D_ARRAY);
+            glActiveTexture(GL_TEXTURE0 + DECAL_DATA_UNIT);
+            int decalDataBinding = glGetInteger(GL_TEXTURE_BINDING_2D);
+            glActiveTexture(GL_TEXTURE0 + DECAL_STRIP_UNIT);
+            int decalStripBinding = glGetInteger(GL_TEXTURE_BINDING_2D);
             glActiveTexture(GL_TEXTURE0);
             int texture = glGetInteger(GL_TEXTURE_BINDING_2D), sampler = glGetInteger(GL_SAMPLER_BINDING);
             try {
@@ -223,7 +281,7 @@ public final class SurfaceCutoutGuideOverlay {
                 glColorMaski(0, false, false, false, false);
                 glUniform1i(depthPassLocation, 1);
                 drawMeshes(indexSize, indexType, materials, meshes, count, alpha, uv != 0,
-                        null, Set.of(), Map.of(), null);
+                        null, Set.of(), Map.of(), null, null);
 
                 glColorMaski(0, true, true, true, true);
                 glDepthMask(false);
@@ -231,10 +289,14 @@ public final class SurfaceCutoutGuideOverlay {
                 glPolygonOffset(0f, reverse ? 1f : -1f);
                 glUniform1i(depthPassLocation, 0);
                 drawMeshes(indexSize, indexType, materials, meshes, count, alpha, uv != 0,
-                        selection, patchMaterials, patchGroups, canvas ? canvasOwner : null);
+                        selection, patchMaterials, patchGroups, canvas ? canvasOwner : null, decals ? canvasOwner : null);
                 captured = selection;
             } finally {
                 cutouts.clear();
+                glActiveTexture(GL_TEXTURE0 + DECAL_DATA_UNIT);
+                glBindTexture(GL_TEXTURE_2D, decalDataBinding);
+                glActiveTexture(GL_TEXTURE0 + DECAL_STRIP_UNIT);
+                glBindTexture(GL_TEXTURE_2D, decalStripBinding);
                 glActiveTexture(GL_TEXTURE0 + GROUP_UNIT);
                 glBindTexture(GL_TEXTURE_2D, groupBinding);
                 glActiveTexture(GL_TEXTURE0 + CANVAS_UNIT);
@@ -270,9 +332,14 @@ public final class SurfaceCutoutGuideOverlay {
     private static void drawMeshes(int indexSize, int indexType, ModelMaterial[] materials,
                                    ByteBuffer meshes, int count, AlphaResolver alpha, boolean hasUv,
                                    Selection selection, Set<String> patchMaterials, Map<String, Integer> patchGroups,
-                                   UUID canvasOwner) {
+                                   UUID canvasOwner, UUID decalOwner) {
         boolean depthPass = selection == null;
         int[] rows = {0};
+        if (!depthPass && decalOwner != null) {
+            int[] active = selection.activeDecalSlots();
+            glUniform1i(decalActiveCountLocation, active.length);
+            for (int i = 0; i < active.length; i++) glUniform1i(DECAL_ACTIVE_LOCATIONS[i], active[i]);
+        }
         // Grid path: slot is the table row, gathered into a texture. Loop path: slot is the uniform index.
         ObjIntConsumer<SurfaceCutoutApi.Patch> gatherGroup = (patch, slot) -> {
             if (slot >= rowGroups.length) rowGroups = java.util.Arrays.copyOf(rowGroups, Math.max(slot + 1, rowGroups.length * 2));
@@ -292,9 +359,15 @@ public final class SurfaceCutoutGuideOverlay {
                 int group = selection.materialGroup(material.name);
                 boolean hasHoles = opacity >= 0.001f && material.name != null && patchMaterials.contains(material.name);
                 int canvasMask = opacity >= 0.001f ? selection.canvasMask(canvasOwner, material.name) : 0;
-                if (group == 0 && !hasHoles && canvasMask == 0) continue;
+                var decals = opacity >= 0.001f && decalOwner != null
+                        ? guideDecals(decalOwner, selection, material.name) : SurfaceCanvasClient.DecalSet.EMPTY;
+                if (group == 0 && !hasHoles && canvasMask == 0 && decals.isEmpty()) continue;
                 glUniform1i(materialGroupLocation, group);
                 glUniform1i(canvasMaskLocation, canvasMask);
+                glUniform1i(decalGuideLocation, decals.isEmpty() ? 0 : 1);
+                // The guide's own grid key; its units are put back by capture, not by SurfaceDecalGrid.restore.
+                if (!decals.isEmpty()) SurfaceDecalGrid.withoutSaving(() -> decalUniforms.upload(decals,
+                        "guide\u0000" + decalOwner + "\u0000" + selection.model() + "\u0000" + material.name));
                 if (canvasMask != 0) {
                     glActiveTexture(GL_TEXTURE0 + CANVAS_UNIT);
                     glBindTexture(GL_TEXTURE_2D_ARRAY, SurfaceCanvasClient.texture(canvasOwner, selection.model(), material.name));
@@ -326,6 +399,11 @@ public final class SurfaceCutoutGuideOverlay {
         depthPassLocation = glGetUniformLocation(captureProgram, "depthPass");
         materialGroupLocation = glGetUniformLocation(captureProgram, "materialGroup");
         canvasMaskLocation = glGetUniformLocation(captureProgram, "canvasMask");
+        decalGuideLocation = glGetUniformLocation(captureProgram, "decalGuide");
+        decalActiveCountLocation = glGetUniformLocation(captureProgram, "decalActiveCount");
+        for (int i = 0; i < DECAL_ACTIVE_LOCATIONS.length; i++) {
+            DECAL_ACTIVE_LOCATIONS[i] = glGetUniformLocation(captureProgram, "decalActive[" + i + "]");
+        }
         for (int i = 0; i < PATCH_GROUP_LOCATIONS.length; i++) {
             PATCH_GROUP_LOCATIONS[i] = glGetUniformLocation(captureProgram, "patchGroups[" + i + "]");
         }
@@ -333,12 +411,17 @@ public final class SurfaceCutoutGuideOverlay {
         groupTexture = glGenTextures();
         int groups = glGetUniformLocation(captureProgram, "patchGroupTable");
         int canvasSampler = glGetUniformLocation(captureProgram, "canvas");
+        int sharedCanvasSampler = glGetUniformLocation(captureProgram, "mmdSurfaceCanvas");
         int previous = glGetInteger(GL_CURRENT_PROGRAM);
         glUseProgram(captureProgram);
         if (groups >= 0) glUniform1i(groups, GROUP_UNIT);
         // Never leave the array sampler on unit 0 with the diffuse sampler2D.
         if (canvasSampler >= 0) glUniform1i(canvasSampler, CANVAS_UNIT);
+        if (sharedCanvasSampler >= 0) glUniform1i(sharedCanvasSampler, CANVAS_UNIT);
         glUseProgram(previous);
+        // The shared decal code (surface_canvas.glsl) reads the selected decals' grid; it sets its own sampler units.
+        decalUniforms = new SurfaceCanvasUniforms(captureProgram);
+        decalUniforms.setUnits(DECAL_DATA_UNIT, DECAL_STRIP_UNIT);
     }
 
     private static int compile(String shader, String label) {
@@ -450,6 +533,8 @@ public final class SurfaceCutoutGuideOverlay {
         if (groupTexture != 0) glDeleteTextures(groupTexture);
         vao = captureProgram = compositeProgram = groupTexture = 0;
         cutouts = null;
+        decalUniforms = null;
+        GUIDE_DECALS.clear();
     }
 
     private static final class MaskTarget {

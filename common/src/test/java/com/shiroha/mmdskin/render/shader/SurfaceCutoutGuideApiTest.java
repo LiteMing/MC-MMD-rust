@@ -97,15 +97,91 @@ class SurfaceCutoutGuideApiTest {
     }
 
     @Test
-    void hasOnlyTheFourRhinoSafePublicMethods() throws NoSuchMethodException {
+    void selectsDecalsByStyleAndSeedAndKeepsOnlySelectedActiveSeeds() {
+        Entity target = entity(true);
+        int punctures = 1 << 4, cuts = 1 << 1;
+        assertTrue(decalGuide(target, "model", cuts | punctures | 1 | 1 << 9,
+                new int[]{13, 26, 13}, new int[]{26, 39, -5}));
+        var selection = SurfaceCutoutGuideOverlay.selectionFor(target, "model");
+        assertEquals(cuts | punctures, selection.decalStyles());
+        assertTrue(selection.decalSelected(decal(4, 13)));
+        assertTrue(selection.decalSelected(decal(1, 26)));
+        assertFalse(selection.decalSelected(decal(2, 13)));
+        assertFalse(selection.decalSelected(decal(4, 39)));
+        assertArrayEquals(new int[]{26}, selection.activeDecalSlots());
+        assertTrue(decalGuide(target, "model", cuts | punctures, new int[]{26, 13}, new int[]{26}));
+        assertSame(selection, SurfaceCutoutGuideOverlay.selectionFor(target, "model"));
+
+        assertTrue(decalGuide(target, "model", punctures, null, new int[]{-5, 39}));
+        var any = SurfaceCutoutGuideOverlay.selectionFor(target, "model");
+        assertTrue(any.decalSelected(decal(4, 12345)));
+        assertFalse(any.decalSelected(decal(6, 13)));
+        assertArrayEquals(new int[]{39, (1 << 19) - 5}, any.activeDecalSlots());
+        assertEquals(0, any.canvasChannels());
+        assertTrue(any.cutoutKeys().isEmpty() && any.materialNames().isEmpty());
+
+        assertTrue(decalGuide(target, "model", punctures, new int[0], null));
+        assertNull(SurfaceCutoutGuideOverlay.selectionFor(target, "model"));
+        assertTrue(decalGuide(target, "model", punctures, null, null));
+        assertTrue(decalGuide(target, "model", 1 | 1 << 7, null, null));
+        assertNull(SurfaceCutoutGuideOverlay.selectionFor(target, "model"));
+        assertFalse(decalGuide(entity(false), "model", punctures, null, null));
+        assertFalse(decalGuide(target, " ", punctures, null, null));
+    }
+
+    private static com.shiroha.mmdskin.surface.Decal decal(int style, int seed) {
+        if (style == com.shiroha.mmdskin.surface.Decal.STRIP)
+            return new com.shiroha.mmdskin.surface.Decal("skin", style, 0, 0, 0, 0, 0, 0, 0, 1, 0, seed, null,
+                    new float[]{0, 0, 0, 1, 0, 0}, new float[]{0, 0, 1, 0, 0, 1}, .1, null, null, 0);
+        return com.shiroha.mmdskin.surface.Decal.mark("skin", style, 0, 0, 0, .2, .2, .2, 0, 1, 0, seed);
+    }
+
+    private static boolean decalGuide(Entity entity, String model, int styles, int[] seeds, int[] active) {
+        return SurfaceCutoutGuideApi.setSurfaceGuide(entity, model, null, null, 0, styles, seeds, null, null, active);
+    }
+
+    @Test
+    void oneSelectionNamesEveryKindAndTheSingleKindSettersAreItsCases() {
+        Entity target = entity(true);
+        assertTrue(SurfaceCutoutGuideApi.setSurfaceGuide(target, "model", new String[]{"tear"}, new String[]{"左袖"},
+                2 | 64, 1 << 4, new int[]{13}, "tear", new String[]{"左袖"}, new int[]{13}));
+        var all = SurfaceCutoutGuideOverlay.selectionFor(target, "model");
+        assertEquals(Set.of("tear"), all.cutoutKeys());
+        assertEquals(-2, all.materialGroup("左袖"));
+        assertEquals(2, all.canvasChannels());
+        assertTrue(all.decalSelected(decal(4, 13)));
+        assertArrayEquals(new int[]{13}, all.activeDecalSlots());
+
+        assertTrue(SurfaceCutoutGuideApi.setCanvasGuide(target, "model", 16));
+        var canvas = SurfaceCutoutGuideOverlay.selectionFor(target, "model");
+        assertEquals(16, canvas.canvasChannels());
+        assertEquals(0, canvas.decalStyles());
+        assertFalse(canvas.decalSelected(decal(4, 13)));
+        assertTrue(SurfaceCutoutGuideApi.setGuide(target, "model", null, new String[]{"外褂"}, null, null));
+        var materials = SurfaceCutoutGuideOverlay.selectionFor(target, "model");
+        assertEquals(0, materials.canvasChannels());
+        assertEquals(1, materials.materialGroup("外褂"));
+        // Decal seeds without a style select nothing; with nothing else named the guide clears.
+        assertTrue(SurfaceCutoutGuideApi.setSurfaceGuide(target, "model", null, null, 0, 0, new int[]{13}, null, null, new int[]{13}));
+        assertNull(SurfaceCutoutGuideOverlay.selectionFor(target, "model"));
+        assertTrue(SurfaceCutoutGuideApi.setSurfaceGuide(target, "model", null, null, 1, 1 << 4, new int[0], null, null, new int[]{13}));
+        var none = SurfaceCutoutGuideOverlay.selectionFor(target, "model");
+        assertEquals(0, none.decalStyles());
+        assertEquals(0, none.activeDecalSlots().length);
+    }
+
+    @Test
+    void hasOnlyTheFiveRhinoSafePublicMethods() throws NoSuchMethodException {
         var methods = Arrays.stream(SurfaceCutoutGuideApi.class.getDeclaredMethods())
                 .filter(method -> Modifier.isPublic(method.getModifiers())).toList();
-        assertEquals(4, methods.size());
+        assertEquals(5, methods.size());
         assertTrue(methods.stream().allMatch(method -> Modifier.isStatic(method.getModifiers())));
         assertEquals(boolean.class, SurfaceCutoutGuideApi.class.getMethod("setGuide", Entity.class, String.class,
                 String[].class, String[].class, String.class, String[].class).getReturnType());
         assertEquals(boolean.class, SurfaceCutoutGuideApi.class.getMethod("setCanvasGuide", Entity.class, String.class,
                 int.class).getReturnType());
+        assertEquals(boolean.class, SurfaceCutoutGuideApi.class.getMethod("setSurfaceGuide", Entity.class, String.class,
+                String[].class, String[].class, int.class, int.class, int[].class, String.class, String[].class, int[].class).getReturnType());
         assertEquals(void.class, SurfaceCutoutGuideApi.class.getMethod("clear").getReturnType());
         assertEquals(void.class, SurfaceCutoutGuideApi.class.getMethod("drawOverlay").getReturnType());
     }
