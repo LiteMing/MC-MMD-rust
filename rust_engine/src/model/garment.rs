@@ -11,6 +11,7 @@ pub(super) struct Garment {
 struct Sleeve {
     root: usize,
     correction: Option<Vec3>,
+    filtered_turn: Option<Vec3>,
     anchor: usize,
     nodes: Vec<Node>,
 }
@@ -61,6 +62,7 @@ impl Garment {
                 anchor,
                 nodes,
                 correction: None,
+                filtered_turn: None,
             });
         }
         (!branches.is_empty()).then_some(Self {
@@ -80,7 +82,7 @@ impl Garment {
 
     pub(super) fn reset(&mut self) {
         for sleeve in &mut self.sleeves {
-            sleeve.correction = None;
+            sleeve.clear_contact();
             for node in &mut sleeve.nodes {
                 node.previous = None;
             }
@@ -130,7 +132,7 @@ impl Garment {
                 .any(|n| n.previous.is_none())
         {
             for sleeve in &mut self.sleeves {
-                sleeve.correction = None;
+                sleeve.clear_contact();
             }
             return;
         }
@@ -185,11 +187,16 @@ fn separation_turn(bones: &BoneManager, a: &Sleeve, b: &Sleeve, radius: f32) -> 
 }
 
 impl Sleeve {
+    fn clear_contact(&mut self) {
+        self.correction = None;
+        self.filtered_turn = None;
+    }
+
     // One rotation preserves all distances inside a branch. The filter above
     // stores the uncorrected pose so contact cannot accumulate frame to frame.
     fn rotate(&mut self, bones: &mut BoneManager, target: Vec3, blend: f32) {
         if !target.is_finite() {
-            self.correction = None;
+            self.clear_contact();
             return;
         }
         // A soft dead zone keeps tiny changes in the skirt rings from shaking
@@ -202,6 +209,12 @@ impl Sleeve {
         };
         let turn = previous.lerp(target, blend * sensitivity);
         self.correction = Some(turn);
+        // The first stage follows changing contact depth. Suppress its residual
+        // high-frequency motion at rest, bypassing the extra lag on large turns.
+        let last = self.filtered_turn.unwrap_or(turn);
+        let response = (last.distance(target) / 0.35).clamp(blend, 1.0);
+        let turn = last.lerp(turn, response);
+        self.filtered_turn = Some(turn);
         if turn.length_squared() < 1e-8 {
             return;
         }
@@ -325,6 +338,20 @@ mod tests {
         bones.add_bone(tip);
         bones.build_hierarchy();
         bones
+    }
+
+    #[test]
+    fn filters_small_contact_changes_but_tracks_large_turns_and_reset() {
+        let mut bones = rig();
+        let mut garment = Garment::build(&bones, &HashSet::from([1]), "arm").unwrap();
+        let sleeve = &mut garment.sleeves[0];
+        sleeve.rotate(&mut bones, Vec3::ZERO, 0.25);
+        sleeve.rotate(&mut bones, Vec3::Z * 0.04, 0.25);
+        assert!(sleeve.filtered_turn.unwrap().z < sleeve.correction.unwrap().z);
+        sleeve.rotate(&mut bones, Vec3::Z * 0.8, 0.25);
+        assert_eq!(sleeve.filtered_turn, sleeve.correction);
+        garment.reset();
+        assert!(garment.sleeves[0].filtered_turn.is_none());
     }
 
     #[test]
