@@ -7,7 +7,7 @@ import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.network.chat.Component;
 import net.minecraft.util.Mth;
 
-/** Angle chooses a morph once. Radius controls its absolute weight. */
+/** The side wheel and its hit tests share the same drag offset from the current page's origin. */
 record MorphWeightWheel(int x, int y, int inner, int outer) {
     static final int PAGE_SIZE = 6;
     private static final int MARGIN = 14;
@@ -17,19 +17,18 @@ record MorphWeightWheel(int x, int y, int inner, int outer) {
     private static final int ACCENT = 0xff9eddf6;
 
     static MorphWeightWheel at(double clickX, double clickY, int width, int height) {
-        int radius = Math.max(4, Math.min(72, (Math.min(width, height) - 2 * MARGIN) / 2));
+        int radius = Math.max(4, Math.min(72, Math.min(width / 4, height / 2) - MARGIN));
         int inset = radius + MARGIN;
-        int x = width < inset * 2 ? width / 2 : Mth.clamp((int)Math.round(clickX), inset, width - inset);
+        int x = clickX <= width / 2.0 ? width - inset : inset;
         int y = height < inset * 2 ? height / 2 : Mth.clamp((int)Math.round(clickY), inset, height - inset);
         return new MorphWeightWheel(x, y, Math.max(1, Math.round(radius * .32f)), radius);
     }
 
-    int choose(double mouseX, double mouseY, double clickX, double clickY, int count) {
-        if (count == 0 || Math.hypot(mouseX - clickX, mouseY - clickY) < MOVEMENT) return -1;
-        double radius = distance(mouseX, mouseY);
-        if (radius < inner || distance(clickX, clickY) > inner && radius > outer) return -1;
+    int choose(double dx, double dy, int count) {
+        if (count == 0 || Math.hypot(dx, dy) < Math.max(inner, MOVEMENT)) return -1;
+        if (count == 1) return 0;
         double sweep = 360.0 / count;
-        double angle = Math.toDegrees(Math.atan2(mouseY - y, mouseX - x)) - startAngle(0, count);
+        double angle = Math.toDegrees(Math.atan2(dy, dx)) - startAngle(0, count);
         double normalized = angle - 360.0 * Math.floor(angle / 360.0);
         double inside = normalized % sweep;
         if (inside < GAP / 2 || inside > sweep - GAP / 2) return -1;
@@ -41,12 +40,8 @@ record MorphWeightWheel(int x, int y, int inner, int outer) {
         return selected >= 0 && selected < count ? selected : -1;
     }
 
-    float weight(double mouseX, double mouseY) {
-        return Mth.clamp((float)((distance(mouseX, mouseY) - inner) / (outer - inner)), 0, 1);
-    }
-
-    private double distance(double mouseX, double mouseY) {
-        return Math.hypot(mouseX - x, mouseY - y);
+    float weight(double dx, double dy) {
+        return Mth.clamp((float)((Math.hypot(dx, dy) - inner) / (outer - inner)), 0, 1);
     }
 
     static float startAngle(int slot, int count) {
@@ -56,14 +51,16 @@ record MorphWeightWheel(int x, int y, int inner, int outer) {
 
     static int pages(int count) { return Math.max(1, (count + PAGE_SIZE - 1) / PAGE_SIZE); }
 
-    void draw(GuiGraphics graphics, Font font, List<String> names, int selected, float weight, int page, int pages) {
+    void draw(GuiGraphics graphics, Font font, List<String> names, int selected, float weight,
+              int page, int pages, double dx, double dy) {
         graphics.flush();
         int count = names.size();
         float sweep = 360.0f / count;
         for (int i = 0; i < count; i++) {
             if (names.get(i).isEmpty()) continue;
-            float start = startAngle(i, count) + GAP / 2;
-            float span = sweep - GAP;
+            float gap = count == 1 ? 0 : GAP;
+            float start = startAngle(i, count) + gap / 2;
+            float span = sweep - gap;
             WheelGeometry.drawRing(graphics, x, y, inner, outer, start, span,
                     i == selected ? 0xf02a4558 : 0xe9182633);
             WheelGeometry.drawRing(graphics, x, y, outer - 1, outer, start, span,
@@ -74,7 +71,7 @@ record MorphWeightWheel(int x, int y, int inner, int outer) {
         }
         WheelGeometry.drawRing(graphics, x, y, 0, inner - 1, 0, 360, 0xee121d28);
         float labelRadius = inner + (outer - inner) * .52f;
-        int textWidth = Math.max(8, (int) Math.min(96, labelRadius * 2 * Math.sin(Math.toRadians(sweep / 2)) * .90));
+        int textWidth = Math.max(8, (int) Math.min(96, labelRadius * 2 * Math.sin(Math.PI / Math.max(2, count)) * .90));
         for (int i = 0; i < count; i++) {
             if (names.get(i).isEmpty()) continue;
             double angle = Math.toRadians(startAngle(i, count) + sweep / 2);
@@ -85,13 +82,25 @@ record MorphWeightWheel(int x, int y, int inner, int outer) {
         if (selected >= 0) {
             graphics.drawCenteredString(font, Math.round(weight * 100) + "%", x, y - font.lineHeight / 2, TEXT);
             drawPlate(graphics, font, names.get(selected), y - outer - 12);
-        } else {
+        }
+        if (selected < 0 || pages > 1) {
             int labelY = y + outer + 3;
             String text = pages > 1
                     ? Component.translatable("gui.mmdskin.model_morph.wheel_page", page + 1, pages).getString()
                     : Component.translatable("gui.mmdskin.model_morph.wheel_radius").getString();
             drawPlate(graphics, font, text, labelY);
         }
+        drawCursor(graphics, dx, dy);
+    }
+
+    private void drawCursor(GuiGraphics graphics, double dx, double dy) {
+        double scale = outer / Math.max(outer, Math.hypot(dx, dy));
+        int px = x + (int) Math.round(dx * scale);
+        int py = y + (int) Math.round(dy * scale);
+        graphics.fill(px - 4, py - 1, px + 5, py + 2, 0xff08131d);
+        graphics.fill(px - 1, py - 4, px + 2, py + 5, 0xff08131d);
+        graphics.fill(px - 3, py, px + 4, py + 1, 0xffffffff);
+        graphics.fill(px, py - 3, px + 1, py + 4, 0xffffffff);
     }
 
     private void drawPlate(GuiGraphics graphics, Font font, String name, int top) {

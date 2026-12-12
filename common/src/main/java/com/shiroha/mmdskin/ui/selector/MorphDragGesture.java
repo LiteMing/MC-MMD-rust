@@ -41,6 +41,7 @@ public final class MorphDragGesture {
     private int page;
     private boolean active, pending, released, awaitingPermission;
     private double startX, startY, x, y;
+    private MorphWeightWheel wheel;
     private long handle;
     private String modelName;
     private Candidate selected;
@@ -59,6 +60,7 @@ public final class MorphDragGesture {
         this.onCommit = onCommit;
         startX = this.x = x;
         startY = this.y = y;
+        wheel = MorphWeightWheel.at(x, y, owner.width, owner.height);
         modelName = configName;
         ModelPartPicker.requestMorph(owner, model, x, y, this::picked);
     }
@@ -265,14 +267,15 @@ public final class MorphDragGesture {
         return choices.subList(first, Math.min(choices.size(), first + MorphWeightWheel.PAGE_SIZE));
     }
 
-    private MorphWeightWheel wheel() {
-        return MorphWeightWheel.at(startX, startY, owner.width, owner.height);
-    }
-
     public boolean scroll(double delta) {
-        if (!active || selected != null || com.shiroha.mmdskin.ui.CursorOnlyScreen.active(owner)) return false;
+        if (!active || com.shiroha.mmdskin.ui.CursorOnlyScreen.active(owner)) return false;
         int pages = MorphWeightWheel.pages(choices.size());
         if (pages <= 1 || delta == 0) return false;
+        clearPreview();
+        ModelPartPicker.clearSelection(owner);
+        // Recenter only the virtual cursor. Releasing here must not edit the next page.
+        startX = x;
+        startY = y;
         page = Math.floorMod(page + (delta < 0 ? 1 : -1), pages);
         return true;
     }
@@ -292,7 +295,7 @@ public final class MorphDragGesture {
         if (multiple) {
             var entries = currentPage();
             int currentSlot = selected == null ? -1 : entries.indexOf(selected);
-            int nextSlot = wheel().choose(x, y, startX, startY, entries.size());
+            int nextSlot = wheel.choose(x - startX, y - startY, entries.size());
             int selectedSlot = MorphWeightWheel.retainSelection(currentSlot, nextSlot, entries.size());
             if (selectedSlot < 0) { awaitingPermission = false; return; }
             select(entries.get(selectedSlot), body);
@@ -305,7 +308,7 @@ public final class MorphDragGesture {
             select(choices.get(0), body);
         }
 
-        float next = multiple ? wheel().weight(x, y) : singleWeight(selected.start, startY - y);
+        float next = multiple ? wheel.weight(x - startX, y - startY) : singleWeight(selected.start, startY - y);
         if (body != null && (!body.allowsAlt(handle, selected.index) || !body.allowsSelectedDeformation())) {
             awaitingPermission = active;
             body.clearMorphPreview();
@@ -384,16 +387,22 @@ public final class MorphDragGesture {
         reset();
     }
 
-    private void reset() {
-        if (active) ModelPartPicker.cancel(owner);
+    private void clearPreview() {
         if (previewStarted) {
-            NativeFunc.GetInst().SetModelMorphDragPreview(handle, -1, 0);
+            if (owner instanceof BodyInteractionScreen body) body.clearMorphPreview();
+            else NativeFunc.GetInst().SetModelMorphDragPreview(handle, -1, 0);
         }
-        candidates = choices = List.of();
-        page = 0;
-        active = pending = released = awaitingPermission = previewStarted = false;
+        awaitingPermission = previewStarted = false;
         selected = null;
         feedback = null;
+    }
+
+    private void reset() {
+        if (active) ModelPartPicker.cancel(owner);
+        clearPreview();
+        candidates = choices = List.of();
+        page = 0;
+        active = pending = released = false;
         onCommit = null;
     }
 
@@ -404,8 +413,8 @@ public final class MorphDragGesture {
             var entries = currentPage();
             var names = entries.stream().map(entry -> owner instanceof BodyInteractionScreen body && !body.allowsAlt(handle, entry.index)
                     ? "" : entry.name).toList();
-            wheel().draw(graphics, font, names,
-                    selected == null ? -1 : entries.indexOf(selected), value, page, MorphWeightWheel.pages(choices.size()));
+            wheel.draw(graphics, font, names, selected == null ? -1 : entries.indexOf(selected), value,
+                    page, MorphWeightWheel.pages(choices.size()), x - startX, y - startY);
         } else if (feedback != null) {
             int left = Mth.clamp((int)x + 10, 2, Math.max(2, owner.width - font.width(feedback) - 6));
             int top = Mth.clamp((int)y + 12, 2, Math.max(2, owner.height - 15));
