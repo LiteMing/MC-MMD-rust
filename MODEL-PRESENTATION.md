@@ -30,6 +30,10 @@ Height tiers are `short`, `normal`, and `tall`. The pack can supply a PMX substi
 
 Set `enablePrivateModelRelay=true` in `<world>/serverconfig/mmdskin-relay.properties` and restart the server to enable PMX relay. `maxModelUploadMiB` defaults to 12 and `perPlayerKiBPerSecond` caps each player’s upload and download bandwidth in increments of 480 KiB/s. The relay normalizes referenced textures to PNG with a 1024-pixel long-edge limit. Downloaded assets live under `3d-skin/net-cache/<sha256>/`, separate from installed models and global animations.
 
+## Face skin
+
+The renderer recognizes prefixed numbered face materials such as `rig_m_face_00` and `rig.face01`. Facial feature tokens take precedence. Exporters can set `"face": true` on skin or `"face": false` on a non-skin material to override name detection. This classification also supplies the head bounds for smooth face lighting.
+
 ## Eyes and brows over bangs
 
 This effect defaults to off. Merge both roles into the existing `materials` entries in `model.mmdskin.json`. An index takes priority over an exact material name. The sidecar limit is 32 KiB and the parser reads up to 512 material entries.

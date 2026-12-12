@@ -1,5 +1,6 @@
 package com.shiroha.mmdskin.render.material;
 
+import com.shiroha.mmdskin.asset.catalog.ModelSidecar;
 import org.junit.jupiter.api.Test;
 
 import java.nio.ByteBuffer;
@@ -8,6 +9,33 @@ import java.nio.ByteOrder;
 import static org.junit.jupiter.api.Assertions.*;
 
 class NeckFaceBlendDetectorTest {
+    @Test
+    void numberedFaceNamesRespectFeatureTokensAndExplicitOverrides() {
+        ModelMaterial skin = new ModelMaterial();
+        skin.name = "rig_m_FACE_00";
+        assertEquals(1, skin.faceShading());
+        skin.setFaceEllipsoid(1, 2, 3, 1, 1, 1);
+        skin.setFaceBlendRange(8, 10);
+        skin.setFaceColorMatch(.5f, .5f, .5f);
+        skin.faceShadowOverlay = true;
+        skin.applySidecar(new ModelSidecar.Material(false, null, null, null, null, null));
+        assertEquals(0, skin.faceShading());
+        assertFalse(skin.hasFaceEllipsoid());
+        assertFalse(skin.isFaceShadowOverlay());
+        assertEquals(skin.faceBlendLowerY(), skin.faceBlendUpperY());
+        assertEquals(1f, skin.faceColorMatchR());
+        skin.applySidecar(ModelSidecar.Material.DEFAULT);
+        assertEquals(1, skin.faceShading());
+        for (String name : new String[]{"rig_face_00_mask", "surface_12", "rig_face_shadow", "rig_interface_0"}) {
+            ModelMaterial other = new ModelMaterial();
+            other.name = name;
+            assertEquals(0, other.faceShading(), name);
+        }
+        ModelMaterial eye = new ModelMaterial();
+        eye.name = "eye_face_01";
+        assertEquals(2, eye.faceShading());
+    }
+
     @Test
     void detectsTexturedHeadShadowWithFullMaterialOpacityButExcludesOtherHair() {
         ModelMaterial face = new ModelMaterial(), shadow = new ModelMaterial(), hair = new ModelMaterial();

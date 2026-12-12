@@ -7,6 +7,9 @@ import java.util.Locale;
 
 /** MMD 模型材质定义。 */
 public class ModelMaterial {
+    // Exporters often prefix the skin material with a rig or material namespace.
+    private static final java.util.regex.Pattern NUMBERED_FACE =
+            java.util.regex.Pattern.compile(".*[_. -]face[_. -]?[0-9]+(?:[.][0-9]+)?");
     private static final String[] FACIAL_TOKENS = {
             "eye", "eyes", "eyeline", "eyelash", "eyelid", "iris", "pupil", "brow", "eyebrow",
             "mouth", "lip", "teeth", "tooth", "tongue", "gum", "lash", "highlight", "eyeshadow",
@@ -59,6 +62,13 @@ public class ModelMaterial {
 
     public void applySidecar(com.shiroha.mmdskin.asset.catalog.ModelSidecar.Material flags) {
         faceShading = -1;
+        // A new classification invalidates geometry derived from the previous face selection.
+        faceShadowOverlay = false;
+        faceBlendLowerY = faceBlendUpperY = 1.0e9f;
+        faceColorMatchR = faceColorMatchG = faceColorMatchB = 1.0f;
+        neckBlendCenterX = neckBlendCenterZ = neckBlendInnerRadius = neckBlendOuterRadius = 0.0f;
+        faceEllipsoidCenterX = faceEllipsoidCenterY = faceEllipsoidCenterZ = 0.0f;
+        faceEllipsoidInvRadiusX = faceEllipsoidInvRadiusY = faceEllipsoidInvRadiusZ = 0.0f;
         cachedIsAlphaHair = null;
         explicitFace = flags.face();
         if (explicitFace != null) faceShading = explicitFace ? 1 : 0;
@@ -192,7 +202,7 @@ public class ModelMaterial {
             String materialName = name == null ? "" : name.strip().toLowerCase(Locale.ROOT);
             boolean face = materialName.contains("顔") || materialName.contains("脸") || materialName.contains("臉")
                     || materialName.equals("面") || materialName.equals("face")
-                    || materialName.matches("face[0-9]+")
+                    || materialName.matches("face[0-9]+") || NUMBERED_FACE.matcher(materialName).matches()
                     || materialName.startsWith("face_") || materialName.startsWith("face ");
             faceShading = containsFacialToken(materialName) || materialName.equals("face-expression") ? 2 : face ? 1 : 0;
         }
