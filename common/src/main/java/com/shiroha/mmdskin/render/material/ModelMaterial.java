@@ -37,6 +37,7 @@ public class ModelMaterial {
     public boolean noRain;
     public boolean frontHair;
     public float overHairOpacity;
+    public float faceTransparency;
     public boolean suppressPackNormal;
     public boolean emissive;
     public boolean emissionDisabled;
@@ -78,6 +79,7 @@ public class ModelMaterial {
         cachedIsFacialFeature = explicitFace;
         noRain = Boolean.TRUE.equals(flags.noRain());
         frontHair = flags.frontHair();
+        faceTransparency = frontHair ? flags.faceTransparency() : 0;
         overHairOpacity = flags.overHair() == null ? 0 : flags.overHair().opacity();
         suppressPackNormal = flags.pbr() != null && (Boolean.FALSE.equals(flags.pbr().enabled())
                 || !flags.pbr().normal().isEmpty());

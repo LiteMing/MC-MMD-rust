@@ -35,6 +35,7 @@ uniform bool PupilParallax;
 uniform int FaceShading;
 uniform int MaterialPass; // 0 opaque, 1 translucent, 2 face decal with authored texture alpha
 uniform float MaterialAlpha;
+uniform vec3 BangsFade;
 uniform bool PmxMaterial;
 uniform vec3 MaterialDiffuse;
 uniform vec3 MaterialAmbient;
@@ -252,7 +253,14 @@ void main() {
         finalColor = max(0.94 * unlit / (0.76 + 0.24 * unlit), emission.rgb * emission.a);
     }
     finalColor = max(finalColor, mmdErosionEmission);
-    fragColor = vec4(finalColor, MaterialPass == 0 ? 1.0 : alpha);
+    // Keep original alpha classification and depth coverage. Only soften the visible
+    // color over the face, tapering toward the roots in bind-pose head coordinates.
+    float coverage = MaterialPass == 0 ? 1.0 : alpha;
+    if (BangsFade.z > 0.0 && HasRainReference) {
+        float height = (rainAnchor.y - BangsFade.x) * BangsFade.y;
+        coverage *= 1.0 - BangsFade.z * (1.0 - smoothstep(0.0, 0.70, height));
+    }
+    fragColor = vec4(finalColor, coverage);
     fragData1 = vec4((mmdPbrMaps.x != 0 ? detailNormal : shadingNormal) * 0.5 + 0.5, 1.0);
     fragData2 = vec4(0.0, 0.0, 0.0, 1.0);
     fragData3 = EntityGlowing ? fragColor : vec4(0.0, 0.0, 0.0, 1.0);

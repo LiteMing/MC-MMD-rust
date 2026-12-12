@@ -568,9 +568,9 @@ final class OpenGlModelRenderer {
                 target.modelViewMatBuff, 0, 0);
         boolean drawn = false;
         boolean bloom = light.glowing() && ToonGlowBloom.begin(mainTarget, multisampled);
-        try (var eyes = target.hasEyesOverHair() && !light.glowing()
+        try (var eyes = (target.hasEyesOverHair() || target.hasTranslucentBangs()) && !light.glowing()
                 ? EyesOverHair.begin(scene, multisampled, target.nativeModelHandle(),
-                    target.getNativeUpdateRevision(), target.modelViewMatBuff) : null) {
+                    target.getNativeUpdateRevision(), target.modelViewMatBuff, target.hasTranslucentBangs()) : null) {
             renderToonMainPass(target, light, water, false, cameraFade, eyes, scene);
             if (outline) renderOutlinePass(target, cameraFade);
             renderToonMainPass(target, light, water, true, cameraFade, eyes, scene);

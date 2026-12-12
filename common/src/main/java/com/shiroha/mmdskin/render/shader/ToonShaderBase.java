@@ -37,6 +37,7 @@ public abstract class ToonShaderBase {
     protected int shadowColorLocation = -1;
     protected int specularPowerLocation = -1;
     protected int specularIntensityLocation = -1;
+    private int bangsFadeLocation = -1;
     private int worldKeyLightLocation = -1;
     protected int lightDirLocation = -1;
     protected int alphaCutoffLocation = -1;
@@ -156,6 +157,7 @@ public abstract class ToonShaderBase {
         shadowColorLocation = GL46C.glGetUniformLocation(mainProgram, "ShadowColor");
         specularPowerLocation = GL46C.glGetUniformLocation(mainProgram, "SpecularPower");
         specularIntensityLocation = GL46C.glGetUniformLocation(mainProgram, "SpecularIntensity");
+        bangsFadeLocation = GL46C.glGetUniformLocation(mainProgram, "BangsFade");
         worldKeyLightLocation = GL46C.glGetUniformLocation(mainProgram, "WorldKeyLight");
         lightDirLocation = GL46C.glGetUniformLocation(mainProgram, "LightDir");
         alphaCutoffLocation = GL46C.glGetUniformLocation(mainProgram, "AlphaCutoff");
@@ -499,6 +501,10 @@ public abstract class ToonShaderBase {
         if (lightDirLocation >= 0) {
             GL46C.glUniform3f(lightDirLocation, x, y, z);
         }
+    }
+
+    void setBangsFade(float centerY, float invRadiusY, float amount) {
+        if (bangsFadeLocation >= 0) GL46C.glUniform3f(bangsFadeLocation, centerY, invRadiusY, amount);
     }
 
     void setWorldKeyLight(float x, float y, float z, float weight) {

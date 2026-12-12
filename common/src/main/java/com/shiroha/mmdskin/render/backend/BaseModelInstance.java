@@ -259,6 +259,9 @@ public abstract class BaseModelInstance implements ModelInstance {
     }
 
     private boolean eyesOverHair;
+    private boolean translucentBangs;
+
+    public final boolean hasTranslucentBangs() { return translucentBangs; }
 
     public final boolean hasEyesOverHair() { return eyesOverHair; }
 
@@ -267,7 +270,7 @@ public abstract class BaseModelInstance implements ModelInstance {
         neckFaceBlendResolved = false;
         var pbr = new com.shiroha.mmdskin.render.material.PbrMaterialMaps.Resolver(java.nio.file.Path.of(modelDir), sidecar.texturePbr());
         var materials = sidecarMaterials();
-        boolean hair = false, features = false;
+        boolean hair = false, features = false, fade = false, skin = false;
         int withNormals = 0, withPacked = 0, withEmission = 0, withFaceSdf = 0, withHairAniso = 0;
         for (int i = 0; i < materials.length; i++) {
             var material = materials[i];
@@ -278,6 +281,8 @@ public abstract class BaseModelInstance implements ModelInstance {
             }
             material.applySidecar(flags == null ? com.shiroha.mmdskin.asset.catalog.ModelSidecar.Material.DEFAULT : flags);
             hair |= material.frontHair;
+            fade |= material.faceTransparency > 0;
+            skin |= material.faceShading() == 1 && !material.frontHair;
             features |= material.overHairOpacity > 0;
             if (material.pmx != null) {
                 material.bindPbrMaps(pbr.resolve(material.diffuseTexturePath(), flags == null ? null : flags.pbr()), textureKeys);
@@ -289,6 +294,7 @@ public abstract class BaseModelInstance implements ModelInstance {
             }
         }
         eyesOverHair = hair && features;
+        translucentBangs = fade && skin;
         if (withNormals + withPacked + withEmission + withFaceSdf + withHairAniso > 0) {
             org.apache.logging.log4j.LogManager.getLogger(BaseModelInstance.class).info(
                     "PMX PBR materials in {}: {} with normals, {} with packed maps, {} with emission maps, {} face SDF, {} hair anisotropy",

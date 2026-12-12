@@ -38,14 +38,14 @@ Set `"toonWorldKeyLightEnabled": true` in `config/MmdSkin/config.json` to direct
 
 The renderer recognizes prefixed numbered face materials such as `rig_m_face_00` and `rig.face01`. Facial feature tokens take precedence. Exporters can set `"face": true` on skin or `"face": false` on a non-skin material to override name detection. This classification also supplies the head bounds for smooth face lighting.
 
-## Eyes and brows over bangs
+## Local bangs transparency and eyes over bangs
 
-This effect defaults to off. Merge both roles into the existing `materials` entries in `model.mmdskin.json`. An index takes priority over an exact material name. The sidecar limit is 32 KiB and the parser reads up to 512 material entries.
+Both effects default to off. Merge the desired roles into the existing `materials` entries in `model.mmdskin.json`. An index takes priority over an exact material name. The sidecar limit is 32 KiB and the parser reads up to 512 material entries.
 
 ```json
 {
   "materials": {
-    "Bangs": { "frontHair": true },
+    "Bangs": { "frontHair": true, "faceTransparency": 0.42 },
     "Brows": { "overHair": { "opacity": 0.65 } },
     "Upper lashes": { "overHair": { "opacity": 0.58 } },
     "12": { "overHair": { "opacity": 0.48 } }
@@ -54,11 +54,12 @@ This effect defaults to off. Merge both roles into the existing `materials` entr
 ```
 
 - `frontHair` accepts boolean `true` on a dedicated bangs material. Split bangs from back hair and accessories before export if they share a material. This flag takes priority when both roles occur on one entry.
+- `faceTransparency` on `frontHair` reduces the color opacity of bangs over visible facial pixels of the same model. It requires recognized face skin and fitted head bounds. Finite numbers clamp to 0–1. Zero, invalid or missing values disable it. The reduction is strongest near the tips and fades toward the roots and at side angles. Opaque bangs retain depth coverage. This works independently of `overHair`.
 - `overHair.opacity` multiplies the visible feature's existing material and texture alpha. Finite numeric values clamp to 0–1. Zero, missing or invalid values disable that feature. Set each iris, eye white, lash or brow material separately. `pupil` and `alphaHair` are independent.
 
 Native Toon draws features over visible bangs on the same model after the translucent pass. The overlay fades with the head's viewing angle from full strength at about 32 degrees to zero at about 78 degrees. Opaque surfaces use scene depth and transparent surfaces follow Toon draw order. A recognized head bone (`頭`, `head` or `Head`) is required.
 
-Forge requests a shared stencil bit at the next client tick. Both regular and multisampled Toon targets check for a usable stencil attachment. The effect skips Fabric 1.20.1 (no shared bit allocator), active Iris/Oculus shader packs, targets with an active stencil test, first-person body draws, mirrored views, glowing models, shadow passes, picking and outlines.
+Forge requests a shared stencil bit at the next client tick. Local transparency requests a second bit on demand. If unavailable, eyes and brows can still use the first bit. Both regular and multisampled Toon targets check for a usable stencil attachment. Both effects skip Fabric 1.20.1 (no shared bit allocator), active Iris/Oculus shader packs, targets with an active stencil test, first-person body draws, mirrored views, glowing models, shadow passes, picking and outlines.
 
 ## Local surface color
 

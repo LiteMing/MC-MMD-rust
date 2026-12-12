@@ -48,6 +48,33 @@ class EyesOverHairTest {
         });
     }
 
+    @Test void faceTransparencyRequiresFrontHairAndResetsOnReload() {
+        var flags = ModelSidecar.parse("""
+                {"materials":{"bangs":{"frontHair":true,"faceTransparency":0.42},
+                  "other":{"faceTransparency":1},"plain":{"frontHair":true},
+                  "bad":{"frontHair":true,"faceTransparency":"1"},
+                  "infinite":{"frontHair":true,"faceTransparency":1e100},
+                  "negative":{"frontHair":true,"faceTransparency":-1},
+                  "high":{"frontHair":true,"faceTransparency":4}}}
+                """.getBytes(StandardCharsets.UTF_8)).materials();
+        var material = new ModelMaterial();
+        material.applySidecar(flags.get("bangs"));
+        assertTrue(EyesOverHair.softBangs(material));
+        assertFalse(EyesOverHair.feature(material));
+        assertEquals(.42f, material.faceTransparency);
+        assertEquals(1f, flags.get("high").faceTransparency());
+        for (String role : java.util.List.of("other", "plain", "bad", "infinite", "negative")) {
+            material.applySidecar(flags.get(role));
+            assertEquals(0f, material.faceTransparency, role);
+            assertFalse(EyesOverHair.softBangs(material), role);
+        }
+        material.applySidecar(new ModelSidecar.Material(null, null, null, null, null, null, true, null));
+        assertFalse(EyesOverHair.softBangs(material));
+        material.applySidecar(flags.get("bangs"));
+        material.applySidecar(ModelSidecar.Material.DEFAULT);
+        assertFalse(EyesOverHair.softBangs(material));
+    }
+
     @Test void respectsMaterialLimit() {
         JsonObject materials = new JsonObject();
         JsonObject root = new JsonObject();

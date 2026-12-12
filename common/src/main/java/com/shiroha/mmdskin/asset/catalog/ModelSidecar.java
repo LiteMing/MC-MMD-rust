@@ -49,7 +49,11 @@ public record ModelSidecar(Scale scale, Map<String, Socket> sockets, Map<String,
     }
     public record OverHair(float opacity) {}
     public record Material(Boolean face, Boolean pupil, Boolean alphaHair, Boolean noRain, Boolean emissive, Pbr pbr,
-                           boolean frontHair, OverHair overHair) {
+                           boolean frontHair, OverHair overHair, float faceTransparency) {
+        public Material(Boolean face, Boolean pupil, Boolean alphaHair, Boolean noRain, Boolean emissive, Pbr pbr,
+                        boolean frontHair, OverHair overHair) {
+            this(face, pupil, alphaHair, noRain, emissive, pbr, frontHair, overHair, 0);
+        }
         public Material(Boolean face, Boolean pupil, Boolean alphaHair, Boolean noRain, Boolean emissive, Pbr pbr) {
             this(face, pupil, alphaHair, noRain, emissive, pbr, false, null);
         }
@@ -112,7 +116,8 @@ public record ModelSidecar(Scale scale, Map<String, Socket> sockets, Map<String,
             materials.put(entry.getKey(), new Material(bool(flags, "face"), bool(flags, "pupil"),
                     bool(flags, "alphaHair"), bool(flags, "noRain"), bool(flags, "emissive"),
                     parsePbr(object(flags, "pbr")), frontHair,
-                    !frontHair && opacity > 0 ? new OverHair(opacity) : null));
+                    !frontHair && opacity > 0 ? new OverHair(opacity) : null,
+                    frontHair ? number(flags.get("faceTransparency"), 0, 0, 1) : 0));
         }
         Map<String, Pbr> texturePbr = new HashMap<>();
         for (var entry : object(root, "texturePbr").entrySet()) {

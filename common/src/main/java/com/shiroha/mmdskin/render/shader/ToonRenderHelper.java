@@ -251,24 +251,32 @@ public class ToonRenderHelper {
                 boolean layered = SubMeshDrawHelper.hasVisibleFaceShadow(materials, meshes, count, alpha);
                 SubMeshDrawHelper.draw(meshes, count, indexSize, indexType, id -> materials[id].tex, alpha,
                         (id, opacity) -> {
-                            if (eyes != null) eyes.mark(materials[id].frontHair);
+                            if (eyes != null) eyes.mark(materials[id]);
                             shader.bindMaterial(materials[id], opacity);
                         },
-                        (id, opacity) -> !(layered && materials[id].isFaceShadowOverlay())
-                                && (opacity < 0.99f || materials[id].hasAlpha));
-                if (eyes != null) eyes.composite(shader, materials, meshes, count, indexSize, indexType, alpha);
+                        (id, opacity) -> (opacity < 0.99f || materials[id].hasAlpha)
+                                && !(layered && materials[id].isFaceShadowOverlay())
+                                && (eyes == null || !eyes.defer(materials[id])));
+                if (eyes != null) {
+                    eyes.drawBangs(shader, materials, meshes, count, indexSize, indexType, alpha, true);
+                    eyes.composite(shader, materials, meshes, count, indexSize, indexType, alpha);
+                }
             } else {
                 SubMeshDrawHelper.drawFaceLayers(materials, meshes, count, indexSize, indexType,
                         id -> materials[id].tex, alpha, (id, opacity) -> {
-                            if (eyes != null) eyes.mark(materials[id].frontHair);
+                            if (eyes != null) eyes.mark(materials[id]);
                             shader.setTranslucentPass(false);
                             shader.bindMaterial(materials[id], opacity);
-                        }, (id, opacity) -> opacity >= 0.99f, (id, opacity) -> {
-                            if (eyes != null) eyes.mark(false);
+                        }, (id, opacity) -> opacity >= 0.99f && (eyes == null || !eyes.defer(materials[id])),
+                        (id, opacity) -> {
+                            if (eyes != null) eyes.mark(materials[id]);
                             shader.setFaceDecalPass();
                             shader.bindMaterial(materials[id], opacity);
                         });
-                if (eyes != null) eyes.mark(false); // Outlines never create hair coverage.
+                if (eyes != null) {
+                    eyes.drawBangs(shader, materials, meshes, count, indexSize, indexType, alpha, false);
+                    eyes.mark(null); // Outlines never create hair coverage.
+                }
             }
         } finally {
             shader.pbrTextures.restore();

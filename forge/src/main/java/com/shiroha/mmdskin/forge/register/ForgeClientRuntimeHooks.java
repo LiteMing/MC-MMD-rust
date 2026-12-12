@@ -72,6 +72,11 @@ final class ForgeClientRuntimeHooks {
             }
             EyesOverHair.setReservedBit(bit);
         }
+        if (EyesOverHair.faceStencilRequested() && !IrisCompat.isIrisShaderActive()) {
+            int bit = StencilManager.reserveBit();
+            if (bit >= 8) StencilManager.releaseBit(bit);
+            EyesOverHair.setFaceBit(bit < 8 ? bit : -1);
+        }
         com.shiroha.mmdskin.player.sync.PresentationClient.tick();
         ClientRenderRuntime.get().modelRepository().tick();
         StageClientRuntime.get().animSyncHelper().tickPending();
