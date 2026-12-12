@@ -250,6 +250,10 @@ public final class ModelLoadCoordinator {
                 try {
                     com.shiroha.mmdskin.NativeFunc.GetInst().SetGarmentRoots(handle,
                             String.join("\n", sidecar.physics().sleeveRoots()));
+                    if (sidecar.physics().skirtRoots().size() >= 3) {
+                        com.shiroha.mmdskin.NativeFunc.GetInst().SetSkirtRoots(handle,
+                                String.join("\n", sidecar.physics().skirtRoots()));
+                    }
                 } catch (UnsatisfiedLinkError olderNative) {
                     // A previous native library can still play the original PMX physics.
                 }

@@ -223,6 +223,7 @@ public class NativeFunc {
 
     public native boolean InitPhysics(long model);
     public native void SetGarmentRoots(long model, String sleeves);
+    public native void SetSkirtRoots(long model, String roots);
     public native void SetMeshClothExcludedRoots(long model, String roots);
 
     public native void ApplyModelPhysicsSidecar(long model, int[] exclusions, float damping, float inertia);

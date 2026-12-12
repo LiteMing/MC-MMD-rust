@@ -153,6 +153,18 @@ pub extern "system" fn Java_com_shiroha_mmdskin_NativeFunc_SetGarmentRoots(
 }
 
 #[no_mangle]
+pub extern "system" fn Java_com_shiroha_mmdskin_NativeFunc_SetSkirtRoots(
+    mut env: JNIEnv, _class: JClass, model: jlong, roots: JString,
+) {
+    let Ok(roots) = env.get_string(&roots) else { return; };
+    let roots: String = roots.into();
+    if roots.len() > 12288 { return; }
+    if let Some(model) = MODELS.read().unwrap().get(&model) {
+        model.lock().unwrap().set_skirt_roots(&roots);
+    }
+}
+
+#[no_mangle]
 pub extern "system" fn Java_com_shiroha_mmdskin_NativeFunc_SetMeshClothExcludedRoots(
     mut env: JNIEnv, _class: JClass, model: jlong, roots: JString,
 ) {

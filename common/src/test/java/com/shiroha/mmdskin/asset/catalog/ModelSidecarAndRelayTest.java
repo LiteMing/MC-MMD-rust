@@ -16,10 +16,16 @@ class ModelSidecarAndRelayTest {
     @Test
     void acceptsOnlyExplicitBoundedGarmentRoots() {
         assertTrue(ModelSidecar.EMPTY.physics().sleeveRoots().isEmpty());
+        assertTrue(ModelSidecar.EMPTY.physics().skirtRoots().isEmpty());
         var side = ModelSidecar.parse("""
-                {"physics":{"sleeveRoots":["fabric A","fabric B"]}}
+                {"physics":{"sleeveRoots":["fabric A","fabric B"],"skirtRoots":["a","b","c"]}}
                 """.getBytes(java.nio.charset.StandardCharsets.UTF_8));
         assertEquals(java.util.List.of("fabric A", "fabric B"), side.physics().sleeveRoots());
+        assertEquals(java.util.List.of("a", "b", "c"), side.physics().skirtRoots());
+        var tooMany = java.util.stream.IntStream.range(0, 33).mapToObj(i -> "\"root" + i + "\"")
+                .collect(java.util.stream.Collectors.joining(","));
+        var invalid = "{\"physics\":{\"skirtRoots\":[" + tooMany + "]}}";
+        assertTrue(ModelSidecar.parse(invalid.getBytes(java.nio.charset.StandardCharsets.UTF_8)).physics().skirtRoots().isEmpty());
         for (String names : java.util.List.of("[1]", "[\"a\",\"a\"]", "[\"a\",\"b\",\"c\"]", "[\"x\\ny\"]", "[\"\"]")) {
             var json = "{\"physics\":{\"sleeveRoots\":" + names + "}}";
             assertTrue(ModelSidecar.parse(json.getBytes(java.nio.charset.StandardCharsets.UTF_8)).physics().sleeveRoots().isEmpty());

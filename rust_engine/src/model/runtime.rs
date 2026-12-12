@@ -3852,6 +3852,12 @@ impl MmdModel {
         }).map(Box::new);
     }
 
+    pub(crate) fn set_skirt_roots(&mut self, roots: &str) {
+        if let Some(garment) = &mut self.garment {
+            garment.bind_skirt(&self.bone_manager, roots);
+        }
+    }
+
     /// 重置物理系统
     pub fn reset_physics(&mut self) {
         if let Some(garment) = &mut self.garment {

@@ -61,7 +61,11 @@ public record ModelSidecar(Scale scale, Map<String, Socket> sockets, Map<String,
     }
 
     public record Physics(int[] exclusions, float damping, float inertia, List<String> meshClothExcludedRoots,
-                          List<String> sleeveRoots) {
+                          List<String> sleeveRoots, List<String> skirtRoots) {
+        public Physics(int[] exclusions, float damping, float inertia, List<String> meshClothExcludedRoots,
+                       List<String> sleeveRoots) {
+            this(exclusions, damping, inertia, meshClothExcludedRoots, sleeveRoots, List.of());
+        }
         public Physics(int[] exclusions, float damping, float inertia, List<String> meshClothExcludedRoots) {
             this(exclusions, damping, inertia, meshClothExcludedRoots, List.of());
         }
@@ -72,6 +76,7 @@ public record ModelSidecar(Scale scale, Map<String, Socket> sockets, Map<String,
             exclusions = exclusions.clone();
             meshClothExcludedRoots = List.copyOf(meshClothExcludedRoots);
             sleeveRoots = List.copyOf(sleeveRoots);
+            skirtRoots = List.copyOf(skirtRoots);
         }
         @Override public int[] exclusions() { return exclusions.clone(); }
         public boolean customized() { return exclusions.length > 0 || damping != 1 || inertia != 1; }
@@ -151,7 +156,8 @@ public record ModelSidecar(Scale scale, Map<String, Socket> sockets, Map<String,
         }
         return new ModelSidecar(scale, Map.copyOf(sockets), Map.copyOf(materials), Map.copyOf(texturePbr),
                 new Physics(exclusions, number(physics.get("dampingMultiplier"), 1, 0, 3),
-                        number(physics.get("inertiaMultiplier"), 1, 0, 3), roots, garmentRoots(physics.get("sleeveRoots"), 2)),
+                        number(physics.get("inertiaMultiplier"), 1, 0, 3), roots,
+                        garmentRoots(physics.get("sleeveRoots"), 2), garmentRoots(physics.get("skirtRoots"), 32)),
                 value(SharingPolicy.class, root.get("sharingPolicy"), SharingPolicy.PRIVATE), sha256(bytes));
     }
 
