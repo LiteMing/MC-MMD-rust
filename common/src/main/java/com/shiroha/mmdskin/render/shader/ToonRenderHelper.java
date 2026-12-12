@@ -45,6 +45,7 @@ public class ToonRenderHelper {
         String boneName;
         long revision = Long.MIN_VALUE;
         final Matrix3f rotation = new Matrix3f();
+        final Vector3f position = new Vector3f();
     }
 
     public static void invalidateHeadRotationCache(long modelHandle) {
@@ -213,6 +214,12 @@ public class ToonRenderHelper {
     public static void drawMaterials(ToonShaderBase shader, ModelMaterial[] materials, ByteBuffer meshes,
                                      int count, int indexSize, int indexType, SubMeshDrawHelper.AlphaResolver alpha,
                                      boolean translucent) {
+        drawMaterials(shader, materials, meshes, count, indexSize, indexType, alpha, translucent, null);
+    }
+
+    public static void drawMaterials(ToonShaderBase shader, ModelMaterial[] materials, ByteBuffer meshes,
+                                     int count, int indexSize, int indexType, SubMeshDrawHelper.AlphaResolver alpha,
+                                     boolean translucent, EyesOverHair eyes) {
         int previousActive = GL46C.glGetInteger(GL46C.GL_ACTIVE_TEXTURE);
         RenderSystem.activeTexture(GL46C.GL_TEXTURE3);
         int previousSphere = GL46C.glGetInteger(GL46C.GL_TEXTURE_BINDING_2D);
@@ -240,18 +247,25 @@ public class ToonRenderHelper {
             if (translucent) {
                 boolean layered = SubMeshDrawHelper.hasVisibleFaceShadow(materials, meshes, count, alpha);
                 SubMeshDrawHelper.draw(meshes, count, indexSize, indexType, id -> materials[id].tex, alpha,
-                        (id, opacity) -> shader.bindMaterial(materials[id], opacity),
+                        (id, opacity) -> {
+                            if (eyes != null) eyes.mark(materials[id].frontHair);
+                            shader.bindMaterial(materials[id], opacity);
+                        },
                         (id, opacity) -> !(layered && materials[id].isFaceShadowOverlay())
                                 && (opacity < 0.99f || materials[id].hasAlpha));
+                if (eyes != null) eyes.composite(shader, materials, meshes, count, indexSize, indexType, alpha);
             } else {
                 SubMeshDrawHelper.drawFaceLayers(materials, meshes, count, indexSize, indexType,
                         id -> materials[id].tex, alpha, (id, opacity) -> {
+                            if (eyes != null) eyes.mark(materials[id].frontHair);
                             shader.setTranslucentPass(false);
                             shader.bindMaterial(materials[id], opacity);
                         }, (id, opacity) -> opacity >= 0.99f, (id, opacity) -> {
+                            if (eyes != null) eyes.mark(false);
                             shader.setFaceDecalPass();
                             shader.bindMaterial(materials[id], opacity);
                         });
+                if (eyes != null) eyes.mark(false); // Outlines never create hair coverage.
             }
         } finally {
             shader.pbrTextures.restore();
@@ -382,12 +396,20 @@ public class ToonRenderHelper {
                 return;
             }
             extractOrthonormalRotation(HEAD_BONE_MATRIX, out);
+            entry.position.set(HEAD_BONE_MATRIX[12], HEAD_BONE_MATRIX[13], HEAD_BONE_MATRIX[14]);
             entry.boneName = matchedBone;
             entry.revision = revision;
             entry.rotation.set(out);
         } catch (RuntimeException | UnsatisfiedLinkError ignored) {
             out.identity();
         }
+    }
+
+    static float headFacing(long model, long revision, FloatBuffer view) {
+        resolveHeadRotationMatrix(model, revision, WORK_HEAD_ROTATION);
+        var entry = HEAD_ROTATION_CACHE.get(model);
+        if (entry == null || entry.revision != revision || NO_HEAD_BONE.equals(entry.boneName)) return 0;
+        return EyesOverHair.facing(WORK_MODEL_VIEW.set(0, view), entry.rotation, entry.position);
     }
 
     private static void extractOrthonormalRotation(float[] m, Matrix3f out) {

@@ -1,11 +1,13 @@
 package com.shiroha.mmdskin.forge.register;
 
+import com.shiroha.mmdskin.compat.iris.IrisCompat;
 import com.shiroha.mmdskin.config.UIConstants;
 import com.shiroha.mmdskin.debug.client.PerformanceHud;
 import com.shiroha.mmdskin.forge.network.MmdSkinNetworkPack;
 import com.shiroha.mmdskin.player.sync.PlayerModelSyncService;
 import com.shiroha.mmdskin.player.runtime.MmdSkinRendererPlayerHelper;
 import com.shiroha.mmdskin.render.bootstrap.ClientRenderRuntime;
+import com.shiroha.mmdskin.render.shader.EyesOverHair;
 import com.shiroha.mmdskin.stage.client.StageClientRuntime;
 import com.shiroha.mmdskin.stage.client.camera.MMDCameraController;
 import com.shiroha.mmdskin.ui.QuickModelSwitcher;
@@ -23,6 +25,7 @@ import net.minecraft.world.phys.EntityHitResult;
 import net.minecraft.world.phys.HitResult;
 import net.minecraftforge.api.distmarker.Dist;
 import net.minecraftforge.api.distmarker.OnlyIn;
+import net.minecraftforge.client.StencilManager;
 import net.minecraftforge.client.event.ClientPlayerNetworkEvent;
 import net.minecraftforge.client.event.RenderGuiEvent;
 import net.minecraftforge.event.TickEvent;
@@ -58,6 +61,17 @@ final class ForgeClientRuntimeHooks {
             return;
         }
 
+        // Forge recreates the main target here. Never do that inside an entity draw.
+        if (EyesOverHair.stencilRequested() && !IrisCompat.isIrisShaderActive()) {
+            int bit = StencilManager.reserveBit();
+            if (bit >= 0 && bit < 8) {
+                minecraft.getMainRenderTarget().enableStencil();
+            } else {
+                if (bit >= 0) StencilManager.releaseBit(bit);
+                bit = -1;
+            }
+            EyesOverHair.setReservedBit(bit);
+        }
         com.shiroha.mmdskin.player.sync.PresentationClient.tick();
         ClientRenderRuntime.get().modelRepository().tick();
         StageClientRuntime.get().animSyncHelper().tickPending();

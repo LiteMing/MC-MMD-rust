@@ -22,6 +22,7 @@ import com.shiroha.mmdskin.render.shader.SurfaceRain;
 import com.shiroha.mmdskin.render.shader.SurfaceCanvasClient;
 import com.shiroha.mmdskin.render.shader.SurfaceCanvasBindings;
 import com.shiroha.mmdskin.render.shader.ToonRenderHelper;
+import com.shiroha.mmdskin.render.shader.EyesOverHair;
 import com.shiroha.mmdskin.render.shader.ToonMultisampleTarget;
 import com.shiroha.mmdskin.render.shader.ToonGlowBloom;
 import com.shiroha.mmdskin.render.scene.RenderScene;
@@ -567,10 +568,12 @@ final class OpenGlModelRenderer {
                 target.modelViewMatBuff, 0, 0);
         boolean drawn = false;
         boolean bloom = light.glowing() && ToonGlowBloom.begin(mainTarget, multisampled);
-        try {
-            renderToonMainPass(target, light, water, false, cameraFade);
+        try (var eyes = target.hasEyesOverHair() && !light.glowing()
+                ? EyesOverHair.begin(scene, multisampled, target.nativeModelHandle(),
+                    target.getNativeUpdateRevision(), target.modelViewMatBuff) : null) {
+            renderToonMainPass(target, light, water, false, cameraFade, eyes);
             if (outline) renderOutlinePass(target, cameraFade);
-            renderToonMainPass(target, light, water, true, cameraFade);
+            renderToonMainPass(target, light, water, true, cameraFade, eyes);
             drawn = true;
         } finally {
             try {
@@ -647,7 +650,7 @@ final class OpenGlModelRenderer {
     }
 
     private static void renderToonMainPass(OpenGlModelInstance target, LightingHelper.LightData light, SurfaceRain water,
-                                            boolean translucent, ToonRenderHelper.CameraFadeParams cameraFade) {
+                                            boolean translucent, ToonRenderHelper.CameraFadeParams cameraFade, EyesOverHair eyes) {
         OpenGlModelInstance.toonShaderCpu.useMain();
         int posLoc = OpenGlModelInstance.toonShaderCpu.getPositionLocation();
         int norLoc = OpenGlModelInstance.toonShaderCpu.getNormalLocation();
@@ -681,7 +684,7 @@ final class OpenGlModelRenderer {
         OpenGlModelInstance.toonShaderCpu.bindSurfaceRain(water);
         OpenGlModelInstance.toonShaderCpu.bindRainReference(target.surfaceRain.referenceBuffer());
         ToonRenderHelper.drawMaterials(OpenGlModelInstance.toonShaderCpu, target.mats, target.subMeshDataBuf,
-                target.subMeshCount, target.indexElementSize, target.indexType, target::effectiveMaterialAlpha, translucent);
+                target.subMeshCount, target.indexElementSize, target.indexType, target::effectiveMaterialAlpha, translucent, eyes);
         GL46C.glDisableVertexAttribArray(3);
         GL46C.glDisableVertexAttribArray(5);
         GL46C.glDisableVertexAttribArray(4);

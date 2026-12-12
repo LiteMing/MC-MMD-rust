@@ -32,6 +32,8 @@ public class ModelMaterial {
     private boolean authoredPupilParallax;
     public PmxParameters pmx;
     public boolean noRain;
+    public boolean frontHair;
+    public float overHairOpacity;
     public boolean suppressPackNormal;
     public boolean emissive;
     public boolean emissionDisabled;
@@ -65,6 +67,8 @@ public class ModelMaterial {
         if (flags.alphaHair() != null) cachedIsAlphaHair = flags.alphaHair();
         cachedIsFacialFeature = explicitFace;
         noRain = Boolean.TRUE.equals(flags.noRain());
+        frontHair = flags.frontHair();
+        overHairOpacity = flags.overHair() == null ? 0 : flags.overHair().opacity();
         suppressPackNormal = flags.pbr() != null && (Boolean.FALSE.equals(flags.pbr().enabled())
                 || !flags.pbr().normal().isEmpty());
         emissive = Boolean.TRUE.equals(flags.emissive());

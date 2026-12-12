@@ -30,6 +30,28 @@ Height tiers are `short`, `normal`, and `tall`. The pack can supply a PMX substi
 
 Set `enablePrivateModelRelay=true` in `<world>/serverconfig/mmdskin-relay.properties` and restart the server to enable PMX relay. `maxModelUploadMiB` defaults to 12 and `perPlayerKiBPerSecond` caps each player’s upload and download bandwidth in increments of 480 KiB/s. The relay normalizes referenced textures to PNG with a 1024-pixel long-edge limit. Downloaded assets live under `3d-skin/net-cache/<sha256>/`, separate from installed models and global animations.
 
+## Eyes and brows over bangs
+
+This effect defaults to off. Merge both roles into the existing `materials` entries in `model.mmdskin.json`. An index takes priority over an exact material name. The sidecar limit is 32 KiB and the parser reads up to 512 material entries.
+
+```json
+{
+  "materials": {
+    "Bangs": { "frontHair": true },
+    "Brows": { "overHair": { "opacity": 0.65 } },
+    "Upper lashes": { "overHair": { "opacity": 0.58 } },
+    "12": { "overHair": { "opacity": 0.48 } }
+  }
+}
+```
+
+- `frontHair` accepts boolean `true` on a dedicated bangs material. Split bangs from back hair and accessories before export if they share a material. This flag takes priority when both roles occur on one entry.
+- `overHair.opacity` multiplies the visible feature's existing material and texture alpha. Finite numeric values clamp to 0–1. Zero, missing or invalid values disable that feature. Set each iris, eye white, lash or brow material separately. `pupil` and `alphaHair` are independent.
+
+Native Toon draws features over visible bangs on the same model after the translucent pass. The overlay fades with the head's viewing angle from full strength at about 32 degrees to zero at about 78 degrees. Opaque surfaces use scene depth and transparent surfaces follow Toon draw order. A recognized head bone (`頭`, `head` or `Head`) is required.
+
+Forge requests a shared stencil bit at the next client tick. Both regular and multisampled Toon targets check for a usable stencil attachment. The effect skips Fabric 1.20.1 (no shared bit allocator), active Iris/Oculus shader packs, targets with an active stencil test, first-person body draws, mirrored views, glowing models, shadow passes, picking and outlines.
+
 ## Local surface color
 
 Server scripts can call `SurfaceCanvasApi.stampPaint(entity, model, material, brush, ax, ay, az, bx, by, bz, radius, strength, rgb, seed)`. Use the effective model ID and the PMX material name from the pick. Coordinates and radius use undeformed PMX units.
