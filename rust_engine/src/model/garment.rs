@@ -119,24 +119,69 @@ impl Garment {
                 node.previous = Some(pose);
             }
         }
-        let contact_blend = 1.0 - (-dt / 0.055).exp();
-        if let Some(skirt) = &mut self.skirt {
-            if skirt.sample(bones) {
-                for sleeve in &mut self.sleeves {
-                    if sleeve.nodes.iter().any(|node| node.previous.is_none()) {
-                        sleeve.correction = None;
-                        continue;
-                    }
-                    let turn = skirt.clearance(bones, sleeve);
-                    sleeve.rotate(bones, turn, contact_blend);
-                }
+        let Some(skirt) = &mut self.skirt else {
+            return;
+        };
+        if !skirt.sample(bones)
+            || self
+                .sleeves
+                .iter()
+                .flat_map(|s| &s.nodes)
+                .any(|n| n.previous.is_none())
+        {
+            for sleeve in &mut self.sleeves {
+                sleeve.correction = None;
             }
+            return;
+        }
+        // Compute both turns from the same pose to avoid order-dependent contact.
+        let contact_blend = 1.0 - (-dt / 0.055).exp();
+        let separation = match self.sleeves.as_slice() {
+            [a, b] => separation_turn(bones, a, b, skirt.rings[0].radius),
+            _ => Vec3::ZERO,
+        };
+        for (sleeve, offset) in self.sleeves.iter_mut().zip([separation, -separation]) {
+            let turn = skirt.clearance(bones, sleeve, offset);
+            sleeve.rotate(bones, turn, contact_blend);
         }
     }
 }
 
 fn position(bones: &BoneManager, index: usize) -> Vec3 {
     bones.get_global_transform(index).w_axis.truncate()
+}
+
+// The attachment line rotates with crossed arms. Fade the axis to zero when
+// the roots coincide, so swapping sides never flips a full-strength turn.
+fn separation_turn(bones: &BoneManager, a: &Sleeve, b: &Sleeve, radius: f32) -> Vec3 {
+    let axis = (position(bones, a.root) - position(bones, b.root)).with_y(0.0);
+    let bounds = |sleeve: &Sleeve| {
+        let root = position(bones, sleeve.root);
+        sleeve.nodes.iter().fold((root, root), |(lo, hi), node| {
+            let point = position(bones, node.index);
+            (lo.min(point), hi.max(point))
+        })
+    };
+    let (a_min, a_max) = bounds(a);
+    let (b_min, b_max) = bounds(b);
+    let gap = (a_min - b_max).max(b_min - a_max).max(Vec3::ZERO);
+    let reach = radius * 1.6;
+    if gap.length_squared() >= reach * reach {
+        return Vec3::ZERO;
+    }
+    let mut nearest = reach * reach;
+    // At most 128 x 128 pairs. Inside the core the response saturates.
+    'search: for left in &a.nodes {
+        let point = position(bones, left.index);
+        for right in &b.nodes {
+            nearest = nearest.min(point.distance_squared(position(bones, right.index)));
+            if nearest <= (radius * 0.6).powi(2) {
+                break 'search;
+            }
+        }
+    }
+    let strength = ((reach - nearest.sqrt()) / radius).clamp(0.0, 1.0);
+    Vec3::NEG_Y.cross(axis / axis.length().max(radius)) * (strength * 0.76)
 }
 
 impl Sleeve {
@@ -237,7 +282,7 @@ impl Skirt {
         true
     }
 
-    fn clearance(&self, bones: &BoneManager, sleeve: &Sleeve) -> Vec3 {
+    fn clearance(&self, bones: &BoneManager, sleeve: &Sleeve, separation: Vec3) -> Vec3 {
         let waist = &self.rings[0];
         let root = position(bones, sleeve.root);
         let mut distance_sq = f32::INFINITY;
@@ -260,7 +305,9 @@ impl Skirt {
         let center = sum / sleeve.nodes.len() as f32;
         let outward = ((center - waist.center) + (root - waist.center) * 0.55).with_y(0.0);
         let direction = outward / outward.length().max(0.6 * waist.radius);
-        Vec3::NEG_Y.cross(direction) * (0.94 * contact * length_factor).min(0.78)
+        let skirt_turn = Vec3::NEG_Y.cross(direction) * (0.94 * contact * length_factor).min(0.78);
+        // Bound the combined turn to about 49 degrees, including deep overlap.
+        (skirt_turn + separation * length_factor).clamp_length_max(0.85)
     }
 }
 
@@ -278,6 +325,30 @@ mod tests {
         bones.add_bone(tip);
         bones.build_hierarchy();
         bones
+    }
+
+    #[test]
+    fn separation_is_symmetric_and_fades_at_coincident_roots_or_distant_sleeves() {
+        let mut bones = rig();
+        bones.add_bone(Bone::new("other".into()));
+        let mut tip = Bone::new("tip".into());
+        tip.parent_index = 2;
+        bones.add_bone(tip);
+        bones.build_hierarchy();
+        let rig = Garment::build(&bones, &HashSet::from([1, 3]), "arm\nother").unwrap();
+        let [a, b] = rig.sleeves.as_slice() else {
+            panic!()
+        };
+        let at = |x| Mat4::from_translation(Vec3::X * x);
+        assert_eq!(separation_turn(&bones, a, b, 1.0), Vec3::ZERO);
+        bones.set_global_transform_physics(0, at(2.0));
+        bones.set_global_transform_physics(2, at(-2.0));
+        let turn = separation_turn(&bones, a, b, 1.0);
+        assert!(turn.z > 0.0);
+        assert_eq!(turn, -separation_turn(&bones, b, a, 1.0));
+        bones.set_global_transform_physics(1, at(2.0));
+        bones.set_global_transform_physics(3, at(-2.0));
+        assert_eq!(separation_turn(&bones, a, b, 1.0), Vec3::ZERO);
     }
 
     #[test]
