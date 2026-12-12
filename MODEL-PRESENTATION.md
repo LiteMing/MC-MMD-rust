@@ -61,6 +61,10 @@ Native Toon draws features over visible bangs on the same model after the transl
 
 Forge requests a shared stencil bit at the next client tick. Local transparency requests a second bit on demand. If unavailable, eyes and brows can still use the first bit. Both regular and multisampled Toon targets check for a usable stencil attachment. Both effects skip Fabric 1.20.1 (no shared bit allocator), active Iris/Oculus shader packs, targets with an active stencil test, first-person body draws, mirrored views, glowing models, shadow passes, picking and outlines.
 
+## Garment motion (PMX)
+
+Set `physics.sleeveRoots` to one or two distinct PMX bone names, one per sleeve. For example, `"sleeveRoots": ["Sleeve.L", "Sleeve.R"]` enables smoothing of dynamic bones in those branches relative to their attachment. Each name can contain up to 96 characters. The default is an empty list. Reload the model after changing the roots.
+
 ## Local surface color
 
 Server scripts can call `SurfaceCanvasApi.stampPaint(entity, model, material, brush, ax, ay, az, bx, by, bz, radius, strength, rgb, seed)`. Use the effective model ID and the PMX material name from the pick. Coordinates and radius use undeformed PMX units.

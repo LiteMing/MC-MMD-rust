@@ -14,6 +14,19 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class ModelSidecarAndRelayTest {
     @Test
+    void acceptsOnlyExplicitBoundedGarmentRoots() {
+        assertTrue(ModelSidecar.EMPTY.physics().sleeveRoots().isEmpty());
+        var side = ModelSidecar.parse("""
+                {"physics":{"sleeveRoots":["fabric A","fabric B"]}}
+                """.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        assertEquals(java.util.List.of("fabric A", "fabric B"), side.physics().sleeveRoots());
+        for (String names : java.util.List.of("[1]", "[\"a\",\"a\"]", "[\"a\",\"b\",\"c\"]", "[\"x\\ny\"]", "[\"\"]")) {
+            var json = "{\"physics\":{\"sleeveRoots\":" + names + "}}";
+            assertTrue(ModelSidecar.parse(json.getBytes(java.nio.charset.StandardCharsets.UTF_8)).physics().sleeveRoots().isEmpty());
+        }
+    }
+
+    @Test
     void parsesSidecarAndDefaultsToPrivate() {
         var data = """
                 {"scale":{"multiplier":0.82,"height":"short"},

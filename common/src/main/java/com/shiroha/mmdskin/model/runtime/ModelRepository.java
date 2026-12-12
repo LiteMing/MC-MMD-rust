@@ -109,6 +109,7 @@ public final class ModelRepository implements ModelRepositoryPort, ModelDiagnost
                     || !previous.sockets().equals(next.sockets()) || previous.sharingPolicy() != next.sharingPolicy()
                     || previous.physics().damping() != next.physics().damping()
                     || previous.physics().inertia() != next.physics().inertia()
+                    || !previous.physics().sleeveRoots().equals(next.physics().sleeveRoots())
                     || !previous.physics().meshClothExcludedRoots().equals(next.physics().meshClothExcludedRoots())
                     || !java.util.Arrays.equals(previous.physics().exclusions(), next.physics().exclusions())) return false;
         }

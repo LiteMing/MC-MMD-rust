@@ -225,6 +225,7 @@ pub struct MmdModel {
     anti_clipping: Option<AntiClippingData>,
     /// 离线构建的动态布料网格拓扑（用于 GPU XPBD 布料解算）
     cloth_mesh: Option<ClothMeshData>,
+    garment: Option<Box<super::garment::Garment>>,
     mesh_cloth_excluded_bones: std::collections::HashSet<usize>,
     /// 局部 3D 方块有符号距离场（与 MC 1/16 方块像素对齐的 64^3 网格）
     terrain_sdf: TerrainSdfGrid,
@@ -416,6 +417,7 @@ impl MmdModel {
             body_physics_suspended: false,
             anti_clipping: None,
             cloth_mesh: None,
+            garment: None,
             mesh_cloth_excluded_bones: std::collections::HashSet::new(),
             terrain_sdf: TerrainSdfGrid::new(),
             rest_bone_transforms: Vec::new(),
@@ -3844,8 +3846,17 @@ impl MmdModel {
         self.terrain_sdf.gpu_boxes_data()
     }
 
+    pub(crate) fn set_garment_roots(&mut self, sleeves: &str) {
+        self.garment = self.physics.as_ref().and_then(|physics| {
+            super::garment::Garment::build(&self.bone_manager, physics.get_dynamic_bone_indices(), sleeves)
+        }).map(Box::new);
+    }
+
     /// 重置物理系统
     pub fn reset_physics(&mut self) {
+        if let Some(garment) = &mut self.garment {
+            garment.reset();
+        }
         if let Some(ref mut physics) = self.physics {
             physics.request_reset();
         }
@@ -3941,6 +3952,9 @@ impl MmdModel {
                 .set_global_transform_physics(bone_idx, transform);
         }
 
+        if let Some(garment) = &mut self.garment {
+            garment.apply(&mut self.bone_manager, delta_time);
+        }
         let physics_bone_indices = physics.get_dynamic_bone_indices();
         self.bone_manager
             .set_physics_bone_indices(physics_bone_indices);

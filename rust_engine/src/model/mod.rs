@@ -2,6 +2,7 @@
 
 mod arrangement;
 mod arrangement_rig;
+mod garment;
 mod loader;
 mod material;
 mod part_selection;

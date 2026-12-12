@@ -60,13 +60,18 @@ public record ModelSidecar(Scale scale, Map<String, Socket> sockets, Map<String,
         public static final Material DEFAULT = new Material(null, null, null, null, null, null);
     }
 
-    public record Physics(int[] exclusions, float damping, float inertia, List<String> meshClothExcludedRoots) {
+    public record Physics(int[] exclusions, float damping, float inertia, List<String> meshClothExcludedRoots,
+                          List<String> sleeveRoots) {
+        public Physics(int[] exclusions, float damping, float inertia, List<String> meshClothExcludedRoots) {
+            this(exclusions, damping, inertia, meshClothExcludedRoots, List.of());
+        }
         public Physics(int[] exclusions, float damping, float inertia) {
             this(exclusions, damping, inertia, List.of());
         }
         public Physics {
             exclusions = exclusions.clone();
             meshClothExcludedRoots = List.copyOf(meshClothExcludedRoots);
+            sleeveRoots = List.copyOf(sleeveRoots);
         }
         @Override public int[] exclusions() { return exclusions.clone(); }
         public boolean customized() { return exclusions.length > 0 || damping != 1 || inertia != 1; }
@@ -146,8 +151,20 @@ public record ModelSidecar(Scale scale, Map<String, Socket> sockets, Map<String,
         }
         return new ModelSidecar(scale, Map.copyOf(sockets), Map.copyOf(materials), Map.copyOf(texturePbr),
                 new Physics(exclusions, number(physics.get("dampingMultiplier"), 1, 0, 3),
-                        number(physics.get("inertiaMultiplier"), 1, 0, 3), roots),
+                        number(physics.get("inertiaMultiplier"), 1, 0, 3), roots, garmentRoots(physics.get("sleeveRoots"), 2)),
                 value(SharingPolicy.class, root.get("sharingPolicy"), SharingPolicy.PRIVATE), sha256(bytes));
+    }
+
+    private static List<String> garmentRoots(JsonElement entry, int limit) {
+        if (!(entry instanceof com.google.gson.JsonArray names) || names.size() > limit) return List.of();
+        var roots = new java.util.ArrayList<String>();
+        for (var name : names) {
+            String value = text(name);
+            if (value.isBlank() || value.length() > 96 || value.chars().anyMatch(Character::isISOControl)
+                    || roots.contains(value)) return List.of();
+            roots.add(value);
+        }
+        return List.copyOf(roots);
     }
 
     private static Pbr parsePbr(JsonObject p) {

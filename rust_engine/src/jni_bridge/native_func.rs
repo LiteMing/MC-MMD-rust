@@ -141,6 +141,18 @@ pub extern "system" fn Java_com_shiroha_mmdskin_NativeFunc_LoadModelPMX(
 }
 
 #[no_mangle]
+pub extern "system" fn Java_com_shiroha_mmdskin_NativeFunc_SetGarmentRoots(
+    mut env: JNIEnv, _class: JClass, model: jlong, sleeves: JString,
+) {
+    let Ok(sleeves) = env.get_string(&sleeves) else { return; };
+    let sleeves: String = sleeves.into();
+    if sleeves.len() > 1024 || sleeves.lines().count() > 2 { return; }
+    if let Some(model) = MODELS.read().unwrap().get(&model) {
+        model.lock().unwrap().set_garment_roots(&sleeves);
+    }
+}
+
+#[no_mangle]
 pub extern "system" fn Java_com_shiroha_mmdskin_NativeFunc_SetMeshClothExcludedRoots(
     mut env: JNIEnv, _class: JClass, model: jlong, roots: JString,
 ) {

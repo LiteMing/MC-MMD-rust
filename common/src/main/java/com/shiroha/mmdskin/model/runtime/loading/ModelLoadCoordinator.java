@@ -246,6 +246,14 @@ public final class ModelLoadCoordinator {
                 com.shiroha.mmdskin.NativeFunc.GetInst().ApplyModelPhysicsSidecar(handle, physics.exclusions(),
                         physics.damping(), physics.inertia());
             }
+            if (!sidecar.physics().sleeveRoots().isEmpty() && !modelInfo.isVRM() && !modelInfo.isPMD()) {
+                try {
+                    com.shiroha.mmdskin.NativeFunc.GetInst().SetGarmentRoots(handle,
+                            String.join("\n", sidecar.physics().sleeveRoots()));
+                } catch (UnsatisfiedLinkError olderNative) {
+                    // A previous native library can still play the original PMX physics.
+                }
+            }
             if (!sidecar.physics().meshClothExcludedRoots().isEmpty() && !modelInfo.isVRM() && !modelInfo.isPMD()) {
                 com.shiroha.mmdskin.NativeFunc.GetInst().SetMeshClothExcludedRoots(handle,
                         String.join("\n", sidecar.physics().meshClothExcludedRoots()));
