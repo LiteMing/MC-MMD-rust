@@ -16,6 +16,9 @@ import org.apache.logging.log4j.Logger;
 import com.shiroha.mmdskin.render.material.ModelMaterial;
 import com.shiroha.mmdskin.render.backend.BaseModelInstance;
 import com.shiroha.mmdskin.render.scene.RenderScene;
+import com.shiroha.mmdskin.render.pipeline.LightingHelper;
+import net.minecraft.client.renderer.DimensionSpecialEffects;
+import net.minecraft.util.Mth;
 import com.shiroha.mmdskin.ui.selector.BodyInteractionScreen;
 import net.minecraft.world.entity.Entity;
 import org.joml.Matrix3f;
@@ -317,6 +320,46 @@ public class ToonRenderHelper {
     }
 
     public static void setupToonUniforms(ToonShaderBase shader, float lightIntensity, Vector3f lightDirection) {
+        shader.setWorldKeyLight(0, 1, 0, 0);
+        setupMaterialLight(shader, lightIntensity, lightDirection);
+    }
+
+    public static void setupToonUniforms(ToonShaderBase shader, LightingHelper.LightData light,
+                                         Vector3f lightDirection, RenderScene scene) {
+        setupMaterialLight(shader, light.intensity(), lightDirection);
+        if (!ConfigManager.isToonWorldKeyLightEnabled() || scene == null || !scene.isWorldScene()
+                || scene.isFirstPerson() || scene.isMirror() || light.skyLight() <= 8) {
+            shader.setWorldKeyLight(0, 1, 0, 0);
+            return;
+        }
+        Minecraft minecraft = Minecraft.getInstance();
+        var level = minecraft.level;
+        if (level == null || !level.dimensionType().hasSkyLight() || level.dimensionType().hasFixedTime()
+                || level.effects().skyType() != DimensionSpecialEffects.SkyType.NORMAL) {
+            shader.setWorldKeyLight(0, 1, 0, 0);
+            return;
+        }
+        float tick = minecraft.getFrameTime();
+        float angle = level.getSunAngle(tick);
+        float sunY = Mth.cos(angle);
+        // Vanilla rotates the sky by Ry(-90) * Rx(angle). The moon is opposite the sun.
+        float x = sunY < 0 ? Mth.sin(angle) : -Mth.sin(angle);
+        float y = Math.abs(sunY);
+        float weight = skyWeight(sunY, light.skyLight(), level.getRainLevel(tick));
+        var viewToWorld = RenderSystem.getInverseViewRotationMatrix();
+        shader.setWorldKeyLight(viewToWorld.m00() * x + viewToWorld.m01() * y,
+                viewToWorld.m10() * x + viewToWorld.m11() * y,
+                viewToWorld.m20() * x + viewToWorld.m21() * y, weight);
+    }
+
+    static float skyWeight(float sunY, int skyLight, float rain) {
+        float exposure = Mth.clamp((skyLight - 8f) / 7f, 0f, 1f);
+        // Fade to the original fill at the horizon so the direction can reverse continuously.
+        float t = Mth.clamp(Math.abs(sunY) / 0.36f, 0f, 1f);
+        return (sunY < 0 ? 0.62f : 0.86f) * exposure * t * t * (3f - 2f * t) * (1f - 0.8f * rain);
+    }
+
+    private static void setupMaterialLight(ToonShaderBase shader, float lightIntensity, Vector3f lightDirection) {
         float lightX = 0.35f;
         float lightY = 0.85f;
         float lightZ = -0.4f;

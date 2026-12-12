@@ -33,6 +33,7 @@ public abstract class AbstractMmdSkinConfig implements ConfigManager.IConfigProv
     @Override public int getAnimationLodFarUpdateInterval() { return data.animationLodFarUpdateInterval; }
 
     @Override public boolean isToonRenderingEnabled() { return data.toonRenderingEnabled; }
+    @Override public boolean isToonWorldKeyLightEnabled() { return data.toonWorldKeyLightEnabled; }
     @Override public ToonStyle getToonStyle() { return ToonStyle.fromName(data.toonStyle); }
     @Override public boolean isSurfaceRainEnabled() { return data.surfaceRainEnabled; }
     @Override public int getRainDropSize() { return data.rainDropSize; }

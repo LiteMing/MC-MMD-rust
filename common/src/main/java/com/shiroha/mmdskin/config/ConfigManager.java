@@ -88,6 +88,10 @@ public class ConfigManager {
         return provider == null || provider.isToonRenderingEnabled();
     }
 
+    public static boolean isToonWorldKeyLightEnabled() {
+        return provider != null && provider.isToonWorldKeyLightEnabled();
+    }
+
     public static ToonStyle getToonStyle() {
         return provider != null ? provider.getToonStyle() : ToonStyle.ANIME_CEL;
     }

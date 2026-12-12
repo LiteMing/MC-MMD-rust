@@ -461,9 +461,9 @@ final class GpuSkinningModelRenderer {
         try (var eyes = target.hasEyesOverHair() && !light.glowing()
                 ? EyesOverHair.begin(scene, multisampled, target.nativeModelHandle(),
                     target.nativeUpdateRevisionValue(), target.modelViewMatBuff) : null) {
-            renderToonMainPass(target, light, water, false, cameraFade, eyes);
+            renderToonMainPass(target, light, water, false, cameraFade, eyes, scene);
             if (outline) renderOutlinePass(target, cameraFade);
-            renderToonMainPass(target, light, water, true, cameraFade, eyes);
+            renderToonMainPass(target, light, water, true, cameraFade, eyes, scene);
             drawn = true;
         } finally {
             try {
@@ -478,7 +478,7 @@ final class GpuSkinningModelRenderer {
 
     private static void renderToonMainPass(GpuSkinningModelInstance target, LightingHelper.LightData light,
                                            SurfaceRain water, boolean translucent,
-                                           ToonRenderHelper.CameraFadeParams cameraFade, EyesOverHair eyes) {
+                                           ToonRenderHelper.CameraFadeParams cameraFade, EyesOverHair eyes, RenderScene scene) {
         GpuSkinningModelInstance.toonShaderCpu.useMain();
         int toonPosLoc = GpuSkinningModelInstance.toonShaderCpu.getPositionLocation();
         int toonNorLoc = GpuSkinningModelInstance.toonShaderCpu.getNormalLocation();
@@ -503,7 +503,7 @@ final class GpuSkinningModelRenderer {
 
         GpuSkinningModelInstance.toonShaderCpu.setProjectionMatrix(target.projMatBuff);
         GpuSkinningModelInstance.toonShaderCpu.setModelViewMatrix(target.modelViewMatBuff);
-        ToonRenderHelper.setupToonUniforms(GpuSkinningModelInstance.toonShaderCpu, light.intensity(), target.light0Direction);
+        ToonRenderHelper.setupToonUniforms(GpuSkinningModelInstance.toonShaderCpu, light, target.light0Direction, scene);
         GpuSkinningModelInstance.toonShaderCpu.setEntityGlowing(light.glowing());
         ToonRenderHelper.setupFaceNormalMatrix(GpuSkinningModelInstance.toonShaderCpu, target.modelViewMatBuff, target.nativeModelHandle(), target.nativeUpdateRevisionValue());
         GpuSkinningModelInstance.toonShaderCpu.setCameraFadeParams(

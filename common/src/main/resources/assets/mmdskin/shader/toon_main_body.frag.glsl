@@ -5,6 +5,7 @@ in vec2 texCoord0;
 in vec3 viewNormal;
 in vec3 viewPos;
 in vec3 viewLightDir;
+in vec3 faceLightDir;
 in vec2 sphereUV;
 in float surfaceWater;
 in vec3 rainAnchor;
@@ -181,13 +182,14 @@ void main() {
 
     albedo *= 1.0 - rain.albedoDarken;
     float bodyHalfLambert = dot(normal, lightDir) * 0.5 + 0.5;
-    float faceHalfLambert = dot(shadingNormal, lightDir) * 0.5 + 0.5;
+    vec3 faceKey = normalize(faceLightDir);
+    float faceHalfLambert = dot(shadingNormal, faceKey) * 0.5 + 0.5;
 
     float width = ToonWidth > 0.0 ? ToonWidth : mix(0.018, 0.052, saturate((float(ToonLevels) - 2.0) / 3.0));
     float bodyRamp = evaluateCelRamp(bodyHalfLambert, width, ToonStyleParams.x, ToonStyleParams.y);
     float faceRamp = evaluateCelRamp(faceHalfLambert, width * 1.05, ToonStyleParams.x, ToonStyleParams.y * 0.5);
 
-    if (FaceShading == 1) faceRamp = mmdFaceShadow(faceRamp, texCoord0, FaceNormalMatrix, lightDir);
+    if (FaceShading == 1) faceRamp = mmdFaceShadow(faceRamp, texCoord0, FaceNormalMatrix, faceKey);
     vec3 bodyTone = mix(ShadowColor, vec3(1.0), bodyRamp);
     if (HasToon && FaceShading != 2 && faceWeight < 1.0) {
         bodyTone = mix(bodyTone, samplePmxToonRamp(ToonSampler, bodyHalfLambert, width, ToonStyleParams.w), ToonStyleParams.z);

@@ -44,6 +44,7 @@ public class ConfigData {
     public int animationLodFarUpdateInterval = 4;
 
     public boolean toonRenderingEnabled = true;
+    public boolean toonWorldKeyLightEnabled = false;
     public String toonStyle = ToonStyle.ANIME_CEL.name();
     public boolean surfaceRainEnabled = false;
     public int rainDropSize = IToonConfig.DEFAULT_RAIN_DROP_SIZE;

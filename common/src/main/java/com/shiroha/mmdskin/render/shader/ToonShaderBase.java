@@ -37,6 +37,7 @@ public abstract class ToonShaderBase {
     protected int shadowColorLocation = -1;
     protected int specularPowerLocation = -1;
     protected int specularIntensityLocation = -1;
+    private int worldKeyLightLocation = -1;
     protected int lightDirLocation = -1;
     protected int alphaCutoffLocation = -1;
     private int sphereSamplerLocation;
@@ -155,6 +156,7 @@ public abstract class ToonShaderBase {
         shadowColorLocation = GL46C.glGetUniformLocation(mainProgram, "ShadowColor");
         specularPowerLocation = GL46C.glGetUniformLocation(mainProgram, "SpecularPower");
         specularIntensityLocation = GL46C.glGetUniformLocation(mainProgram, "SpecularIntensity");
+        worldKeyLightLocation = GL46C.glGetUniformLocation(mainProgram, "WorldKeyLight");
         lightDirLocation = GL46C.glGetUniformLocation(mainProgram, "LightDir");
         alphaCutoffLocation = GL46C.glGetUniformLocation(mainProgram, "AlphaCutoff");
         sphereSamplerLocation = GL46C.glGetUniformLocation(mainProgram, "SphereSampler");
@@ -497,6 +499,10 @@ public abstract class ToonShaderBase {
         if (lightDirLocation >= 0) {
             GL46C.glUniform3f(lightDirLocation, x, y, z);
         }
+    }
+
+    void setWorldKeyLight(float x, float y, float z, float weight) {
+        if (worldKeyLightLocation >= 0) GL46C.glUniform4f(worldKeyLightLocation, x, y, z, weight);
     }
 
     public void setAlphaCutoff(float cutoff) {

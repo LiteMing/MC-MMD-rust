@@ -8,6 +8,8 @@ public interface IToonConfig {
 
     default boolean isToonRenderingEnabled() { return true; }
 
+    default boolean isToonWorldKeyLightEnabled() { return false; }
+
     default ToonStyle getToonStyle() { return ToonStyle.ANIME_CEL; }
 
     default boolean isSurfaceRainEnabled() { return false; }

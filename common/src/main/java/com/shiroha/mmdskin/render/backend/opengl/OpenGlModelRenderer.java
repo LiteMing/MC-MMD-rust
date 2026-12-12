@@ -571,9 +571,9 @@ final class OpenGlModelRenderer {
         try (var eyes = target.hasEyesOverHair() && !light.glowing()
                 ? EyesOverHair.begin(scene, multisampled, target.nativeModelHandle(),
                     target.getNativeUpdateRevision(), target.modelViewMatBuff) : null) {
-            renderToonMainPass(target, light, water, false, cameraFade, eyes);
+            renderToonMainPass(target, light, water, false, cameraFade, eyes, scene);
             if (outline) renderOutlinePass(target, cameraFade);
-            renderToonMainPass(target, light, water, true, cameraFade, eyes);
+            renderToonMainPass(target, light, water, true, cameraFade, eyes, scene);
             drawn = true;
         } finally {
             try {
@@ -650,7 +650,7 @@ final class OpenGlModelRenderer {
     }
 
     private static void renderToonMainPass(OpenGlModelInstance target, LightingHelper.LightData light, SurfaceRain water,
-                                            boolean translucent, ToonRenderHelper.CameraFadeParams cameraFade, EyesOverHair eyes) {
+                                            boolean translucent, ToonRenderHelper.CameraFadeParams cameraFade, EyesOverHair eyes, RenderScene scene) {
         OpenGlModelInstance.toonShaderCpu.useMain();
         int posLoc = OpenGlModelInstance.toonShaderCpu.getPositionLocation();
         int norLoc = OpenGlModelInstance.toonShaderCpu.getNormalLocation();
@@ -674,7 +674,7 @@ final class OpenGlModelRenderer {
 
         OpenGlModelInstance.toonShaderCpu.setProjectionMatrix(target.projMatBuff);
         OpenGlModelInstance.toonShaderCpu.setModelViewMatrix(target.modelViewMatBuff);
-        ToonRenderHelper.setupToonUniforms(OpenGlModelInstance.toonShaderCpu, light.intensity(), target.light0Direction);
+        ToonRenderHelper.setupToonUniforms(OpenGlModelInstance.toonShaderCpu, light, target.light0Direction, scene);
         OpenGlModelInstance.toonShaderCpu.setEntityGlowing(light.glowing());
         ToonRenderHelper.setupFaceNormalMatrix(OpenGlModelInstance.toonShaderCpu, target.modelViewMatBuff, target.nativeModelHandle(), target.getNativeUpdateRevision());
         OpenGlModelInstance.toonShaderCpu.setCameraFadeParams(
