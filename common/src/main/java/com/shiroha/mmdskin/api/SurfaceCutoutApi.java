@@ -160,6 +160,47 @@ public final class SurfaceCutoutApi {
 
         public int segmentCount() { return points.length / 3 - 1; }
 
+        /** Returns the path as at most {@code maxSegments} line pieces, resampling only when a shader fallback needs it. */
+        public List<CutSegment> segments(int maxSegments) {
+            int count = Math.min(segmentCount(), maxSegments);
+            if (count <= 0) return List.of();
+            float[] sampledPoints = new float[(count + 1) * 3], sampledNormals = new float[sampledPoints.length];
+            if (count == segmentCount()) {
+                System.arraycopy(points, 0, sampledPoints, 0, points.length);
+                System.arraycopy(normals, 0, sampledNormals, 0, normals.length);
+            } else {
+                float[] cumulative = new float[points.length / 3];
+                for (int i = 1; i < cumulative.length; i++) {
+                    int a = (i - 1) * 3, b = i * 3;
+                    float dx = points[b] - points[a], dy = points[b + 1] - points[a + 1], dz = points[b + 2] - points[a + 2];
+                    cumulative[i] = cumulative[i - 1] + (float) Math.sqrt(dx * dx + dy * dy + dz * dz);
+                }
+                float total = cumulative[cumulative.length - 1];
+                int segment = 0;
+                for (int sample = 0; sample <= count; sample++) {
+                    float target = total * sample / count;
+                    while (segment + 1 < cumulative.length - 1 && cumulative[segment + 1] < target) segment++;
+                    int a = segment * 3, b = a + 3;
+                    float span = cumulative[segment + 1] - cumulative[segment];
+                    float t = span > 1e-8f ? (target - cumulative[segment]) / span : 0;
+                    int out = sample * 3;
+                    for (int axis = 0; axis < 3; axis++) sampledPoints[out + axis] = points[a + axis] + (points[b + axis] - points[a + axis]) * t;
+                    float nx = normals[a] + (normals[b] - normals[a]) * t;
+                    float ny = normals[a + 1] + (normals[b + 1] - normals[a + 1]) * t;
+                    float nz = normals[a + 2] + (normals[b + 2] - normals[a + 2]) * t;
+                    float normalLength = (float) Math.sqrt(nx * nx + ny * ny + nz * nz);
+                    if (normalLength > 1e-5f) { nx /= normalLength; ny /= normalLength; nz /= normalLength; }
+                    else { nx = normals[a]; ny = normals[a + 1]; nz = normals[a + 2]; }
+                    sampledNormals[out] = nx; sampledNormals[out + 1] = ny; sampledNormals[out + 2] = nz;
+                }
+            }
+            var sampled = new PathCutout(model, key, materials, sampledPoints, sampledNormals,
+                    halfWidth, halfThickness, edgeWidth, edgeRgb);
+            var result = new ArrayList<CutSegment>(count);
+            for (int i = 0; i < count; i++) result.add(sampled.segment(i));
+            return List.copyOf(result);
+        }
+
         public CutSegment segment(int index) {
             if (index < 0 || index >= segmentCount()) throw new IndexOutOfBoundsException(index);
             int a = index * 3, b = a + 3;

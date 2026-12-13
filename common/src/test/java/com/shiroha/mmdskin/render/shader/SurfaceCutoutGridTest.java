@@ -120,6 +120,10 @@ class SurfaceCutoutGridTest {
         assertNull(build.rows().get(0).patch());
         assertEquals(0, build.rows().get(0).segment().ax());
         assertEquals(1, build.rows().get(1).segment().ax());
+        var fallback = path.segments(1);
+        assertEquals(1, fallback.size());
+        assertEquals(0, fallback.get(0).ax());
+        assertEquals(2, fallback.get(0).bx());
         assertEquals(-1f, build.table()[3]);
         assertEquals(.08f, build.table()[7]);
         assertNotEquals(SurfaceCutoutGrid.NONE, build.at(cell(build, .5f, 0), cell(build, 0, 1),

@@ -138,6 +138,18 @@ final class SurfaceCutoutUniforms {
         }
         if (count < 0) return;
         int n = 0;
+        var matchingPaths = new java.util.ArrayList<SurfaceCutoutApi.PathCutout>();
+        for (var path : paths) if (path.model().equals(model) && path.materials().contains(material)) matchingPaths.add(path);
+        // Shader-pack programs without spare grid samplers retain each stroke as a coarsened continuous polyline.
+        int pathSlots = matchingPaths.isEmpty() ? 0 : LEGACY_LIMIT / matchingPaths.size();
+        for (var path : matchingPaths) for (var segment : path.segments(pathSlots)) {
+            glUniform4f(centers[n], segment.ax(), segment.ay(), segment.az(), -1f);
+            glUniform4f(shapes[n], segment.bx(), segment.by(), segment.bz(), segment.halfWidth());
+            glUniform2f(edges[n], segment.edgeRgb(), segment.edgeWidth());
+            if (planes[n] >= 0) glUniform4f(planes[n], segment.nx(), segment.ny(), segment.nz(),
+                    1f / segment.halfThickness());
+            n++;
+        }
         for (var patch : patches) {
             if (n >= LEGACY_LIMIT) break;
             if (!patch.matches(model, material)) continue;
@@ -150,19 +162,6 @@ final class SurfaceCutoutUniforms {
                     patch.thickness() > 0 ? 1f / patch.thickness() : 0);
             if (onBind != null) onBind.accept(patch, n);
             n++;
-        }
-        if (n < LEGACY_LIMIT) for (var path : paths) {
-            if (!path.model().equals(model) || !path.materials().contains(material)) continue;
-            if (path.segmentCount() > LEGACY_LIMIT - n) continue;
-            for (int i = 0; i < path.segmentCount() && n < LEGACY_LIMIT; i++) {
-                var segment = path.segment(i);
-                glUniform4f(centers[n], segment.ax(), segment.ay(), segment.az(), -1f);
-                glUniform4f(shapes[n], segment.bx(), segment.by(), segment.bz(), segment.halfWidth());
-                glUniform2f(edges[n], segment.edgeRgb(), segment.edgeWidth());
-                if (planes[n] >= 0) glUniform4f(planes[n], segment.nx(), segment.ny(), segment.nz(),
-                        1f / segment.halfThickness());
-                n++;
-            }
         }
         setCount(n);
     }
