@@ -147,4 +147,19 @@ class SurfaceCutoutGridTest {
         }
         assertEquals(SurfaceCutoutGrid.SLOTS, pathRows);
     }
+
+    @Test
+    void pathRowsAreKeptWhenPatchesFillTheAvailableTable() {
+        var paths = List.of(new SurfaceCutoutApi.PathCutout("m", "scissor", Set.of("cloth"),
+                new float[]{0, 0, 0, 0, 1, 0, 0, 2, 0},
+                new float[]{0, 0, 1, 0, 0, 1, 0, 0, 1}, .02f, .2f, .01f, 0x443322));
+
+        var build = SurfaceCutoutGrid.build(List.of(patch("old-a", 0, 0, 0, .2f, 1),
+                patch("old-b", 0, 0, 0, .2f, 1), patch("old-c", 0, 0, 0, .2f, 1)), paths, 2);
+
+        assertEquals(2, build.count());
+        assertTrue(build.rows().stream().allMatch(row -> row.segment() != null));
+        assertTrue(SurfaceCutoutGrid.MAX_ROWS >= SurfaceCutoutApi.LIMIT
+                + SurfaceCutoutApi.PATH_LIMIT * (SurfaceCutoutApi.PATH_POINT_LIMIT - 1));
+    }
 }

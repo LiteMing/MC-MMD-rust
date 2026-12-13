@@ -76,6 +76,19 @@ class ClothFragmentGeometryTest {
         assertTrue(!triangles.isEmpty(), "the cutter removes a narrow but continuous strip");
         assertTrue(triangles.stream().mapToDouble(ClothFragmentGeometry.Triangle::area).sum() < 4);
     }
+
+    @Test void aNarrowScissorCutStillProducesOneFallingShard() {
+        double[] stroke = {0.01,0.2,
+                -1,0,0, 0,0,1,
+                 1,0,0, 0,0,1};
+        var triangles = cut(0, INTACT, new ClothFragmentGeometry.Mask(false,0,null,null,null,new double[][]{stroke}));
+        double removedArea = triangles.stream().mapToDouble(ClothFragmentGeometry.Triangle::area).sum();
+
+        assertTrue(removedArea > 0 && removedArea < 0.15, "the narrow line removes real mesh area");
+        assertEquals(1, ClothFragmentApi.capFragments(removedArea, false, triangles.size(), true));
+        assertEquals(0, ClothFragmentApi.capFragments(removedArea, false, triangles.size()));
+    }
+
     @Test void lateKnockbackRedirectsFlightWithoutChangingBirthOrJumping() {
         Vec3 initial = new Vec3(0,0,-1), observed = new Vec3(1,0,0);
         Vec3 velocity = initial.scale(0.15).add(0,0.06,0);

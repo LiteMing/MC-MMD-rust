@@ -29,7 +29,9 @@ public final class SurfaceCutoutGrid {
     /** Texel rows per z slice: four slots per RGBA16 texel. */
     static final int ROWS_PER_CELL = SLOTS / 4;
     /** Rows of the cutout table; also bounded by GL_MAX_TEXTURE_SIZE. */
-    static final int MAX_ROWS = SurfaceCutoutApi.LIMIT;
+    /** Keep every legal path segment alongside the full patch budget. A path is one cut, not a patch per segment. */
+    static final int MAX_ROWS = SurfaceCutoutApi.LIMIT
+            + SurfaceCutoutApi.PATH_LIMIT * (SurfaceCutoutApi.PATH_POINT_LIMIT - 1);
     static final float MIN_CELL = .05f;
     /** Largest drop of the jagged noise term in {@code mmdCutoutEffective}. */
     static final float NOISE_REACH = .475f;
@@ -75,12 +77,14 @@ public final class SurfaceCutoutGrid {
 
     static Build build(List<SurfaceCutoutApi.Patch> patches, List<SurfaceCutoutApi.PathCutout> paths, int limit) {
         var active = new ArrayList<Row>();
-        for (var patch : patches) {
-            if (patch.strength() > 0 && active.size() < limit) active.add(new Row(patch, null));
-        }
+        // Path segments must not disappear when round cutouts have already filled the patch budget. Otherwise the
+        // guide still draws the cut line, while the material shader receives no row with which to discard it.
         for (var path : paths) {
             for (int i = 0; i < path.segmentCount() && active.size() < limit; i++)
                 active.add(new Row(null, path.segment(i)));
+        }
+        for (var patch : patches) {
+            if (patch.strength() > 0 && active.size() < limit) active.add(new Row(patch, null));
         }
         if (active.isEmpty()) return null;
         float[] lo = {Float.MAX_VALUE, Float.MAX_VALUE, Float.MAX_VALUE};

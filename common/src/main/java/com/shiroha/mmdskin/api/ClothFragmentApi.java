@@ -152,6 +152,7 @@ public final class ClothFragmentApi {
         var before = batch.before.mask(batch.cell);
         var after = batch.after.mask(batch.cell);
         var triangles = cutMesh(mesh, range, before, after);
+        boolean pathChanged = !java.util.Arrays.deepEquals(batch.before.paths, batch.after.paths);
         var axisX = transform.transformDirection(new Vector3d(1, 0, 0));
         var axisY = transform.transformDirection(new Vector3d(0, 1, 0));
         var axisZ = transform.transformDirection(new Vector3d(0, 0, 1));
@@ -166,7 +167,8 @@ public final class ClothFragmentApi {
         triangles.removeIf(t -> collectDetached(t,after,separated));
         if (rearRange != null) backing.removeIf(t -> collectDetached(t,after,separatedBacking));
         var random = new Random(batch.seed);
-        return emitPieces(triangles,backing,frontStyle,rearStyle,transform,motion,start,birthLight,random,scale,after.all,tracking)
+        return emitPieces(triangles,backing,frontStyle,rearStyle,transform,motion,start,birthLight,random,scale,
+                        after.all,pathChanged,tracking)
                 + emitDetached(separated,separatedBacking,frontStyle,rearStyle,transform,motion,start,birthLight,random,tracking);
     }
 
@@ -177,10 +179,10 @@ public final class ClothFragmentApi {
 
     private static int emitPieces(List<ClothFragmentGeometry.Triangle> triangles, List<ClothFragmentGeometry.Triangle> backing,
                                   Appearance frontStyle, Appearance rearStyle, Matrix4d transform, Vec3 motion, double start, float birthLight,
-                                  Random random, double scale, boolean complete, MotionTrack tracking) {
+                                  Random random, double scale, boolean complete, boolean pathChanged, MotionTrack tracking) {
         double area = 0;
         for (var triangle : triangles) area += triangle.area();
-        int count = capFragments(area * Math.pow(scale / REFERENCE_SCALE, 2), complete, triangles.size());
+        int count = capFragments(area * Math.pow(scale / REFERENCE_SCALE, 2), complete, triangles.size(), pathChanged);
         if (count == 0) return 0;
         var centers = pickCenters(triangles, count, area, random);
         var pieces = group(triangles, centers);
@@ -239,7 +241,13 @@ public final class ClothFragmentApi {
 
 
     static int capFragments(double area, boolean complete, int available) {
-        if (!Double.isFinite(area) || area < 0.15) return 0;
+        return capFragments(area, complete, available, false);
+    }
+
+    static int capFragments(double area, boolean complete, int available, boolean pathChanged) {
+        // A scissor leaves a narrow strip of removed fabric. Keep one visible shard for a valid short cut even when
+        // its area is below the round-hole debris threshold, which would otherwise discard every scissor fragment.
+        if (!Double.isFinite(area) || area < (pathChanged ? 0.01 : 0.15)) return 0;
         return Math.min(available, Math.min(complete ? 32 : 8, Math.max(1, (int) Math.round(Math.sqrt(area) * (complete ? 2 : 1.5)))));
     }
 
