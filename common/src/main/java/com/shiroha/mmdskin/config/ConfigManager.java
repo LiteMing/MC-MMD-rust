@@ -277,6 +277,10 @@ public class ConfigManager {
         return provider != null ? provider.isAntiClippingEnabled() : true;
     }
 
+    public static boolean isGarmentContactEnabled() {
+        return provider != null && provider.isGarmentContactEnabled();
+    }
+
     public static boolean isFirstPersonModelEnabled() {
         return provider != null ? provider.isFirstPersonModelEnabled() : false;
     }

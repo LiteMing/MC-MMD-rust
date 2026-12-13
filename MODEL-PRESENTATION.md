@@ -63,6 +63,8 @@ Forge requests a shared stencil bit at the next client tick. Local transparency 
 
 ## Garment motion (PMX)
 
+Enable **Sleeve and Skirt Anti-Clipping** in the client physics settings (`garmentContactEnabled`, off by default). Saving the setting reloads models. This option requires physics and works independently of Lightweight Anti-Clipping.
+
 Set `physics.sleeveRoots` to one or two distinct PMX bone names, one per sleeve. For example, `"sleeveRoots": ["Sleeve.L", "Sleeve.R"]` enables smoothing of dynamic bones in those branches relative to their attachment. Each name can contain up to 96 characters. The default is an empty list. Reload the model after changing the roots.
 
 For sleeve/skirt contact, also set `physics.skirtRoots` to 3–32 distinct bones around the waist, one per descending skirt chain. Each chain should have a single child at each level. The solver uses up to 16 shared levels and estimates the skirt radius from the animated rings. Missing, overlapping or degenerate rings disable skirt correction. The 96-character name limit also applies here. The solver rotates the dynamic sleeve branches about the sleeve roots in model space after Bullet simulation. With two sleeve roots and a valid skirt, nearby sleeves also separate along the line between the attachments. The waist radius sets the contact range. The combined rotation is capped at 0.85 radians. It assumes an upright Y axis. This is an approximate clearance constraint, so folds and the seams at the arms can still intersect.

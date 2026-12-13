@@ -2,6 +2,7 @@ package com.shiroha.mmdskin.model.runtime.loading;
 
 import com.shiroha.mmdskin.asset.catalog.ModelCatalogEntry;
 import com.shiroha.mmdskin.asset.catalog.ModelSidecar;
+import com.shiroha.mmdskin.config.ConfigManager;
 import com.shiroha.mmdskin.model.port.ModelRuntimeAccessPort;
 import com.shiroha.mmdskin.model.runtime.ManagedModel;
 import com.shiroha.mmdskin.model.runtime.ModelSubjectKind;
@@ -246,7 +247,9 @@ public final class ModelLoadCoordinator {
                 com.shiroha.mmdskin.NativeFunc.GetInst().ApplyModelPhysicsSidecar(handle, physics.exclusions(),
                         physics.damping(), physics.inertia());
             }
-            if (!sidecar.physics().sleeveRoots().isEmpty() && !modelInfo.isVRM() && !modelInfo.isPMD()) {
+            // Both settings screens reload models on save, so disabling discards contact history.
+            if (ConfigManager.isGarmentContactEnabled() && !sidecar.physics().sleeveRoots().isEmpty()
+                    && !modelInfo.isVRM() && !modelInfo.isPMD()) {
                 try {
                     com.shiroha.mmdskin.NativeFunc.GetInst().SetGarmentRoots(handle,
                             String.join("\n", sidecar.physics().sleeveRoots()));
@@ -262,7 +265,7 @@ public final class ModelLoadCoordinator {
                 com.shiroha.mmdskin.NativeFunc.GetInst().SetMeshClothExcludedRoots(handle,
                         String.join("\n", sidecar.physics().meshClothExcludedRoots()));
             }
-            if (modelName.startsWith("@relay:") && com.shiroha.mmdskin.config.ConfigManager.isGpuSkinningEnabled()) {
+            if (modelName.startsWith("@relay:") && ConfigManager.isGpuSkinningEnabled()) {
                 var nativeFunc = com.shiroha.mmdskin.NativeFunc.GetInst();
                 nativeFunc.InitGpuMorphData(handle);
                 nativeFunc.InitGpuUvMorphData(handle);

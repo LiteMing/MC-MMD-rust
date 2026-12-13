@@ -560,6 +560,15 @@ public class ModConfigScreen {
             .setSaveConsumer(value -> data.antiClippingEnabled = value)
             .build());
 
+        physicsCategory.addEntry(entryBuilder
+            .startBooleanToggle(
+                Component.translatable("gui.mmdskin.mod_settings.garment_contact_enabled"),
+                data.garmentContactEnabled)
+            .setDefaultValue(false)
+            .setTooltip(Component.translatable("gui.mmdskin.mod_settings.garment_contact_enabled.tooltip"))
+            .setSaveConsumer(value -> data.garmentContactEnabled = value)
+            .build());
+
         ConfigCategory debugCategory = builder.getOrCreateCategory(
             Component.translatable("gui.mmdskin.mod_settings.category.debug"));
 

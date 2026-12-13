@@ -567,6 +567,8 @@
   "gui.mmdskin.mod_settings.breast_physics_damping.tooltip": "控制乳摇停稳速度（数值越低余震越久，默认 100%）",
   "gui.mmdskin.mod_settings.anti_clipping_enabled": "轻量防穿模系统",
   "gui.mmdskin.mod_settings.anti_clipping_enabled.tooltip": "在 GPU 蒙皮阶段复用 PMX 身体代理胶囊推离穿透裙摆/头发，并在物理步内防止刚体深度翻转",
+  "gui.mmdskin.mod_settings.garment_contact_enabled": "袖裙防穿模",
+  "gui.mmdskin.mod_settings.garment_contact_enabled.tooltip": "减少袖子与裙摆、左右袖之间的穿模和抖动。需要开启物理模拟，并为 PMX 模型配置袖骨和裙骨。",
   "message.mmdskin.command.entity_target.tooltip": "%s · %s · %s m",
   "message.mmdskin.command.entity_target.tooltip_bound": "%1$s · %2$s · %3$s m [MMD: %5$s]",
   "message.mmdskin.command.invalid_model": "无效的 MMD 模型名：%s",

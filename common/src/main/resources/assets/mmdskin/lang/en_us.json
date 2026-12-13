@@ -567,6 +567,8 @@
   "gui.mmdskin.mod_settings.breast_physics_damping.tooltip": "Damping multiplier (lower = longer settle oscillation, default 100%)",
   "gui.mmdskin.mod_settings.anti_clipping_enabled": "Lightweight Anti-Clipping",
   "gui.mmdskin.mod_settings.anti_clipping_enabled.tooltip": "Projects penetrating skirt/hair vertices outside PMX proxy capsules in GPU skinning and guards against deep rigid-body inversion",
+  "gui.mmdskin.mod_settings.garment_contact_enabled": "Sleeve and Skirt Anti-Clipping",
+  "gui.mmdskin.mod_settings.garment_contact_enabled.tooltip": "Reduces clipping and jitter between sleeves and against the skirt. Requires physics and sleeve and skirt roots in the PMX model sidecar.",
   "message.mmdskin.command.entity_target.tooltip": "%s · %s · %s m",
   "message.mmdskin.command.entity_target.tooltip_bound": "%1$s · %2$s · %3$s m [MMD: %5$s]",
   "message.mmdskin.command.invalid_model": "Invalid MMD model name: %s",

@@ -92,6 +92,7 @@ public class ConfigData {
     public float breastPhysicsDamping = 1.0f;
     public BreastPhysicsMode breastPhysicsMode = BreastPhysicsMode.LIGHTWEIGHT;
     public boolean antiClippingEnabled = true;
+    public boolean garmentContactEnabled = false;
 
     public boolean firstPersonModelEnabled = false;
     public String firstPersonCameraMode = FirstPersonCameraMode.MODEL_CAMERA.name();

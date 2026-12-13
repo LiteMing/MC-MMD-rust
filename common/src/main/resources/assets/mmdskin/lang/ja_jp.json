@@ -530,6 +530,8 @@
   "gui.mmdskin.mod_settings.breast_physics_damping.tooltip": "揺れの収束速度倍率（デフォルト 100%）",
   "gui.mmdskin.mod_settings.anti_clipping_enabled": "軽量貫通防止システム",
   "gui.mmdskin.mod_settings.anti_clipping_enabled.tooltip": "GPUスキニング時にPMXプロキシカプセルでスカート・髪の貫通を押し出し、物理剛体の反転を防止します",
+  "gui.mmdskin.mod_settings.garment_contact_enabled": "袖とスカートの貫通防止",
+  "gui.mmdskin.mod_settings.garment_contact_enabled.tooltip": "袖同士や袖とスカートの貫通や揺れを軽減します。物理演算を有効にし、PMX モデルの設定ファイルで袖とスカートのルートボーンを指定してください。",
   "message.mmdskin.command.entity_target.tooltip": "%s · %s · %s m",
   "message.mmdskin.command.entity_target.tooltip_bound": "%1$s · %2$s · %3$s m [MMD: %5$s]",
   "message.mmdskin.command.invalid_model": "無効な MMD モデル名：%s",

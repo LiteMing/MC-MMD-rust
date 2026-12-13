@@ -78,6 +78,7 @@ public abstract class AbstractMmdSkinConfig implements ConfigManager.IConfigProv
     @Override public float getBreastPhysicsDamping() { return data.breastPhysicsDamping; }
     @Override public BreastPhysicsMode getBreastPhysicsMode() { return data.breastPhysicsMode; }
     @Override public boolean isAntiClippingEnabled() { return data.antiClippingEnabled; }
+    @Override public boolean isGarmentContactEnabled() { return data.garmentContactEnabled; }
 
     @Override public boolean isFirstPersonModelEnabled() { return data.firstPersonModelEnabled; }
     @Override public FirstPersonCameraMode getFirstPersonCameraMode() { return FirstPersonCameraMode.fromName(data.firstPersonCameraMode); }

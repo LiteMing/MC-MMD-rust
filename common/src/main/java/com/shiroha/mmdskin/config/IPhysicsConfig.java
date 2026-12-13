@@ -50,4 +50,5 @@ public interface IPhysicsConfig {
     default BreastPhysicsMode getBreastPhysicsMode() { return BreastPhysicsMode.LIGHTWEIGHT; }
 
     default boolean isAntiClippingEnabled() { return true; }
+    default boolean isGarmentContactEnabled() { return false; }
 }
