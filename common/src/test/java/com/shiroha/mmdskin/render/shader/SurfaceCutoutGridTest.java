@@ -129,4 +129,22 @@ class SurfaceCutoutGridTest {
         assertNotEquals(SurfaceCutoutGrid.NONE, build.at(cell(build, .5f, 0), cell(build, 0, 1),
                 cell(build, 0, 2), 0));
     }
+
+    @Test
+    void pathSegmentsWinCrowdedCellsOverOlderRoundPatches() {
+        var paths = new ArrayList<SurfaceCutoutApi.PathCutout>();
+        for (int i = 0; i < 12; i++) {
+            float x = (i - 6) * .004f;
+            paths.add(new SurfaceCutoutApi.PathCutout("m", "c" + i, Set.of("cloth"),
+                    new float[]{x, 0, 0, x, 1, 0}, new float[]{0, 0, 1, 0, 0, 1}, .08f, .2f, .02f, 0x332211));
+        }
+        var patches = List.of(patch("old", 0, .5f, 0, .2f, 1));
+        var build = SurfaceCutoutGrid.build(patches, paths);
+        int x = cell(build, 0, 0), y = cell(build, .5f, 1), z = cell(build, 0, 2), pathRows = 0;
+        for (int slot = 0; slot < SurfaceCutoutGrid.SLOTS; slot++) {
+            int row = build.at(x, y, z, slot);
+            if (row != SurfaceCutoutGrid.NONE && build.rows().get(row).segment() != null) pathRows++;
+        }
+        assertEquals(SurfaceCutoutGrid.SLOTS, pathRows);
+    }
 }

@@ -231,13 +231,26 @@ public final class SurfaceCutoutApi {
             float lengthSquared = dx * dx + dy * dy + dz * dz;
             float t = lengthSquared > 1e-12f
                     ? Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy + (z - az) * dz) / lengthSquared)) : 0;
-            float qx = ax + dx * t, qy = ay + dy * t, qz = az + dz * t;
-            float rx = x - qx, ry = y - qy, rz = z - qz;
+            float rx = x - (ax + dx * t), ry = y - (ay + dy * t), rz = z - (az + dz * t);
             float depth = rx * nx + ry * ny + rz * nz;
             if (halfThickness > 0 && Math.abs(depth) >= halfThickness) return Float.POSITIVE_INFINITY;
             rx -= nx * depth; ry -= ny * depth; rz -= nz * depth;
             return (float) Math.sqrt(rx * rx + ry * ry + rz * rz);
         }
+
+        /** Centerline distance without the slab test, used to rank path rows that share a grid cell. */
+        public float distanceToCenterline(float x, float y, float z) {
+            float dx = bx - ax, dy = by - ay, dz = bz - az;
+            float lengthSquared = dx * dx + dy * dy + dz * dz;
+            float t = lengthSquared > 1e-12f
+                    ? Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy + (z - az) * dz) / lengthSquared)) : 0;
+            float qx = ax + dx * t, qy = ay + dy * t, qz = az + dz * t;
+            float rx = x - qx, ry = y - qy, rz = z - qz;
+            float depth = rx * nx + ry * ny + rz * nz;
+            rx -= nx * depth; ry -= ny * depth; rz -= nz * depth;
+            return (float) Math.sqrt(rx * rx + ry * ry + rz * rz);
+        }
+
     }
 
     public static boolean put(Entity entity, String model, String key, String material,

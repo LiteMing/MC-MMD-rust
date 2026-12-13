@@ -66,6 +66,16 @@ class ClothFragmentGeometryTest {
         assertEquals(4-slice.stream().mapToDouble(ClothFragmentGeometry.Triangle::area).sum(),remaining,0.02);
         assertTrue(ClothFragmentApi.capFragments(remaining,true,32)<ClothFragmentApi.capFragments(4,true,32));
     }
+
+    @Test void aContinuousPathProducesFragmentGeometryWhereItsStrokeWasCut() {
+        double[] stroke = {0.08,0.2,
+                -1,0,0, 0,0,1,
+                 1,0,0, 0,0,1};
+        var cutMask = new ClothFragmentGeometry.Mask(false,0,null,null,null,new double[][]{stroke});
+        var triangles = cut(0,INTACT,cutMask);
+        assertTrue(!triangles.isEmpty(), "the cutter removes a narrow but continuous strip");
+        assertTrue(triangles.stream().mapToDouble(ClothFragmentGeometry.Triangle::area).sum() < 4);
+    }
     @Test void lateKnockbackRedirectsFlightWithoutChangingBirthOrJumping() {
         Vec3 initial = new Vec3(0,0,-1), observed = new Vec3(1,0,0);
         Vec3 velocity = initial.scale(0.15).add(0,0.06,0);

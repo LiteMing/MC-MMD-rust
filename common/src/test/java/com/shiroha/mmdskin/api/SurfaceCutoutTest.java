@@ -130,6 +130,7 @@ class SurfaceCutoutTest {
         assertEquals(1, path.normals()[5]);
         assertEquals(.05f, path.segment(0).distance(.5f, .05f, .1f), 1e-5f);
         assertEquals(Float.POSITIVE_INFINITY, path.segment(0).distance(.5f, .05f, .21f));
+        assertEquals(.05f, path.segment(0).distanceToCenterline(.5f, .05f, .21f), 1e-5f);
         assertThrows(UnsupportedOperationException.class, () -> SurfaceCutoutApi.paths(entity).clear());
         assertFalse(SurfaceCutoutApi.putPathMaterials(entity, "a", "bad", new String[]{"cloth"},
                 new float[]{0, 0, 0, Float.NaN, 0, 0}, normals, .08f, .2f, .03f, 0));

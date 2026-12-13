@@ -83,12 +83,17 @@ final class ClothFragmentGeometry {
         final Set<Cell> stage = new HashSet<>();
         final List<Patch> patches = new ArrayList<>();
         final List<Patch> detached = new ArrayList<>();
+        final List<Stroke> strokes = new ArrayList<>();
 
         Mask(boolean all, float cell, int[] cells, double[][] rows) {
             this(all,cell,cells,rows,null);
         }
 
         Mask(boolean all, float cell, int[] cells, double[][] rows, double[][] fills) {
+            this(all, cell, cells, rows, fills, null);
+        }
+
+        Mask(boolean all, float cell, int[] cells, double[][] rows, double[][] fills, double[][] paths) {
             this.all=all;
             this.cell=cell;
             if (Float.isFinite(cell) && cell>0 && cells!=null && cells.length<=120_000) {
@@ -97,6 +102,10 @@ final class ClothFragmentGeometry {
             readPatches(rows,patches);
             readPatches(fills,detached);
             patches.addAll(detached);
+            if (paths != null && paths.length <= 16) for (double[] row : paths) {
+                var stroke = Stroke.parse(row);
+                if (stroke != null) strokes.add(stroke);
+            }
         }
 
         private static void readPatches(double[][] rows,List<Patch> target) {
@@ -132,6 +141,12 @@ final class ClothFragmentGeometry {
         boolean mayRemove(Bounds bounds) {
             if (all || stageIntersects(bounds)) return true;
             for (var patch : patches) if (patch.bounds.intersects(bounds)) return true;
+            for (var stroke : strokes) if (stroke.bounds.intersects(bounds)) return true;
+            return false;
+        }
+
+        boolean containsStroke(Vector3f point) {
+            for (var stroke : strokes) if (stroke.contains(point)) return true;
             return false;
         }
     }
@@ -172,18 +187,67 @@ final class ClothFragmentGeometry {
         }
     }
 
+    /** One source-space cut stroke, sampled as xyz and unit normal xyz pairs. */
+    private record Stroke(Bounds bounds, float[] points, float[] normals, float halfWidth, float halfThickness) {
+        static Stroke parse(double[] row) {
+            if (row == null || row.length < 14 || row.length > 386 || (row.length - 2) % 6 != 0) return null;
+            for (double value : row) if (!Double.isFinite(value) || Math.abs(value) > Integer.MAX_VALUE) return null;
+            float width = (float) row[0], thickness = (float) row[1];
+            if (!(width > 0 && width <= 0.5f && thickness > 0 && thickness <= 2f)) return null;
+            int count = (row.length - 2) / 6;
+            float[] points = new float[count * 3], normals = new float[count * 3];
+            float minX = Float.POSITIVE_INFINITY, minY = minX, minZ = minX;
+            float maxX = Float.NEGATIVE_INFINITY, maxY = maxX, maxZ = maxX;
+            for (int i = 0; i < count; i++) {
+                int source = 2 + i * 6, at = i * 3;
+                points[at] = (float) row[source]; points[at + 1] = (float) row[source + 1]; points[at + 2] = (float) row[source + 2];
+                normals[at] = (float) row[source + 3]; normals[at + 1] = (float) row[source + 4]; normals[at + 2] = (float) row[source + 5];
+                float normal2 = normals[at] * normals[at] + normals[at + 1] * normals[at + 1] + normals[at + 2] * normals[at + 2];
+                if (normal2 < 1e-8f) return null;
+                float inverse = 1f / (float) Math.sqrt(normal2);
+                normals[at] *= inverse; normals[at + 1] *= inverse; normals[at + 2] *= inverse;
+                minX = Math.min(minX, points[at]); minY = Math.min(minY, points[at + 1]); minZ = Math.min(minZ, points[at + 2]);
+                maxX = Math.max(maxX, points[at]); maxY = Math.max(maxY, points[at + 1]); maxZ = Math.max(maxZ, points[at + 2]);
+            }
+            float radius = width + thickness;
+            return new Stroke(new Bounds(minX-radius,minY-radius,minZ-radius,maxX+radius,maxY+radius,maxZ+radius),
+                    points,normals,width,thickness);
+        }
+
+        boolean contains(Vector3f point) {
+            for (int i = 0; i + 1 < points.length / 3; i++) {
+                int a = i * 3, b = a + 3;
+                float nx = normals[a] + normals[b], ny = normals[a + 1] + normals[b + 1], nz = normals[a + 2] + normals[b + 2];
+                float normal2 = nx * nx + ny * ny + nz * nz;
+                if (normal2 < 1e-8f) { nx = normals[a]; ny = normals[a + 1]; nz = normals[a + 2]; }
+                else { float inverse = 1f / (float) Math.sqrt(normal2); nx *= inverse; ny *= inverse; nz *= inverse; }
+                float dx = points[b] - points[a], dy = points[b + 1] - points[a + 1], dz = points[b + 2] - points[a + 2];
+                float length2 = dx * dx + dy * dy + dz * dz;
+                float t = length2 > 1e-12f ? Math.max(0,Math.min(1,((point.x-points[a])*dx+(point.y-points[a+1])*dy+(point.z-points[a+2])*dz)/length2)) : 0;
+                float rx = point.x-points[a]-dx*t, ry = point.y-points[a+1]-dy*t, rz = point.z-points[a+2]-dz*t;
+                float depth = rx*nx+ry*ny+rz*nz;
+                if (Math.abs(depth) >= halfThickness) continue;
+                rx -= nx*depth; ry -= ny*depth; rz -= nz*depth;
+                if (rx*rx+ry*ry+rz*rz < halfWidth*halfWidth) return true;
+            }
+            return false;
+        }
+    }
+
     static void cut(Triangle t,Mask before,Mask after,List<Triangle> output) {
         var bounds=Bounds.of(t);
         var newPatches=matching(after,bounds);
+        var newStrokes=matchingStrokes(after,bounds);
         boolean newStage=after.stageIntersects(bounds);
-        if (!after.all && !newStage && newPatches.isEmpty()) return;
+        if (!after.all && !newStage && newPatches.isEmpty() && newStrokes.isEmpty()) return;
         var oldPatches=matching(before,bounds);
+        var oldStrokes=matchingStrokes(before,bounds);
         boolean oldStage=before.stageIntersects(bounds);
-        if (after.all && !before.all && !oldStage && oldPatches.isEmpty()) {
+        if (after.all && !before.all && !oldStage && oldPatches.isEmpty() && oldStrokes.isEmpty()) {
             add(output,t);
             return;
         }
-        var delta=new Delta(before,after,oldPatches,newPatches);
+        var delta=new Delta(before,after,oldPatches,newPatches,oldStrokes,newStrokes);
         subdivide(t,delta,output,0);
     }
 
@@ -194,12 +258,20 @@ final class ClothFragmentGeometry {
         return matching;
     }
 
-    private record Delta(Mask before,Mask after,List<Patch> oldPatches,List<Patch> newPatches) {
+    private static List<Stroke> matchingStrokes(Mask mask,Bounds bounds) {
+        var matching=new ArrayList<Stroke>();
+        for (var stroke:mask.strokes) if (stroke.bounds.intersects(bounds)) matching.add(stroke);
+        return matching;
+    }
+
+    private record Delta(Mask before,Mask after,List<Patch> oldPatches,List<Patch> newPatches,
+                         List<Stroke> oldStrokes,List<Stroke> newStrokes) {
         boolean contains(Vertex v) {
-            return missing(after,newPatches,v.rest) && !missing(before,oldPatches,v.rest);
+            return missing(after,newPatches,newStrokes,v.rest) && !missing(before,oldPatches,oldStrokes,v.rest);
         }
-        private static boolean missing(Mask mask,List<Patch> patches,Vector3f p) {
+        private static boolean missing(Mask mask,List<Patch> patches,List<Stroke> strokes,Vector3f p) {
             if (mask.all || mask.stageContains(p)) return true;
+            for (var stroke:strokes) if (stroke.contains(p)) return true;
             for (Patch patch:patches) if (patch.contains(p)) return true;
             return false;
         }

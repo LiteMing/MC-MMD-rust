@@ -144,8 +144,14 @@ public final class SurfaceCutoutGrid {
                 int y1 = clamp((int) Math.floor((Math.max(s.ay(), s.by()) + radius - lo[1]) / cell), ny);
                 int z0 = clamp((int) Math.floor((Math.min(s.az(), s.bz()) - radius - lo[2]) / cell), nz);
                 int z1 = clamp((int) Math.floor((Math.max(s.az(), s.bz()) + radius - lo[2]) / cell), nz);
-                for (int z = z0; z <= z1; z++) for (int y = y0; y <= y1; y++) for (int x = x0; x <= x1; x++)
-                    insert(ids, scores, ((z * ny + y) * nx + x) * SLOTS, i, -1f);
+                for (int z = z0; z <= z1; z++) for (int y = y0; y <= y1; y++) for (int x = x0; x <= x1; x++) {
+                    float cx = lo[0] + (x + .5f) * cell, cy = lo[1] + (y + .5f) * cell, cz = lo[2] + (z + .5f) * cell;
+                    float distance = s.distanceToCenterline(cx, cy, cz);
+                // Strokes outrank round patches in crowded cells. Rank by projected distance because a cell center
+                // may lie just outside a thin surface slab while fragments inside the cell still cross the cut.
+                    float score = -1024f + (Float.isFinite(distance) ? distance : 32f);
+                    insert(ids, scores, ((z * ny + y) * nx + x) * SLOTS, i, score);
+                }
                 writeSegment(table, i, s);
             }
         }

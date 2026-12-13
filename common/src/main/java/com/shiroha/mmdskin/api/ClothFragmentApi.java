@@ -48,8 +48,11 @@ public final class ClothFragmentApi {
     private ClothFragmentApi() {}
 
     private record Batch(int[] slots, float cell, Mask before, Mask after, int seed) {}
-    private record Mask(boolean all, int[] cells, double[][] patches, double[][] detached) {
-        ClothFragmentGeometry.Mask mask(float cell) { return new ClothFragmentGeometry.Mask(all, cell, cells, patches, detached); }
+    private record Mask(boolean all, int[] cells, double[][] patches, double[][] detached, double[][] paths) {
+        Mask(boolean all, int[] cells, double[][] patches, double[][] detached) {
+            this(all, cells, patches, detached, null);
+        }
+        ClothFragmentGeometry.Mask mask(float cell) { return new ClothFragmentGeometry.Mask(all, cell, cells, patches, detached, paths); }
     }
     private record Vertex(Vector3f position, float u, float v) {}
     private record Appearance(String texture, float r, float g, float b) {
