@@ -17,7 +17,11 @@ import net.minecraft.world.entity.Entity;
 public final class SurfaceCutoutApi {
     /** Guard against runaway callers only; it is not a rendering budget. */
     public static final int LIMIT = 4096;
+    /** Logical cut paths per entity. One path may contain up to {@link #PATH_POINT_LIMIT} surface samples. */
+    public static final int PATH_LIMIT = 16;
+    public static final int PATH_POINT_LIMIT = 64;
     private static final Map<Entity, List<Patch>> PATCHES = new MapMaker().weakKeys().makeMap();
+    private static final Map<Entity, List<PathCutout>> PATHS = new MapMaker().weakKeys().makeMap();
 
     private SurfaceCutoutApi() {}
 
@@ -142,6 +146,59 @@ public final class SurfaceCutoutApi {
         }
     }
 
+    /** A single narrow cut following a sampled line on one or more garment materials. */
+    public record PathCutout(String model, String key, Set<String> materials, float[] points, float[] normals,
+                             float halfWidth, float halfThickness, float edgeWidth, int edgeRgb) {
+        public PathCutout {
+            materials = Set.copyOf(materials);
+            points = points.clone();
+            normals = normals.clone();
+        }
+
+        @Override public float[] points() { return points.clone(); }
+        @Override public float[] normals() { return normals.clone(); }
+
+        public int segmentCount() { return points.length / 3 - 1; }
+
+        public CutSegment segment(int index) {
+            if (index < 0 || index >= segmentCount()) throw new IndexOutOfBoundsException(index);
+            int a = index * 3, b = a + 3;
+            float nx = normals[a] + normals[b], ny = normals[a + 1] + normals[b + 1], nz = normals[a + 2] + normals[b + 2];
+            float length = (float) Math.sqrt(nx * nx + ny * ny + nz * nz);
+            if (length < 1e-5f) { nx = normals[a]; ny = normals[a + 1]; nz = normals[a + 2]; }
+            else { nx /= length; ny /= length; nz /= length; }
+            return new CutSegment(model, key, materials,
+                    points[a], points[a + 1], points[a + 2], points[b], points[b + 1], points[b + 2],
+                    nx, ny, nz, halfWidth, halfThickness, edgeWidth, edgeRgb);
+        }
+    }
+
+    /** One indexed render segment of a path. The plane slab keeps the opposite cloth wall intact. */
+    public record CutSegment(String model, String key, Set<String> materials,
+                             float ax, float ay, float az, float bx, float by, float bz,
+                             float nx, float ny, float nz, float halfWidth, float halfThickness,
+                             float edgeWidth, int edgeRgb) {
+        public CutSegment { materials = Set.copyOf(materials); }
+
+        public boolean matches(String model, String material) {
+            return this.model.equals(model) && material != null && materials.contains(material);
+        }
+
+        /** Distance to the cut centerline within its local surface slab, or positive infinity beyond the slab. */
+        public float distance(float x, float y, float z) {
+            float dx = bx - ax, dy = by - ay, dz = bz - az;
+            float lengthSquared = dx * dx + dy * dy + dz * dz;
+            float t = lengthSquared > 1e-12f
+                    ? Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy + (z - az) * dz) / lengthSquared)) : 0;
+            float qx = ax + dx * t, qy = ay + dy * t, qz = az + dz * t;
+            float rx = x - qx, ry = y - qy, rz = z - qz;
+            float depth = rx * nx + ry * ny + rz * nz;
+            if (halfThickness > 0 && Math.abs(depth) >= halfThickness) return Float.POSITIVE_INFINITY;
+            rx -= nx * depth; ry -= ny * depth; rz -= nz * depth;
+            return (float) Math.sqrt(rx * rx + ry * ry + rz * rz);
+        }
+    }
+
     public static boolean put(Entity entity, String model, String key, String material,
                               float x, float y, float z, float rx, float ry, float rz,
                               float strength, float jagged, float edgeWidth, int edgeRgb, int seed) {
@@ -205,6 +262,56 @@ public final class SurfaceCutoutApi {
             if (next.isEmpty()) PATCHES.remove(entity);
             else PATCHES.put(entity, next);
         }
+        synchronized (PATHS) {
+            var next = PATHS.getOrDefault(entity, List.of()).stream()
+                    .filter(path -> !(path.model().equals(model) && path.key().equals(key))).toList();
+            if (next.isEmpty()) PATHS.remove(entity);
+            else PATHS.put(entity, next);
+        }
+    }
+
+    /** Replaces one persistent line cut. Coordinates and normals alternate by sample in the supplied flat arrays. */
+    public static boolean putPathMaterials(Entity entity, String model, String key, String[] materials,
+                                           float[] points, float[] normals, float halfWidth, float halfThickness,
+                                           float edgeWidth, int edgeRgb) {
+        if (entity == null || !entity.level().isClientSide() || entity.isRemoved()
+                || !validName(model) || !validName(key) || materials == null || materials.length == 0 || materials.length > 64
+                || points == null || points.length < 6 || points.length > PATH_POINT_LIMIT * 3 || points.length % 3 != 0
+                || normals == null || normals.length != points.length
+                || !(halfWidth > 0 && halfWidth <= 0.5f) || !Float.isFinite(halfWidth)
+                || !(halfThickness > 0 && halfThickness <= 8) || !Float.isFinite(halfThickness)
+                || !(edgeWidth >= 0 && edgeWidth <= 0.5f) || !Float.isFinite(edgeWidth)
+                || (edgeRgb & 0xff000000) != 0) return false;
+        var names = new LinkedHashSet<String>();
+        for (String material : materials) {
+            if (!validName(material)) return false;
+            names.add(material);
+        }
+        float[] normalizedNormals = normals.clone();
+        float totalLength = 0;
+        for (int i = 0; i < points.length; i += 3) {
+            float nx = normalizedNormals[i], ny = normalizedNormals[i + 1], nz = normalizedNormals[i + 2];
+            float normalLength = (float) Math.sqrt(nx * nx + ny * ny + nz * nz);
+            if (!Float.isFinite(points[i]) || !Float.isFinite(points[i + 1]) || !Float.isFinite(points[i + 2])
+                    || !Float.isFinite(normalLength) || normalLength < 1e-4f) return false;
+            normalizedNormals[i] = nx / normalLength;
+            normalizedNormals[i + 1] = ny / normalLength;
+            normalizedNormals[i + 2] = nz / normalLength;
+            if (i >= 3) {
+                float dx = points[i] - points[i - 3], dy = points[i + 1] - points[i - 2], dz = points[i + 2] - points[i - 1];
+                totalLength += (float) Math.sqrt(dx * dx + dy * dy + dz * dz);
+            }
+        }
+        if (!(totalLength >= 0.05f) || !Float.isFinite(totalLength)) return false;
+        var path = new PathCutout(model, key, names, points, normalizedNormals, halfWidth, halfThickness, edgeWidth, edgeRgb);
+        synchronized (PATHS) {
+            var next = new ArrayList<>(PATHS.getOrDefault(entity, List.of()));
+            next.removeIf(existing -> existing.model().equals(model) && existing.key().equals(key));
+            if (next.size() >= PATH_LIMIT) return false;
+            next.add(path);
+            PATHS.put(entity, List.copyOf(next));
+        }
+        return true;
     }
 
     public static void clearModel(Entity entity, String model) {
@@ -213,6 +320,11 @@ public final class SurfaceCutoutApi {
             var next = PATCHES.getOrDefault(entity, List.of()).stream().filter(p -> !p.model().equals(model)).toList();
             if (next.isEmpty()) PATCHES.remove(entity);
             else PATCHES.put(entity, next);
+        }
+        synchronized (PATHS) {
+            var next = PATHS.getOrDefault(entity, List.of()).stream().filter(path -> !path.model().equals(model)).toList();
+            if (next.isEmpty()) PATHS.remove(entity);
+            else PATHS.put(entity, next);
         }
     }
 
@@ -240,9 +352,26 @@ public final class SurfaceCutoutApi {
         }
     }
 
+    /** The entity's persistent line cuts, without derived cloth-island patches. */
+    public static List<PathCutout> paths(Entity entity) {
+        if (entity == null) return List.of();
+        synchronized (PATHS) { return PATHS.getOrDefault(entity, List.of()); }
+    }
+
+    /** Line cuts for rendering. The returned immutable list remains stable until a path is replaced or cleared. */
+    public static List<PathCutout> pathsForDraw(Entity entity) { return paths(entity); }
+
     /** What every pass draws: the entity's patches plus those cutting away cloth they severed (declared cloths). */
     public static List<Patch> forDraw(Entity entity) {
-        return SurfaceCutoutIslands.withIslands(entity, patches(entity));
+        return SurfaceCutoutIslands.withIslands(entity, patches(entity), paths(entity));
+    }
+
+    /** Whether either an ellipsoid or path cutout applies to {@code model}. */
+    public static boolean hasCutouts(Entity entity, String model) {
+        if (entity == null || model == null) return false;
+        for (var patch : forDraw(entity)) if (patch.model().equals(model)) return true;
+        for (var path : paths(entity)) if (path.model().equals(model)) return true;
+        return false;
     }
 
     private static boolean validName(String name) {

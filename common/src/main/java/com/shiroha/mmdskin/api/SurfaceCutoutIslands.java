@@ -55,6 +55,7 @@ public final class SurfaceCutoutIslands {
     private static final class State {
         List<SurfaceCutoutApi.Patch> source = null, combined = List.of(), derived = List.of();
         List<SurfaceCutoutApi.Patch> pending = null, staleFor = null, stale = List.of();
+        List<SurfaceCutoutApi.PathCutout> sourcePaths = null, pendingPaths = null, stalePathsFor = null;
     }
 
     private SurfaceCutoutIslands() {}
@@ -88,19 +89,21 @@ public final class SurfaceCutoutIslands {
     }
 
     /** {@code base} plus this entity's derived patches. Cheap when nothing changed; called from every pass. */
-    static List<SurfaceCutoutApi.Patch> withIslands(Entity entity, List<SurfaceCutoutApi.Patch> base) {
-        if (base.isEmpty() || CLOTHS.isEmpty() || !(entity instanceof LivingEntity living)) return base;
+    static List<SurfaceCutoutApi.Patch> withIslands(Entity entity, List<SurfaceCutoutApi.Patch> base,
+                                                    List<SurfaceCutoutApi.PathCutout> paths) {
+        if (base.isEmpty() && paths.isEmpty() || CLOTHS.isEmpty() || !(entity instanceof LivingEntity living)) return base;
         State state;
         synchronized (STATES) { state = STATES.computeIfAbsent(entity, e -> new State()); }
         synchronized (state) {
-            if (state.source == base) return state.combined;
-            if (state.pending != base) schedule(living, state, base);
-            if (state.source == base) return state.combined;
+            if (state.source == base && state.sourcePaths == paths) return state.combined;
+            if (state.pending != base || state.pendingPaths != paths) schedule(living, state, base, paths);
+            if (state.source == base && state.sourcePaths == paths) return state.combined;
             // Still computing: keep the previous islands so a new patch list does not bring the slivers back.
             if (state.derived.isEmpty()) return base;
-            if (state.staleFor != base) {
+            if (state.staleFor != base || state.stalePathsFor != paths) {
                 state.stale = join(base, state.derived);
                 state.staleFor = base;
+                state.stalePathsFor = paths;
             }
             return state.stale;
         }
@@ -115,10 +118,12 @@ public final class SurfaceCutoutIslands {
     }
 
     /** Called holding the state's lock. Publishes at once when no cloth applies; leaves it unscheduled without a draw. */
-    private static void schedule(LivingEntity entity, State state, List<SurfaceCutoutApi.Patch> base) {
+    private static void schedule(LivingEntity entity, State state, List<SurfaceCutoutApi.Patch> base,
+                                 List<SurfaceCutoutApi.PathCutout> paths) {
         var models = new LinkedHashSet<String>();
         for (var patch : base) if (CLOTHS.containsKey(patch.model())) models.add(patch.model());
-        if (models.isEmpty()) { state.pending = base; publish(state, base, List.of()); return; }
+        for (var path : paths) if (CLOTHS.containsKey(path.model())) models.add(path.model());
+        if (models.isEmpty()) { state.pending = base; state.pendingPaths = paths; publish(state, base, paths, List.of()); return; }
         var jobs = new ArrayList<Job>();
         for (String model : models) {
             var draw = PlayerBoneRenderFrame.copySurfaceDraw(entity, model, new Matrix4d());
@@ -139,31 +144,36 @@ public final class SurfaceCutoutIslands {
             }
         }
         state.pending = base;
+        state.pendingPaths = paths;
         WORKER.execute(() -> {
             // A newer patch list arrived while this one waited: skip straight to it.
-            synchronized (state) { if (state.pending != base) return; }
+            synchronized (state) { if (state.pending != base || state.pendingPaths != paths) return; }
             List<SurfaceCutoutApi.Patch> derived;
             try {
                 derived = new ArrayList<>();
                 for (int i = 0; i < jobs.size() && derived.size() < MAX_PATCHES; i++) {
                     var job = jobs.get(i);
-                    derived.addAll(islands(topology(job), job.cloth, base, i, MAX_PATCHES - derived.size()));
+                    derived.addAll(islands(topology(job), job.cloth, base, paths, i, MAX_PATCHES - derived.size()));
                 }
             } catch (RuntimeException failure) {
                 derived = List.of();
             }
-            publish(state, base, List.copyOf(derived));
+            publish(state, base, paths, List.copyOf(derived));
         });
     }
 
-    private static void publish(State state, List<SurfaceCutoutApi.Patch> base, List<SurfaceCutoutApi.Patch> derived) {
+    private static void publish(State state, List<SurfaceCutoutApi.Patch> base, List<SurfaceCutoutApi.PathCutout> paths,
+                                List<SurfaceCutoutApi.Patch> derived) {
         synchronized (state) {
-            if (state.pending != base) return;
+            if (state.pending != base || state.pendingPaths != paths) return;
             state.pending = null;
+            state.pendingPaths = null;
             state.derived = derived;
             state.source = base;
+            state.sourcePaths = paths;
             state.combined = join(base, derived);
             state.staleFor = null;
+            state.stalePathsFor = null;
             state.stale = List.of();
         }
     }
@@ -333,9 +343,10 @@ public final class SurfaceCutoutIslands {
     private static final class Cuts {
         static final float CELL = 0.5f;
         final Map<Long, List<SurfaceCutoutApi.Patch>> grid = new HashMap<>();
+        final Map<Long, List<SurfaceCutoutApi.CutSegment>> pathGrid = new HashMap<>();
         final List<SurfaceCutoutApi.Patch> all = new ArrayList<>();
 
-        Cuts(Cloth cloth, List<SurfaceCutoutApi.Patch> patches) {
+        Cuts(Cloth cloth, List<SurfaceCutoutApi.Patch> patches, List<SurfaceCutoutApi.PathCutout> paths) {
             for (var patch : patches) {
                 if (!patch.model().equals(cloth.model) || patch.strength() <= 0) continue;
                 boolean shared = false;
@@ -350,14 +361,38 @@ public final class SurfaceCutoutIslands {
                 for (int x = x0; x <= x1; x++) for (int y = y0; y <= y1; y++) for (int z = z0; z <= z1; z++)
                     grid.computeIfAbsent(key(x, y, z), k -> new ArrayList<>()).add(patch);
             }
+            for (var path : paths) {
+                if (!path.model().equals(cloth.model)) continue;
+                boolean shared = false;
+                for (String material : path.materials()) if (cloth.materials.contains(material)) { shared = true; break; }
+                if (!shared) continue;
+                for (int i = 0; i < path.segmentCount(); i++) {
+                    var segment = path.segment(i);
+                    float radius = segment.halfWidth() + segment.edgeWidth() + segment.halfThickness();
+                    int x0 = (int) Math.floor((Math.min(segment.ax(), segment.bx()) - radius) / CELL);
+                    int x1 = (int) Math.floor((Math.max(segment.ax(), segment.bx()) + radius) / CELL);
+                    int y0 = (int) Math.floor((Math.min(segment.ay(), segment.by()) - radius) / CELL);
+                    int y1 = (int) Math.floor((Math.max(segment.ay(), segment.by()) + radius) / CELL);
+                    int z0 = (int) Math.floor((Math.min(segment.az(), segment.bz()) - radius) / CELL);
+                    int z1 = (int) Math.floor((Math.max(segment.az(), segment.bz()) + radius) / CELL);
+                    if ((long) (x1 - x0 + 1) * (y1 - y0 + 1) * (z1 - z0 + 1) > 4096) continue;
+                    for (int x = x0; x <= x1; x++) for (int y = y0; y <= y1; y++) for (int z = z0; z <= z1; z++)
+                        pathGrid.computeIfAbsent(key(x, y, z), k -> new ArrayList<>()).add(segment);
+                }
+            }
         }
 
         boolean cut(float x, float y, float z) {
             var list = grid.get(cell(x, y, z, CELL));
-            if (list == null) return false;
-            for (var patch : list) if (cuts(patch, x, y, z)) return true;
+            if (list != null) for (var patch : list) if (cuts(patch, x, y, z)) return true;
+            var pathList = pathGrid.get(cell(x, y, z, CELL));
+            if (pathList != null) for (var path : pathList) if (cuts(path, x, y, z)) return true;
             return false;
         }
+    }
+
+    static boolean cuts(SurfaceCutoutApi.CutSegment segment, float x, float y, float z) {
+        return segment.distance(x, y, z) < segment.halfWidth();
     }
 
     /** As mmdCutoutEffective in surface_cutout.glsl at full size: slab, ellipsoid and jagged edge noise. */
@@ -378,9 +413,16 @@ public final class SurfaceCutoutIslands {
     }
 
     /** Derived patches covering the visible bits of this cloth that no longer reach where it hangs. */
-    static List<SurfaceCutoutApi.Patch> islands(Topology t, Cloth cloth, List<SurfaceCutoutApi.Patch> patches, int clothIndex, int budget) {
-        var cuts = new Cuts(cloth, patches);
-        if (cuts.all.isEmpty() || budget <= 0) return List.of();
+    static List<SurfaceCutoutApi.Patch> islands(Topology t, Cloth cloth, List<SurfaceCutoutApi.Patch> patches,
+                                                 int clothIndex, int budget) {
+        return islands(t, cloth, patches, List.of(), clothIndex, budget);
+    }
+
+    /** Derived patches covering the visible bits of this cloth that no longer reach where it hangs. */
+    static List<SurfaceCutoutApi.Patch> islands(Topology t, Cloth cloth, List<SurfaceCutoutApi.Patch> patches,
+                                                 List<SurfaceCutoutApi.PathCutout> paths, int clothIndex, int budget) {
+        var cuts = new Cuts(cloth, patches, paths);
+        if (cuts.all.isEmpty() && cuts.pathGrid.isEmpty() || budget <= 0) return List.of();
         int n = t.count;
         boolean[] visible = new boolean[n];
         for (int i = 0; i < n; i++) visible[i] = !cuts.cut(t.center[i*3], t.center[i*3+1], t.center[i*3+2]);

@@ -26,6 +26,7 @@ final class SurfaceCutoutUniforms {
     private final int onLocation, gridSampler, tableSampler, gridOrigin, gridInvCell, gridSize, gridTime;
     private int gridOn = -1, gridUnit = -1, tableUnit = -1;
     private List<SurfaceCutoutApi.Patch> patches = List.of();
+    private List<SurfaceCutoutApi.PathCutout> paths = List.of();
     private String model;
     private Entity entity;
     private final SurfaceErosionUniforms erosion;
@@ -90,12 +91,14 @@ final class SurfaceCutoutUniforms {
 
     void select(List<SurfaceCutoutApi.Patch> patches, String model) {
         this.patches = patches;
+        this.paths = List.of();
         this.model = model;
     }
 
     void select(Entity entity, List<SurfaceCutoutApi.Patch> patches, String model) {
         this.entity = entity;
         select(patches, model);
+        this.paths = SurfaceCutoutApi.pathsForDraw(entity);
     }
 
     int erosionSamplerLocation() { return erosion.samplerLocation(); }
@@ -115,7 +118,7 @@ final class SurfaceCutoutUniforms {
         if (count < 0 && gridOn < 0) return;
         if (gridOn >= 0) {
             if (!saved) saveBindings();
-            var grid = SurfaceCutoutGrid.bind(patches, model, material, gridUnit, tableUnit);
+            var grid = SurfaceCutoutGrid.bind(patches, paths, model, material, gridUnit, tableUnit);
             if (grid != null) {
                 glUniform3f(gridOrigin, grid.ox(), grid.oy(), grid.oz());
                 glUniform1f(gridInvCell, grid.invCell());
@@ -125,7 +128,10 @@ final class SurfaceCutoutUniforms {
                 setGrid(1);
                 setCount(0);
                 lastGrid = true;
-                if (onBind != null) for (int i = 0; i < grid.rows().size(); i++) onBind.accept(grid.rows().get(i), i);
+                if (onBind != null) for (int i = 0; i < grid.rows().size(); i++) {
+                    var patch = grid.rows().get(i).patch();
+                    if (patch != null) onBind.accept(patch, i);
+                }
                 return;
             }
             setGrid(0);
@@ -145,6 +151,19 @@ final class SurfaceCutoutUniforms {
             if (onBind != null) onBind.accept(patch, n);
             n++;
         }
+        if (n < LEGACY_LIMIT) for (var path : paths) {
+            if (!path.model().equals(model) || !path.materials().contains(material)) continue;
+            if (path.segmentCount() > LEGACY_LIMIT - n) continue;
+            for (int i = 0; i < path.segmentCount() && n < LEGACY_LIMIT; i++) {
+                var segment = path.segment(i);
+                glUniform4f(centers[n], segment.ax(), segment.ay(), segment.az(), -1f);
+                glUniform4f(shapes[n], segment.bx(), segment.by(), segment.bz(), segment.halfWidth());
+                glUniform2f(edges[n], segment.edgeRgb(), segment.edgeWidth());
+                if (planes[n] >= 0) glUniform4f(planes[n], segment.nx(), segment.ny(), segment.nz(),
+                        1f / segment.halfThickness());
+                n++;
+            }
+        }
         setCount(n);
     }
 
@@ -156,6 +175,7 @@ final class SurfaceCutoutUniforms {
         setGrid(0);
         lastGrid = false;
         patches = List.of();
+        paths = List.of();
         model = null;
         if (saved) {
             int active = glGetInteger(GL_ACTIVE_TEXTURE);

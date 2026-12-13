@@ -114,4 +114,31 @@ class SurfaceCutoutTest {
         assertFalse(put(entity, "a", "tear", 1));
         assertEquals(before, SurfaceCutoutApi.forDraw(entity));
     }
+
+    @Test
+    void pathCutoutsAreBoundedImmutableAndShareThePatchClearLifecycle() {
+        var entity = entity(true);
+        float[] points = {0, 0, 0, 1, 0, 0};
+        float[] normals = {0, 0, 1, 0, 0, 1};
+        assertTrue(SurfaceCutoutApi.putPathMaterials(entity, "a", "cut", new String[]{"cloth"}, points, normals,
+                .08f, .2f, .03f, 0x332211));
+        points[3] = 10;
+        normals[5] = 0;
+        var path = SurfaceCutoutApi.paths(entity).get(0);
+        assertEquals(1, path.segmentCount());
+        assertEquals(1, path.points()[3]);
+        assertEquals(1, path.normals()[5]);
+        assertEquals(.05f, path.segment(0).distance(.5f, .05f, .1f), 1e-5f);
+        assertEquals(Float.POSITIVE_INFINITY, path.segment(0).distance(.5f, .05f, .21f));
+        assertThrows(UnsupportedOperationException.class, () -> SurfaceCutoutApi.paths(entity).clear());
+        assertFalse(SurfaceCutoutApi.putPathMaterials(entity, "a", "bad", new String[]{"cloth"},
+                new float[]{0, 0, 0, Float.NaN, 0, 0}, normals, .08f, .2f, .03f, 0));
+
+        SurfaceCutoutApi.clear(entity, "a", "cut");
+        assertTrue(SurfaceCutoutApi.paths(entity).isEmpty());
+        assertTrue(SurfaceCutoutApi.putPathMaterials(entity, "a", "cut", new String[]{"cloth"},
+                new float[]{0, 0, 0, 1, 0, 0}, new float[]{0, 0, 1, 0, 0, 1}, .08f, .2f, .03f, 0));
+        SurfaceCutoutApi.clearModel(entity, "a");
+        assertTrue(SurfaceCutoutApi.paths(entity).isEmpty());
+    }
 }

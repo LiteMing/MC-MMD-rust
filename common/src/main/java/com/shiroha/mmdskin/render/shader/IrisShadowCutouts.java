@@ -24,7 +24,7 @@ public final class IrisShadowCutouts {
     public static IrisShadowCutouts begin(ShaderInstance shader, Entity entity, String model, int reference) {
         if (reference == 0 || shader == null || !IrisCompat.isRenderingShadows()) return null;
         var patches = SurfaceCutoutApi.forDraw(entity);
-        if (!SurfaceErosionApi.has(entity, model) && patches.stream().noneMatch(patch -> patch.model().equals(model))) return null;
+        if (!SurfaceErosionApi.has(entity, model) && !SurfaceCutoutApi.hasCutouts(entity, model)) return null;
         var binding = PROGRAMS.computeIfAbsent(shader, IrisShadowCutouts::new);
         if (binding.cutouts == null) return null;
         if (!binding.unitsResolved) {

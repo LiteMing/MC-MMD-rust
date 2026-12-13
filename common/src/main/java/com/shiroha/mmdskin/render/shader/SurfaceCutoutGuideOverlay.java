@@ -202,7 +202,7 @@ public final class SurfaceCutoutGuideOverlay {
         boolean decals = selection.decalStyles() != 0 && SurfaceCanvasClient.hasCanvas(canvasOwner, model);
         // The canvas side (left/right layer) is chosen by the rest-space x, like the Toon shader.
         // Decals lie in rest space too.
-        int reference = canvas || decals || patches.stream().anyMatch(patch -> patch.model().equals(model))
+        int reference = canvas || decals || SurfaceCutoutApi.hasCutouts(entity, model)
                 ? restPositions.getAsInt() : 0;
         if (reference == 0) patches = List.of();
         if (reference == 0) decals = false;
@@ -276,7 +276,7 @@ public final class SurfaceCutoutGuideOverlay {
                 attribute(2, reference, 3);
                 glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, indices);
                 glBindSampler(0, 0);
-                cutouts.select(patches, model);
+                cutouts.select(entity, patches, model);
 
                 glColorMaski(0, false, false, false, false);
                 glUniform1i(depthPassLocation, 1);

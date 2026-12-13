@@ -1,5 +1,6 @@
 package com.shiroha.mmdskin.render.shader;
 
+import com.shiroha.mmdskin.api.SurfaceCutoutApi;
 import com.shiroha.mmdskin.api.SurfaceCutoutApi.Patch;
 import java.util.ArrayList;
 import java.util.List;
@@ -106,5 +107,22 @@ class SurfaceCutoutGridTest {
         var build = SurfaceCutoutGrid.build(List.of(patch("a", -20, 0, 0, .2f, .5f), patch("b", 20, 30, 10, .2f, .5f)));
         assertTrue(build.nx() <= SurfaceCutoutGrid.MAX_DIM && build.ny() <= SurfaceCutoutGrid.MAX_DIM && build.nz() <= SurfaceCutoutGrid.MAX_DIM);
         assertEquals(1, build.at(cell(build, 20, 0), cell(build, 30, 1), Math.min(build.nz() - 1, cell(build, 10, 2)), 0));
+    }
+
+    @Test
+    void aPathIsOneBoundedStrokeWhoseNearbySegmentsAreIndexedAsCutouts() {
+        var path = new SurfaceCutoutApi.PathCutout("m", "scissor", Set.of("cloth"),
+                new float[]{0, 0, 0, 1, 0, 0, 2, 0, 0}, new float[]{0, 0, 1, 0, 0, 1, 0, 0, 1},
+                .08f, .2f, .03f, 0x332211);
+        var build = SurfaceCutoutGrid.build(List.of(), List.of(path));
+        assertNotNull(build);
+        assertEquals(2, build.count());
+        assertNull(build.rows().get(0).patch());
+        assertEquals(0, build.rows().get(0).segment().ax());
+        assertEquals(1, build.rows().get(1).segment().ax());
+        assertEquals(-1f, build.table()[3]);
+        assertEquals(.08f, build.table()[7]);
+        assertNotEquals(SurfaceCutoutGrid.NONE, build.at(cell(build, .5f, 0), cell(build, 0, 1),
+                cell(build, 0, 2), 0));
     }
 }

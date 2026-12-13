@@ -85,6 +85,22 @@ class SurfaceCutoutIslandsTest {
     }
 
     @Test
+    void onePathCutDisconnectsTheClothAndPreservesTheOtherSurfaceLayer() {
+        var sheet = sheets(4, 0, .35f);
+        var path = new SurfaceCutoutApi.PathCutout("m", "scissor", Set.of("cloth"),
+                new float[]{-.2f, 2f, 0, 4.2f, 2f, 0}, new float[]{0, 0, 1, 0, 0, 1},
+                .16f, .12f, .02f, 0x332211);
+        var cloth = new SurfaceCutoutIslands.Cloth("m", Set.of("cloth"), topAnchors(4, 0, .35f));
+        var topology = SurfaceCutoutIslands.Topology.of(sheet.positions, sheet.indices,
+                new int[][]{{0, sheet.indices.length}}, cloth.anchors());
+        var derived = SurfaceCutoutIslands.islands(topology, cloth, List.of(), List.of(path), 0,
+                SurfaceCutoutIslands.MAX_PATCHES);
+        assertFalse(derived.isEmpty());
+        assertEquals(1.0, cutShare(sheet, derived, c -> c[2] < .1f && c[1] < 1.6f), 1e-9);
+        assertEquals(0.0, cutShare(sheet, derived, c -> c[2] > .3f), 1e-9);
+    }
+
+    @Test
     void aBridgeOfClothKeepsTheLowerPart() {
         var sheet = sheets(4, 0);
         // Holes from both sides (to -0.7..1.7 and 2.3..4.7), leaving a 0.6 wide bridge in the middle.

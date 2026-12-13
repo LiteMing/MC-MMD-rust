@@ -79,12 +79,41 @@ float mmdCutoutEffective(vec3 rest, vec4 center, vec4 shape, vec2 edge, vec4 pla
     return mmdCutoutEffectiveScaled(rest, center, shape, edge, plane, 1.0, edge.y);
 }
 
+float mmdCutoutPathDistance(vec3 rest, vec4 start, vec4 end, vec4 plane);
+
 float mmdCutoutDistance(vec3 rest, int i) {
+    if (mmdCutoutCenter[i].w < 0.0)
+        return mmdCutoutPathDistance(rest, mmdCutoutCenter[i], mmdCutoutShape[i], mmdCutoutPlane[i]);
     return mmdCutoutEffective(rest, mmdCutoutCenter[i], mmdCutoutShape[i], mmdCutoutEdge[i], mmdCutoutPlane[i]);
+}
+
+// A segment row stores the centerline endpoints, half-width and a local normal slab. Segments are indexed separately
+// in the same rest-space grid as ellipsoids, so a fragment checks only the nearby pieces of a long path.
+float mmdCutoutPathDistance(vec3 rest, vec4 start, vec4 end, vec4 plane) {
+    vec3 line = end.xyz - start.xyz;
+    float lineLength2 = dot(line, line);
+    float t = lineLength2 > 1e-12 ? clamp(dot(rest - start.xyz, line) / lineLength2, 0.0, 1.0) : 0.0;
+    vec3 nearest = start.xyz + line * t;
+    vec3 normal = normalize(plane.xyz);
+    vec3 delta = rest - nearest;
+    float depth = dot(delta, normal);
+    if (plane.w > 0.0 && abs(depth) * plane.w >= 1.0) return 1e9;
+    return length(delta - normal * depth);
 }
 
 // True inside the hole; tints the edge band.
 bool mmdCutoutApply(vec3 rest, vec4 center, vec4 shape, vec2 edge, vec4 plane, inout vec3 albedo) {
+    if (center.w < 0.0) {
+        float distanceToPath = mmdCutoutPathDistance(rest, center, shape, plane);
+        float width = shape.w;
+        if (distanceToPath < width) return true;
+        if (edge.y > 0.0 && distanceToPath < width + edge.y) {
+            uint rgb = uint(edge.x);
+            vec3 tint = vec3((rgb >> 16u) & 255u, (rgb >> 8u) & 255u, rgb & 255u) / 255.0;
+            albedo = mix(albedo, tint, 1.0 - smoothstep(width, width + edge.y, distanceToPath));
+        }
+        return false;
+    }
     float cut = center.w;
     if (cut <= 0.0) return false;
     float effectiveD = mmdCutoutEffective(rest, center, shape, edge, plane);
@@ -174,6 +203,9 @@ uint mmdCutoutGridSlot(uvec4 ids, uvec4 more, int s) {
 float mmdCutoutTableDistance(vec3 rest, uint id, out vec4 center) {
     int row = int(id);
     center = texelFetch(mmdCutoutTable, ivec2(0, row), 0);
+    if (center.w < 0.0)
+        return mmdCutoutPathDistance(rest, center, texelFetch(mmdCutoutTable, ivec2(1, row), 0),
+                texelFetch(mmdCutoutTable, ivec2(3, row), 0));
     return mmdCutoutEffective(rest, center, texelFetch(mmdCutoutTable, ivec2(1, row), 0),
             texelFetch(mmdCutoutTable, ivec2(2, row), 0).xy, texelFetch(mmdCutoutTable, ivec2(3, row), 0));
 }
