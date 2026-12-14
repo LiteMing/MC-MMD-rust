@@ -54,7 +54,9 @@ class PmxUnderlayAnalyzerTest {
         for (String pmxName : List.of("宝改-新靈夢.pmx", "宝改ー靈夢.pmx")) {
             assertModel("宝改-靈夢", pmxName, Map.of("着物", false));
         }
-        for (String folder : List.of("博麗霊夢 ver3.00 · 触摸与战损", "博麗霊夢r18·衣装迁移")) {
+        for (var folders : List.of(List.of("博麗霊夢 ver3.00 · 触摸与战损", "博麗霊夢 ver3.00 -整合包版本"),
+                List.of("博麗霊夢r18·衣装迁移", "博麗霊夢r18-私模"))) {
+            String folder = Files.isDirectory(ENTITY_PLAYER_DIR.resolve(folders.get(0))) ? folders.get(0) : folders.get(1);
             Path pmx = firstPmx(folder);
             var materials = summary(pmx).getAsJsonArray("materials");
             for (String name : List.of("外褂", "红外裙", "白内裙", "头饰")) assertMaterial(materials, name, true, pmx);
