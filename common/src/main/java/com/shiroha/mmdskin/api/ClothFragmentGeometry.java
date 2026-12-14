@@ -102,9 +102,8 @@ final class ClothFragmentGeometry {
             readPatches(rows,patches);
             readPatches(fills,detached);
             patches.addAll(detached);
-            if (paths != null && paths.length <= 16) for (double[] row : paths) {
-                var stroke = Stroke.parse(row);
-                if (stroke != null) strokes.add(stroke);
+            if (paths != null && paths.length <= 16) {
+                for (double[] row : paths) Stroke.appendSegments(row, strokes);
             }
         }
 
@@ -113,6 +112,18 @@ final class ClothFragmentGeometry {
             for (double[] row:rows) {
                 var patch=Patch.parse(row);
                 if (patch!=null) target.add(patch);
+            }
+        }
+
+        void addIslands(List<SurfaceCutoutApi.Patch> islands, String model, String material) {
+            for (var p : islands) {
+                if (!p.matches(model, material)) continue;
+                var patch = Patch.parse(new double[]{p.x(), p.y(), p.z(), p.rx(), p.ry(), p.rz(), p.strength(),
+                        p.jagged(), p.seed(), p.nx(), p.ny(), p.nz(), p.thickness()});
+                if (patch != null) {
+                    patches.add(patch);
+                    detached.add(patch);
+                }
             }
         }
 
@@ -188,49 +199,42 @@ final class ClothFragmentGeometry {
     }
 
     /** One source-space cut stroke, sampled as xyz and unit normal xyz pairs. */
-    private record Stroke(Bounds bounds, float[] points, float[] normals, float halfWidth, float halfThickness) {
-        static Stroke parse(double[] row) {
-            if (row == null || row.length < 14 || row.length > 386 || (row.length - 2) % 6 != 0) return null;
-            for (double value : row) if (!Double.isFinite(value) || Math.abs(value) > Integer.MAX_VALUE) return null;
+    // Index segments separately. Subdivision tests each vertex many times, so keep only
+    // segments whose local slab can reach the source triangle and precompute their normals.
+    private record Stroke(Bounds bounds, SurfaceCutoutApi.CutSegment segment) {
+        static void appendSegments(double[] row, List<Stroke> output) {
+            if (row == null || row.length < 14 || row.length > 386 || (row.length - 2) % 6 != 0) return;
+            for (double value : row) if (!Double.isFinite(value) || Math.abs(value) > Integer.MAX_VALUE) return;
             float width = (float) row[0], thickness = (float) row[1];
-            if (!(width > 0 && width <= 0.5f && thickness > 0 && thickness <= 2f)) return null;
+            if (!(width > 0 && width <= 0.5f && thickness > 0 && thickness <= 2f)) return;
             int count = (row.length - 2) / 6;
             float[] points = new float[count * 3], normals = new float[count * 3];
-            float minX = Float.POSITIVE_INFINITY, minY = minX, minZ = minX;
-            float maxX = Float.NEGATIVE_INFINITY, maxY = maxX, maxZ = maxX;
             for (int i = 0; i < count; i++) {
                 int source = 2 + i * 6, at = i * 3;
-                points[at] = (float) row[source]; points[at + 1] = (float) row[source + 1]; points[at + 2] = (float) row[source + 2];
-                normals[at] = (float) row[source + 3]; normals[at + 1] = (float) row[source + 4]; normals[at + 2] = (float) row[source + 5];
-                float normal2 = normals[at] * normals[at] + normals[at + 1] * normals[at + 1] + normals[at + 2] * normals[at + 2];
-                if (normal2 < 1e-8f) return null;
-                float inverse = 1f / (float) Math.sqrt(normal2);
-                normals[at] *= inverse; normals[at + 1] *= inverse; normals[at + 2] *= inverse;
-                minX = Math.min(minX, points[at]); minY = Math.min(minY, points[at + 1]); minZ = Math.min(minZ, points[at + 2]);
-                maxX = Math.max(maxX, points[at]); maxY = Math.max(maxY, points[at + 1]); maxZ = Math.max(maxZ, points[at + 2]);
+                var normal = new Vector3f((float) row[source + 3], (float) row[source + 4], (float) row[source + 5]);
+                if (normal.lengthSquared() < 1e-8f) return;
+                normal.normalize();
+                for (int axis = 0; axis < 3; axis++) {
+                    points[at + axis] = (float) row[source + axis];
+                    normals[at + axis] = normal.get(axis);
+                }
             }
-            float radius = width + thickness;
-            return new Stroke(new Bounds(minX-radius,minY-radius,minZ-radius,maxX+radius,maxY+radius,maxZ+radius),
-                    points,normals,width,thickness);
+            var path = new SurfaceCutoutApi.PathCutout("", "", Set.of(), points, normals, width, thickness, 0, 0);
+            for (int i = 0; i < path.segmentCount(); i++) {
+                var segment = path.segment(i);
+                float rx = width + thickness * Math.abs(segment.nx());
+                float ry = width + thickness * Math.abs(segment.ny());
+                float rz = width + thickness * Math.abs(segment.nz());
+                var bounds = new Bounds(Math.min(segment.ax(), segment.bx()) - rx,
+                        Math.min(segment.ay(), segment.by()) - ry, Math.min(segment.az(), segment.bz()) - rz,
+                        Math.max(segment.ax(), segment.bx()) + rx, Math.max(segment.ay(), segment.by()) + ry,
+                        Math.max(segment.az(), segment.bz()) + rz);
+                output.add(new Stroke(bounds, segment));
+            }
         }
 
         boolean contains(Vector3f point) {
-            for (int i = 0; i + 1 < points.length / 3; i++) {
-                int a = i * 3, b = a + 3;
-                float nx = normals[a] + normals[b], ny = normals[a + 1] + normals[b + 1], nz = normals[a + 2] + normals[b + 2];
-                float normal2 = nx * nx + ny * ny + nz * nz;
-                if (normal2 < 1e-8f) { nx = normals[a]; ny = normals[a + 1]; nz = normals[a + 2]; }
-                else { float inverse = 1f / (float) Math.sqrt(normal2); nx *= inverse; ny *= inverse; nz *= inverse; }
-                float dx = points[b] - points[a], dy = points[b + 1] - points[a + 1], dz = points[b + 2] - points[a + 2];
-                float length2 = dx * dx + dy * dy + dz * dz;
-                float t = length2 > 1e-12f ? Math.max(0,Math.min(1,((point.x-points[a])*dx+(point.y-points[a+1])*dy+(point.z-points[a+2])*dz)/length2)) : 0;
-                float rx = point.x-points[a]-dx*t, ry = point.y-points[a+1]-dy*t, rz = point.z-points[a+2]-dz*t;
-                float depth = rx*nx+ry*ny+rz*nz;
-                if (Math.abs(depth) >= halfThickness) continue;
-                rx -= nx*depth; ry -= ny*depth; rz -= nz*depth;
-                if (rx*rx+ry*ry+rz*rz < halfWidth*halfWidth) return true;
-            }
-            return false;
+            return segment.distance(point.x, point.y, point.z) < segment.halfWidth();
         }
     }
 

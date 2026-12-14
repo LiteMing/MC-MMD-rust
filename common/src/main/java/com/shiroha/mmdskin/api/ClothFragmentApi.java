@@ -47,7 +47,12 @@ public final class ClothFragmentApi {
 
     private ClothFragmentApi() {}
 
-    private record Batch(int[] slots, float cell, Mask before, Mask after, int seed) {}
+    private record Batch(int[] slots, float cell, Mask before, Mask after, int seed, boolean scissors) {
+        boolean lineCut() {
+            return before != null && after != null && !after.all && (scissors ||
+                    after.paths != null && after.paths.length > 0 && !java.util.Arrays.deepEquals(before.paths, after.paths));
+        }
+    }
     private record Mask(boolean all, int[] cells, double[][] patches, double[][] detached, double[][] paths) {
         Mask(boolean all, int[] cells, double[][] patches, double[][] detached) {
             this(all, cells, patches, detached, null);
@@ -130,45 +135,94 @@ public final class ClothFragmentApi {
         float birthLight = LightingHelper.sampleLight(entity,Minecraft.getInstance(),0,true).intensity();
         Batch[] batches = JSON.fromJson(payload, Batch[].class);
         if (batches == null || batches.length > 12) return 0;
+        var islands = SurfaceCutoutIslands.Change.EMPTY;
+        if (java.util.Arrays.stream(batches).anyMatch(batch -> batch != null && batch.lineCut())) {
+            islands = SurfaceCutoutIslands.forEmission(entity, model);
+            if (islands == null) return -1;
+        }
         var api = NativeFunc.GetInst();
-        var mesh = readMesh(api, draw);
-        if (mesh == null) return -1;
+        Mesh mesh = null;
         int emitted = 0;
         var tracking = trackMotion ? new MotionTrack(entity) : null;
-        for (Batch batch : batches) emitted += emitBatch(api, draw, drawMatrix, mesh, motion, start, birthLight, batch, tracking);
+        for (Batch batch : batches) {
+            if (batch == null || batch.slots == null || batch.slots.length < 1 || batch.slots.length > 64 ||
+                    batch.before == null || batch.after == null || batch.before.all) continue;
+            // Two slots describe front/back faces. Longer lists are distinct materials on one garment.
+            boolean scissors = batch.lineCut();
+            var random = new Random(batch.seed);
+            var seen = new java.util.HashSet<Integer>();
+            for (int slot : batch.slots) {
+                if (!seen.add(slot)) continue;
+                var front = draw.model().surfaceMaterial(slot);
+                if (!textured(front)) continue;
+                var range = materialRange(api, draw.handle(), slot);
+                if (range == null) continue;
+                var before = batch.before.mask(batch.cell);
+                var after = batch.after.mask(batch.cell);
+                if (scissors) {
+                    String name = api.GetMaterialName(draw.handle(), slot);
+                    before.addIslands(islands.before(), model, name);
+                    after.addIslands(islands.after(), model, name);
+                    if (!prepareScissors(before, after)) continue;
+                }
+                if (mesh == null) {
+                    mesh = readMesh(api, draw);
+                    if (mesh == null) return -1;
+                }
+                var triangles = cutMesh(mesh, range, before, after);
+                var backing = new ArrayList<ClothFragmentGeometry.Triangle>();
+                Appearance rearStyle = null;
+                if (batch.slots.length == 2 && slot == batch.slots[0] && slot != batch.slots[1]) {
+                    int rearSlot = batch.slots[1];
+                    var rear = draw.model().surfaceMaterial(rearSlot);
+                    var rearRange = textured(rear) ? materialRange(api, draw.handle(), rearSlot) : null;
+                    if (rearRange != null) {
+                        backing.addAll(cutMesh(mesh, rearRange, before, after));
+                        rearStyle = Appearance.from(rear);
+                        seen.add(rearSlot);
+                    }
+                }
+                if (scissors) {
+                    emitted += emitDetached(triangles, backing, Appearance.from(front), rearStyle, drawMatrix,
+                            motion, start, birthLight, random, tracking);
+                } else {
+                    emitted += emitMaterial(triangles, backing, Appearance.from(front), rearStyle, drawMatrix,
+                            motion, start, birthLight, random, after, tracking);
+                }
+            }
+        }
         return emitted;
     }
 
-    private static int emitBatch(NativeFunc api, PlayerBoneRenderFrame.SurfaceDraw draw, Matrix4d transform,
-                                  Mesh mesh, Vec3 motion, double start, float birthLight, Batch batch, MotionTrack tracking) {
-        if (batch == null || batch.slots == null || batch.slots.length < 1 || batch.slots.length > 2 ||
-                batch.before == null || batch.after == null || batch.before.all) return 0;
-        int material = batch.slots[0];
-        var front = draw.model().surfaceMaterial(material);
-        if (front == null || front.tex == 0 || front.diffuseTexturePath().isEmpty()) return 0;
-        long handle = draw.handle();
-        var range = materialRange(api, handle, material);
-        if (range == null) return 0;
-        var before = batch.before.mask(batch.cell);
-        var after = batch.after.mask(batch.cell);
-        var triangles = cutMesh(mesh, range, before, after);
-        boolean pathChanged = !java.util.Arrays.deepEquals(batch.before.paths, batch.after.paths);
+    private static boolean textured(ModelMaterial material) {
+        return material != null && material.tex != 0 && !material.diffuseTexturePath().isEmpty();
+    }
+
+    /** A scissor line has no loose volume. Only newly detached cloth can enter the particle mesh. */
+    static boolean prepareScissors(ClothFragmentGeometry.Mask before, ClothFragmentGeometry.Mask after) {
+        if (after.detached.isEmpty() || before.detached.equals(after.detached)) return false;
+        before.strokes.addAll(after.strokes);
+        before.stage.addAll(after.stage);
+        after.strokes.clear();
+        after.stage.clear();
+        after.patches.clear();
+        after.patches.addAll(after.detached);
+        return true;
+    }
+
+    private static int emitMaterial(List<ClothFragmentGeometry.Triangle> triangles, List<ClothFragmentGeometry.Triangle> backing,
+                                    Appearance frontStyle, Appearance rearStyle, Matrix4d transform, Vec3 motion, double start,
+                                    float birthLight, Random random, ClothFragmentGeometry.Mask after, MotionTrack tracking) {
         var axisX = transform.transformDirection(new Vector3d(1, 0, 0));
         var axisY = transform.transformDirection(new Vector3d(0, 1, 0));
         var axisZ = transform.transformDirection(new Vector3d(0, 0, 1));
         double scale = Math.cbrt(axisX.length() * axisY.length() * axisZ.length());
-        var rear = batch.slots.length == 2 ? draw.model().surfaceMaterial(batch.slots[1]) : null;
-        var rearRange = rear == null || rear.tex == 0 || rear.diffuseTexturePath().isEmpty() ? null
-                : materialRange(api, handle, batch.slots[1]);
-        var backing = rearRange == null ? List.<ClothFragmentGeometry.Triangle>of() : cutMesh(mesh, rearRange, before, after);
-        Appearance frontStyle = Appearance.from(front), rearStyle = rearRange == null ? null : Appearance.from(rear);
         var separated = new ArrayList<ClothFragmentGeometry.Triangle>();
         var separatedBacking = new ArrayList<ClothFragmentGeometry.Triangle>();
         triangles.removeIf(t -> collectDetached(t,after,separated));
-        if (rearRange != null) backing.removeIf(t -> collectDetached(t,after,separatedBacking));
-        var random = new Random(batch.seed);
+        backing.removeIf(t -> collectDetached(t,after,separatedBacking));
         return emitPieces(triangles,backing,frontStyle,rearStyle,transform,motion,start,birthLight,random,scale,
-                        after.all,pathChanged,tracking)
+                        after.all,tracking)
                 + emitDetached(separated,separatedBacking,frontStyle,rearStyle,transform,motion,start,birthLight,random,tracking);
     }
 
@@ -179,10 +233,10 @@ public final class ClothFragmentApi {
 
     private static int emitPieces(List<ClothFragmentGeometry.Triangle> triangles, List<ClothFragmentGeometry.Triangle> backing,
                                   Appearance frontStyle, Appearance rearStyle, Matrix4d transform, Vec3 motion, double start, float birthLight,
-                                  Random random, double scale, boolean complete, boolean pathChanged, MotionTrack tracking) {
+                                  Random random, double scale, boolean complete, MotionTrack tracking) {
         double area = 0;
         for (var triangle : triangles) area += triangle.area();
-        int count = capFragments(area * Math.pow(scale / REFERENCE_SCALE, 2), complete, triangles.size(), pathChanged);
+        int count = capFragments(area * Math.pow(scale / REFERENCE_SCALE, 2), complete, triangles.size());
         if (count == 0) return 0;
         var centers = pickCenters(triangles, count, area, random);
         var pieces = group(triangles, centers);
@@ -195,6 +249,7 @@ public final class ClothFragmentApi {
                                     float birthLight, Random random, MotionTrack tracking) {
         if (triangles.isEmpty() && backing.isEmpty()) return 0;
         var pieces = ClothFragmentGeometry.components(triangles.isEmpty() ? backing : triangles);
+        if (pieces.isEmpty()) return 0;
         if (triangles.isEmpty()) return spawn(pieces,null,rearStyle,null,transform,motion,start,birthLight,random,false,tracking);
         var centers = pieces.stream().map(piece -> piece.get(0).center()).toList();
         var backs = backing.isEmpty() ? null : group(backing, centers);
@@ -241,13 +296,7 @@ public final class ClothFragmentApi {
 
 
     static int capFragments(double area, boolean complete, int available) {
-        return capFragments(area, complete, available, false);
-    }
-
-    static int capFragments(double area, boolean complete, int available, boolean pathChanged) {
-        // A scissor leaves a narrow strip of removed fabric. Keep one visible shard for a valid short cut even when
-        // its area is below the round-hole debris threshold, which would otherwise discard every scissor fragment.
-        if (!Double.isFinite(area) || area < (pathChanged ? 0.01 : 0.15)) return 0;
+        if (!Double.isFinite(area) || area < 0.15) return 0;
         return Math.min(available, Math.min(complete ? 32 : 8, Math.max(1, (int) Math.round(Math.sqrt(area) * (complete ? 2 : 1.5)))));
     }
 

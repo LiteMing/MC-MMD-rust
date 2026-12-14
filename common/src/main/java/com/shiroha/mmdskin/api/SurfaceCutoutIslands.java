@@ -54,6 +54,7 @@ public final class SurfaceCutoutIslands {
      */
     private static final class State {
         List<SurfaceCutoutApi.Patch> source = null, combined = List.of(), derived = List.of();
+        List<SurfaceCutoutApi.Patch> previous = List.of();
         List<SurfaceCutoutApi.Patch> pending = null, staleFor = null, stale = List.of();
         List<SurfaceCutoutApi.PathCutout> sourcePaths = null, pendingPaths = null, stalePathsFor = null;
     }
@@ -107,6 +108,28 @@ public final class SurfaceCutoutIslands {
             }
             return state.stale;
         }
+    }
+
+    record Change(List<SurfaceCutoutApi.Patch> before, List<SurfaceCutoutApi.Patch> after) {
+        static final Change EMPTY = new Change(List.of(), List.of());
+    }
+
+    /** A scissors event must see the same mesh islands as the shader. Null requests a later world draw. */
+    static Change forEmission(LivingEntity entity, String model) {
+        var paths = SurfaceCutoutApi.paths(entity);
+        if (!CLOTHS.containsKey(model) || paths.isEmpty()) return Change.EMPTY;
+        var base = SurfaceCutoutApi.patches(entity);
+        withIslands(entity, base, paths);
+        var state = STATES.get(entity);
+        if (state == null) return Change.EMPTY;
+        synchronized (state) {
+            if (state.source != base || state.sourcePaths != paths) return null;
+            return new Change(state.previous, state.derived);
+        }
+    }
+
+    static void clear(Entity entity) {
+        STATES.remove(entity);
     }
 
     private static List<SurfaceCutoutApi.Patch> join(List<SurfaceCutoutApi.Patch> base, List<SurfaceCutoutApi.Patch> derived) {
@@ -168,6 +191,7 @@ public final class SurfaceCutoutIslands {
             if (state.pending != base || state.pendingPaths != paths) return;
             state.pending = null;
             state.pendingPaths = null;
+            if (state.sourcePaths != paths) state.previous = state.derived;
             state.derived = derived;
             state.source = base;
             state.sourcePaths = paths;

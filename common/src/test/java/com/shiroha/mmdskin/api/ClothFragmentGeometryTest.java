@@ -7,6 +7,7 @@ import org.joml.Vector3f;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class ClothFragmentGeometryTest {
@@ -77,16 +78,31 @@ class ClothFragmentGeometryTest {
         assertTrue(triangles.stream().mapToDouble(ClothFragmentGeometry.Triangle::area).sum() < 4);
     }
 
-    @Test void aNarrowScissorCutStillProducesOneFallingShard() {
-        double[] stroke = {0.01,0.2,
-                -1,0,0, 0,0,1,
-                 1,0,0, 0,0,1};
-        var triangles = cut(0, INTACT, new ClothFragmentGeometry.Mask(false,0,null,null,null,new double[][]{stroke}));
-        double removedArea = triangles.stream().mapToDouble(ClothFragmentGeometry.Triangle::area).sum();
+    @Test void slopedHairlineIsContinuousAcrossDepthOffsets() {
+        double[][] path = {{0.003,0.18, 0,0,0, 0,0,1, 1,0,0.25, 0,0,1}};
+        var mask = new ClothFragmentGeometry.Mask(false,0,null,null,null,path);
+        assertTrue(mask.containsStroke(new Vector3f(.5f,0,.25f)));
+        assertFalse(mask.containsStroke(new Vector3f(.5f,.004f,.25f)));
+        assertFalse(mask.containsStroke(new Vector3f(.5f,0,.35f)));
+    }
 
-        assertTrue(removedArea > 0 && removedArea < 0.15, "the narrow line removes real mesh area");
-        assertEquals(1, ClothFragmentApi.capFragments(removedArea, false, triangles.size(), true));
-        assertEquals(0, ClothFragmentApi.capFragments(removedArea, false, triangles.size()));
+    @Test void scissorsEmitOnlyNewlyDetachedComponents() {
+        double[][] stroke = {{0.024,0.18, -1,0,0, 0,0,1, 1,0,0, 0,0,1}};
+        var before = new ClothFragmentGeometry.Mask(false,0,null,null);
+        var after = new ClothFragmentGeometry.Mask(false,0,null,null,null,stroke);
+        assertFalse(ClothFragmentApi.prepareScissors(before,after));
+        var patch = new SurfaceCutoutApi.Patch("m","island",java.util.Set.of("cloth"),
+                0,-0.4f,0,0.6f,0.45f,0.2f,1,0,0,0,1);
+        after.addIslands(List.of(patch), "m", "cloth");
+        assertTrue(ClothFragmentApi.prepareScissors(before,after));
+        var pieces = ClothFragmentGeometry.components(cut(0,before,after));
+        assertEquals(1,pieces.size());
+        assertTrue(pieces.get(0).stream().mapToDouble(ClothFragmentGeometry.Triangle::area).sum() > 0.7);
+        assertTrue(pieces.get(0).stream().noneMatch(t -> before.containsStroke(t.center())));
+        assertTrue(cut(0.4f,before,after).isEmpty());
+        before.addIslands(List.of(patch), "m", "cloth");
+        assertFalse(ClothFragmentApi.prepareScissors(before,after));
+        assertTrue(cut(0,before,after).isEmpty());
     }
 
     @Test void lateKnockbackRedirectsFlightWithoutChangingBirthOrJumping() {

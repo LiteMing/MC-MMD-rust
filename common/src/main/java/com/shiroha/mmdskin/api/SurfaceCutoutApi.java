@@ -227,30 +227,33 @@ public final class SurfaceCutoutApi {
 
         /** Distance to the cut centerline within its local surface slab, or positive infinity beyond the slab. */
         public float distance(float x, float y, float z) {
-            float dx = bx - ax, dy = by - ay, dz = bz - az;
-            float lengthSquared = dx * dx + dy * dy + dz * dz;
-            float t = lengthSquared > 1e-12f
-                    ? Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy + (z - az) * dz) / lengthSquared)) : 0;
-            float rx = x - (ax + dx * t), ry = y - (ay + dy * t), rz = z - (az + dz * t);
-            float depth = rx * nx + ry * ny + rz * nz;
-            if (halfThickness > 0 && Math.abs(depth) >= halfThickness) return Float.POSITIVE_INFINITY;
-            rx -= nx * depth; ry -= ny * depth; rz -= nz * depth;
-            return (float) Math.sqrt(rx * rx + ry * ry + rz * rz);
+            return distance(x, y, z, halfThickness);
         }
 
         /** Centerline distance without the slab test, used to rank path rows that share a grid cell. */
         public float distanceToCenterline(float x, float y, float z) {
-            float dx = bx - ax, dy = by - ay, dz = bz - az;
-            float lengthSquared = dx * dx + dy * dy + dz * dz;
-            float t = lengthSquared > 1e-12f
-                    ? Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy + (z - az) * dz) / lengthSquared)) : 0;
-            float qx = ax + dx * t, qy = ay + dy * t, qz = az + dz * t;
-            float rx = x - qx, ry = y - qy, rz = z - qz;
-            float depth = rx * nx + ry * ny + rz * nz;
-            rx -= nx * depth; ry -= ny * depth; rz -= nz * depth;
-            return (float) Math.sqrt(rx * rx + ry * ry + rz * rz);
+            return distance(x, y, z, 0);
         }
 
+        private float distance(float x, float y, float z, float thickness) {
+            return pathDistance(x - ax, y - ay, z - az, bx - ax, by - ay, bz - az, nx, ny, nz, thickness);
+        }
+    }
+
+    // Project first, then find the closest point. A 3D nearest point shifts along a sloped
+    // segment when the cloth sits above the sampled centerline, breaking hairline cuts.
+    static float pathDistance(float rx, float ry, float rz, float dx, float dy, float dz,
+                              float nx, float ny, float nz, float thickness) {
+        float rise = dx * nx + dy * ny + dz * nz;
+        float depth = rx * nx + ry * ny + rz * nz;
+        dx -= rise * nx; dy -= rise * ny; dz -= rise * nz;
+        rx -= depth * nx; ry -= depth * ny; rz -= depth * nz;
+        float lengthSquared = dx * dx + dy * dy + dz * dz;
+        float t = lengthSquared > 1e-12f
+                ? Math.max(0, Math.min(1, (rx * dx + ry * dy + rz * dz) / lengthSquared)) : 0;
+        if (thickness > 0 && Math.abs(depth - t * rise) >= thickness) return Float.POSITIVE_INFINITY;
+        rx -= t * dx; ry -= t * dy; rz -= t * dz;
+        return (float) Math.sqrt(rx * rx + ry * ry + rz * rz);
     }
 
     public static boolean put(Entity entity, String model, String key, String material,
@@ -370,6 +373,7 @@ public final class SurfaceCutoutApi {
 
     public static void clearModel(Entity entity, String model) {
         if (entity == null) return;
+        SurfaceCutoutIslands.clear(entity);
         synchronized (PATCHES) {
             var next = PATCHES.getOrDefault(entity, List.of()).stream().filter(p -> !p.model().equals(model)).toList();
             if (next.isEmpty()) PATCHES.remove(entity);

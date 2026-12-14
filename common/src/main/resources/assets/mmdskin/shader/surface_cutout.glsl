@@ -90,15 +90,17 @@ float mmdCutoutDistance(vec3 rest, int i) {
 // A segment row stores the centerline endpoints, half-width and a local normal slab. Segments are indexed separately
 // in the same rest-space grid as ellipsoids, so a fragment checks only the nearby pieces of a long path.
 float mmdCutoutPathDistance(vec3 rest, vec4 start, vec4 end, vec4 plane) {
-    vec3 line = end.xyz - start.xyz;
-    float lineLength2 = dot(line, line);
-    float t = lineLength2 > 1e-12 ? clamp(dot(rest - start.xyz, line) / lineLength2, 0.0, 1.0) : 0.0;
-    vec3 nearest = start.xyz + line * t;
     vec3 normal = normalize(plane.xyz);
-    vec3 delta = rest - nearest;
-    float depth = dot(delta, normal);
-    if (plane.w > 0.0 && abs(depth) * plane.w >= 1.0) return 1e9;
-    return length(delta - normal * depth);
+    vec3 line = end.xyz - start.xyz;
+    vec3 offset = rest - start.xyz;
+    float rise = dot(line, normal);
+    float depth = dot(offset, normal);
+    line -= normal * rise;
+    offset -= normal * depth;
+    float lineLength2 = dot(line, line);
+    float t = lineLength2 > 1e-12 ? clamp(dot(offset, line) / lineLength2, 0.0, 1.0) : 0.0;
+    if (plane.w > 0.0 && abs(depth - t * rise) * plane.w >= 1.0) return 1e9;
+    return length(offset - line * t);
 }
 
 // True inside the hole; tints the edge band.
