@@ -1,6 +1,7 @@
 package com.shiroha.mmdskin.ui.selector;
 
 import com.mojang.blaze3d.vertex.PoseStack;
+import com.shiroha.mmdskin.api.PinchOverlayClientApi;
 import com.shiroha.mmdskin.NativeFunc;
 import com.shiroha.mmdskin.entity.ModelEntityTarget;
 import com.shiroha.mmdskin.render.shader.ModelPartPicker;
@@ -81,6 +82,7 @@ final class BodyPinchGesture {
     private Vec3 activeRestPos;
     private Vec3 activeOriginModel;
     private boolean eventBegun;
+    private boolean pinchReactionPublished;
     private float lastReportedSqueeze = -1f;
     private float lastReportedTwist = -1f;
     private int lastReportedTick = Integer.MIN_VALUE;
@@ -429,6 +431,10 @@ final class BodyPinchGesture {
                     BLUSH_RED_RGB, twistOpacity, 0.85, 43, restN, null, null, 0, null, null, 0, 0));
         }
         SurfaceCanvasClient.setPinchPreview(activeTargetId, activeModelName, decals);
+        if (!pinchReactionPublished) {
+            pinchReactionPublished = true;
+            PinchOverlayClientApi.publish(activeTargetId, activeModelName, activeMaterial, liveMark);
+        }
     }
 
     private boolean sampleRestFrame() {
@@ -556,6 +562,7 @@ final class BodyPinchGesture {
         permissionDeadlineMs = 0L;
         nativeStarted = false;
         eventBegun = false;
+        pinchReactionPublished = false;
         activeHandle = 0;
         activeTargetId = null;
         activeTargetName = "";
