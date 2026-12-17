@@ -54,8 +54,12 @@ public final class BodyInteractionScreen extends CursorOnlyScreen implements Mod
     static final float DEFAULT_TOUCH_SPHERE_RADIUS = 0.04f;
     static final float MIN_TOUCH_SPHERE_RADIUS = 0.015f;
     static final float MAX_TOUCH_SPHERE_RADIUS = 0.40f;
+    static final float DEFAULT_CLOTH_GRAB_RADIUS = 0.45f;
+    static final float MIN_CLOTH_GRAB_RADIUS = 0.10f;
+    static final float MAX_CLOTH_GRAB_RADIUS = 0.85f;
     private static final long TOUCH_RADIUS_HINT_MS = 1200L;
     private static float touchSphereRadius = DEFAULT_TOUCH_SPHERE_RADIUS;
+    private static float clothGrabRadius = DEFAULT_CLOTH_GRAB_RADIUS;
     public static final KeyMapping OPEN = new KeyMapping("key.mmdskin.body_interaction",
             InputConstants.Type.MOUSE, org.lwjgl.glfw.GLFW.GLFW_MOUSE_BUTTON_MIDDLE, "key.categories.mmdskin");
     private static final HotkeyPress HOTKEY = new HotkeyPress();
@@ -90,6 +94,7 @@ public final class BodyInteractionScreen extends CursorOnlyScreen implements Mod
     private final ClientLevel level;
     private final SkinEditorCamera camera;
     private final MorphDragGesture morph = new MorphDragGesture(this);
+    private final BodyPinchGesture pinch = new BodyPinchGesture(this);
     private final ClientPullGuides pullGuides = new ClientPullGuides(this);
     private final ContactAttempt attempt = new ContactAttempt();
     private final float[] matrix = new float[16];
@@ -117,6 +122,7 @@ public final class BodyInteractionScreen extends CursorOnlyScreen implements Mod
     private boolean watchAllowed;
     private boolean externalHold;
     private long touchRadiusHintUntil;
+    private long clothRadiusHintUntil;
 
     public record GrabHit(int bone, int material, Vec3 point, Vec3 local) {}
 
@@ -189,7 +195,7 @@ public final class BodyInteractionScreen extends CursorOnlyScreen implements Mod
     }
 
     private boolean requestSurface(double x, double y, boolean external, SurfaceCallback callback) {
-        if (minecraft.screen != this || cursorOnly() || (!external && (start != null || morph.active()))) return false;
+        if (minecraft.screen != this || cursorOnly() || (!external && (start != null || morph.active() || pinch.active()))) return false;
         Consumer<ModelPartPicker.Hit> resolve = hit -> {
             if (minecraft.screen == this && minecraft.player != null && minecraft.level == level
                     && hit != null && hit.surface() != null && hit.position() != null) {
@@ -308,6 +314,7 @@ public final class BodyInteractionScreen extends CursorOnlyScreen implements Mod
                 && minecraft.player.tickCount >= decisionTimeout) cancelGesture();
         if (contact != null) allowsDeformation(contact.npc());
         morph.retryPermission();
+        pinch.tick();
         if (sliding() && !released) {
             double x = (1 + cursor.x) * width * 0.5;
             double y = (1 - cursor.y) * height * 0.5;
@@ -328,7 +335,7 @@ public final class BodyInteractionScreen extends CursorOnlyScreen implements Mod
      * modifiers belong to that tool. Call every tick while holding; a new screen starts released.
      */
     public void setExternalHold(boolean hold) {
-        if (hold && !externalHold && (start != null || morph.active())) cancelGesture();
+        if (hold && !externalHold && (start != null || morph.active() || pinch.active())) cancelGesture();
         externalHold = hold;
     }
     public boolean externalHold() { return externalHold; }
@@ -437,13 +444,69 @@ public final class BodyInteractionScreen extends CursorOnlyScreen implements Mod
 
     static float adjustTouchSphereRadius(double delta) {
         if (!Double.isFinite(delta) || delta == 0.0) return touchSphereRadius;
-        double scaled = touchSphereRadius * Math.pow(1.15, delta);
+        double scaled = touchSphereRadius * Math.pow(1.15, -delta);
         touchSphereRadius = (float) Math.max(MIN_TOUCH_SPHERE_RADIUS, Math.min(MAX_TOUCH_SPHERE_RADIUS, scaled));
         return touchSphereRadius;
     }
 
     static void setTouchSphereRadiusForTest(float radius) {
         touchSphereRadius = Math.max(MIN_TOUCH_SPHERE_RADIUS, Math.min(MAX_TOUCH_SPHERE_RADIUS, radius));
+    }
+
+    public float clothGrabRadius() { return clothGrabRadius; }
+
+    static float adjustClothGrabRadius(double delta) {
+        if (!Double.isFinite(delta) || delta == 0.0) return clothGrabRadius;
+        double scaled = clothGrabRadius * Math.pow(1.15, -delta);
+        clothGrabRadius = (float) Math.max(MIN_CLOTH_GRAB_RADIUS, Math.min(MAX_CLOTH_GRAB_RADIUS, scaled));
+        return clothGrabRadius;
+    }
+
+    static void setClothGrabRadiusForTest(float radius) {
+        clothGrabRadius = Math.max(MIN_CLOTH_GRAB_RADIUS, Math.min(MAX_CLOTH_GRAB_RADIUS, radius));
+    }
+
+    private boolean isTabDown() {
+        return minecraft != null && minecraft.isWindowActive()
+                && InputConstants.isKeyDown(minecraft.getWindow().getWindow(), org.lwjgl.glfw.GLFW.GLFW_KEY_TAB);
+    }
+
+    @Override
+    public boolean keyPressed(int key, int scanCode, int modifiers) {
+        if (key == org.lwjgl.glfw.GLFW.GLFW_KEY_TAB) return true;
+        return super.keyPressed(key, scanCode, modifiers);
+    }
+
+    ModelEntityTarget resolveReachableActor(long modelHandle) {
+        if (minecraft.player == null || minecraft.level != level) return null;
+        ModelEntityTarget actor = nearby.get(modelHandle);
+        if (actor == null || !canReach(minecraft, actor)) return null;
+        return actor;
+    }
+
+    int resolveContactBone(ModelPartPicker.Hit hit) {
+        return contactBone(hit);
+    }
+
+    boolean admitPinchTarget(long modelHandle, UUID targetId) {
+        ModelEntityTarget actor = resolveReachableActor(modelHandle);
+        if (actor == null || !actor.uuid().equals(targetId)) return false;
+        if (modelHandle != handle || !sameActor(actor, selection)) {
+            handle = modelHandle;
+            selection = actor;
+            lastDraw = minecraft.player.tickCount;
+        }
+        watchTarget(actor);
+        return allowsDeformation(targetId);
+    }
+
+    boolean awaitingPinchWatch(UUID targetId) {
+        return watch != null && targetId != null && targetId.equals(watch.target()) && !watchAllowed;
+    }
+
+    public void drawWorldOverlay(net.minecraft.client.Camera camera, Matrix4f view, Map<Long, org.joml.Matrix4d> worldFromModels) {
+        if (cursorOnly()) return;
+        pinch.drawWorldOverlay(camera, view, worldFromModels);
     }
 
     @Override public boolean isClayMode() { return pulling; }
@@ -551,8 +614,14 @@ public final class BodyInteractionScreen extends CursorOnlyScreen implements Mod
     @Override public boolean mouseClicked(double x, double y, int button) {
         if (button != 0) return super.mouseClicked(x,y,button);
         if (externalHold) return true;
+        if (!isTabDown() && hasAltDown()) {
+            cancelNonPinchGestures();
+            attempt.begin();
+            pinch.press(x, y);
+            return true;
+        }
         cancelGesture();
-        if (hasAltDown()) {
+        if (isTabDown()) {
             attempt.begin();
             morph.press(0, null, x, y, null);
         } else if (hasShiftDown() || hasControlDown()) {
@@ -568,11 +637,13 @@ public final class BodyInteractionScreen extends CursorOnlyScreen implements Mod
         if (button == 1) camera.orbit(dx,dy);
         else if (button == 2) camera.pan(dx,dy,height);
         else if (button == 0 && morph.active()) morph.move(x,y);
+        else if (button == 0 && pinch.active()) pinch.drag(y);
         else if (button == 0 && start != null) cursor = ndc(x,y);
         return true;
     }
     @Override public boolean mouseReleased(double x, double y, int button) {
         if (button == 0 && morph.active()) morph.release(x,y);
+        else if (button == 0 && pinch.active()) pinch.release();
         else if (button == 0 && start != null) {
             if (pulling && !manipulationAdmitted || contact == null && selection != null && (!watchAllowed
                     || selection.uuid().equals(checkedTarget) && !targetAllowed)) {
@@ -592,6 +663,12 @@ public final class BodyInteractionScreen extends CursorOnlyScreen implements Mod
             touchRadiusHintUntil = Util.getMillis() + TOUCH_RADIUS_HINT_MS;
             return true;
         }
+        if (pulling && !released) {
+            adjustClothGrabRadius(delta);
+            clothRadiusHintUntil = Util.getMillis() + TOUCH_RADIUS_HINT_MS;
+            return true;
+        }
+        if (pinch.scroll(delta, showAltPinchHover())) return true;
         if (!morph.scroll(delta)) camera.zoom(delta);
         return true;
     }
@@ -601,18 +678,29 @@ public final class BodyInteractionScreen extends CursorOnlyScreen implements Mod
         if (released && !processedRelease) finishPhysicalGesture(false);
         processedRelease = false;
         if (!cursorOnly() && pullFeedback != null) drawPullOutline();
-        boolean showMorphs = !cursorOnly() && !externalHold && minecraft.isWindowActive() && hasAltDown() && start == null;
+        boolean tabDown = isTabDown();
+        boolean showMorphs = !cursorOnly() && !externalHold && minecraft.isWindowActive()
+                && tabDown && !hasAltDown() && start == null && !pinch.active();
         boolean showPulls = showPullGuides();
+        boolean showPinchHover = showAltPinchHover();
         if (showMorphs || showPulls || morph.active() || pulling) pullGuides.updatePolicies(nearby);
-        morph.drawGuides(gui, font, showMorphs, 0, x, y, (left, top) -> top >= 32);
+        morph.drawGuides(gui, font, showMorphs, 0, x, y, (left, top) -> top >= 32, tabDown);
         pullGuides.draw(gui, font, showPulls, x, y);
+        pinch.updateHover(showPinchHover, x, y);
         if (cursorOnly()) return;
         if (selection != null) gui.drawString(font, selection.displayName(), 10, 10, 0xffffff);
         else gui.drawString(font, Component.translatable("key.mmdskin.body_interaction"), 10, 10, 0xffffff);
         if (contact != null && (contact.attempt() == 0 || manipulationAdmitted)) {
             gui.drawString(font, Component.literal(String.join("  ", material, bone, contact.morph()).strip()), 10, 22, 0xffffff);
         }
-        if (sliding() || Util.getMillis() < touchRadiusHintUntil) {
+        long now = Util.getMillis();
+        if (pinch.active() || pinch.hovering()) {
+            pinch.drawHud(gui, font, false);
+        } else if (pulling || now < clothRadiusHintUntil) {
+            String radiusText = Component.translatable("gui.mmdskin.clay.patch_radius").getString()
+                    + "  " + (Math.round(clothGrabRadius * 1000f) / 10f) + " cm";
+            gui.drawString(font, radiusText, 10, 34, 0x9bdeff);
+        } else if (sliding() || now < touchRadiusHintUntil) {
             String radiusText = Component.translatable("gui.mmdskin.clay.sphere_radius").getString()
                     + "  " + (Math.round(touchSphereRadius * 1000f) / 10f) + " cm";
             gui.drawString(font, radiusText, 10, 34, 0x9bdeff);
@@ -621,8 +709,13 @@ public final class BodyInteractionScreen extends CursorOnlyScreen implements Mod
     }
 
     private boolean showPullGuides() {
-        return !cursorOnly() && !externalHold && minecraft.isWindowActive() && hasControlDown() && !hasAltDown()
-                && start == null && !morph.active();
+        return !cursorOnly() && !externalHold && minecraft.isWindowActive() && hasControlDown()
+                && !hasAltDown() && !isTabDown() && start == null && !morph.active() && !pinch.active();
+    }
+
+    private boolean showAltPinchHover() {
+        return !cursorOnly() && !externalHold && minecraft.isWindowActive() && hasAltDown() && !isTabDown()
+                && !hasControlDown() && start == null && !morph.active() && !pinch.active();
     }
 
     public boolean requestsPullGuides(long model) {
@@ -908,6 +1001,11 @@ public final class BodyInteractionScreen extends CursorOnlyScreen implements Mod
         lostGrab();
     }
     private void cancelGesture() {
+        pinch.cancel(false);
+        cancelNonPinchGestures();
+    }
+
+    private void cancelNonPinchGestures() {
         pullGuides.stop();
         morph.cancel();
         ModelPartPicker.cancel(this);

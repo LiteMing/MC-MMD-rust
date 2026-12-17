@@ -69,6 +69,7 @@ pub(crate) struct BreastGrab {
     pub bone: usize,
     pub contact_local: Vec3,
     pub target_model: Vec3,
+    pub twist_rad: f32,
 }
 
 /// 轻量级程序化乳摇控制器
@@ -406,7 +407,8 @@ impl BreastPhysics {
                     .get_global_transform(chain.anchor_bone)
                     .inverse()
                     .transform_vector3(displacement);
-                (local * 110.0).clamp_length_max(220.0)
+                let twist_drive = Vec3::new(grab.twist_rad * 45.0, grab.twist_rad.abs() * 18.0, 0.0);
+                (local * 110.0 + twist_drive).clamp_length_max(220.0)
             });
             let anchor_world = model_transform * bones.get_global_transform(chain.anchor_bone);
             let (_, world_rot, world_pos) = anchor_world.to_scale_rotation_translation();

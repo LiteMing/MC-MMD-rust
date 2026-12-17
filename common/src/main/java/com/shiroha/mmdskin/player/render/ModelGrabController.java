@@ -445,10 +445,13 @@ public final class ModelGrabController {
                 }
                 Vec3 contact = clayDrag.grab.contact();
                 Vec3 hitModel = clayDrag.grab.modelPoint();
+                double scale = modelFromWorld.transformDirection(new Vector3d(1.0, 0.0, 0.0)).length();
+                float clothRadiusModel = (float) (body.clothGrabRadius() * (Double.isFinite(scale) && scale > 1e-4 ? scale : 11.11));
                 nativeFunc.SetBodyInteractionGrab(candidate.handle(), candidate.bone(),
                         (float) modelDelta.x, (float) modelDelta.y, (float) modelDelta.z,
                         (float) hitModel.x, (float) hitModel.y, (float) hitModel.z,
-                        (float) contact.x, (float) contact.y, (float) contact.z);
+                        (float) contact.x, (float) contact.y, (float) contact.z,
+                        clothRadiusModel);
                 held = candidate;
                 return;
             }

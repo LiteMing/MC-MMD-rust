@@ -1,0 +1,484 @@
+package com.shiroha.mmdskin.ui.selector;
+
+import com.mojang.blaze3d.vertex.PoseStack;
+import com.shiroha.mmdskin.NativeFunc;
+import com.shiroha.mmdskin.entity.ModelEntityTarget;
+import com.shiroha.mmdskin.render.shader.ModelPartPicker;
+import com.shiroha.mmdskin.render.shader.SurfaceCanvasClient;
+import java.util.Map;
+import java.util.UUID;
+import java.util.regex.Pattern;
+import net.minecraft.Util;
+import net.minecraft.client.Camera;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.Font;
+import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.renderer.RenderType;
+import net.minecraft.util.Mth;
+import net.minecraft.world.phys.Vec3;
+import org.joml.Matrix3f;
+import org.joml.Matrix4d;
+import org.joml.Matrix4f;
+import org.joml.Vector3d;
+import org.joml.Vector3f;
+
+/**
+ * Alt-dedicated two-finger pinch & twist interaction for BodyInteractionScreen.
+ * Hovering with Alt previews the two-finger span on the visible mesh; scrolling rotates the fingers;
+ * holding Alt + left drag pulls downward to tighten, scrolls to twist, and leaves transient red marks on skin.
+ */
+final class BodyPinchGesture {
+    static final float MAX_SPAN_METERS = 0.05f;
+    static final float MIN_FLAT_SPAN_METERS = 0.005f;
+    private static final float SQUEEZE_DRAG_PIXELS = 110.0f;
+    private static final float MAX_TWIST_RAD = (float) Math.toRadians(30.0);
+    private static final float ROTATE_STEP_RAD = (float) Math.toRadians(15.0);
+    private static final float TWIST_STEP_RAD = (float) Math.toRadians(5.0);
+    private static final long HOVER_MOVE_MS = 35L;
+    private static final long HOVER_IDLE_MS = 90L;
+    private static final float RED_MARK_SQUEEZE_THRESHOLD = 0.85f;
+    private static final long RED_MARK_HOLD_MS = 650L;
+    private static final long RED_MARK_REPEAT_MS = 700L;
+
+    private static final Pattern SKIN_ALLOW = Pattern.compile(
+            "(?i)(肌|身体|素体|顔|頬|耳|手|指|^体$|^首$|^脚$|skin|body|face|cheek|hand|finger|\\bear\\b)");
+    private static final Pattern SKIN_DENY = Pattern.compile(
+            "(?i)(目|眉|口|歯|舌|涙|汗|照れ|青ざめ|髪|衣|服|靴|絆創膏|ニプレス|eye|brow|mouth|tooth|teeth|tongue|blush|tear|sweat|hair|cloth|dress|shirt|skirt|shoe|sock|ribbon|hat)");
+
+    private final BodyInteractionScreen owner;
+    private final float[] pinchUniforms = new float[16];
+    private final float[] boneMatrix = new float[16];
+
+    private long hoverGeneration;
+    private long nextHoverAt;
+    private int lastHoverX = Integer.MIN_VALUE, lastHoverY = Integer.MIN_VALUE;
+    private Hover hover;
+
+    private float angleRad;
+    private boolean active;
+    private boolean pendingClick;
+    private boolean awaitingPermission;
+    private long permissionDeadlineMs;
+    private boolean nativeStarted;
+    private double pressY;
+    private long activeHandle;
+    private UUID activeTargetId;
+    private String activeModelName = "";
+    private String activeMaterial = "";
+    private int activeBone = -1;
+    private Vec3 activeRestPos;
+    private float activePmxPerMeter = 11.11f;
+    private float activeMaxSpanMeters = MAX_SPAN_METERS;
+    private float activeMinSpanMeters = MIN_FLAT_SPAN_METERS;
+    private float squeeze;
+    private float twistRad;
+    private long tightSinceMs = -1L;
+    private long lastMarkAtMs = -1L;
+    private Vec3 pendingWorldNormal;
+    private Vec3 pendingModelPos;
+    private Vector3f anchorCenterLocal;
+    private Vector3f anchorNormalLocal;
+    private Vector3f anchorAxisLocal;
+
+    private record Hover(long handle, UUID entityId, String modelName, String material, int bone,
+                         Vec3 worldPos, Vec3 modelPos, Vec3 restPos, Vec3 worldNormal) {}
+
+    BodyPinchGesture(BodyInteractionScreen owner) {
+        this.owner = owner;
+    }
+
+    boolean active() {
+        return active;
+    }
+
+    boolean hovering() {
+        return !active && hover != null;
+    }
+
+    static boolean isSkinMaterial(String materialName) {
+        if (materialName == null || materialName.isBlank()) return false;
+        return SKIN_ALLOW.matcher(materialName).find() && !SKIN_DENY.matcher(materialName).find();
+    }
+
+    void updateHover(boolean enabled, int mouseX, int mouseY) {
+        if (!enabled || active) {
+            if (!enabled) clearHover();
+            return;
+        }
+        long now = Util.getMillis();
+        boolean moved = Math.abs(mouseX - lastHoverX) > 2 || Math.abs(mouseY - lastHoverY) > 2;
+        if (now < nextHoverAt && !moved) return;
+        if (moved && now < nextHoverAt - (HOVER_IDLE_MS - HOVER_MOVE_MS)) return;
+
+        long generation = hoverGeneration;
+        if (ModelPartPicker.requestPullHover(owner, mouseX, mouseY, hit -> {
+            if (generation != hoverGeneration || active) return;
+            hover = resolveHover(hit);
+        })) {
+            lastHoverX = mouseX;
+            lastHoverY = mouseY;
+            nextHoverAt = now + (moved ? HOVER_MOVE_MS : HOVER_IDLE_MS);
+        }
+    }
+
+    private Hover resolveHover(ModelPartPicker.Hit hit) {
+        if (hit == null || hit.surface() == null || hit.position() == null) return null;
+        long handle = hit.surface().model();
+        ModelEntityTarget actor = owner.resolveReachableActor(handle);
+        if (actor == null) return null;
+        var nf = NativeFunc.GetInst();
+        int bone = owner.resolveContactBone(hit);
+        if (bone < 0) return null;
+        String material = nf.GetMaterialName(handle, hit.material());
+        if (material == null) material = "";
+        Vec3 worldNormal = hit.normal();
+        if (worldNormal == null || worldNormal.lengthSqr() < 1e-6) {
+            var cam = Minecraft.getInstance().gameRenderer.getMainCamera();
+            worldNormal = cam.getPosition().subtract(hit.position()).normalize();
+        } else {
+            worldNormal = worldNormal.normalize();
+        }
+        return new Hover(handle, actor.uuid(), actor.modelName(), material, bone,
+                hit.position(), new Vec3(hit.surface().modelPosition()), hit.restPosition(), worldNormal);
+    }
+
+    void press(double x, double y) {
+        Hover existingHover = hover;
+        cancel(false);
+        active = true;
+        pressY = y;
+        squeeze = 0f;
+        twistRad = 0f;
+        tightSinceMs = -1L;
+        lastMarkAtMs = -1L;
+        if (existingHover != null) {
+            startFromHover(existingHover);
+            return;
+        }
+        pendingClick = true;
+        long generation = ++hoverGeneration;
+        ModelPartPicker.requestSurfaceClick(owner, x, y, hit -> {
+            if (!active || !pendingClick || generation != hoverGeneration) return;
+            pendingClick = false;
+            Hover resolved = resolveHover(hit);
+            if (resolved == null) {
+                cancel(false);
+                return;
+            }
+            startFromHover(resolved);
+        });
+    }
+
+    private void startFromHover(Hover target) {
+        activeHandle = target.handle();
+        activeTargetId = target.entityId();
+        activeModelName = target.modelName();
+        activeMaterial = target.material();
+        activeBone = target.bone();
+        activeRestPos = target.restPos();
+        pendingWorldNormal = target.worldNormal();
+        pendingModelPos = target.modelPos();
+        hover = null;
+        if (owner.admitPinchTarget(target.handle(), target.entityId())) {
+            awaitingPermission = false;
+        } else if (owner.awaitingPinchWatch(target.entityId())) {
+            awaitingPermission = true;
+            permissionDeadlineMs = Util.getMillis() + 1000L;
+        } else {
+            cancel(false);
+        }
+    }
+
+    private void beginNativePinch(Matrix4d worldFromModel) {
+        if (!active || awaitingPermission || nativeStarted || activeHandle == 0
+                || pendingWorldNormal == null || pendingModelPos == null) return;
+        Matrix4d modelFromWorld = new Matrix4d(worldFromModel).invert();
+        if (!modelFromWorld.isFinite()) return;
+
+        double scale = modelFromWorld.transformDirection(new Vector3d(1.0, 0.0, 0.0)).length();
+        float pmxPerMeter = (Double.isFinite(scale) && scale > 1e-4) ? (float) scale : 11.11f;
+        activePmxPerMeter = pmxPerMeter;
+
+        Vec3 worldAxis = fingerAxisWorld(pendingWorldNormal, angleRad);
+        Vector3d modelNormal = modelFromWorld.transformDirection(
+                new Vector3d(pendingWorldNormal.x, pendingWorldNormal.y, pendingWorldNormal.z)).normalize();
+        Vector3d modelAxis = modelFromWorld.transformDirection(
+                new Vector3d(worldAxis.x, worldAxis.y, worldAxis.z)).normalize();
+        if (!modelNormal.isFinite() || !modelAxis.isFinite()) return;
+
+        var nf = NativeFunc.GetInst();
+        if (nf.GetBoneTransformByIndex(activeHandle, activeBone, boneMatrix)) {
+            Matrix4f invBone = new Matrix4f().set(boneMatrix).invert();
+            if (invBone.isFinite()) {
+                anchorCenterLocal = invBone.transformPosition(new Vector3f((float) pendingModelPos.x, (float) pendingModelPos.y, (float) pendingModelPos.z));
+                anchorNormalLocal = invBone.transformDirection(new Vector3f((float) modelNormal.x, (float) modelNormal.y, (float) modelNormal.z)).normalize();
+                anchorAxisLocal = invBone.transformDirection(new Vector3f((float) modelAxis.x, (float) modelAxis.y, (float) modelAxis.z)).normalize();
+            }
+        }
+
+        float maxSpanModel = MAX_SPAN_METERS * pmxPerMeter;
+        float minFlatSpanModel = MIN_FLAT_SPAN_METERS * pmxPerMeter;
+        float measuredMinModel = nf.BeginBodyPinch(
+                activeHandle, activeBone,
+                (float) pendingModelPos.x, (float) pendingModelPos.y, (float) pendingModelPos.z,
+                (float) modelNormal.x, (float) modelNormal.y, (float) modelNormal.z,
+                (float) modelAxis.x, (float) modelAxis.y, (float) modelAxis.z,
+                maxSpanModel, minFlatSpanModel);
+        activeMaxSpanMeters = MAX_SPAN_METERS;
+        activeMinSpanMeters = Mth.clamp(measuredMinModel / pmxPerMeter, MIN_FLAT_SPAN_METERS, MAX_SPAN_METERS * 0.85f);
+        nativeStarted = true;
+        pendingWorldNormal = null;
+        pendingModelPos = null;
+        nf.UpdateBodyPinch(activeHandle, squeeze, twistRad);
+    }
+
+    void drag(double y) {
+        if (!active) return;
+        // Pull downward (y > pressY) = tighten fingers together.
+        squeeze = Mth.clamp((float) ((y - pressY) / SQUEEZE_DRAG_PIXELS), 0.0f, 1.0f);
+        if (activeHandle != 0 && nativeStarted) {
+            NativeFunc.GetInst().UpdateBodyPinch(activeHandle, squeeze, twistRad);
+        }
+    }
+
+    boolean scroll(double delta, boolean altHoverActive) {
+        if (!Double.isFinite(delta) || delta == 0.0) return false;
+        if (active) {
+            twistRad = Mth.clamp(twistRad + (float) (-delta) * TWIST_STEP_RAD, -MAX_TWIST_RAD, MAX_TWIST_RAD);
+            if (activeHandle != 0 && nativeStarted) {
+                NativeFunc.GetInst().UpdateBodyPinch(activeHandle, squeeze, twistRad);
+            }
+            return true;
+        }
+        if (altHoverActive && hover != null) {
+            angleRad += (float) (-delta) * ROTATE_STEP_RAD;
+            return true;
+        }
+        return false;
+    }
+
+    void tick() {
+        if (!active || activeHandle == 0 || pendingClick) return;
+        long now = Util.getMillis();
+        if (awaitingPermission) {
+            if (activeTargetId != null && owner.admitPinchTarget(activeHandle, activeTargetId)) {
+                awaitingPermission = false;
+            } else if (!owner.awaitingPinchWatch(activeTargetId) || now >= permissionDeadlineMs) {
+                cancel(false);
+            }
+            return;
+        }
+        if (activeTargetId == null || !owner.admitPinchTarget(activeHandle, activeTargetId)) {
+            cancel(false);
+            return;
+        }
+        if (!nativeStarted) return;
+        if (squeeze >= RED_MARK_SQUEEZE_THRESHOLD) {
+            if (tightSinceMs < 0) tightSinceMs = now;
+            if (now - tightSinceMs >= RED_MARK_HOLD_MS
+                    && (lastMarkAtMs < 0 || now - lastMarkAtMs >= RED_MARK_REPEAT_MS)) {
+                stampSkinRedMarks();
+                lastMarkAtMs = now;
+            }
+        } else {
+            tightSinceMs = -1L;
+        }
+    }
+
+    private void stampSkinRedMarks() {
+        if (activeTargetId == null || activeRestPos == null || !isSkinMaterial(activeMaterial)) return;
+        var nf = NativeFunc.GetInst();
+        if (!nf.GetBodyPinchUniforms(activeHandle, pinchUniforms)) return;
+        float halfGapModel = pinchUniforms[7];
+        Vector3f posedAxis = new Vector3f(pinchUniforms[8], pinchUniforms[9], pinchUniforms[10]);
+        if (posedAxis.lengthSquared() < 0.25f) return;
+
+        Vector3f restAxis = new Vector3f(posedAxis);
+        if (nf.GetBoneTransformByIndex(activeHandle, activeBone, boneMatrix)) {
+            Matrix3f rotInv = new Matrix3f();
+            new Matrix4f().set(boneMatrix).get3x3(rotInv);
+            if (Math.abs(rotInv.determinant()) > 1e-6f) {
+                rotInv.invert().transform(restAxis);
+            }
+        }
+        if (restAxis.lengthSquared() < 1e-6f) restAxis.set(1, 0, 0);
+        else restAxis.normalize();
+
+        float markRadius = Math.max(0.18f, activePmxPerMeter * 0.011f);
+        float rx = (float) activeRestPos.x;
+        float ry = (float) activeRestPos.y;
+        float rz = (float) activeRestPos.z;
+        float offset = Math.max(halfGapModel, activePmxPerMeter * 0.0025f);
+        SurfaceCanvasClient.receiveHeat(activeTargetId, activeModelName, activeMaterial,
+                rx + restAxis.x * offset, ry + restAxis.y * offset, rz + restAxis.z * offset,
+                markRadius, 0.58f);
+        SurfaceCanvasClient.receiveHeat(activeTargetId, activeModelName, activeMaterial,
+                rx - restAxis.x * offset, ry - restAxis.y * offset, rz - restAxis.z * offset,
+                markRadius, 0.58f);
+    }
+
+    void release() {
+        if (!active) return;
+        long handle = activeHandle;
+        resetActiveState();
+        if (handle != 0) {
+            NativeFunc.GetInst().EndBodyPinch(handle, true);
+        }
+    }
+
+    void cancel(boolean smooth) {
+        clearHover();
+        long handle = activeHandle;
+        resetActiveState();
+        if (handle != 0) {
+            NativeFunc.GetInst().EndBodyPinch(handle, smooth);
+        }
+    }
+
+    private void resetActiveState() {
+        active = false;
+        pendingClick = false;
+        awaitingPermission = false;
+        permissionDeadlineMs = 0L;
+        nativeStarted = false;
+        activeHandle = 0;
+        activeTargetId = null;
+        activeModelName = "";
+        activeMaterial = "";
+        activeBone = -1;
+        activeRestPos = null;
+        pendingWorldNormal = null;
+        pendingModelPos = null;
+        anchorCenterLocal = null;
+        anchorNormalLocal = null;
+        anchorAxisLocal = null;
+        squeeze = 0f;
+        twistRad = 0f;
+        tightSinceMs = -1L;
+        lastMarkAtMs = -1L;
+    }
+
+    void clearHover() {
+        hoverGeneration++;
+        nextHoverAt = 0;
+        hover = null;
+    }
+
+    void drawWorldOverlay(Camera camera, Matrix4f view, Map<Long, Matrix4d> worldFromModels) {
+        if (active && activeHandle != 0) {
+            Matrix4d wfm = worldFromModels.get(activeHandle);
+            if (wfm != null && wfm.isFinite()) {
+                if (!nativeStarted && !awaitingPermission) {
+                    beginNativePinch(wfm);
+                }
+                int r = (int) Mth.lerp(squeeze, 155, 255);
+                int g = (int) Mth.lerp(squeeze, 222, 130);
+                int b = (int) Mth.lerp(squeeze, 255, 150);
+                var nf = NativeFunc.GetInst();
+                if (nativeStarted && nf.GetBodyPinchUniforms(activeHandle, pinchUniforms)) {
+                    Vector3d centerW = wfm.transformPosition(new Vector3d(pinchUniforms[0], pinchUniforms[1], pinchUniforms[2]));
+                    Vector3d normalW = wfm.transformDirection(new Vector3d(pinchUniforms[4], pinchUniforms[5], pinchUniforms[6])).normalize();
+                    Vector3d axisW = wfm.transformDirection(new Vector3d(pinchUniforms[8], pinchUniforms[9], pinchUniforms[10])).normalize();
+                    double modelToWorld = wfm.transformDirection(new Vector3d(1.0, 0.0, 0.0)).length();
+                    double halfGapW = pinchUniforms[7] * modelToWorld;
+                    if (centerW.isFinite() && normalW.isFinite() && axisW.isFinite() && Double.isFinite(halfGapW)) {
+                        Vec3 c = new Vec3(centerW.x, centerW.y, centerW.z);
+                        Vec3 n = new Vec3(normalW.x, normalW.y, normalW.z);
+                        Vec3 u = rotateAroundAxis(new Vec3(axisW.x, axisW.y, axisW.z), n, pinchUniforms[12]);
+                        drawPinchRings(camera.getPosition(), view, c, n, u, halfGapW, 0.0085, r, g, b, 220);
+                    }
+                } else if (anchorCenterLocal != null && anchorNormalLocal != null && anchorAxisLocal != null
+                        && nf.GetBoneTransformByIndex(activeHandle, activeBone, boneMatrix)) {
+                    // Fallback while squeeze == 0 && twist == 0 (initial press or relaxed drag back to origin).
+                    Matrix4f bm = new Matrix4f().set(boneMatrix);
+                    Vector3f cm = bm.transformPosition(new Vector3f(anchorCenterLocal));
+                    Vector3f nm = bm.transformDirection(new Vector3f(anchorNormalLocal)).normalize();
+                    Vector3f am = bm.transformDirection(new Vector3f(anchorAxisLocal)).normalize();
+                    Vector3d centerW = wfm.transformPosition(new Vector3d(cm.x, cm.y, cm.z));
+                    Vector3d normalW = wfm.transformDirection(new Vector3d(nm.x, nm.y, nm.z)).normalize();
+                    Vector3d axisW = wfm.transformDirection(new Vector3d(am.x, am.y, am.z)).normalize();
+                    if (centerW.isFinite() && normalW.isFinite() && axisW.isFinite()) {
+                        Vec3 n = new Vec3(normalW.x, normalW.y, normalW.z);
+                        Vec3 u = rotateAroundAxis(new Vec3(axisW.x, axisW.y, axisW.z), n, twistRad);
+                        drawPinchRings(camera.getPosition(), view, new Vec3(centerW.x, centerW.y, centerW.z),
+                                n, u, activeMaxSpanMeters * 0.5, 0.0085, r, g, b, 220);
+                    }
+                } else if (pendingModelPos != null && pendingWorldNormal != null) {
+                    Vector3d centerW = wfm.transformPosition(new Vector3d(pendingModelPos.x, pendingModelPos.y, pendingModelPos.z));
+                    if (centerW.isFinite()) {
+                        Vec3 u = fingerAxisWorld(pendingWorldNormal, angleRad);
+                        drawPinchRings(camera.getPosition(), view, new Vec3(centerW.x, centerW.y, centerW.z),
+                                pendingWorldNormal, u, MAX_SPAN_METERS * 0.5, 0.008, 155, 222, 255, 195);
+                    }
+                }
+            }
+            return;
+        }
+        Hover h = hover;
+        if (h == null) return;
+        Vec3 u = fingerAxisWorld(h.worldNormal(), angleRad);
+        drawPinchRings(camera.getPosition(), view, h.worldPos(), h.worldNormal(), u,
+                MAX_SPAN_METERS * 0.5, 0.008, 155, 222, 255, 195);
+    }
+
+    private static Vec3 rotateAroundAxis(Vec3 v, Vec3 axis, double angle) {
+        if (Math.abs(angle) < 1e-6) return v;
+        double c = Math.cos(angle);
+        double s = Math.sin(angle);
+        return v.scale(c).add(axis.cross(v).scale(s)).add(axis.scale(axis.dot(v) * (1.0 - c))).normalize();
+    }
+
+    void drawHud(GuiGraphics gui, Font font, boolean cursorOnly) {
+        if (cursorOnly) return;
+        if (active) {
+            float currentSpanCm = Math.round(Mth.lerp(squeeze, activeMaxSpanMeters, activeMinSpanMeters) * 1000f) / 10f;
+            int deg = Math.round((float) Math.toDegrees(twistRad));
+            String twistStr = deg == 0 ? "" : " · " + (deg > 0 ? "+" : "") + deg + "°";
+            gui.drawString(font, "Pinch  " + currentSpanCm + " cm" + twistStr, 10, 34, 0xffb3c1);
+        } else if (hover != null) {
+            int deg = Math.floorMod(Math.round((float) Math.toDegrees(angleRad)), 360);
+            gui.drawString(font, "Pinch  " + (Math.round(MAX_SPAN_METERS * 1000f) / 10f) + " cm · " + deg + "°",
+                    10, 34, 0x9bdeff);
+        }
+    }
+
+    private static Vec3 fingerAxisWorld(Vec3 normal, float angle) {
+        Vec3 ref = Math.abs(normal.y) < 0.9 ? new Vec3(0, 1, 0) : new Vec3(1, 0, 0);
+        Vec3 t1 = ref.cross(normal).normalize();
+        Vec3 t2 = normal.cross(t1).normalize();
+        return t1.scale(Math.cos(angle)).add(t2.scale(Math.sin(angle))).normalize();
+    }
+
+    private static void drawPinchRings(Vec3 cameraPos, Matrix4f view, Vec3 center, Vec3 normal, Vec3 axis,
+                                       double halfGap, double ringRadius, int r, int g, int b, int a) {
+        Vec3 vAxis = normal.cross(axis).normalize();
+        // Lift slightly along outward normal to avoid Z-fighting with the character surface.
+        Vec3 lifted = center.add(normal.scale(0.003)).subtract(cameraPos);
+        Vec3 tipA = lifted.add(axis.scale(halfGap));
+        Vec3 tipB = lifted.subtract(axis.scale(halfGap));
+
+        var buffers = Minecraft.getInstance().renderBuffers().bufferSource();
+        var lines = RenderType.debugLineStrip(1.5);
+        var pose = new PoseStack();
+        pose.mulPoseMatrix(view);
+
+        for (Vec3 tip : new Vec3[]{tipA, tipB}) {
+            var vertices = buffers.getBuffer(lines);
+            for (int i = 0; i <= 20; i++) {
+                double ang = i * (2.0 * Math.PI / 20.0);
+                Vec3 p = tip.add(axis.scale(Math.cos(ang) * ringRadius)).add(vAxis.scale(Math.sin(ang) * ringRadius));
+                vertices.vertex(pose.last().pose(), (float) p.x, (float) p.y, (float) p.z)
+                        .color(r, g, b, a).endVertex();
+            }
+            buffers.endBatch(lines);
+        }
+
+        // Connecting guide line between the two fingertips.
+        var connector = buffers.getBuffer(lines);
+        connector.vertex(pose.last().pose(), (float) tipA.x, (float) tipA.y, (float) tipA.z)
+                .color(r, g, b, a / 2).endVertex();
+        connector.vertex(pose.last().pose(), (float) tipB.x, (float) tipB.y, (float) tipB.z)
+                .color(r, g, b, a / 2).endVertex();
+        buffers.endBatch(lines);
+    }
+}

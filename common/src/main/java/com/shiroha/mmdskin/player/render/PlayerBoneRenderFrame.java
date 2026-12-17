@@ -34,12 +34,16 @@ public final class PlayerBoneRenderFrame {
 
     public static void beginWorldPass(ClientLevel level, Camera camera, Matrix4fc view, Matrix4fc projection) {
         boolean shadow = IrisCompat.isRenderingShadows();
-        PASSES.push(new WorldPass(level, shadow, shadow ? null : ModelGrabController.begin(camera, view, projection)));
+        PASSES.push(new WorldPass(level, shadow, shadow ? null : ModelGrabController.begin(camera, view, projection),
+                camera, new Matrix4f(view)));
     }
 
     public static void endWorldPass() {
         WorldPass pass = PASSES.pop();
         if (pass.grab != null) pass.grab.finish();
+        if (!pass.shadow && Minecraft.getInstance().screen instanceof com.shiroha.mmdskin.ui.selector.BodyInteractionScreen body) {
+            body.drawWorldOverlay(pass.camera, pass.view, pass.worldFromModels);
+        }
     }
 
     public static void beginEntity(LivingEntity entity, Matrix4fc view, double cameraX, double cameraY, double cameraZ) {
@@ -69,6 +73,7 @@ public final class PlayerBoneRenderFrame {
         if (!model.hasEvaluatedPlayerBonePose()) return;
         Matrix4d worldFromModel = new Matrix4d(origin.worldFromView()).mul(viewFromModel);
         if (!worldFromModel.isFinite()) return;
+        pass.worldFromModels.put(model.getModelHandle(), new Matrix4d(worldFromModel));
         if (pass.grab != null) pass.grab.consider(entity, model, worldFromModel, scene);
         if (playerModelId != null) {
             pass.draws.put(entity, new Draw(playerModelId, model,
@@ -138,13 +143,18 @@ public final class PlayerBoneRenderFrame {
         private final ClientLevel level;
         private final boolean shadow;
         private final ModelGrabController.Pass grab;
+        private final Camera camera;
+        private final Matrix4f view;
+        private final Map<Long, Matrix4d> worldFromModels = new java.util.HashMap<>();
         private final Deque<RenderOrigin> origins = new ArrayDeque<>();
         private final Map<LivingEntity, Draw> draws = new IdentityHashMap<>();
 
-        private WorldPass(ClientLevel level, boolean shadow, ModelGrabController.Pass grab) {
+        private WorldPass(ClientLevel level, boolean shadow, ModelGrabController.Pass grab, Camera camera, Matrix4f view) {
             this.grab = grab;
             this.level = level;
             this.shadow = shadow;
+            this.camera = camera;
+            this.view = view;
         }
     }
 

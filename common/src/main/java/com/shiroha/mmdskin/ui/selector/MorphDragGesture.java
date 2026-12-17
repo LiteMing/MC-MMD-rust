@@ -109,9 +109,14 @@ public final class MorphDragGesture {
 
     public void drawGuides(GuiGraphics graphics, Font font, boolean enabled, long model, int mouseX, int mouseY,
                            BiPredicate<Integer, Integer> inViewport) {
+        drawGuides(graphics, font, enabled, model, mouseX, mouseY, inViewport, Screen.hasAltDown());
+    }
+
+    public void drawGuides(GuiGraphics graphics, Font font, boolean enabled, long model, int mouseX, int mouseY,
+                           BiPredicate<Integer, Integer> inViewport, boolean modifierHeld) {
         if (!enabled) {
             stopGuides();
-            if (!Screen.hasAltDown()) guideStarted = -1;
+            if (!modifierHeld) guideStarted = -1;
             return;
         }
         if (guideModel != model) {

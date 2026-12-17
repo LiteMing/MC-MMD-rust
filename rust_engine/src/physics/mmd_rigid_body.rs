@@ -153,8 +153,8 @@ impl MmdRigidBodyData {
         let is_dynamic = self.physics_mode != PhysicsMode::FollowBone;
         let finite_or =
             |value: f32, fallback: f32| if value.is_finite() { value } else { fallback };
-        let linear_damping = finite_or(pmx_rb.move_attenuation, 0.0).clamp(0.0, 1.0);
-        let angular_damping = finite_or(pmx_rb.rotation_attenuation, 0.0).clamp(0.0, 1.0);
+        let linear_damping = finite_or(pmx_rb.move_attenuation, 0.0).clamp(0.0, 0.992);
+        let angular_damping = finite_or(pmx_rb.rotation_attenuation, 0.0).clamp(0.0, 0.992);
         let info = RigidBodyInfo {
             mass: if is_dynamic { mass } else { pmx_rb.mass },
             linear_damping: if is_dynamic {

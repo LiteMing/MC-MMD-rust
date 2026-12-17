@@ -27,6 +27,10 @@ public class SkinningComputeShader {
     private int maxBonesLocation = -1;
     private int uvMorphCountLocation = -1;
     private int colliderCountLocation = -1;
+    private int pinchCenterStrengthLoc = -1;
+    private int pinchNormalHalfGapLoc = -1;
+    private int pinchAxisFingerRadiusLoc = -1;
+    private int pinchParamsLoc = -1;
 
     private static final int BINDING_ORIG_POSITIONS = 0;
     private static final int BINDING_ORIG_NORMALS = 1;
@@ -98,6 +102,10 @@ public class SkinningComputeShader {
             maxBonesLocation = GL43C.glGetUniformLocation(program, "MaxBones");
             uvMorphCountLocation = GL43C.glGetUniformLocation(program, "UvMorphCount");
             colliderCountLocation = GL43C.glGetUniformLocation(program, "ColliderCount");
+            pinchCenterStrengthLoc = GL43C.glGetUniformLocation(program, "PinchCenterStrength");
+            pinchNormalHalfGapLoc = GL43C.glGetUniformLocation(program, "PinchNormalHalfGap");
+            pinchAxisFingerRadiusLoc = GL43C.glGetUniformLocation(program, "PinchAxisFingerRadius");
+            pinchParamsLoc = GL43C.glGetUniformLocation(program, "PinchParams");
 
             initialized = true;
             return true;
@@ -124,10 +132,14 @@ public class SkinningComputeShader {
     }
 
     public void dispatch(DispatchParams p) {
-        dispatch(p, 0);
+        dispatch(p, 0, null);
     }
 
     public void dispatch(DispatchParams p, int activeColliderCount) {
+        dispatch(p, activeColliderCount, null);
+    }
+
+    public void dispatch(DispatchParams p, int activeColliderCount, float[] pinchUniforms) {
         if (!initialized || program == 0) return;
 
         int savedProgram = GL46C.glGetInteger(GL46C.GL_CURRENT_PROGRAM);
@@ -146,6 +158,18 @@ public class SkinningComputeShader {
         if (maxBonesLocation >= 0) GL43C.glUniform1i(maxBonesLocation, MAX_BONES);
         if (uvMorphCountLocation >= 0) GL43C.glUniform1i(uvMorphCountLocation, p.uvMorphCount());
         if (colliderCountLocation >= 0) GL43C.glUniform1i(colliderCountLocation, effectiveColliders);
+        // Unconditionally write all 4 pinch uniforms on every dispatch to prevent cross-model leakage.
+        if (pinchUniforms != null && pinchUniforms.length >= 16) {
+            if (pinchCenterStrengthLoc >= 0) GL43C.glUniform4f(pinchCenterStrengthLoc, pinchUniforms[0], pinchUniforms[1], pinchUniforms[2], pinchUniforms[3]);
+            if (pinchNormalHalfGapLoc >= 0) GL43C.glUniform4f(pinchNormalHalfGapLoc, pinchUniforms[4], pinchUniforms[5], pinchUniforms[6], pinchUniforms[7]);
+            if (pinchAxisFingerRadiusLoc >= 0) GL43C.glUniform4f(pinchAxisFingerRadiusLoc, pinchUniforms[8], pinchUniforms[9], pinchUniforms[10], pinchUniforms[11]);
+            if (pinchParamsLoc >= 0) GL43C.glUniform4f(pinchParamsLoc, pinchUniforms[12], pinchUniforms[13], pinchUniforms[14], pinchUniforms[15]);
+        } else {
+            if (pinchCenterStrengthLoc >= 0) GL43C.glUniform4f(pinchCenterStrengthLoc, 0f, 0f, 0f, 0f);
+            if (pinchNormalHalfGapLoc >= 0) GL43C.glUniform4f(pinchNormalHalfGapLoc, 0f, 0f, 1f, 0f);
+            if (pinchAxisFingerRadiusLoc >= 0) GL43C.glUniform4f(pinchAxisFingerRadiusLoc, 1f, 0f, 0f, 0.1f);
+            if (pinchParamsLoc >= 0) GL43C.glUniform4f(pinchParamsLoc, 0f, 0f, 0f, 0f);
+        }
 
         GL43C.glBindBufferBase(GL43C.GL_SHADER_STORAGE_BUFFER, BINDING_ORIG_POSITIONS, p.origPosBuffer());
         GL43C.glBindBufferBase(GL43C.GL_SHADER_STORAGE_BUFFER, BINDING_ORIG_NORMALS, p.origNorBuffer());

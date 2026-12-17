@@ -159,6 +159,9 @@ public class GpuSkinningModelInstance extends BaseModelInstance {
 
     volatile boolean initialized;
     long lastGpuUploadRevision = -1L;
+    final float[] pinchUniforms = new float[16];
+    final float[] lastPinchUniforms = new float[16];
+    boolean lastPinchActive = false;
     int lastBlockBrightness = Integer.MIN_VALUE;
     int lastSkyBrightness = Integer.MIN_VALUE;
 

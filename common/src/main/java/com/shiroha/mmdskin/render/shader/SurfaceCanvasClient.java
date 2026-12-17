@@ -128,15 +128,22 @@ public final class SurfaceCanvasClient {
 
     public static synchronized void receiveHeat(UUID entity, String model, String material, float x, float y, float z,
                                                  float radius, float strength) {
+        if (entity == null || model == null || material == null || material.isEmpty() || "*".equals(material)) return;
+        float clamped = Math.max(0f, Math.min(1f, strength));
+        if (clamped <= 0f) return;
         Canvas canvas = CANVASES.computeIfAbsent(new CanvasKey(new ModelKey(entity, model), material), ignored -> new Canvas());
-        canvas.heat = new Heat(x, y, z, radius, strength);
+        // Track screen-blend upper bound so overlapping stamps always decay completely back to zero.
+        float existing = canvas.heatActive && canvas.heat != null ? Math.max(0f, canvas.heat.strength) : 0f;
+        float peak = Math.min(1.0f, existing + clamped * (1.0f - existing));
+        canvas.heat = new Heat(x, y, z, radius, peak);
         canvas.heatActive = true;
         canvas.heatTick = Long.MIN_VALUE;
         CompoundTag pulse = new CompoundTag(); pulse.putString("m", material); pulse.putInt("c", 4); pulse.putInt("b", 0);
         pulse.putInt("op", 0); pulse.putDouble("ax", x); pulse.putDouble("ay", y); pulse.putDouble("az", z);
         pulse.putDouble("bx", x); pulse.putDouble("by", y); pulse.putDouble("bz", z);
-        pulse.putDouble("r", radius); pulse.putDouble("s", strength); pulse.putFloat("strength", strength);
-        canvas.pending.add(pulse);
+        pulse.putDouble("r", radius); pulse.putDouble("s", clamped); pulse.putFloat("strength", clamped);
+        if (canvas.heatPending.size() == 32) canvas.heatPending.remove(0);
+        canvas.heatPending.add(pulse);
     }
 
     public static synchronized void receiveClear(UUID entity, String model, int channelMask) {
@@ -159,14 +166,14 @@ public final class SurfaceCanvasClient {
         ModelKey key = new ModelKey(entity, model);
         CompoundTag snapshot = SNAPSHOTS.get(key);
         return snapshotFlags(key, snapshot, "*") != 0 || PREVIEWS.containsKey(key) || CANVASES.entrySet().stream().anyMatch(entry ->
-                entry.getKey().model.equals(key) && entry.getValue().hasWet());
+                entry.getKey().model.equals(key) && (entry.getValue().hasWet() || entry.getValue().hasHeat()));
     }
 
     /** Headless state view used by client cache regression tests. */
     public static synchronized CanvasState state(UUID entity, String model, String material) {
         Canvas canvas = CANVASES.get(new CanvasKey(new ModelKey(entity, model), material));
         return canvas == null ? new CanvasState(false, false, 0, 0, false)
-                : new CanvasState(canvas.dirty, canvas.decalsDirty, canvas.pending.size(), canvas.clearMask, canvas.heatActive);
+                : new CanvasState(canvas.dirty, canvas.decalsDirty, canvas.pending.size() + canvas.heatPending.size(), canvas.clearMask, canvas.heatActive);
     }
     public record CanvasState(boolean fullRebuild, boolean decalsDirty, int queuedStrokes, int clearMask, boolean heatActive) {}
 
@@ -439,6 +446,7 @@ public final class SurfaceCanvasClient {
     private static int flags(CanvasKey key, CompoundTag snapshot) {
         Canvas canvas = CANVASES.get(key);
         return snapshotFlags(key.model, snapshot, key.material)
+                | (canvas != null && canvas.hasHeat() ? 1 : 0)
                 | (canvas != null && canvas.hasWet() ? WET_FLAG : 0) | previewFlag(key.model, key.material);
     }
 
@@ -566,12 +574,29 @@ public final class SurfaceCanvasClient {
                 canvas.pending.clear();
                 canvas.decalsDirty = false;
             }
+            if (!canvas.heatPending.isEmpty()) {
+                for (CompoundTag pulse : canvas.heatPending) {
+                    SurfaceCanvasStamper.stamp(canvas.texture, key.material,
+                            materials, subMeshes, restPosVbo, uv0Vbo, indexVbo, indexType, indexElementSize, pulse, false);
+                }
+                canvas.heatPending.clear();
+            }
             if (canvas.heatActive && (canvas.heatTick == Long.MIN_VALUE || gameTick - canvas.heatTick >= 2)) {
                 SurfaceCanvasStamper.decayHeat(canvas.texture);
                 canvas.heatTick = gameTick;
                 canvas.heat = new Heat(canvas.heat.x, canvas.heat.y, canvas.heat.z, canvas.heat.radius,
                         canvas.heat.strength - (2.0f / 255.0f));
-                if (canvas.heat.strength <= 0) canvas.heatActive = false;
+                if (canvas.heat.strength <= 0) {
+                    canvas.heatActive = false;
+                    // Reclaim GPU texture immediately when heat was the only content on a clean material,
+                    // because hasCanvas() will return false on the next frame and skip flush().
+                    if ((flags(key, snapshot) & ~DECAL_FLAG) == 0 && canvas.texture != 0) {
+                        queueDelete(canvas.texture);
+                        canvas.texture = 0; canvas.layers = 0; canvas.groups = 0; canvas.size = 0; canvas.flags = 0; canvas.dirty = true;
+                        drainDeletes();
+                        continue;
+                    }
+                }
             }
             if (full && canvas.wet && gameTick - canvas.wetTick >= 2) {
                 if (gameTick - canvas.wetAt >= WET_LIFETIME) {
@@ -767,9 +792,11 @@ public final class SurfaceCanvasClient {
     private static final class Canvas {
         int texture, layers, groups, size, flags, clearMask; boolean dirty = true, decalsDirty, heatActive, split = true; long heatTick;
         Heat heat; final java.util.ArrayList<CompoundTag> pending = new java.util.ArrayList<>();
+        final java.util.ArrayList<CompoundTag> heatPending = new java.util.ArrayList<>();
         boolean wet;
         long wetAt, wetTick;
         final java.util.ArrayList<CompoundTag> wetPending = new java.util.ArrayList<>();
         boolean hasWet() { return wet || !wetPending.isEmpty(); }
+        boolean hasHeat() { return heatActive || !heatPending.isEmpty(); }
     }
 }

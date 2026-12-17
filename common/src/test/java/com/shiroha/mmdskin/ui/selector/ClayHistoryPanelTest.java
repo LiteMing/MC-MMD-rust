@@ -47,25 +47,48 @@ class ClayHistoryPanelTest {
     void scrollAdjustsSphereRadiusSmoothlyEvenForFractionalTrackpadDeltas() {
         float originalClay = ClayHistoryPanel.defaultSphereRadius();
         float originalTouch = BodyInteractionScreen.touchSphereRadius();
+        float originalCloth = BodyInteractionScreen.DEFAULT_CLOTH_GRAB_RADIUS;
         try {
+            // Scroll down (negative delta) enlarges; scroll up (positive delta) shrinks.
             BodyInteractionScreen.setTouchSphereRadiusForTest(BodyInteractionScreen.MIN_TOUCH_SPHERE_RADIUS);
-            float afterTinyScroll = BodyInteractionScreen.adjustTouchSphereRadius(0.1);
+            float afterTinyScroll = BodyInteractionScreen.adjustTouchSphereRadius(-0.1);
             assertTrue(afterTinyScroll > BodyInteractionScreen.MIN_TOUCH_SPHERE_RADIUS,
                     "fractional trackpad scroll must not quantize back to min");
             assertEquals(originalClay, ClayHistoryPanel.defaultSphereRadius(),
                     "touch screen radius must stay independent from ClayHistoryPanel");
 
-            BodyInteractionScreen.adjustTouchSphereRadius(100.0);
-            assertEquals(BodyInteractionScreen.MAX_TOUCH_SPHERE_RADIUS, BodyInteractionScreen.touchSphereRadius());
             BodyInteractionScreen.adjustTouchSphereRadius(-100.0);
+            assertEquals(BodyInteractionScreen.MAX_TOUCH_SPHERE_RADIUS, BodyInteractionScreen.touchSphereRadius());
+            BodyInteractionScreen.adjustTouchSphereRadius(100.0);
             assertEquals(BodyInteractionScreen.MIN_TOUCH_SPHERE_RADIUS, BodyInteractionScreen.touchSphereRadius());
+
+            BodyInteractionScreen.setClothGrabRadiusForTest(BodyInteractionScreen.MIN_CLOTH_GRAB_RADIUS);
+            assertTrue(BodyInteractionScreen.adjustClothGrabRadius(-1.0) > BodyInteractionScreen.MIN_CLOTH_GRAB_RADIUS);
+            assertEquals(BodyInteractionScreen.MAX_CLOTH_GRAB_RADIUS, BodyInteractionScreen.adjustClothGrabRadius(-100.0));
 
             float beforeClay = ClayHistoryPanel.defaultSphereRadius();
             assertEquals(beforeClay, ClayHistoryPanel.adjustSphereRadius(Double.NaN));
-            float largerClay = ClayHistoryPanel.adjustSphereRadius(1.0);
+            float largerClay = ClayHistoryPanel.adjustSphereRadius(-1.0);
             assertTrue(largerClay > beforeClay || beforeClay == 0.40f);
+
+            // Skin material classifier for red pinch marks
+            assertTrue(BodyPinchGesture.isSkinMaterial("顔"));
+            assertTrue(BodyPinchGesture.isSkinMaterial("肌"));
+            assertTrue(BodyPinchGesture.isSkinMaterial("BodySkin"));
+            assertFalse(BodyPinchGesture.isSkinMaterial("目"));
+            assertFalse(BodyPinchGesture.isSkinMaterial("スカート"));
+            assertFalse(BodyPinchGesture.isSkinMaterial("髪"));
+
+            // Clean skin heat marks must activate canvas visibility and MASK flag bit 1
+            var entityId = java.util.UUID.randomUUID();
+            com.shiroha.mmdskin.render.shader.SurfaceCanvasClient.receiveHeat(
+                    entityId, "test_pinch_model", "顔", 0f, 15f, 1f, 0.25f, 0.58f);
+            assertTrue(com.shiroha.mmdskin.render.shader.SurfaceCanvasClient.hasCanvas(entityId, "test_pinch_model"));
+            assertEquals(1, com.shiroha.mmdskin.render.shader.SurfaceCanvasClient.flags(entityId, "test_pinch_model", "顔") & 1);
+            assertTrue(com.shiroha.mmdskin.render.shader.SurfaceCanvasClient.state(entityId, "test_pinch_model", "顔").heatActive());
         } finally {
             BodyInteractionScreen.setTouchSphereRadiusForTest(originalTouch);
+            BodyInteractionScreen.setClothGrabRadiusForTest(originalCloth);
             var restore = new ClayHistoryPanel(List.of(), next -> true, () -> 0);
             restore.layout(150, 210, 30);
             restore.click(17 + (originalClay - 0.01f) / 0.39f * 136, 78);

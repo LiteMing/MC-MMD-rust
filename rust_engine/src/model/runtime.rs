@@ -218,6 +218,7 @@ pub struct MmdModel {
     pub(super) alt_morphs: std::sync::OnceLock<Vec<bool>>,
     body_arm_targets: Vec<([usize; 3], Vec3, f32)>,
     body_grab: super::body_grab::BodyGrabState,
+    body_pinch: super::body_pinch::BodyPinchState,
     body_sleep_phase: Arc<SleepPhaseInput>,
     body_physics_suspended: bool,
     /// 离线构建的防穿模代理胶囊与顶点掩码数据
@@ -411,6 +412,7 @@ impl MmdModel {
             alt_morphs: std::sync::OnceLock::new(),
             body_arm_targets: Vec::new(),
             body_grab: super::body_grab::BodyGrabState::default(),
+            body_pinch: super::body_pinch::BodyPinchState::default(),
             body_sleep_phase: Arc::new(SleepPhaseInput::new()),
             body_physics_suspended: false,
             anti_clipping: None,
@@ -1248,6 +1250,8 @@ impl MmdModel {
             None
         };
 
+        let pinch_uniforms = self.body_pinch.uniforms(&self.bone_manager);
+
         // 将输出切片分块，每个顶点对应 3 个 f32
         let pos_raw = &mut self.update_positions_raw;
         let norm_raw = &mut self.update_normals_raw;
@@ -1266,7 +1270,7 @@ impl MmdModel {
             .for_each(
                 |((((((vid, morph_position), norm_out), pos_chunk), norm_chunk), vertex), weight)| {
                     // Keep the morphed input for repeat skinning after a camera pose correction.
-                    let (mut pos, norm) = compute_vertex_skinning(
+                    let (mut pos, mut norm) = compute_vertex_skinning(
                         *morph_position,
                         vertex.normal,
                         weight,
@@ -1284,6 +1288,10 @@ impl MmdModel {
                                 );
                             }
                         }
+                    }
+
+                    if let Some(ref pinch) = pinch_uniforms {
+                        super::body_pinch::deform_vertex(&mut pos, &mut norm, pinch);
                     }
 
                     *norm_out = norm;
@@ -2871,6 +2879,7 @@ impl MmdModel {
         delta_model: Vec3,
         hit_model: Vec3,
         hit_local: Vec3,
+        cloth_radius: f32,
     ) {
         if self.is_vrm || self.vr_enabled || self.player_ragdoll.is_some() {
             self.body_grab.clear_all();
@@ -2890,11 +2899,59 @@ impl MmdModel {
             delta_model,
             hit_model,
             hit_local,
+            cloth_radius,
         );
     }
 
     pub(crate) fn clear_body_interaction_grab(&mut self, smooth: bool) {
-        self.body_grab.clear_grab(smooth);
+        let physics_active = self.physics_enabled && !self.body_physics_suspended;
+        let physics = physics_active.then_some(self.physics.as_ref()).flatten();
+        self.body_grab.clear_grab(smooth, &self.bone_manager, physics);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn begin_body_pinch(
+        &mut self,
+        bone: usize,
+        center_model: Vec3,
+        normal_model: Vec3,
+        axis_model: Vec3,
+        max_span_model: f32,
+        min_flat_span_model: f32,
+    ) -> f32 {
+        if self.is_vrm || self.vr_enabled || self.player_ragdoll.is_some() {
+            self.body_pinch.clear();
+            return min_flat_span_model.max(0.0);
+        }
+        let physics_active = self.physics_enabled && !self.body_physics_suspended;
+        let physics = physics_active.then_some(self.physics.as_ref()).flatten();
+        let breast_physics = physics_active.then_some(self.breast_physics.as_ref()).flatten();
+        self.body_pinch.begin(
+            &self.bone_manager,
+            &self.arrangement_rig,
+            physics,
+            breast_physics,
+            &self.vertices,
+            &self.weights,
+            bone,
+            center_model,
+            normal_model,
+            axis_model,
+            max_span_model,
+            min_flat_span_model,
+        )
+    }
+
+    pub(crate) fn update_body_pinch(&mut self, squeeze: f32, twist_rad: f32) {
+        self.body_pinch.update(squeeze, twist_rad);
+    }
+
+    pub(crate) fn end_body_pinch(&mut self, smooth: bool) {
+        self.body_pinch.end(smooth);
+    }
+
+    pub(crate) fn body_pinch_uniforms(&self) -> Option<[f32; 16]> {
+        self.body_pinch.uniforms(&self.bone_manager).map(|u| u.to_array())
     }
 
     pub(crate) fn set_body_sleep_phase(&self, frame: f32, arm_weight: f32) {
@@ -3010,6 +3067,7 @@ impl MmdModel {
                     posed_from_rest,
                     elapsed,
                 );
+                self.body_pinch.step_and_apply_kinematics(&mut self.bone_manager, elapsed);
             }
         }
 
@@ -3349,6 +3407,7 @@ impl MmdModel {
         self.player_ragdoll = PlayerRagdoll::new(&self.bone_manager, yaw, scale, velocity, boxes);
         if self.player_ragdoll.is_some() {
             self.body_grab.clear_all();
+            self.body_pinch.clear();
             self.set_foot_terrain(&[0.0; 14]);
         }
         self.player_ragdoll.is_some()
@@ -3740,7 +3799,11 @@ impl MmdModel {
         let model_transform = self.model_transform;
         if let Some(mut bp) = self.breast_physics.take() {
             bp.set_touch_probe(self.active_model_touch());
-            bp.set_grab(self.body_grab.procedural_breast_grab(&self.bone_manager));
+            let grab = self
+                .body_grab
+                .procedural_breast_grab(&self.bone_manager)
+                .or_else(|| self.body_pinch.procedural_breast_grab(&self.bone_manager));
+            bp.set_grab(grab);
             bp.update(&mut self.bone_manager, model_transform, delta_time, &config);
             self.breast_physics = Some(bp);
         }
@@ -3878,6 +3941,7 @@ impl MmdModel {
         }
         self.terrain_sdf.request_reset();
         self.body_grab.clear_all();
+        self.body_pinch.clear();
     }
 
     pub(crate) fn set_body_physics_suspended(&mut self, suspended: bool) {
@@ -3949,7 +4013,12 @@ impl MmdModel {
         // Advance kinematic colliders and dynamics on the same fixed clock.
         physics.set_gliding(model_is_gliding);
         physics.set_touch_probe(self.active_model_touch());
-        physics.set_cloth_grab(self.body_grab.bullet_cloth_grab(&self.bone_manager));
+        let cloth_grab = self
+            .body_grab
+            .bullet_cloth_grab(&self.bone_manager)
+            .or_else(|| self.body_pinch.bullet_cloth_grab(&self.bone_manager));
+        physics.set_cloth_grab(cloth_grab);
+        physics.set_cloth_holds(self.body_grab.bullet_cloth_holds(&self.bone_manager));
         physics.advance_with_fps_cap(
             &self.physics_bone_transforms_buf,
             delta_time,
@@ -4048,6 +4117,7 @@ impl MmdModel {
     pub fn set_vr_enabled(&mut self, enabled: bool) {
         if enabled && !self.vr_enabled {
             self.body_grab.clear_all();
+            self.body_pinch.clear();
         }
         self.vr_enabled = enabled;
     }
@@ -5051,7 +5121,7 @@ mod tests {
         model.tick_animation_no_skinning(0.0);
 
         let rest_wrist = model.bone_manager.get_global_transform(4).w_axis.truncate();
-        model.set_body_interaction_grab(4, Vec3::new(0.0, 3.0, 0.0), rest_wrist, Vec3::ZERO);
+        model.set_body_interaction_grab(4, Vec3::new(0.0, 3.0, 0.0), rest_wrist, Vec3::ZERO, 5.5);
         for _ in 0..20 {
             model.tick_animation_no_skinning(0.02);
         }

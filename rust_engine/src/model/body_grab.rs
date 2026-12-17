@@ -1,7 +1,9 @@
+use std::collections::{HashMap, VecDeque};
+
 use glam::{Mat4, Quat, Vec3};
 
 use crate::physics::breast_physics::{BreastGrab, BreastPhysics};
-use crate::physics::{ClothGrab, MMDPhysics};
+use crate::physics::{ClothGrab, ClothGrabNode, ClothHoldTarget, MMDPhysics};
 use crate::skeleton::BoneManager;
 
 use super::arrangement_rig::ArrangementRig;
@@ -16,13 +18,18 @@ const LIMB_FAST_RETURN_OMEGA: f32 = 6.0;
 const HEAD_DRAG_OMEGA: f32 = 16.0;
 const TORSO_DRAG_OMEGA: f32 = 14.0;
 const ROT_RETURN_OMEGA: f32 = 7.0;
-const CLOTH_NEIGHBOR_RADIUS: f32 = 1.8;
+const DEFAULT_CLOTH_RADIUS: f32 = 5.5;
+const MIN_CLOTH_RADIUS: f32 = 1.0;
+const MAX_CLOTH_RADIUS: f32 = 12.0;
+const CLOTH_BFS_MAX_HOPS: u8 = 4;
+const CLOTH_HOLD_FADE_SECONDS: f32 = 1.5;
+const CLOTH_HOLD_CAPTURE_MIN_DELTA: f32 = 0.15;
 /// Java scales `model_transform` world positions by `MODEL_SCALE = 0.09` before passing them to Rust.
 const MODEL_TRANSFORM_WORLD_SCALE: f32 = 0.09;
 /// ~0.6 m/s horizontal walk speed in scaled `model_transform` units.
 const MOVE_CANCEL_SPEED_SCALED: f32 = 0.6 * MODEL_TRANSFORM_WORLD_SCALE;
-/// Teleport reset threshold in scaled `model_transform` units (~27.8 m, matching breast_physics.rs).
-const TELEPORT_DISTANCE_SCALED: f32 = 2.5;
+/// Teleport reset threshold in scaled `model_transform` units (aligned <= mmd_physics.rs 2.25).
+const TELEPORT_DISTANCE_SCALED: f32 = 2.20;
 const LIMB_SETTLE_DIST_SQ: f32 = 0.005 * 0.005;
 const LIMB_SETTLE_VEL_SQ: f32 = 0.01 * 0.01;
 const ROT_SETTLE_SQ: f32 = 1e-6;
@@ -122,10 +129,25 @@ struct RotSpringState {
 }
 
 #[derive(Clone, Debug)]
+struct ClothNodeAnchor {
+    bone: usize,
+    kinematic_anchor: Option<usize>,
+    anchor_local: Vec3,
+    weight: f32,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct ClothHold {
+    kinematic_anchor: Option<usize>,
+    local_in_k: Vec3,
+    strength: f32,
+}
+
+#[derive(Clone, Debug)]
 struct ActiveClothGrab {
     /// Original bone picked by the client.
     picked_bone: usize,
-    /// Dynamic rigid body bone receiving the primary spring force.
+    /// Dynamic rigid body bone receiving the primary pull.
     primary_bone: usize,
     /// Contact point in `primary_bone` local space (model right-handed coords).
     contact_local: Vec3,
@@ -135,8 +157,12 @@ struct ActiveClothGrab {
     anchor_local: Vec3,
     /// Current model-space drag delta from initial click.
     delta_model: Vec3,
-    /// Direct movable cloth seam/parent/child neighbors.
-    neighbor_bones: Vec<usize>,
+    /// Current BFS radius in PMX model units.
+    radius: f32,
+    /// Multi-ring BFS guided nodes (empty for breast rigid bodies).
+    nodes: Vec<ClothNodeAnchor>,
+    /// True if routed to a PMX breast rigid body.
+    is_breast_body: bool,
     /// True if routed to procedural BreastPhysics instead of Bullet.
     procedural_breast: bool,
 }
@@ -184,6 +210,8 @@ pub(crate) struct BodyGrabState {
     limbs: [Option<LimbState>; 4],
     head: Option<RotSpringState>,
     torso: Option<RotSpringState>,
+    cloth_holds: HashMap<usize, ClothHold>,
+    cloth_hold_releasing: bool,
     prev_model_pos: Option<Vec3>,
     entity_moving_fast: bool,
 }
@@ -194,6 +222,8 @@ impl BodyGrabState {
         self.limbs = [None, None, None, None];
         self.head = None;
         self.torso = None;
+        self.cloth_holds.clear();
+        self.cloth_hold_releasing = false;
         self.prev_model_pos = None;
         self.entity_moving_fast = false;
     }
@@ -203,6 +233,7 @@ impl BodyGrabState {
             && self.limbs.iter().all(Option::is_none)
             && self.head.is_none()
             && self.torso.is_none()
+            && self.cloth_holds.is_empty()
     }
 
     /// Server `body_arm_targets` takes priority over local client arm grabs on that side.
@@ -234,6 +265,7 @@ impl BodyGrabState {
         delta_model: Vec3,
         hit_model: Vec3,
         hit_local: Vec3,
+        cloth_radius: f32,
     ) {
         if bones.get_bone(bone).is_none()
             || !delta_model.is_finite()
@@ -243,6 +275,11 @@ impl BodyGrabState {
             return;
         }
         let delta_model = delta_model.clamp_length_max(20.0);
+        let radius = if cloth_radius.is_finite() && cloth_radius > 0.0 {
+            cloth_radius.clamp(MIN_CLOTH_RADIUS, MAX_CLOTH_RADIUS)
+        } else {
+            DEFAULT_CLOTH_RADIUS
+        };
 
         // Update existing grab in place if it's the same picked bone.
         if let Some(active) = self.active.as_mut() {
@@ -250,6 +287,20 @@ impl BodyGrabState {
                 match active {
                     ActiveGrab::Cloth(c) => {
                         c.delta_model = delta_model;
+                        if !c.procedural_breast && !c.is_breast_body && (c.radius - radius).abs() > 0.05 {
+                            if let Some(p) = physics {
+                                c.radius = radius;
+                                c.nodes = build_cloth_bfs_nodes(
+                                    bones,
+                                    rig,
+                                    p,
+                                    c.primary_bone,
+                                    radius,
+                                    &c.nodes,
+                                    c.delta_model,
+                                );
+                            }
+                        }
                     }
                     ActiveGrab::Limb { delta_model: d, .. }
                     | ActiveGrab::Head { delta_model: d, .. }
@@ -261,7 +312,7 @@ impl BodyGrabState {
                 return;
             }
             // Switched bone mid-session without an explicit clear: release prior smoothly.
-            self.release_active(true);
+            self.release_active(true, bones, physics);
         }
 
         // Classify new grab by strict domain priority:
@@ -275,7 +326,7 @@ impl BodyGrabState {
 
         if rig.movable(bone) {
             if let Some(cloth_grab) =
-                try_build_cloth_grab(bones, rig, physics, bone, hit_model, hit_local, delta_model)
+                try_build_cloth_grab(bones, rig, physics, bone, hit_model, hit_local, delta_model, radius)
             {
                 self.active = Some(ActiveGrab::Cloth(cloth_grab));
                 return;
@@ -375,15 +426,53 @@ impl BodyGrabState {
     }
 
     /// Release only the active grab; idempotent if no grab is active so lingering
-    /// Holding/Returning limbs are never accidentally wiped.
-    pub(crate) fn clear_grab(&mut self, smooth: bool) {
-        self.release_active(smooth);
+    /// Holding/Returning limbs and settled cloth holds are never accidentally wiped.
+    pub(crate) fn clear_grab(&mut self, smooth: bool, bones: &BoneManager, physics: Option<&MMDPhysics>) {
+        self.release_active(smooth, bones, physics);
     }
 
-    fn release_active(&mut self, smooth: bool) {
+    fn release_active(&mut self, smooth: bool, bones: &BoneManager, physics: Option<&MMDPhysics>) {
         let Some(active) = self.active.take() else { return };
         match active {
-            ActiveGrab::Cloth(_) | ActiveGrab::Locked { .. } => {}
+            ActiveGrab::Cloth(c) => {
+                // Capture settled Bullet positions into the multi-part cloth hold pool when genuinely dragged.
+                if smooth
+                    && !c.procedural_breast
+                    && !c.is_breast_body
+                    && c.delta_model.length() > CLOTH_HOLD_CAPTURE_MIN_DELTA
+                {
+                    if let Some(p) = physics {
+                        let mut captured = false;
+                        for node in &c.nodes {
+                            if node.weight < 0.25 {
+                                continue;
+                            }
+                            let Some(center_model) = p.get_dynamic_body_center_model(node.bone) else {
+                                continue;
+                            };
+                            let local_in_k = match node.kinematic_anchor {
+                                Some(k) => bones.get_global_transform(k).inverse().transform_point3(center_model),
+                                None => center_model,
+                            };
+                            if local_in_k.is_finite() {
+                                self.cloth_holds.insert(
+                                    node.bone,
+                                    ClothHold {
+                                        kinematic_anchor: node.kinematic_anchor,
+                                        local_in_k,
+                                        strength: 1.0,
+                                    },
+                                );
+                                captured = true;
+                            }
+                        }
+                        if captured {
+                            self.cloth_hold_releasing = false;
+                        }
+                    }
+                }
+            }
+            ActiveGrab::Locked { .. } => {}
             ActiveGrab::Limb { kind, .. } => {
                 if smooth {
                     if let Some(state) = self.limbs[kind as usize].as_mut() {
@@ -447,6 +536,23 @@ impl BodyGrabState {
 
         if self.is_idle() {
             return;
+        }
+
+        // Fade out cloth holds smoothly over 1.5s once the entity starts moving.
+        if !self.cloth_holds.is_empty() {
+            if self.entity_moving_fast {
+                self.cloth_hold_releasing = true;
+            }
+            if self.cloth_hold_releasing && dt > 0.0 && dt.is_finite() {
+                let fade = dt.min(0.1) / CLOTH_HOLD_FADE_SECONDS;
+                self.cloth_holds.retain(|_, hold| {
+                    hold.strength -= fade;
+                    hold.strength > 0.01
+                });
+                if self.cloth_holds.is_empty() {
+                    self.cloth_hold_releasing = false;
+                }
+            }
         }
 
         let rest_from_posed = posed_from_rest.conjugate();
@@ -610,13 +716,51 @@ impl BodyGrabState {
         if !target_model.is_finite() {
             return None;
         }
+        let nodes = c
+            .nodes
+            .iter()
+            .filter_map(|n| {
+                let base = match n.kinematic_anchor {
+                    Some(k) => bones.get_global_transform(k).transform_point3(n.anchor_local),
+                    None => n.anchor_local,
+                };
+                let target = base + c.delta_model * n.weight;
+                target.is_finite().then_some(ClothGrabNode {
+                    bone: n.bone,
+                    target_model: target,
+                    weight: n.weight,
+                })
+            })
+            .collect();
         Some(ClothGrab {
             bone: c.primary_bone,
             contact_local: c.contact_local,
             target_model,
-            radius: CLOTH_NEIGHBOR_RADIUS,
-            neighbor_bones: c.neighbor_bones.clone(),
+            is_breast: c.is_breast_body,
+            nodes,
+            twist_torque_model: Vec3::ZERO,
         })
+    }
+
+    /// Build all active stationary cloth holds for gentle Bullet anti-clipping support.
+    pub(crate) fn bullet_cloth_holds(&self, bones: &BoneManager) -> Vec<ClothHoldTarget> {
+        if self.cloth_holds.is_empty() {
+            return Vec::new();
+        }
+        self.cloth_holds
+            .iter()
+            .filter_map(|(&bone, hold)| {
+                let target_model = match hold.kinematic_anchor {
+                    Some(k) => bones.get_global_transform(k).transform_point3(hold.local_in_k),
+                    None => hold.local_in_k,
+                };
+                target_model.is_finite().then_some(ClothHoldTarget {
+                    bone,
+                    target_model,
+                    strength: hold.strength.clamp(0.0, 1.0),
+                })
+            })
+            .collect()
     }
 
     /// Build the active procedural BreastGrab (if dragging a procedural BreastPhysics chain).
@@ -637,6 +781,7 @@ impl BodyGrabState {
             bone: c.primary_bone,
             contact_local: c.contact_local,
             target_model,
+            twist_rad: 0.0,
         })
     }
 }
@@ -808,7 +953,9 @@ fn try_build_breast_grab(
                 kinematic_anchor,
                 anchor_local,
                 delta_model,
-                neighbor_bones: Vec::new(),
+                radius: DEFAULT_CLOTH_RADIUS,
+                nodes: Vec::new(),
+                is_breast_body: true,
                 procedural_breast: true,
             });
         }
@@ -836,7 +983,9 @@ fn try_build_breast_grab(
                 kinematic_anchor,
                 anchor_local,
                 delta_model,
-                neighbor_bones: Vec::new(),
+                radius: DEFAULT_CLOTH_RADIUS,
+                nodes: Vec::new(),
+                is_breast_body: true,
                 procedural_breast: false,
             });
         }
@@ -846,6 +995,7 @@ fn try_build_breast_grab(
     None
 }
 
+#[allow(clippy::too_many_arguments)]
 fn try_build_cloth_grab(
     bones: &BoneManager,
     rig: &ArrangementRig,
@@ -854,6 +1004,7 @@ fn try_build_cloth_grab(
     hit_model: Vec3,
     hit_local: Vec3,
     delta_model: Vec3,
+    radius: f32,
 ) -> Option<ActiveClothGrab> {
     let physics = physics?;
     // If an unbound cloth leaf tip was picked, walk up to its nearest movable dynamic body.
@@ -884,19 +1035,7 @@ fn try_build_cloth_grab(
         Some(k) => bones.get_global_transform(k).inverse().transform_point3(hit_model),
         None => hit_model,
     };
-
-    let mut neighbor_bones = Vec::new();
-    let parent_opt = usize::try_from(bones.parent_index(primary)).ok();
-    for &candidate in rig
-        .seams(primary)
-        .iter()
-        .chain(bones.children(primary).iter())
-        .chain(parent_opt.iter())
-    {
-        if candidate != primary && rig.movable(candidate) && !neighbor_bones.contains(&candidate) {
-            neighbor_bones.push(candidate);
-        }
-    }
+    let nodes = build_cloth_bfs_nodes(bones, rig, physics, primary, radius, &[], Vec3::ZERO);
 
     Some(ActiveClothGrab {
         picked_bone: bone,
@@ -905,9 +1044,88 @@ fn try_build_cloth_grab(
         kinematic_anchor,
         anchor_local,
         delta_model,
-        neighbor_bones,
+        radius,
+        nodes,
+        is_breast_body: false,
         procedural_breast: false,
     })
+}
+
+fn build_cloth_bfs_nodes(
+    bones: &BoneManager,
+    rig: &ArrangementRig,
+    physics: &MMDPhysics,
+    primary: usize,
+    radius: f32,
+    existing: &[ClothNodeAnchor],
+    current_delta: Vec3,
+) -> Vec<ClothNodeAnchor> {
+    let Some(primary_center) = physics.get_dynamic_body_center_model(primary) else {
+        return Vec::new();
+    };
+    let existing_map: HashMap<usize, &ClothNodeAnchor> = existing.iter().map(|n| (n.bone, n)).collect();
+    let mut visited: HashMap<usize, u8> = HashMap::new();
+    let mut queue: VecDeque<(usize, u8)> = VecDeque::new();
+    visited.insert(primary, 0);
+    queue.push_back((primary, 0));
+
+    let mut nodes = Vec::new();
+    while let Some((curr, hop)) = queue.pop_front() {
+        if let Some(center) = physics.get_dynamic_body_center_model(curr) {
+            let dist = center.distance(primary_center);
+            if curr == primary || dist <= radius {
+                let t = (1.0 - dist / radius.max(1e-4)).clamp(0.0, 1.0);
+                let bell = t * t * (3.0 - 2.0 * t);
+                let hop_decay = 0.88_f32.powi(hop as i32);
+                let parent_is_kinematic = usize::try_from(bones.parent_index(curr))
+                    .ok()
+                    .is_none_or(|p| !rig.movable(p));
+                let mut weight = if curr == primary {
+                    if parent_is_kinematic { 0.78 } else { 1.0 }
+                } else {
+                    let raw = bell * hop_decay;
+                    if parent_is_kinematic { raw * 0.35 } else { raw }
+                };
+                weight = weight.clamp(0.0, 1.0);
+                if weight >= 0.08 {
+                    let (kinematic_anchor, anchor_local) = if let Some(prev) = existing_map.get(&curr) {
+                        (prev.kinematic_anchor, prev.anchor_local)
+                    } else {
+                        let k = find_kinematic_ancestor(bones, rig, Some(physics), curr);
+                        let base_pos = center - current_delta * weight;
+                        let local = match k {
+                            Some(anc) => bones.get_global_transform(anc).inverse().transform_point3(base_pos),
+                            None => base_pos,
+                        };
+                        (k, local)
+                    };
+                    nodes.push(ClothNodeAnchor {
+                        bone: curr,
+                        kinematic_anchor,
+                        anchor_local,
+                        weight,
+                    });
+                }
+            }
+        }
+
+        if hop >= CLOTH_BFS_MAX_HOPS {
+            continue;
+        }
+        let parent_opt = usize::try_from(bones.parent_index(curr)).ok();
+        for &next in rig
+            .seams(curr)
+            .iter()
+            .chain(bones.children(curr).iter())
+            .chain(parent_opt.iter())
+        {
+            if rig.movable(next) && !visited.contains_key(&next) {
+                visited.insert(next, hop + 1);
+                queue.push_back((next, hop + 1));
+            }
+        }
+    }
+    nodes
 }
 
 fn clamp_limb_offset(
@@ -1229,15 +1447,15 @@ mod tests {
 
         // Pelvis (下半身) must never move.
         let pelvis_before = bones.get_global_transform(1);
-        grab.set_grab(&bones, &rig, None, None, Quat::IDENTITY, 1, Vec3::new(5.0, 5.0, 5.0), Vec3::new(0.0, 9.0, 0.0), Vec3::ZERO);
+        grab.set_grab(&bones, &rig, None, None, Quat::IDENTITY, 1, Vec3::new(5.0, 5.0, 5.0), Vec3::new(0.0, 9.0, 0.0), Vec3::ZERO, 5.5);
         grab.step_and_apply_kinematics(&mut bones, Mat4::IDENTITY, Quat::IDENTITY, 0.05);
         assert!(bones.get_global_transform(1).abs_diff_eq(pelvis_before, 1e-6));
-        grab.clear_grab(true);
+        grab.clear_grab(true, &bones, None);
 
         // Coincident 上半身 must tilt gently (<= 10 deg) and never translate.
         let torso_origin = bones.get_global_transform(2).w_axis.truncate();
         let chest_rot_before = mat4_rotation(bones.get_global_transform(3));
-        grab.set_grab(&bones, &rig, None, None, Quat::IDENTITY, 2, Vec3::new(10.0, 0.0, 0.0), Vec3::new(0.0, 11.5, 0.0), Vec3::new(0.0, 2.5, 0.0));
+        grab.set_grab(&bones, &rig, None, None, Quat::IDENTITY, 2, Vec3::new(10.0, 0.0, 0.0), Vec3::new(0.0, 11.5, 0.0), Vec3::new(0.0, 2.5, 0.0), 5.5);
         for _ in 0..30 {
             bones.begin_update();
             bones.update_transforms(false);
@@ -1257,7 +1475,7 @@ mod tests {
 
         let rest_wrist = bones.get_global_transform(9).w_axis.truncate();
         // Pull way past reach (18 PMX units) to verify effective reach clamping eliminates dead zone.
-        grab.set_grab(&bones, &rig, None, None, Quat::IDENTITY, 9, Vec3::new(0.0, 18.0, 0.0), rest_wrist, Vec3::ZERO);
+        grab.set_grab(&bones, &rig, None, None, Quat::IDENTITY, 9, Vec3::new(0.0, 18.0, 0.0), rest_wrist, Vec3::ZERO, 5.5);
         for _ in 0..25 {
             bones.begin_update();
             bones.update_transforms(false);
@@ -1267,7 +1485,7 @@ mod tests {
         assert!(raised.y > rest_wrist.y + 3.0, "arm should lift strongly");
 
         // Release: should remain held near raised height during the 1.2s hold window.
-        grab.clear_grab(true);
+        grab.clear_grab(true, &bones, None);
         for _ in 0..20 {
             bones.begin_update();
             bones.update_transforms(false);
@@ -1311,7 +1529,7 @@ mod tests {
 
         // Pick 左ひざD (14): must still classify as LeftLeg via driven_by!
         let ankle_before = bones.get_global_transform(12).w_axis.truncate();
-        grab.set_grab(&bones, &rig, None, None, Quat::IDENTITY, 14, Vec3::new(0.0, 3.0, 2.0), ankle_before, Vec3::ZERO);
+        grab.set_grab(&bones, &rig, None, None, Quat::IDENTITY, 14, Vec3::new(0.0, 3.0, 2.0), ankle_before, Vec3::ZERO, 5.5);
         for _ in 0..30 {
             bones.begin_update();
             bones.get_bone_mut(10).unwrap().flags |= BoneFlags::IK_ENABLED;
@@ -1344,17 +1562,17 @@ mod tests {
         let mut grab = BodyGrabState::default();
 
         let left_wrist = bones.get_global_transform(9).w_axis.truncate();
-        grab.set_grab(&bones, &rig, None, None, Quat::IDENTITY, 9, Vec3::new(0.0, 4.0, 0.0), left_wrist, Vec3::ZERO);
+        grab.set_grab(&bones, &rig, None, None, Quat::IDENTITY, 9, Vec3::new(0.0, 4.0, 0.0), left_wrist, Vec3::ZERO, 5.5);
         for _ in 0..10 {
             grab.step_and_apply_kinematics(&mut bones, Mat4::IDENTITY, Quat::IDENTITY, 0.02);
         }
-        grab.clear_grab(true);
+        grab.clear_grab(true, &bones, None);
         assert!(matches!(grab.limbs[LimbKind::LeftArm as usize].as_ref().unwrap().phase, LimbPhase::Holding { .. }));
 
         // Grab right arm then cancel (e.g. server BodyMorphProfiles takes over right arm).
         let right_wrist = bones.get_global_transform(17).w_axis.truncate();
-        grab.set_grab(&bones, &rig, None, None, Quat::IDENTITY, 17, Vec3::new(0.0, 4.0, 0.0), right_wrist, Vec3::ZERO);
-        grab.clear_grab(false);
+        grab.set_grab(&bones, &rig, None, None, Quat::IDENTITY, 17, Vec3::new(0.0, 4.0, 0.0), right_wrist, Vec3::ZERO, 5.5);
+        grab.clear_grab(false, &bones, None);
 
         assert!(grab.limbs[LimbKind::RightArm as usize].is_none());
         assert!(grab.limbs[LimbKind::LeftArm as usize].is_some(), "holding left arm must survive right arm cancel");
@@ -1367,13 +1585,13 @@ mod tests {
         let mut grab = BodyGrabState::default();
 
         let rest_wrist = bones.get_global_transform(9).w_axis.truncate();
-        grab.set_grab(&bones, &rig, None, None, Quat::IDENTITY, 9, Vec3::new(0.0, 5.0, 0.0), rest_wrist, Vec3::ZERO);
+        grab.set_grab(&bones, &rig, None, None, Quat::IDENTITY, 9, Vec3::new(0.0, 5.0, 0.0), rest_wrist, Vec3::ZERO, 5.5);
         for _ in 0..20 {
             bones.begin_update();
             bones.update_transforms(false);
             grab.step_and_apply_kinematics(&mut bones, Mat4::IDENTITY, Quat::IDENTITY, 0.02);
         }
-        grab.clear_grab(true);
+        grab.clear_grab(true, &bones, None);
         assert!(matches!(grab.limbs[LimbKind::LeftArm as usize].as_ref().unwrap().phase, LimbPhase::Holding { .. }));
 
         // Move horizontally at ~2.0 m/s in scaled model_transform units (0.09 * 2.0 * 0.03 = 0.0054):
@@ -1408,7 +1626,7 @@ mod tests {
         let delta = Vec3::new(-1.0, 2.5, 1.0);
         let expected_wrist = rest_wrist + delta;
 
-        grab.set_grab(&bones, &rig, None, None, Quat::IDENTITY, 6, delta, rest_wrist, Vec3::ZERO);
+        grab.set_grab(&bones, &rig, None, None, Quat::IDENTITY, 6, delta, rest_wrist, Vec3::ZERO, 5.5);
         for _ in 0..40 {
             bones.begin_update();
             bones.update_transforms(false);
@@ -1424,7 +1642,7 @@ mod tests {
     }
 
     #[test]
-    fn cloth_grab_pulls_bullet_rigid_body_and_releases_naturally() {
+    fn high_damping_skirt_pulls_strongly_holds_while_stationary_and_releases_when_walking() {
         use mmd::pmx::joint::{Joint, JointType};
         use mmd::pmx::rigid_body::{RigidBody, RigidBodyMode, RigidBodyShape};
         use std::collections::HashSet;
@@ -1432,6 +1650,7 @@ mod tests {
         let mut bones = BoneManager::new();
         bones.add_bone(make_bone("下半身", -1, Vec3::new(0.0, 9.0, 0.0)));
         bones.add_bone(make_bone("skirt_0", 0, Vec3::new(0.0, 7.0, 1.0)));
+        bones.add_bone(make_bone("skirt_1", 1, Vec3::new(0.0, 5.0, 1.0)));
         bones.build_hierarchy();
         bones.update_transforms(false);
 
@@ -1452,30 +1671,33 @@ mod tests {
             friction: 0.0,
             mode: RigidBodyMode::Static,
         };
-        let skirt_rb = RigidBody {
-            local_name: "skirt".into(),
+        let make_skirt_rb = |bone_index, y| RigidBody {
+            local_name: format!("skirt_{bone_index}"),
             universal_name: String::new(),
-            bone_index: 1,
+            bone_index,
             group: 1,
             un_collision_group_flag: u16::MAX,
             shape: RigidBodyShape::Sphere,
             size: [0.4; 3],
-            position: [0.0, 7.0, -1.0], // PMX left-handed Z = -model.z
+            position: [0.0, y, -1.0], // PMX left-handed Z = -model.z
             rotation: [0.0; 3],
             mass: 1.0,
-            move_attenuation: 0.3,
-            rotation_attenuation: 0.3,
+            // Extreme damping like real high-detail PMX skirts (1.0 clamped to 0.992)
+            move_attenuation: 1.0,
+            rotation_attenuation: 0.95,
             repulsion: 0.0,
             friction: 0.0,
             mode: RigidBodyMode::Dynamic,
         };
-        let joint = Joint {
-            local_name: "skirt_j".into(),
+        let skirt_0 = make_skirt_rb(1, 7.0);
+        let skirt_1 = make_skirt_rb(2, 5.0);
+        let make_joint = |a, b, y| Joint {
+            local_name: format!("j_{a}_{b}"),
             universal_name: String::new(),
             type_: JointType::Spring6DOF,
-            rigid_body_a_index: 0,
-            rigid_body_b_index: 1,
-            position: [0.0, 8.0, -1.0],
+            rigid_body_a_index: a,
+            rigid_body_b_index: b,
+            position: [0.0, y, -1.0],
             rotation: [0.0; 3],
             position_min: [0.0; 3],
             position_max: [0.0; 3],
@@ -1484,35 +1706,49 @@ mod tests {
             position_spring: [0.0; 3],
             rotation_spring: [2.0; 3],
         };
+        let j0 = make_joint(0, 1, 8.0);
+        let j1 = make_joint(1, 2, 6.0);
 
         let pose: Vec<_> = (0..bones.bone_count()).map(|i| bones.get_global_transform(i)).collect();
         let mut physics = MMDPhysics::new().unwrap();
-        physics.build_physics(&[anchor_rb.clone(), skirt_rb.clone()], &[joint.clone()], &pose);
-        let rig = ArrangementRig::build(&bones, &[anchor_rb, skirt_rb], &[joint], &HashSet::new());
-        assert!(rig.movable(1));
+        let bodies = [anchor_rb, skirt_0, skirt_1];
+        let joints = [j0, j1];
+        physics.build_physics(&bodies, &joints, &pose);
+        let rig = ArrangementRig::build(&bones, &bodies, &joints, &HashSet::new());
+        assert!(rig.movable(1) && rig.movable(2));
 
         let mut grab = BodyGrabState::default();
-        let initial_pos = Vec3::new(0.0, 7.0, 1.0);
-        // Pull forward (+Z) and upward (+Y) in model right-handed coordinates.
-        grab.set_grab(&bones, &rig, Some(&physics), None, Quat::IDENTITY, 1, Vec3::new(0.0, 2.0, 2.5), initial_pos, Vec3::ZERO);
+        let initial_pos = Vec3::new(0.0, 5.0, 1.0);
+        grab.set_grab(&bones, &rig, Some(&physics), None, Quat::IDENTITY, 2, Vec3::new(0.0, 2.0, 2.5), initial_pos, Vec3::ZERO, 5.5);
         let cloth_grab = grab.bullet_cloth_grab(&bones).expect("movable cloth must route to Bullet ClothGrab");
+        assert!(cloth_grab.nodes.len() >= 2, "BFS should drive both skirt_1 and skirt_0");
         physics.set_cloth_grab(Some(cloth_grab));
 
-        for _ in 0..20 {
+        for _ in 0..25 {
             physics.advance_with_fps_cap(&pose, 1.0 / 60.0, Mat4::IDENTITY, 0.0);
         }
-        let pulled = physics.get_dynamic_bone_transforms(&pose)[0].1.w_axis.truncate();
-        assert!(pulled.z > initial_pos.z + 0.3, "skirt should be pulled forward (+Z), got {:?}", pulled);
-        assert!(pulled.y > initial_pos.y + 0.1, "skirt should lift upward (+Y), got {:?}", pulled);
+        let pulled = physics.get_dynamic_body_center_model(2).unwrap();
+        assert!(pulled.z > initial_pos.z + 0.8, "high-damping skirt must pull strongly (+Z), got {:?}", pulled);
 
-        // Release: grab clears immediately and gravity pulls the skirt back down naturally.
-        grab.clear_grab(true);
+        // Release: stationary multi-part hold must keep the skirt near its sculpted pose!
+        grab.clear_grab(true, &bones, Some(&physics));
         assert!(grab.bullet_cloth_grab(&bones).is_none());
+        let holds = grab.bullet_cloth_holds(&bones);
+        assert!(!holds.is_empty(), "releasing a dragged skirt must register stationary cloth holds");
         physics.set_cloth_grab(None);
-        for _ in 0..40 {
+        physics.set_cloth_holds(holds);
+        for _ in 0..35 {
             physics.advance_with_fps_cap(&pose, 1.0 / 60.0, Mat4::IDENTITY, 0.0);
         }
-        let fallen = physics.get_dynamic_bone_transforms(&pose)[0].1.w_axis.truncate();
-        assert!(fallen.y < pulled.y - 0.1, "skirt should fall back under gravity after release: pulled={:?}, fallen={:?}", pulled, fallen);
+        let held = physics.get_dynamic_body_center_model(2).unwrap();
+        assert!((held.z - pulled.z).abs() < 0.6, "stationary hold should prevent immediate collapse: pulled={:?}, held={:?}", pulled, held);
+
+        // Once the entity starts walking (> 0.6 m/s), holds fade out smoothly over ~1.5s.
+        let mut x = 0.0_f32;
+        for _ in 0..70 {
+            x += 2.0 * MODEL_TRANSFORM_WORLD_SCALE * 0.03;
+            grab.step_and_apply_kinematics(&mut bones, Mat4::from_translation(Vec3::new(x, 0.0, 0.0)), Quat::IDENTITY, 0.03);
+        }
+        assert!(grab.bullet_cloth_holds(&bones).is_empty(), "walking must fade out and clear cloth holds");
     }
 }

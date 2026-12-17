@@ -39,5 +39,5 @@ pub use config::{
 };
 pub use mmd_joint::MmdJointData;
 pub use mmd_physics::MMDPhysics;
-pub(crate) use mmd_physics::ClothGrab;
+pub(crate) use mmd_physics::{ClothGrab, ClothGrabNode, ClothHoldTarget};
 pub use mmd_rigid_body::{MmdRigidBodyData, PhysicsMode};

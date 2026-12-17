@@ -241,9 +241,26 @@ final class GpuSkinningModelRenderer {
                                               Entity entityIn,
                                               RenderScene scene) {
         long currentRevision = target.nativeUpdateRevisionValue();
-        if (target.lastGpuUploadRevision == currentRevision) {
+        boolean pinchActive = com.shiroha.mmdskin.NativeFunc.GetInst().GetBodyPinchUniforms(modelHandle, target.pinchUniforms);
+        boolean pinchChanged = pinchActive != target.lastPinchActive;
+        if (pinchActive && !pinchChanged) {
+            for (int i = 0; i < 16; i++) {
+                if (Math.abs(target.pinchUniforms[i] - target.lastPinchUniforms[i]) > 1e-5f) {
+                    pinchChanged = true;
+                    break;
+                }
+            }
+        }
+        if (target.lastGpuUploadRevision == currentRevision && !pinchChanged) {
             return;
         }
+        target.lastPinchActive = pinchActive;
+        if (pinchActive) {
+            System.arraycopy(target.pinchUniforms, 0, target.lastPinchUniforms, 0, 16);
+        } else {
+            java.util.Arrays.fill(target.lastPinchUniforms, 0f);
+        }
+        float[] activePinch = pinchActive ? target.pinchUniforms : null;
 
         long boneTimer = RenderPerformanceProfiler.get().startTimer();
         GpuSkinningModelUploader.uploadBoneMatrices(target);
@@ -280,7 +297,7 @@ final class GpuSkinningModelRenderer {
         }
 
         long computeTimer = RenderPerformanceProfiler.get().startTimer();
-        GpuSkinningModelInstance.computeShader.dispatch(target.cachedDispatchParams, activeColliders);
+        GpuSkinningModelInstance.computeShader.dispatch(target.cachedDispatchParams, activeColliders, activePinch);
         if (useMeshCloth) {
             boolean solved = GpuSkinningModelInstance.clothComputeShader.dispatch(
                     target.clothState,
@@ -293,7 +310,7 @@ final class GpuSkinningModelRenderer {
                     activeColliders);
             if (!solved) {
                 int fastColliders = GpuSkinningModelUploader.uploadAntiClippingColliders(target);
-                GpuSkinningModelInstance.computeShader.dispatch(target.cachedDispatchParams, fastColliders);
+                GpuSkinningModelInstance.computeShader.dispatch(target.cachedDispatchParams, fastColliders, activePinch);
             }
         } else {
             target.clothState.markReset();

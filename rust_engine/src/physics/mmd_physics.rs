@@ -177,13 +177,29 @@ struct FixedStepSchedule {
     remainder: f64,
 }
 
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct ClothGrabNode {
+    pub bone: usize,
+    pub target_model: Vec3,
+    pub weight: f32,
+}
+
 #[derive(Clone, Debug)]
 pub(crate) struct ClothGrab {
     pub bone: usize,
     pub contact_local: Vec3,
     pub target_model: Vec3,
-    pub radius: f32,
-    pub neighbor_bones: Vec<usize>,
+    pub is_breast: bool,
+    pub nodes: Vec<ClothGrabNode>,
+    /// Pseudovector twist torque in model right-handed coordinates.
+    pub twist_torque_model: Vec3,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct ClothHoldTarget {
+    pub bone: usize,
+    pub target_model: Vec3,
+    pub strength: f32,
 }
 
 /// MMD 物理世界管理器（Bullet3 引擎）
@@ -202,6 +218,7 @@ pub struct MMDPhysics {
     external_capsules: HashMap<i64, ExternalCapsule>,
     touch_probe: Option<super::touch_probe::TouchProbe>,
     cloth_grab: Option<ClothGrab>,
+    cloth_holds: Vec<ClothHoldTarget>,
     touch_bodies: Vec<usize>,
     /// 物理 FPS
     fps: f32,
@@ -280,6 +297,7 @@ impl MMDPhysics {
             external_capsules: HashMap::new(),
             touch_probe: None,
             cloth_grab: None,
+            cloth_holds: Vec::new(),
             touch_bodies: Vec::new(),
             inertia_multiplier: 1.0,
             fps: initial_fps,
@@ -668,8 +686,8 @@ impl MMDPhysics {
         for (runtime, source) in self.rigid_bodies.iter().zip(original) {
             if let Some(body) = &runtime.bullet_body {
                 let dynamic = runtime.physics_mode != PhysicsMode::FollowBone;
-                let linear = (source.move_attenuation * damping).clamp(0.0, 1.0);
-                let angular = (source.rotation_attenuation * damping).clamp(0.0, 1.0);
+                let linear = (source.move_attenuation * damping).clamp(0.0, 0.992);
+                let angular = (source.rotation_attenuation * damping).clamp(0.0, 0.992);
                 body.set_damping(if dynamic { linear.max(0.01) } else { linear },
                                  if dynamic { angular.max(0.04) } else { angular });
             }
@@ -833,6 +851,7 @@ impl MMDPhysics {
             }
             if let Some(terrain) = &mut self.cloth_terrain { terrain.reset(&self.world); }
             self.world.reset_contacts();
+            self.cloth_holds.clear();
             self.render_previous_dynamic_pose.fill(None);
             self.render_current_dynamic_pose.fill(None);
             self.capture_dynamic_poses();
@@ -989,7 +1008,8 @@ impl MMDPhysics {
         self.update_gravity(pose.rotation, config.gravity_y * gravity_scale);
         self.apply_inertia(pose, step, config, self.is_gliding);
         self.apply_touch_probe(config.breast_physics_enabled);
-        self.apply_cloth_grab(step, config.breast_physics_enabled);
+        self.apply_cloth_holds(step);
+        self.apply_cloth_grab(step, config);
         self.world.step(step, 1, step);
         self.post_step_velocity_control(config);
         if config.anti_clipping_enabled {
@@ -1008,6 +1028,26 @@ impl MMDPhysics {
 
     pub(crate) fn set_cloth_grab(&mut self, grab: Option<ClothGrab>) {
         self.cloth_grab = grab;
+    }
+
+    pub(crate) fn set_cloth_holds(&mut self, holds: Vec<ClothHoldTarget>) {
+        self.cloth_holds = holds;
+    }
+
+    pub(crate) fn get_dynamic_body_center_model(&self, bone: usize) -> Option<Vec3> {
+        self.rigid_bodies.iter().find_map(|rb| {
+            if rb.bone_index == bone as i32
+                && rb.physics_mode == PhysicsMode::Physics
+                && !rb.is_breast_body
+                && rb.mass > 0.0
+            {
+                let body = rb.bullet_body.as_ref()?;
+                let pos = to_bullet_space(body.get_simulated_transform().w_axis.truncate());
+                pos.is_finite().then_some(pos)
+            } else {
+                None
+            }
+        })
     }
 
     pub(crate) fn has_dynamic_body_for_bone(&self, bone: usize) -> bool {
@@ -1095,89 +1135,129 @@ impl MMDPhysics {
         }
     }
 
-    fn apply_cloth_grab(&self, step: f32, breast_enabled: bool) {
+    fn apply_cloth_holds(&self, step: f32) {
+        if self.cloth_holds.is_empty() {
+            return;
+        }
+        let flip = Vec3::new(1.0, 1.0, -1.0);
+        let damping = 14.0_f32.min(0.45 / step.max(1e-4));
+        let max_accel = 190.0_f32;
+        for hold in &self.cloth_holds {
+            if hold.strength <= 1e-4 || !hold.target_model.is_finite() {
+                continue;
+            }
+            if let Some(grab) = self.cloth_grab.as_ref() {
+                if grab.bone == hold.bone || grab.nodes.iter().any(|n| n.bone == hold.bone) {
+                    continue;
+                }
+            }
+            let target_bullet = hold.target_model * flip;
+            for rb in &self.rigid_bodies {
+                if rb.bone_index != hold.bone as i32
+                    || rb.physics_mode != PhysicsMode::Physics
+                    || rb.is_breast_body
+                    || rb.mass <= 0.0
+                {
+                    continue;
+                }
+                let Some(body) = &rb.bullet_body else { continue };
+                let origin = body.get_simulated_transform().w_axis.truncate();
+                let err = (target_bullet - origin).clamp_length_max(3.5);
+                let vel = body.get_linear_velocity();
+                let accel = ((err * 115.0 - vel * damping - self.local_gravity) * hold.strength)
+                    .clamp_length_max(max_accel);
+                let force = accel * rb.mass;
+                body.apply_central_force(force.x, force.y, force.z);
+            }
+        }
+    }
+
+    fn apply_cloth_grab(&self, step: f32, config: &PhysicsConfig) {
         let Some(grab) = self.cloth_grab.as_ref() else { return };
         if !grab.target_model.is_finite() || !grab.contact_local.is_finite() {
             return;
         }
         let flip = Vec3::new(1.0, 1.0, -1.0);
-        let target_bullet = grab.target_model * flip;
-        let stiffness = 240.0_f32;
-        let damping = 22.0_f32.min(0.55 / step.max(1e-4));
-        let max_accel = 320.0_f32;
+        // Pseudovector (torque/angular axis) flips sign under reflection (det = -1): (-tx, -ty, tz).
+        let twist_bullet = Vec3::new(
+            -grab.twist_torque_model.x,
+            -grab.twist_torque_model.y,
+            grab.twist_torque_model.z,
+        );
 
-        let mut primary_contact = None;
-        let mut primary_err = Vec3::ZERO;
-
-        for rb in &self.rigid_bodies {
-            if rb.bone_index != grab.bone as i32
-                || rb.physics_mode == PhysicsMode::FollowBone
-                || rb.mass <= 0.0
-                || (rb.is_breast_body && !breast_enabled)
-            {
-                continue;
+        if grab.is_breast || grab.nodes.is_empty() {
+            let target_bullet = grab.target_model * flip;
+            let stiffness = 240.0_f32;
+            let damping = 22.0_f32.min(0.55 / step.max(1e-4));
+            let max_accel = 320.0_f32;
+            for rb in &self.rigid_bodies {
+                if rb.bone_index != grab.bone as i32
+                    || rb.physics_mode == PhysicsMode::FollowBone
+                    || rb.mass <= 0.0
+                    || (rb.is_breast_body && !config.breast_physics_enabled)
+                {
+                    continue;
+                }
+                let Some(body) = &rb.bullet_body else { continue };
+                let matrix = body.get_simulated_transform();
+                let origin = matrix.w_axis.truncate();
+                let contact = (matrix * rb.body_offset_matrix_inverse)
+                    .transform_point3(grab.contact_local * flip);
+                let err = (target_bullet - contact).clamp_length_max(6.0);
+                let mut lever = contact - origin;
+                if rb.physics_mode != PhysicsMode::Physics && lever.length_squared() < 0.04 {
+                    let (_, rot, _) = matrix.to_scale_rotation_translation();
+                    lever = rot * Vec3::new(0.0, 0.0, -0.45);
+                }
+                let velocity = body.get_linear_velocity() + body.get_angular_velocity().cross(lever);
+                let accel = (err * stiffness - velocity * damping).clamp_length_max(max_accel);
+                let force = accel * rb.mass;
+                if rb.physics_mode == PhysicsMode::Physics {
+                    body.apply_central_force(force.x, force.y, force.z);
+                    let torque = (lever.cross(force) * 0.45 + twist_bullet * rb.mass)
+                        .clamp_length_max(rb.mass * 240.0);
+                    body.apply_torque(torque.x, torque.y, torque.z);
+                } else {
+                    let torque = (lever.cross(force) * 0.85 + twist_bullet * rb.mass)
+                        .clamp_length_max(rb.mass * 180.0);
+                    body.apply_torque(torque.x, torque.y, torque.z);
+                }
             }
-            let Some(body) = &rb.bullet_body else { continue };
-            let matrix = body.get_simulated_transform();
-            let origin = matrix.w_axis.truncate();
-            let contact = (matrix * rb.body_offset_matrix_inverse)
-                .transform_point3(grab.contact_local * flip);
-            let err = (target_bullet - contact).clamp_length_max(6.0);
-            let mut lever = contact - origin;
-            if rb.physics_mode != PhysicsMode::Physics && lever.length_squared() < 0.04 {
-                // PhysicsWithBone (Mode 2, e.g. breast rigid bodies): anchored position, torque only.
-                // Establish the fallback lever BEFORE velocity so angular damping matches applied torque.
-                let (_, rot, _) = matrix.to_scale_rotation_translation();
-                lever = rot * Vec3::new(0.0, 0.0, -0.45);
-            }
-            let velocity = body.get_linear_velocity() + body.get_angular_velocity().cross(lever);
-            let accel = (err * stiffness - velocity * damping).clamp_length_max(max_accel);
-            let force = accel * rb.mass;
-            if rb.physics_mode == PhysicsMode::Physics {
-                body.apply_central_force(force.x, force.y, force.z);
-                let torque = (lever.cross(force) * 0.45).clamp_length_max(rb.mass * 240.0);
-                body.apply_torque(torque.x, torque.y, torque.z);
-            } else {
-                let torque = (lever.cross(force) * 0.85).clamp_length_max(rb.mass * 180.0);
-                body.apply_torque(torque.x, torque.y, torque.z);
-            }
-            if primary_contact.is_none() {
-                primary_contact = Some(contact);
-                primary_err = err;
-            }
-        }
-
-        let Some(anchor_contact) = primary_contact else { return };
-        if grab.neighbor_bones.is_empty() || grab.radius <= 1e-4 || primary_err.length_squared() < 1e-8 {
             return;
         }
-        let max_neighbor_accel = max_accel * 0.4;
-        for rb in &self.rigid_bodies {
-            if rb.physics_mode != PhysicsMode::Physics
-                || rb.mass <= 0.0
-                || rb.is_breast_body
-                || rb.bone_index < 0
-                || rb.bone_index == grab.bone as i32
-            {
+
+        // Broad multi-ring cloth sculpt: PD velocity steering bypasses high PMX linear_damping (0.7..0.99)
+        // while letting Bullet's 6DOF constraints and body capsules resolve wrinkles and collisions.
+        let max_speed = (0.45 / step.max(1e-4)).min(config.max_linear_velocity * 1.5).max(16.0);
+        for node in &grab.nodes {
+            if node.weight <= 1e-4 || !node.target_model.is_finite() {
                 continue;
             }
-            let bone = rb.bone_index as usize;
-            if !grab.neighbor_bones.contains(&bone) {
-                continue;
+            let target_bullet = node.target_model * flip;
+            for rb in &self.rigid_bodies {
+                if rb.bone_index != node.bone as i32
+                    || rb.physics_mode != PhysicsMode::Physics
+                    || rb.is_breast_body
+                    || rb.mass <= 0.0
+                {
+                    continue;
+                }
+                let Some(body) = &rb.bullet_body else { continue };
+                let origin = body.get_simulated_transform().w_axis.truncate();
+                let err = (target_bullet - origin).clamp_length_max(6.5);
+                let cur_vel = body.get_linear_velocity();
+                let desired_vel = (err * (18.0 * node.weight)).clamp_length_max(max_speed);
+                let blend = (0.55 * node.weight).clamp(0.18, 0.72);
+                let next_vel = cur_vel.lerp(desired_vel, blend);
+                body.set_linear_velocity(next_vel.x, next_vel.y, next_vel.z);
+                // Counter gravity proportional to sculpt weight so lifted skirts don't sag away from the cursor.
+                let lift = -self.local_gravity * (rb.mass * node.weight);
+                body.apply_central_force(lift.x, lift.y, lift.z);
+                if rb.bone_index == grab.bone as i32 && twist_bullet.length_squared() > 1e-8 {
+                    let torque = (twist_bullet * rb.mass).clamp_length_max(rb.mass * 220.0);
+                    body.apply_torque(torque.x, torque.y, torque.z);
+                }
             }
-            let Some(body) = &rb.bullet_body else { continue };
-            let origin = body.get_simulated_transform().w_axis.truncate();
-            let dist = origin.distance(anchor_contact);
-            if dist >= grab.radius {
-                continue;
-            }
-            let falloff = (1.0 - dist / grab.radius).clamp(0.0, 1.0);
-            let weight = (0.30 * falloff * falloff).max(0.10);
-            let vel = body.get_linear_velocity();
-            let accel = (primary_err * (stiffness * weight) - vel * (damping * weight))
-                .clamp_length_max(max_neighbor_accel);
-            let force = accel * rb.mass;
-            body.apply_central_force(force.x, force.y, force.z);
         }
     }
 

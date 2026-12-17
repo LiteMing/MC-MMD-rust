@@ -2689,6 +2689,7 @@ pub extern "system" fn Java_com_shiroha_mmdskin_NativeFunc_SetBodyInteractionGra
     hit_local_x: jfloat,
     hit_local_y: jfloat,
     hit_local_z: jfloat,
+    cloth_radius: jfloat,
 ) {
     let models = MODELS.read().unwrap();
     let Some(slot) = models.get(&handle) else { return };
@@ -2705,6 +2706,7 @@ pub extern "system" fn Java_com_shiroha_mmdskin_NativeFunc_SetBodyInteractionGra
         Vec3::new(dx, dy, dz),
         Vec3::new(hit_model_x, hit_model_y, hit_model_z),
         Vec3::new(hit_local_x, hit_local_y, hit_local_z),
+        cloth_radius,
     );
 }
 
@@ -2719,6 +2721,86 @@ pub extern "system" fn Java_com_shiroha_mmdskin_NativeFunc_ClearBodyInteractionG
     if let Some(model) = models.get(&handle) {
         model.lock().unwrap().clear_body_interaction_grab(smooth != 0);
     }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_shiroha_mmdskin_NativeFunc_BeginBodyPinch(
+    _env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    bone: jint,
+    cx: jfloat,
+    cy: jfloat,
+    cz: jfloat,
+    nx: jfloat,
+    ny: jfloat,
+    nz: jfloat,
+    ax: jfloat,
+    ay: jfloat,
+    az: jfloat,
+    max_span_model: jfloat,
+    min_flat_span_model: jfloat,
+) -> jfloat {
+    let models = MODELS.read().unwrap();
+    let Some(slot) = models.get(&handle) else { return min_flat_span_model };
+    let mut model = slot.lock().unwrap();
+    let Some(bone) = usize::try_from(bone)
+        .ok()
+        .filter(|&bone| model.bone_manager.get_bone(bone).is_some())
+    else {
+        model.end_body_pinch(false);
+        return min_flat_span_model;
+    };
+    model.begin_body_pinch(
+        bone,
+        Vec3::new(cx, cy, cz),
+        Vec3::new(nx, ny, nz),
+        Vec3::new(ax, ay, az),
+        max_span_model,
+        min_flat_span_model,
+    )
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_shiroha_mmdskin_NativeFunc_UpdateBodyPinch(
+    _env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    squeeze: jfloat,
+    twist_rad: jfloat,
+) {
+    let models = MODELS.read().unwrap();
+    if let Some(model) = models.get(&handle) {
+        model.lock().unwrap().update_body_pinch(squeeze, twist_rad);
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_shiroha_mmdskin_NativeFunc_EndBodyPinch(
+    _env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    smooth: jboolean,
+) {
+    let models = MODELS.read().unwrap();
+    if let Some(model) = models.get(&handle) {
+        model.lock().unwrap().end_body_pinch(smooth != 0);
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_shiroha_mmdskin_NativeFunc_GetBodyPinchUniforms(
+    env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    output: JFloatArray,
+) -> jboolean {
+    let models = MODELS.read().unwrap();
+    let Some(slot) = models.get(&handle) else { return 0 };
+    let model = slot.lock().unwrap();
+    model
+        .body_pinch_uniforms()
+        .is_some_and(|data| env.set_float_array_region(&output, 0, &data).is_ok()) as jboolean
 }
 
 #[no_mangle]
