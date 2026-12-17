@@ -507,10 +507,6 @@ public final class BodyInteractionScreen extends CursorOnlyScreen implements Mod
         return allowsDeformation(targetId);
     }
 
-    boolean awaitingPinchWatch(UUID targetId) {
-        return watch != null && targetId != null && targetId.equals(watch.target()) && !watchAllowed;
-    }
-
     void reportPinchSample(String phase, UUID npcId, String modelName, String matName, int matIndex,
                            String boneName, float twistRatio, float squeeze, Vec3 originModel, Vec3 restPos) {
         if (minecraft.player == null || minecraft.getConnection() == null) return;

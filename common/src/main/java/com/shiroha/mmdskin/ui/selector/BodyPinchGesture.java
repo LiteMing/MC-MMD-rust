@@ -232,11 +232,11 @@ final class BodyPinchGesture {
         TouchMacroManager.yieldForManualInteraction(target.entityId());
         if (owner.admitPinchTarget(target.handle(), target.entityId())) {
             awaitingPermission = false;
-        } else if (owner.awaitingPinchWatch(target.entityId())) {
-            awaitingPermission = true;
-            permissionDeadlineMs = Util.getMillis() + 1000L;
         } else {
-            cancel(false);
+            // Follow BodyInteractionApi.registerClientContactGuard contract: a false result before
+            // activation may mean an async watch or stealth probe is in flight; keep retrying in tick().
+            awaitingPermission = true;
+            permissionDeadlineMs = Util.getMillis() + 2000L;
         }
     }
 
@@ -332,7 +332,7 @@ final class BodyPinchGesture {
         if (awaitingPermission) {
             if (activeTargetId != null && owner.admitPinchTarget(activeHandle, activeTargetId)) {
                 awaitingPermission = false;
-            } else if (!owner.awaitingPinchWatch(activeTargetId) || now >= permissionDeadlineMs) {
+            } else if (owner.resolveReachableActor(activeHandle) == null || now >= permissionDeadlineMs) {
                 cancel(false);
             }
             return;
