@@ -5,6 +5,9 @@ import com.shiroha.mmdskin.NativeFunc;
 import com.shiroha.mmdskin.entity.ModelEntityTarget;
 import com.shiroha.mmdskin.render.shader.ModelPartPicker;
 import com.shiroha.mmdskin.render.shader.SurfaceCanvasClient;
+import com.shiroha.mmdskin.surface.Decal;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.regex.Pattern;
@@ -38,10 +41,10 @@ final class BodyPinchGesture {
     private static final float TWIST_STEP_RAD = (float) Math.toRadians(7.5);
     private static final long HOVER_MOVE_MS = 35L;
     private static final long HOVER_IDLE_MS = 90L;
-    private static final float RED_MARK_SQUEEZE_THRESHOLD = 0.80f;
-    private static final long RED_MARK_RAMP_MS = 2200L;
-    private static final long RED_MARK_STEP_MS = 150L;
-    private static final float RED_MARK_MAX_STRENGTH = 0.72f;
+    private static final float MARK_TRANSITION_MS = 200.0f;
+    private static final int HEAT_BRUSH_GAUSSIAN = 6;
+    private static final int HALO_RED_RGB = 0xe6525c;
+    private static final int BLANCH_PALE_RGB = 0xfff5f0;
 
     private static final Pattern SKIN_ALLOW = Pattern.compile(
             "(?i)(肌|身体|素体|顔|頬|耳|手|指|^体$|^首$|^脚$|skin|body|face|cheek|hand|finger|\\bear\\b)");
@@ -86,9 +89,13 @@ final class BodyPinchGesture {
     private float activeMinSpanMeters = MIN_FLAT_SPAN_METERS;
     private float squeeze;
     private float twistRad;
-    private long tightSinceMs = -1L;
-    private long lastMarkAtMs = -1L;
-    private float accumulatedRedMark = 0f;
+    private float markEnvelope;
+    private float peakMark;
+    private float peakTwistRatio;
+    private long lastMarkTickMs = -1L;
+    private float lastMarkHalfGapModel = 0.25f;
+    private Vector3f lastRestAxis = new Vector3f(1, 0, 0);
+    private Vector3f lastRestNormal = new Vector3f(0, 0, 1);
     private Vec3 pendingWorldNormal;
     private Vec3 pendingModelPos;
     private Vector3f anchorCenterLocal;
@@ -185,6 +192,27 @@ final class BodyPinchGesture {
         return Mth.clamp((float) (startSpan + gain), MIN_FLAT_SPAN_METERS, MAX_SPAN_METERS);
     }
 
+    /** Wider finger spans attenuate twisting: 100% at <= 5 cm, linearly down to 10% at 15 cm. */
+    static float twistScaleForSpan(float spanMeters) {
+        if (spanMeters <= DEFAULT_SPAN_METERS) return 1.0f;
+        float t = Mth.clamp((spanMeters - DEFAULT_SPAN_METERS) / (MAX_SPAN_METERS - DEFAULT_SPAN_METERS), 0.0f, 1.0f);
+        return 1.0f - 0.9f * t;
+    }
+
+    private float effectiveTwistRad() {
+        return twistRad * twistScaleForSpan(currentSpanMeters());
+    }
+
+    void beginSpanTest(double y) {
+        active = true;
+        pressY = y;
+        highestY = y;
+        pressStartSpanMeters = previewSpanMeters;
+        activeMaxSpanMeters = previewSpanMeters;
+        activeMinSpanMeters = MIN_FLAT_SPAN_METERS;
+        squeeze = 0f;
+    }
+
     void press(double x, double y) {
         Hover existingHover = hover;
         cancel(false);
@@ -195,8 +223,10 @@ final class BodyPinchGesture {
         activeMaxSpanMeters = previewSpanMeters;
         squeeze = 0f;
         twistRad = 0f;
-        tightSinceMs = -1L;
-        lastMarkAtMs = -1L;
+        markEnvelope = 0f;
+        peakMark = 0f;
+        peakTwistRatio = 0f;
+        lastMarkTickMs = -1L;
         if (existingHover != null) {
             startFromHover(existingHover);
             return;
@@ -275,7 +305,8 @@ final class BodyPinchGesture {
                 (float) modelNormal.x, (float) modelNormal.y, (float) modelNormal.z,
                 (float) modelAxis.x, (float) modelAxis.y, (float) modelAxis.z,
                 maxSpanModel, minFlatSpanModel);
-        activeMinSpanMeters = Mth.clamp(measuredMinModel / pmxPerMeter, MIN_FLAT_SPAN_METERS, activeMaxSpanMeters * 0.85f);
+        activeMinSpanMeters = Mth.clamp(measuredMinModel / pmxPerMeter,
+                MIN_FLAT_SPAN_METERS, Math.max(MIN_FLAT_SPAN_METERS, activeMaxSpanMeters));
         TouchMacroManager.recordPinchBegin(activeTargetId, activeTargetName, activeModelName, activeBoneName,
                 (float) pendingModelPos.x, (float) pendingModelPos.y, (float) pendingModelPos.z,
                 (float) modelNormal.x, (float) modelNormal.y, (float) modelNormal.z,
@@ -284,8 +315,13 @@ final class BodyPinchGesture {
         nativeStarted = true;
         pendingWorldNormal = null;
         pendingModelPos = null;
-        nf.UpdateBodyPinch(activeHandle, squeeze, twistRad, maxSpanModel);
+        nf.UpdateBodyPinch(activeHandle, squeeze, effectiveTwistRad(), maxSpanModel);
         publishPinchEvent("begin");
+    }
+
+    float currentSpanMeters() {
+        return Mth.clamp(Mth.lerp(squeeze, activeMaxSpanMeters, activeMinSpanMeters),
+                MIN_FLAT_SPAN_METERS, MAX_SPAN_METERS);
     }
 
     void drag(double y) {
@@ -294,17 +330,19 @@ final class BodyPinchGesture {
             // Dragging upward widens the grip up to 15 cm and remembers it while Alt stays held.
             highestY = y;
             activeMaxSpanMeters = computeExpandedSpan(pressStartSpanMeters, pressY - highestY);
-            previewSpanMeters = activeMaxSpanMeters;
             squeeze = 0.0f;
         } else {
-            // Dragging downward from the highest point tightens along a smooth J-curve.
+            // Dragging downward from the highest point tightens along a smooth J-curve (down to 0.5 cm).
             float linear = Mth.clamp((float) ((y - highestY) / SQUEEZE_DRAG_PIXELS), 0.0f, 1.0f);
             squeeze = applyJCurve(linear);
         }
+        // Track the live span (both widened AND narrowed) so releasing left-click keeps it while Alt stays held.
+        previewSpanMeters = currentSpanMeters();
         if (activeHandle != 0 && nativeStarted) {
             float maxSpanModel = activeMaxSpanMeters * activePmxPerMeter;
-            NativeFunc.GetInst().UpdateBodyPinch(activeHandle, squeeze, twistRad, maxSpanModel);
-            TouchMacroManager.recordPinchFrame(squeeze, twistRad, maxSpanModel);
+            float effTwist = effectiveTwistRad();
+            NativeFunc.GetInst().UpdateBodyPinch(activeHandle, squeeze, effTwist, maxSpanModel);
+            TouchMacroManager.recordPinchFrame(squeeze, effTwist, maxSpanModel);
         }
     }
 
@@ -314,8 +352,9 @@ final class BodyPinchGesture {
             twistRad = Mth.clamp(twistRad + (float) (-delta) * TWIST_STEP_RAD, -MAX_TWIST_RAD, MAX_TWIST_RAD);
             if (activeHandle != 0 && nativeStarted) {
                 float maxSpanModel = activeMaxSpanMeters * activePmxPerMeter;
-                NativeFunc.GetInst().UpdateBodyPinch(activeHandle, squeeze, twistRad, maxSpanModel);
-                TouchMacroManager.recordPinchFrame(squeeze, twistRad, maxSpanModel);
+                float effTwist = effectiveTwistRad();
+                NativeFunc.GetInst().UpdateBodyPinch(activeHandle, squeeze, effTwist, maxSpanModel);
+                TouchMacroManager.recordPinchFrame(squeeze, effTwist, maxSpanModel);
             }
             return true;
         }
@@ -342,62 +381,134 @@ final class BodyPinchGesture {
             return;
         }
         if (!nativeStarted) return;
-        TouchMacroManager.recordPinchFrame(squeeze, twistRad, activeMaxSpanMeters * activePmxPerMeter);
+        TouchMacroManager.recordPinchFrame(squeeze, effectiveTwistRad(), activeMaxSpanMeters * activePmxPerMeter);
         publishPinchUpdateIfNeeded();
-        if (squeeze >= RED_MARK_SQUEEZE_THRESHOLD) {
-            if (tightSinceMs < 0) tightSinceMs = now;
-            if (lastMarkAtMs < 0 || now - lastMarkAtMs >= RED_MARK_STEP_MS) {
-                float progress = (float) (now - tightSinceMs) / (float) RED_MARK_RAMP_MS;
-                float targetRed = RED_MARK_MAX_STRENGTH * applyRedMarkJCurve(progress);
-                if (targetRed > accumulatedRedMark + 0.008f) {
-                    // Screen-blend inverse: c + s * (1 - c) = target => s = (target - c) / (1 - c)
-                    float stepStrength = Mth.clamp((targetRed - accumulatedRedMark) / Math.max(0.05f, 1.0f - accumulatedRedMark), 0.01f, 0.45f);
-                    stampSkinRedMarks(stepStrength);
-                    accumulatedRedMark = Math.min(1.0f, accumulatedRedMark + stepStrength * (1.0f - accumulatedRedMark));
-                    lastMarkAtMs = now;
-                }
-            }
-        } else {
-            tightSinceMs = -1L;
-            accumulatedRedMark = 0f;
-        }
+        updateLiveSkinMarkPreview(now);
     }
 
-    private void stampSkinRedMarks(float strength) {
+    private void updateLiveSkinMarkPreview(long now) {
         if (activeTargetId == null || activeRestPos == null || !isSkinMaterial(activeMaterial)) return;
-        var nf = NativeFunc.GetInst();
-        if (!nf.GetBodyPinchUniforms(activeHandle, pinchUniforms)) return;
-        float halfGapModel = pinchUniforms[7];
-        Vector3f posedAxis = new Vector3f(pinchUniforms[8], pinchUniforms[9], pinchUniforms[10]);
-        if (posedAxis.lengthSquared() < 0.25f) return;
+        float dtMs = lastMarkTickMs < 0 ? 50.0f : Mth.clamp((float) (now - lastMarkTickMs), 1.0f, 120.0f);
+        lastMarkTickMs = now;
 
-        Vector3f restAxis = new Vector3f(posedAxis);
+        float effTwistRatio = Mth.clamp(Math.abs(effectiveTwistRad()) / MAX_TWIST_RAD, 0.0f, 1.0f);
+        float targetDrive = Mth.clamp(squeeze * 0.95f + effTwistRatio * 0.90f, 0.0f, 1.0f);
+        // Very short (~200 ms) smooth J-transition directly tracking pinch & twist distance.
+        float alpha = 1.0f - (float) Math.exp(-dtMs / MARK_TRANSITION_MS);
+        markEnvelope = Mth.lerp(alpha, markEnvelope, targetDrive);
+        float liveMark = applyRedMarkJCurve(markEnvelope);
+        peakMark = Math.max(peakMark, liveMark);
+        peakTwistRatio = Math.max(peakTwistRatio, effTwistRatio);
+
+        if (liveMark < 0.02f) {
+            SurfaceCanvasClient.setPinchPreview(activeTargetId, activeModelName, null);
+            return;
+        }
+        if (!sampleRestFrame()) return;
+
+        float rx = (float) activeRestPos.x;
+        float ry = (float) activeRestPos.y;
+        float rz = (float) activeRestPos.z;
+        float offset = Math.max(lastMarkHalfGapModel, activePmxPerMeter * 0.0025f);
+        float outerR = Mth.clamp(activePmxPerMeter * 0.015f, 0.14f, 0.42f);
+        float innerR = outerR * 0.58f;
+        float[] restN = new float[]{lastRestNormal.x, lastRestNormal.y, lastRestNormal.z};
+
+        List<Decal> decals = new ArrayList<>(5);
+        float ax = rx + lastRestAxis.x * offset, ay = ry + lastRestAxis.y * offset, az = rz + lastRestAxis.z * offset;
+        float bx = rx - lastRestAxis.x * offset, by = ry - lastRestAxis.y * offset, bz = rz - lastRestAxis.z * offset;
+        float haloOpacity = Mth.clamp(liveMark * 0.46f, 0.0f, 0.50f);
+        float blanchOpacity = Mth.clamp(liveMark * 0.58f, 0.0f, 0.62f);
+
+        // 1. Outer red hyperemia halo around both fingertips (and centre band when twisting).
+        decals.add(new Decal(activeMaterial, 2, ax, ay, az, outerR, outerR, outerR, HALO_RED_RGB, haloOpacity, 0.06, 17,
+                restN, null, null, 0, null, null, 0, 0));
+        decals.add(new Decal(activeMaterial, 2, bx, by, bz, outerR, outerR, outerR, HALO_RED_RGB, haloOpacity, 0.06, 31,
+                restN, null, null, 0, null, null, 0, 0));
+        if (effTwistRatio >= 0.12f) {
+            float twistHaloR = Mth.clamp(offset + outerR * 0.65f, outerR, 0.85f);
+            float twistOpacity = Mth.clamp(liveMark * effTwistRatio * 0.42f, 0.0f, 0.42f);
+            decals.add(new Decal(activeMaterial, 2, rx, ry, rz, twistHaloR, outerR * 0.95f, outerR,
+                    HALO_RED_RGB, twistOpacity, 0.08, 43, restN, null, null, 0, null, null, 0, 0));
+        }
+        // 2. Inner pale blanching right under the pressed fingertips while left mouse is held.
+        decals.add(new Decal(activeMaterial, 2, ax, ay, az, innerR, innerR, innerR, BLANCH_PALE_RGB, blanchOpacity, 0.04, 53,
+                restN, null, null, 0, null, null, 0, 0));
+        decals.add(new Decal(activeMaterial, 2, bx, by, bz, innerR, innerR, innerR, BLANCH_PALE_RGB, blanchOpacity, 0.04, 67,
+                restN, null, null, 0, null, null, 0, 0));
+
+        SurfaceCanvasClient.setPinchPreview(activeTargetId, activeModelName, decals);
+    }
+
+    private boolean sampleRestFrame() {
+        var nf = NativeFunc.GetInst();
+        if (!nf.GetBodyPinchUniforms(activeHandle, pinchUniforms)) return false;
+        lastMarkHalfGapModel = pinchUniforms[7];
+        Vector3f posedNormal = new Vector3f(pinchUniforms[4], pinchUniforms[5], pinchUniforms[6]);
+        Vector3f posedAxis = new Vector3f(pinchUniforms[8], pinchUniforms[9], pinchUniforms[10]);
+        if (posedAxis.lengthSquared() < 0.25f) return false;
+        // Apply current effective twist to rest axis so twist marks match the visual finger orientation.
+        Vec3 twisted = rotateAroundAxis(
+                new Vec3(posedAxis.x, posedAxis.y, posedAxis.z),
+                new Vec3(posedNormal.x, posedNormal.y, posedNormal.z).normalize(),
+                pinchUniforms[12]);
+        Vector3f restAxis = new Vector3f((float) twisted.x, (float) twisted.y, (float) twisted.z);
+        Vector3f restNormal = new Vector3f(posedNormal);
         if (nf.GetBoneTransformByIndex(activeHandle, activeBone, boneMatrix)) {
             Matrix3f rotInv = new Matrix3f();
             new Matrix4f().set(boneMatrix).get3x3(rotInv);
             if (Math.abs(rotInv.determinant()) > 1e-6f) {
-                rotInv.invert().transform(restAxis);
+                rotInv.invert();
+                rotInv.transform(restAxis);
+                rotInv.transform(restNormal);
             }
         }
-        if (restAxis.lengthSquared() < 1e-6f) restAxis.set(1, 0, 0);
-        else restAxis.normalize();
+        if (restAxis.lengthSquared() < 1e-6f) restAxis.set(1, 0, 0); else restAxis.normalize();
+        if (restNormal.lengthSquared() < 1e-6f) restNormal.set(0, 0, 1); else restNormal.normalize();
+        lastRestAxis.set(restAxis);
+        lastRestNormal.set(restNormal);
+        return true;
+    }
 
-        float markRadius = Math.max(0.18f, activePmxPerMeter * 0.011f);
+    /** On left-mouse release, immediately replace pale press blanching with rich centre-peaked Gaussian red marks. */
+    private void commitReleaseHyperemiaMarks() {
+        if (activeTargetId == null || activeModelName.isEmpty()) return;
+        SurfaceCanvasClient.setPinchPreview(activeTargetId, activeModelName, null);
+        if (activeRestPos == null || !isSkinMaterial(activeMaterial) || peakMark < 0.06f) return;
+        sampleRestFrame();
+
         float rx = (float) activeRestPos.x;
         float ry = (float) activeRestPos.y;
         float rz = (float) activeRestPos.z;
-        float offset = Math.max(halfGapModel, activePmxPerMeter * 0.0025f);
-        SurfaceCanvasClient.receiveHeat(activeTargetId, activeModelName, activeMaterial,
-                rx + restAxis.x * offset, ry + restAxis.y * offset, rz + restAxis.z * offset,
-                markRadius, strength);
-        SurfaceCanvasClient.receiveHeat(activeTargetId, activeModelName, activeMaterial,
-                rx - restAxis.x * offset, ry - restAxis.y * offset, rz - restAxis.z * offset,
-                markRadius, strength);
+        float offset = Math.max(lastMarkHalfGapModel, activePmxPerMeter * 0.0025f);
+        float tipRadius = Mth.clamp(activePmxPerMeter * 0.015f, 0.16f, 0.44f);
+        float tipStrength = Mth.clamp(peakMark * 0.96f, 0.16f, 0.94f);
+
+        float ax = rx + lastRestAxis.x * offset, ay = ry + lastRestAxis.y * offset, az = rz + lastRestAxis.z * offset;
+        float bx = rx - lastRestAxis.x * offset, by = ry - lastRestAxis.y * offset, bz = rz - lastRestAxis.z * offset;
+        // Two-tier Gaussian hyperemia: soft outer blush + concentrated centre core (richest at press centre).
+        float outerStrength = Mth.clamp(peakMark * 0.62f, 0.14f, 0.65f);
+        float coreStrength = Mth.clamp(peakMark * 0.98f, 0.24f, 0.98f);
+        SurfaceCanvasClient.receiveHeatSegment(activeTargetId, activeModelName, activeMaterial,
+                ax, ay, az, ax, ay, az, tipRadius * 1.25f, outerStrength, HEAT_BRUSH_GAUSSIAN);
+        SurfaceCanvasClient.receiveHeatSegment(activeTargetId, activeModelName, activeMaterial,
+                ax, ay, az, ax, ay, az, tipRadius * 0.62f, coreStrength, HEAT_BRUSH_GAUSSIAN);
+        SurfaceCanvasClient.receiveHeatSegment(activeTargetId, activeModelName, activeMaterial,
+                bx, by, bz, bx, by, bz, tipRadius * 1.25f, outerStrength, HEAT_BRUSH_GAUSSIAN);
+        SurfaceCanvasClient.receiveHeatSegment(activeTargetId, activeModelName, activeMaterial,
+                bx, by, bz, bx, by, bz, tipRadius * 0.62f, coreStrength, HEAT_BRUSH_GAUSSIAN);
+        // Twist mark along the sheared skin band between the two fingertips when twisted.
+        if (peakTwistRatio >= 0.12f) {
+            float twistRadius = tipRadius * 0.90f;
+            float twistStrength = Mth.clamp(peakTwistRatio * 0.88f, 0.18f, 0.88f);
+            SurfaceCanvasClient.receiveHeatSegment(activeTargetId, activeModelName, activeMaterial,
+                    ax, ay, az, bx, by, bz, twistRadius, twistStrength, HEAT_BRUSH_GAUSSIAN);
+        }
     }
 
     private void publishPinchEvent(String phase) {
         if (activeTargetId == null || activeModelName.isEmpty()) return;
-        float twistRatio = Mth.clamp(Math.abs(twistRad) / MAX_TWIST_RAD, 0.0f, 1.0f);
+        float twistRatio = Mth.clamp(Math.abs(effectiveTwistRad()) / MAX_TWIST_RAD, 0.0f, 1.0f);
         owner.reportPinchSample(phase, activeTargetId, activeModelName, activeMaterial, activeMaterialIndex,
                 activeBoneName, twistRatio, squeeze, activeOriginModel, activeRestPos);
         if ("begin".equals(phase)) eventBegun = true;
@@ -415,7 +526,7 @@ final class BodyPinchGesture {
         }
         var player = Minecraft.getInstance().player;
         int tick = player == null ? 0 : player.tickCount;
-        float twistRatio = Mth.clamp(Math.abs(twistRad) / MAX_TWIST_RAD, 0.0f, 1.0f);
+        float twistRatio = Mth.clamp(Math.abs(effectiveTwistRad()) / MAX_TWIST_RAD, 0.0f, 1.0f);
         boolean changed = Math.abs(squeeze - lastReportedSqueeze) >= 0.04f
                 || Math.abs(twistRatio - lastReportedTwist) >= 0.05f;
         if ((changed && tick != lastReportedTick) || tick - lastReportedTick >= 8) {
@@ -425,6 +536,8 @@ final class BodyPinchGesture {
 
     void release() {
         if (!active) return;
+        previewSpanMeters = currentSpanMeters();
+        commitReleaseHyperemiaMarks();
         TouchMacroManager.finishRecordingIfActive();
         if (eventBegun) publishPinchEvent("end");
         long handle = activeHandle;
@@ -436,6 +549,9 @@ final class BodyPinchGesture {
 
     void cancel(boolean smooth) {
         clearHover();
+        if (activeTargetId != null && !activeModelName.isEmpty()) {
+            SurfaceCanvasClient.setPinchPreview(activeTargetId, activeModelName, null);
+        }
         if (eventBegun) publishPinchEvent("end");
         long handle = activeHandle;
         resetActiveState();
@@ -471,9 +587,10 @@ final class BodyPinchGesture {
         lastReportedSqueeze = -1f;
         lastReportedTwist = -1f;
         lastReportedTick = Integer.MIN_VALUE;
-        tightSinceMs = -1L;
-        lastMarkAtMs = -1L;
-        accumulatedRedMark = 0f;
+        markEnvelope = 0f;
+        peakMark = 0f;
+        peakTwistRatio = 0f;
+        lastMarkTickMs = -1L;
     }
 
     void clearHover() {
@@ -517,7 +634,7 @@ final class BodyPinchGesture {
                     Vector3d axisW = wfm.transformDirection(new Vector3d(am.x, am.y, am.z)).normalize();
                     if (centerW.isFinite() && normalW.isFinite() && axisW.isFinite()) {
                         Vec3 n = new Vec3(normalW.x, normalW.y, normalW.z);
-                        Vec3 u = rotateAroundAxis(new Vec3(axisW.x, axisW.y, axisW.z), n, twistRad);
+                        Vec3 u = rotateAroundAxis(new Vec3(axisW.x, axisW.y, axisW.z), n, effectiveTwistRad());
                         drawPinchRings(camera.getPosition(), view, new Vec3(centerW.x, centerW.y, centerW.z),
                                 n, u, activeMaxSpanMeters * 0.5, 0.0085, r, g, b, 220);
                     }
@@ -549,8 +666,8 @@ final class BodyPinchGesture {
     void drawHud(GuiGraphics gui, Font font, boolean cursorOnly) {
         if (cursorOnly) return;
         if (active) {
-            float currentSpanCm = Math.round(Mth.lerp(squeeze, activeMaxSpanMeters, activeMinSpanMeters) * 1000f) / 10f;
-            int deg = Math.round((float) Math.toDegrees(twistRad));
+            float currentSpanCm = Math.round(currentSpanMeters() * 1000f) / 10f;
+            int deg = Math.round((float) Math.toDegrees(effectiveTwistRad()));
             String twistStr = deg == 0 ? "" : " · " + (deg > 0 ? "+" : "") + deg + "°";
             gui.drawString(font, "Pinch  " + currentSpanCm + " cm" + twistStr, 10, 34, 0xffb3c1);
         } else if (hover != null) {

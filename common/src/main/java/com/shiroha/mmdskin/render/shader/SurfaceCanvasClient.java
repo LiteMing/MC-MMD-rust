@@ -37,9 +37,11 @@ public final class SurfaceCanvasClient {
     private static final Map<ModelKey, MaterialFlags> FLAGS = new HashMap<>();
     /** Client-local decals drawn after the synced ones (tool previews); never saved or sent. */
     private static final Map<ModelKey, List<Decal>> PREVIEWS = new HashMap<>();
+    /** Internal client-local transient decals for live pinch blanching/halo; independent from external tool previews. */
+    private static final Map<ModelKey, List<Decal>> PINCH_PREVIEWS = new HashMap<>();
     private static final Map<CanvasKey, PreviewSet> PREVIEW_SETS = new HashMap<>();
     /** A material's synced decals with the previews and the derived gap fills joined in, cached by identity. */
-    private record PreviewSet(DecalSet base, List<Decal> preview, List<Decal> fills, DecalSet combined) {}
+    private record PreviewSet(DecalSet base, List<Decal> preview, List<Decal> pinchPreview, List<Decal> fills, DecalSet combined) {}
     /** Facial-feature and hair materials of each model; whole-body dirt gives them no canvas. */
     private static final Map<String, Set<String>> FACIAL = new HashMap<>();
     /**
@@ -128,6 +130,13 @@ public final class SurfaceCanvasClient {
 
     public static synchronized void receiveHeat(UUID entity, String model, String material, float x, float y, float z,
                                                  float radius, float strength) {
+        receiveHeatSegment(entity, model, material, x, y, z, x, y, z, radius, strength, 0);
+    }
+
+    public static synchronized void receiveHeatSegment(UUID entity, String model, String material,
+                                                       float ax, float ay, float az,
+                                                       float bx, float by, float bz,
+                                                       float radius, float strength, int brush) {
         if (entity == null || model == null || material == null || material.isEmpty() || "*".equals(material)) return;
         float clamped = Math.max(0f, Math.min(1f, strength));
         if (clamped <= 0f) return;
@@ -135,12 +144,12 @@ public final class SurfaceCanvasClient {
         // Track screen-blend upper bound so overlapping stamps always decay completely back to zero.
         float existing = canvas.heatActive && canvas.heat != null ? Math.max(0f, canvas.heat.strength) : 0f;
         float peak = Math.min(1.0f, existing + clamped * (1.0f - existing));
-        canvas.heat = new Heat(x, y, z, radius, peak);
+        canvas.heat = new Heat(ax, ay, az, radius, peak);
         canvas.heatActive = true;
         canvas.heatTick = Long.MIN_VALUE;
-        CompoundTag pulse = new CompoundTag(); pulse.putString("m", material); pulse.putInt("c", 4); pulse.putInt("b", 0);
-        pulse.putInt("op", 0); pulse.putDouble("ax", x); pulse.putDouble("ay", y); pulse.putDouble("az", z);
-        pulse.putDouble("bx", x); pulse.putDouble("by", y); pulse.putDouble("bz", z);
+        CompoundTag pulse = new CompoundTag(); pulse.putString("m", material); pulse.putInt("c", 4); pulse.putInt("b", brush);
+        pulse.putInt("op", 0); pulse.putDouble("ax", ax); pulse.putDouble("ay", ay); pulse.putDouble("az", az);
+        pulse.putDouble("bx", bx); pulse.putDouble("by", by); pulse.putDouble("bz", bz);
         pulse.putDouble("r", radius); pulse.putDouble("s", clamped); pulse.putFloat("strength", clamped);
         if (canvas.heatPending.size() == 32) canvas.heatPending.remove(0);
         canvas.heatPending.add(pulse);
@@ -165,7 +174,8 @@ public final class SurfaceCanvasClient {
         if (entity == null) return false;
         ModelKey key = new ModelKey(entity, model);
         CompoundTag snapshot = SNAPSHOTS.get(key);
-        return snapshotFlags(key, snapshot, "*") != 0 || PREVIEWS.containsKey(key) || CANVASES.entrySet().stream().anyMatch(entry ->
+        return snapshotFlags(key, snapshot, "*") != 0 || PREVIEWS.containsKey(key) || PINCH_PREVIEWS.containsKey(key)
+                || CANVASES.entrySet().stream().anyMatch(entry ->
                 entry.getKey().model.equals(key) && (entry.getValue().hasWet() || entry.getValue().hasHeat()));
     }
 
@@ -250,13 +260,16 @@ public final class SurfaceCanvasClient {
         CompoundTag snapshot = SNAPSHOTS.get(key);
         DecalSet base = snapshot == null || snapshotFlags(key, snapshot, name) == 0 ? DecalSet.EMPTY : FLAGS.get(key).decals(name);
         List<Decal> preview = PREVIEWS.get(key);
+        List<Decal> pinchPreview = PINCH_PREVIEWS.get(key);
         List<Decal> fills = com.shiroha.mmdskin.api.SurfaceDecalGaps.fills(entity, model, name);
-        if (preview == null && fills.isEmpty()) return base;
+        if (preview == null && pinchPreview == null && fills.isEmpty()) return base;
         // Same list objects while nothing changed, so the GPU grid cache keeps its upload.
         CanvasKey canvasKey = new CanvasKey(key, name);
         PreviewSet cached = PREVIEW_SETS.get(canvasKey);
-        if (cached != null && cached.base == base && cached.preview == preview && cached.fills == fills) return cached.combined;
+        if (cached != null && cached.base == base && cached.preview == preview
+                && cached.pinchPreview == pinchPreview && cached.fills == fills) return cached.combined;
         var all = new java.util.ArrayList<Decal>(base.all());
+        if (pinchPreview != null) for (Decal decal : pinchPreview) if (matches(name, decal.material())) all.add(decal);
         if (preview != null) for (Decal decal : preview) if (matches(name, decal.material())) all.add(decal);
         if (!fills.isEmpty()) {
             // Just before the oldest gap-filling strip: over older marks, under every strip.
@@ -265,7 +278,7 @@ public final class SurfaceCanvasClient {
             all.addAll(at == all.size() ? 0 : at, fills);
         }
         DecalSet combined = all.size() == base.all().size() ? base : DecalSet.of(all);
-        PREVIEW_SETS.put(canvasKey, new PreviewSet(base, preview, fills, combined));
+        PREVIEW_SETS.put(canvasKey, new PreviewSet(base, preview, pinchPreview, fills, combined));
         return combined;
     }
 
@@ -452,8 +465,13 @@ public final class SurfaceCanvasClient {
 
     private static int previewFlag(ModelKey key, String material) {
         List<Decal> preview = PREVIEWS.get(key);
-        if (preview == null) return 0;
-        for (Decal decal : preview) if (matches(material, decal.material())) return DECAL_FLAG;
+        if (preview != null) {
+            for (Decal decal : preview) if (matches(material, decal.material())) return DECAL_FLAG;
+        }
+        List<Decal> pinchPreview = PINCH_PREVIEWS.get(key);
+        if (pinchPreview != null) {
+            for (Decal decal : pinchPreview) if (matches(material, decal.material())) return DECAL_FLAG;
+        }
         return 0;
     }
 
@@ -466,6 +484,15 @@ public final class SurfaceCanvasClient {
         ModelKey key = new ModelKey(entity, model);
         if (decals == null || decals.isEmpty()) PREVIEWS.remove(key);
         else PREVIEWS.put(key, List.copyOf(decals));
+        PREVIEW_SETS.keySet().removeIf(canvas -> canvas.model.equals(key));
+    }
+
+    /** Internal client-local transient pinch press decals (pale center + red outer halo); isolated from external previews. */
+    public static synchronized void setPinchPreview(UUID entity, String model, List<Decal> decals) {
+        if (entity == null || model == null) return;
+        ModelKey key = new ModelKey(entity, model);
+        if (decals == null || decals.isEmpty()) PINCH_PREVIEWS.remove(key);
+        else PINCH_PREVIEWS.put(key, List.copyOf(decals));
         PREVIEW_SETS.keySet().removeIf(canvas -> canvas.model.equals(key));
     }
 
@@ -627,6 +654,7 @@ public final class SurfaceCanvasClient {
         SNAPSHOTS.clear();
         FLAGS.clear();
         PREVIEWS.clear();
+        PINCH_PREVIEWS.clear();
         PREVIEW_SETS.clear();
         CANVASES.clear();
         FACIAL.clear();

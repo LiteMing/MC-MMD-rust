@@ -183,10 +183,10 @@ impl BodyPinchState {
             axis = fallback.cross(normal).normalize_or_zero();
         }
 
-        let max_half_span = (max_span_model * 0.5).clamp(0.04, 2.5);
-        let min_flat_half = (min_flat_span_model * 0.5).clamp(0.01, max_half_span * 0.85);
+        let max_half_span = (max_span_model * 0.5).clamp(0.02, 3.0);
+        let min_flat_half = (min_flat_span_model * 0.5).clamp(0.01, max_half_span);
         let finger_radius = (max_half_span * 0.34).clamp(0.03, 0.32);
-        let influence_radius = (max_half_span * 2.2).clamp(0.18, 2.8);
+        let influence_radius = (max_half_span * 2.2).clamp(0.18, 3.2);
 
         let measured_min_span = measure_pinch_protrusion_span(
             bones,
@@ -199,7 +199,7 @@ impl BodyPinchState {
             finger_radius,
             min_flat_half * 2.0,
         );
-        let min_half_span = (measured_min_span * 0.5).clamp(min_flat_half, max_half_span * 0.85);
+        let min_half_span = (measured_min_span * 0.5).clamp(min_flat_half, max_half_span);
 
         let inv = bones.get_global_transform(bone).inverse();
         let center_local = inv.transform_point3(center_model);
@@ -256,7 +256,7 @@ impl BodyPinchState {
             s.target_twist = twist_rad.clamp(-MAX_TWIST_RAD, MAX_TWIST_RAD);
         }
         if max_span_model.is_finite() && max_span_model > 1e-4 {
-            let half = (max_span_model * 0.5).clamp(0.04, 3.0);
+            let half = (max_span_model * 0.5).clamp(0.02, 3.0);
             s.max_half_span = half.max(s.min_half_span);
             s.finger_radius = (s.max_half_span * 0.34).clamp(0.03, 0.32);
             s.influence_radius = (s.max_half_span * 2.2).clamp(0.18, 3.2);

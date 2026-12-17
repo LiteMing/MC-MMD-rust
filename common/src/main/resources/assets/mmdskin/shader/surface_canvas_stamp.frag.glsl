@@ -53,6 +53,13 @@ void main() {
         if (strokeBrush == 3) coverage = 1.0 - smoothstep(radius * 0.94, radius, d);
         if (strokeBrush == 4) coverage = (1.0 - smoothstep(radius * 0.25, radius, d)) * mix(0.75, 1.0, noise);
         if (strokeBrush == 5) coverage *= mix(0.56, 1.0, noise);
+        if (strokeBrush == 6) {
+            // Natural reactive-hyperemia skin mark: richest at centre, smooth Gaussian feather to zero.
+            float u = d / radius;
+            float gauss = exp(-(u * u) * 3.8);
+            float edge = 1.0 - smoothstep(0.75, 1.0, u);
+            coverage = gauss * edge * mix(0.84, 1.0, noise);
+        }
         if (uOperation == 5 && uHasLiquid) {
             vec2 grain = fract((canvasRest.xy + canvasRest.zy * vec2(0.47, 0.0)) * vec2(0.85, 0.52));
             vec3 texel = texture(uLiquid, mix(uLiquidUv.xy, uLiquidUv.zw, mix(vec2(0.03), vec2(0.97), grain))).rgb;

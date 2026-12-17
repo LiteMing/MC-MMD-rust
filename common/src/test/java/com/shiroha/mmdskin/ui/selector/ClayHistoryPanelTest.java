@@ -89,6 +89,27 @@ class ClayHistoryPanelTest {
             assertEquals(0.15f, BodyPinchGesture.computeExpandedSpan(0.05f, 500.0), 1e-6f);
             assertEquals(0.005f, BodyInteractionScreen.MIN_TOUCH_SPHERE_RADIUS, 1e-6f);
 
+            // Pinch preview span remembers both narrowing below 5 cm and widening above 5 cm until Alt is released
+            var pinch = new BodyPinchGesture(null);
+            assertEquals(0.05f, pinch.previewSpanMeters(), 1e-6f);
+            pinch.beginSpanTest(100);
+            pinch.drag(20); // upward -> widen above 5 cm
+            float widened = pinch.previewSpanMeters();
+            assertTrue(widened > 0.09f, "dragging up should widen preview span: " + widened);
+            pinch.drag(170); // downward -> narrow below 5 cm
+            float narrowed = pinch.previewSpanMeters();
+            assertTrue(narrowed < 0.02f && narrowed >= 0.005f, "dragging down should narrow preview span below 5 cm: " + narrowed);
+            pinch.release();
+            assertEquals(narrowed, pinch.previewSpanMeters(), 1e-6f, "releasing left click keeps narrowed span");
+            pinch.resetPreviewSpan();
+            assertEquals(0.05f, pinch.previewSpanMeters(), 1e-6f, "releasing Alt resets preview span to 5 cm");
+
+            // Twist attenuation by finger span: 100% at <= 5 cm, 55% at 10 cm, 10% at 15 cm
+            assertEquals(1.0f, BodyPinchGesture.twistScaleForSpan(0.005f), 1e-6f);
+            assertEquals(1.0f, BodyPinchGesture.twistScaleForSpan(0.05f), 1e-6f);
+            assertEquals(0.55f, BodyPinchGesture.twistScaleForSpan(0.10f), 1e-5f);
+            assertEquals(0.10f, BodyPinchGesture.twistScaleForSpan(0.15f), 1e-6f);
+
             // Skin material classifier for red pinch marks
             assertTrue(BodyPinchGesture.isSkinMaterial("顔"));
             assertTrue(BodyPinchGesture.isSkinMaterial("肌"));
@@ -99,8 +120,15 @@ class ClayHistoryPanelTest {
 
             // Clean skin heat marks must activate canvas visibility and MASK flag bit 1
             var entityId = java.util.UUID.randomUUID();
-            com.shiroha.mmdskin.render.shader.SurfaceCanvasClient.receiveHeat(
-                    entityId, "test_pinch_model", "顔", 0f, 15f, 1f, 0.25f, 0.58f);
+            var previewDecal = new com.shiroha.mmdskin.surface.Decal("顔", 2, 0, 15, 1, 0.2, 0.2, 0.2,
+                    0xfff5f0, 0.5, 0.04, 1, new float[]{0, 0, 1}, null, null, 0, null, null, 0, 0);
+            com.shiroha.mmdskin.render.shader.SurfaceCanvasClient.setPinchPreview(entityId, "test_pinch_model", List.of(previewDecal));
+            assertTrue(com.shiroha.mmdskin.render.shader.SurfaceCanvasClient.hasCanvas(entityId, "test_pinch_model"));
+            assertEquals(4, com.shiroha.mmdskin.render.shader.SurfaceCanvasClient.flags(entityId, "test_pinch_model", "顔") & 4);
+            com.shiroha.mmdskin.render.shader.SurfaceCanvasClient.setPinchPreview(entityId, "test_pinch_model", null);
+
+            com.shiroha.mmdskin.render.shader.SurfaceCanvasClient.receiveHeatSegment(
+                    entityId, "test_pinch_model", "顔", -0.1f, 15f, 1f, 0.1f, 15f, 1f, 0.25f, 0.72f, 6);
             assertTrue(com.shiroha.mmdskin.render.shader.SurfaceCanvasClient.hasCanvas(entityId, "test_pinch_model"));
             assertEquals(1, com.shiroha.mmdskin.render.shader.SurfaceCanvasClient.flags(entityId, "test_pinch_model", "顔") & 1);
             assertTrue(com.shiroha.mmdskin.render.shader.SurfaceCanvasClient.state(entityId, "test_pinch_model", "顔").heatActive());
