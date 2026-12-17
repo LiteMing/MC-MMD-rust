@@ -161,6 +161,10 @@ public final class StagePlaybackControlsScreen extends CursorOnlyScreen {
 
     @Override
     public boolean mouseScrolled(double mouseX, double mouseY, double delta) {
+        if (pressPosition != null && !arranging && !released) {
+            ClayHistoryPanel.adjustSphereRadius(delta);
+            return true;
+        }
         return cursorOnly() || morphDrag.scroll(delta) || (arrangement != null && arrangement.scroll(mouseX, mouseY, delta))
                 || super.mouseScrolled(mouseX, mouseY, delta);
     }

@@ -352,10 +352,10 @@ public class NativeFunc {
     public native void AddBodyArmTarget(long model, String upper, String elbow, String wrist,
                                         float x, float y, float z, float weight);
     public native void ClearBodyArmTargets(long model);
-    public native void SetBodyInteractionArrangementPreview(long model, int bone, float x, float y, float z,
-                                                            int flags, float patchRadius, float sphereRadius,
-                                                            float hitX, float hitY, float hitZ);
-    public native void ClearBodyInteractionArrangementPreview(long model, boolean smooth);
+    public native void SetBodyInteractionGrab(long model, int bone, float dx, float dy, float dz,
+                                              float hitModelX, float hitModelY, float hitModelZ,
+                                              float hitLocalX, float hitLocalY, float hitLocalZ);
+    public native void ClearBodyInteractionGrab(long model, boolean smooth);
     public native void SetBodySleepPhase(long model, float frame, float armWeight);
 
     public native void SetMorphWeight(long model, int index, float weight);

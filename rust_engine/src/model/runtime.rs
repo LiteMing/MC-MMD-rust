@@ -217,8 +217,7 @@ pub struct MmdModel {
     pub(super) morph_centers: Option<super::morph_centers::MorphCenters>,
     pub(super) alt_morphs: std::sync::OnceLock<Vec<bool>>,
     body_arm_targets: Vec<([usize; 3], Vec3, f32)>,
-    body_interaction_preview: Option<Arrangement>,
-    body_interaction_recovery: Option<(Arrangement, f32)>,
+    body_grab: super::body_grab::BodyGrabState,
     body_sleep_phase: Arc<SleepPhaseInput>,
     body_physics_suspended: bool,
     /// 离线构建的防穿模代理胶囊与顶点掩码数据
@@ -411,8 +410,7 @@ impl MmdModel {
             morph_centers: None,
             alt_morphs: std::sync::OnceLock::new(),
             body_arm_targets: Vec::new(),
-            body_interaction_preview: None,
-            body_interaction_recovery: None,
+            body_grab: super::body_grab::BodyGrabState::default(),
             body_sleep_phase: Arc::new(SleepPhaseInput::new()),
             body_physics_suspended: false,
             anti_clipping: None,
@@ -2867,21 +2865,36 @@ impl MmdModel {
         self.body_arm_targets.clear();
     }
 
-    pub(crate) fn set_body_interaction_arrangement_preview(
-        &mut self, bone: usize, values: &[f32; Arrangement::STRIDE], flags: i32,
+    pub(crate) fn set_body_interaction_grab(
+        &mut self,
+        bone: usize,
+        delta_model: Vec3,
+        hit_model: Vec3,
+        hit_local: Vec3,
     ) {
-        self.body_interaction_preview = Arrangement::new(bone, values, flags & (1 | 8 | 16));
-        self.body_interaction_recovery = None;
+        if self.is_vrm || self.vr_enabled || self.player_ragdoll.is_some() {
+            self.body_grab.clear_all();
+            return;
+        }
+        let posed_from_rest = self.body_pull_rotation();
+        let physics_active = self.physics_enabled && !self.body_physics_suspended;
+        let physics = physics_active.then_some(self.physics.as_ref()).flatten();
+        let breast_physics = physics_active.then_some(self.breast_physics.as_ref()).flatten();
+        self.body_grab.set_grab(
+            &self.bone_manager,
+            &self.arrangement_rig,
+            physics,
+            breast_physics,
+            posed_from_rest,
+            bone,
+            delta_model,
+            hit_model,
+            hit_local,
+        );
     }
 
-    pub(crate) fn clear_body_interaction_arrangement_preview(&mut self, smooth: bool) {
-        let preview = self.body_interaction_preview.take();
-        self.body_interaction_recovery = if smooth {
-            preview.filter(|arrangement| arrangement.offset_length_squared() > 1e-8)
-                .map(|arrangement| (arrangement, 0.18))
-        } else {
-            None
-        };
+    pub(crate) fn clear_body_interaction_grab(&mut self, smooth: bool) {
+        self.body_grab.clear_grab(smooth);
     }
 
     pub(crate) fn set_body_sleep_phase(&self, frame: f32, arm_weight: f32) {
@@ -2914,10 +2927,6 @@ impl MmdModel {
     }
 
     fn tick_animation_internal(&mut self, elapsed: f32, cpu_skinning: bool, physics_fps_cap: f32) {
-        if let Some((preview, remaining)) = self.body_interaction_recovery {
-            let remaining = remaining - elapsed.max(0.0);
-            self.body_interaction_recovery = (remaining > 0.0).then_some((preview, remaining));
-        }
         self.with_vrm_runtime_state(|model, runtime_state| {
             runtime_state.apply_inputs(model);
         });
@@ -2968,6 +2977,7 @@ impl MmdModel {
         if arm_weight > 0.0 && !self.body_arm_targets.is_empty() && !self.vr_enabled && self.player_ragdoll.is_none() {
             let posed_from_rest = self.body_pull_rotation();
             for &([upper, elbow, wrist], offset, weight) in &self.body_arm_targets {
+                self.body_grab.yield_arm_for_server(&self.bone_manager, upper);
                 self.vr_ik_solver.apply_body_interaction_arm(
                     &mut self.bone_manager, upper, elbow, wrist,
                     posed_from_rest * offset * arm_weight, weight * arm_weight,
@@ -2992,6 +3002,15 @@ impl MmdModel {
             }
         } else {
             self.vr_debug_state = VrDebugState::default();
+            if !self.is_vrm && self.player_ragdoll.is_none() {
+                let posed_from_rest = self.body_pull_rotation();
+                self.body_grab.step_and_apply_kinematics(
+                    &mut self.bone_manager,
+                    self.model_transform,
+                    posed_from_rest,
+                    elapsed,
+                );
+            }
         }
 
         self.with_vrm_runtime_state(|model, runtime_state| {
@@ -3064,8 +3083,7 @@ impl MmdModel {
 
     fn apply_arrangements(&mut self, physics_enabled: bool) {
         self.arrangement_preview_base.clear();
-        if self.is_vrm || self.arrangements.is_empty() && self.arrangement_preview.is_none()
-            && self.body_interaction_preview.is_none() && self.body_interaction_recovery.is_none() { return; }
+        if self.is_vrm || self.arrangements.is_empty() && self.arrangement_preview.is_none() { return; }
         self.arrangement_pose.clear();
         self.arrangement_pose.extend((0..self.bone_manager.bone_count())
             .map(|bone| self.bone_manager.get_global_transform(bone)));
@@ -3078,19 +3096,6 @@ impl MmdModel {
         }
         if let Some(preview) = self.arrangement_preview {
             self.arrangement_preview_base.extend_from_slice(&self.arrangement_pose);
-            preview.apply_to_rig(
-                &self.bone_manager, &mut self.arrangement_pose, &mut self.arrangement_affected,
-                self.physics.as_ref(), physics_enabled && preview.collision, &self.arrangement_rig, &self.arrangements,
-            );
-        }
-        let body_preview = self.body_interaction_preview.or_else(|| {
-            self.body_interaction_recovery.map(|(preview, remaining)| {
-                let progress = (remaining / 0.18).clamp(0.0, 1.0);
-                let eased = progress * progress * (3.0 - 2.0 * progress);
-                preview.scaled_offset(eased)
-            })
-        });
-        if let Some(preview) = body_preview {
             preview.apply_to_rig(
                 &self.bone_manager, &mut self.arrangement_pose, &mut self.arrangement_affected,
                 self.physics.as_ref(), physics_enabled && preview.collision, &self.arrangement_rig, &self.arrangements,
@@ -3343,6 +3348,7 @@ impl MmdModel {
         }
         self.player_ragdoll = PlayerRagdoll::new(&self.bone_manager, yaw, scale, velocity, boxes);
         if self.player_ragdoll.is_some() {
+            self.body_grab.clear_all();
             self.set_foot_terrain(&[0.0; 14]);
         }
         self.player_ragdoll.is_some()
@@ -3734,6 +3740,7 @@ impl MmdModel {
         let model_transform = self.model_transform;
         if let Some(mut bp) = self.breast_physics.take() {
             bp.set_touch_probe(self.active_model_touch());
+            bp.set_grab(self.body_grab.procedural_breast_grab(&self.bone_manager));
             bp.update(&mut self.bone_manager, model_transform, delta_time, &config);
             self.breast_physics = Some(bp);
         }
@@ -3870,6 +3877,7 @@ impl MmdModel {
             bp.reset();
         }
         self.terrain_sdf.request_reset();
+        self.body_grab.clear_all();
     }
 
     pub(crate) fn set_body_physics_suspended(&mut self, suspended: bool) {
@@ -3941,6 +3949,7 @@ impl MmdModel {
         // Advance kinematic colliders and dynamics on the same fixed clock.
         physics.set_gliding(model_is_gliding);
         physics.set_touch_probe(self.active_model_touch());
+        physics.set_cloth_grab(self.body_grab.bullet_cloth_grab(&self.bone_manager));
         physics.advance_with_fps_cap(
             &self.physics_bone_transforms_buf,
             delta_time,
@@ -4037,6 +4046,9 @@ impl MmdModel {
     // ======== VR 联动 ========
 
     pub fn set_vr_enabled(&mut self, enabled: bool) {
+        if enabled && !self.vr_enabled {
+            self.body_grab.clear_all();
+        }
         self.vr_enabled = enabled;
     }
 
@@ -5021,32 +5033,44 @@ mod tests {
     }
 
     #[test]
-    fn body_interaction_preview_recovers_without_creating_a_saved_arrangement() {
+    fn body_interaction_grab_drives_limb_ik_without_creating_saved_arrangement() {
         let mut model = MmdModel::new();
-        model.bone_manager.add_bone(BoneLink::new("root".into()));
-        let mut sleeve = BoneLink::new("sleeve".into());
-        sleeve.parent_index = 0;
-        sleeve.initial_position = Vec3::X;
-        model.bone_manager.add_bone(sleeve);
+        for (name, parent, pos) in [
+            ("センター", -1, Vec3::new(0.0, 9.0, 0.0)),
+            ("上半身", 0, Vec3::new(0.0, 9.0, 0.0)),
+            ("左腕", 1, Vec3::new(1.5, 13.0, 0.0)),
+            ("左ひじ", 2, Vec3::new(4.0, 13.0, 0.0)),
+            ("左手首", 3, Vec3::new(6.5, 13.0, 0.0)),
+        ] {
+            let mut bone = BoneLink::new(name.into());
+            bone.parent_index = parent;
+            bone.initial_position = pos;
+            model.bone_manager.add_bone(bone);
+        }
         model.bone_manager.build_hierarchy();
-
-        let mut values = [0.0; Arrangement::STRIDE];
-        values[1] = 1.0;
-        model.set_body_interaction_arrangement_preview(1, &values, 16);
         model.tick_animation_no_skinning(0.0);
-        let moved = model.bone_manager.get_global_transform(1).w_axis.truncate();
-        assert!(moved.abs_diff_eq(Vec3::new(1.0, 1.0, 0.0).normalize(), 1e-5));
 
-        model.clear_body_interaction_arrangement_preview(true);
-        model.tick_animation_no_skinning(0.09);
-        let recovering = model.bone_manager.get_global_transform(1).w_axis.truncate();
-        assert!(recovering.distance(Vec3::X) > 0.1);
-        assert!(recovering.distance(moved) > 0.05);
+        let rest_wrist = model.bone_manager.get_global_transform(4).w_axis.truncate();
+        model.set_body_interaction_grab(4, Vec3::new(0.0, 3.0, 0.0), rest_wrist, Vec3::ZERO);
+        for _ in 0..20 {
+            model.tick_animation_no_skinning(0.02);
+        }
+        let raised = model.bone_manager.get_global_transform(4).w_axis.truncate();
+        assert!(raised.y > rest_wrist.y + 1.5);
         assert!(model.arrangements.is_empty());
         assert!(model.arrangement_preview.is_none());
 
-        model.tick_animation_no_skinning(0.09);
-        assert!(model.bone_manager.get_global_transform(1).w_axis.truncate().abs_diff_eq(Vec3::X, 1e-5));
+        model.clear_body_interaction_grab(true);
+        for _ in 0..10 {
+            model.tick_animation_no_skinning(0.03);
+        }
+        let held = model.bone_manager.get_global_transform(4).w_axis.truncate();
+        assert!((held.y - raised.y).abs() < 0.4);
+
+        for _ in 0..200 {
+            model.tick_animation_no_skinning(0.03);
+        }
+        assert!(model.bone_manager.get_global_transform(4).w_axis.truncate().abs_diff_eq(rest_wrist, 1e-4));
     }
 
     #[test]

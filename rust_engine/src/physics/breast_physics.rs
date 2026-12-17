@@ -64,11 +64,19 @@ impl BreastChain {
     }
 }
 
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct BreastGrab {
+    pub bone: usize,
+    pub contact_local: Vec3,
+    pub target_model: Vec3,
+}
+
 /// 轻量级程序化乳摇控制器
 #[derive(Debug, Clone)]
 pub struct BreastPhysics {
     chains: Vec<BreastChain>,
     touch_probe: Option<super::touch_probe::TouchProbe>,
+    grab: Option<BreastGrab>,
 }
 
 fn is_tip_bone_name(name: &str) -> bool {
@@ -319,12 +327,20 @@ impl BreastPhysics {
                     ))
                     .collect::<Vec<_>>()
             );
-            Some(Self { chains, touch_probe: None })
+            Some(Self { chains, touch_probe: None, grab: None })
         }
     }
 
     pub(crate) fn set_touch_probe(&mut self, probe: Option<super::touch_probe::TouchProbe>) {
         self.touch_probe = probe;
+    }
+
+    pub(crate) fn set_grab(&mut self, grab: Option<BreastGrab>) {
+        self.grab = grab;
+    }
+
+    pub(crate) fn owns_bone(&self, bones: &BoneSet, bone: usize) -> bool {
+        self.chains.iter().any(|chain| bones.is_in_chain(bone, chain.root_bone))
     }
 
     pub fn chain_count(&self) -> usize {
@@ -376,6 +392,21 @@ impl BreastPhysics {
                 };
                 bones.get_global_transform(chain.anchor_bone).inverse().transform_vector3(displacement)
                     * (50.0 / probe.radius)
+            });
+            let grab_drive = self.grab.map_or(Vec3::ZERO, |grab| {
+                if !bones.is_in_chain(grab.bone, chain.root_bone)
+                    || !grab.target_model.is_finite()
+                    || !grab.contact_local.is_finite()
+                {
+                    return Vec3::ZERO;
+                }
+                let current = bones.get_global_transform(grab.bone).transform_point3(grab.contact_local);
+                let displacement = (grab.target_model - current).clamp_length_max(1.8);
+                let local = bones
+                    .get_global_transform(chain.anchor_bone)
+                    .inverse()
+                    .transform_vector3(displacement);
+                (local * 110.0).clamp_length_max(220.0)
             });
             let anchor_world = model_transform * bones.get_global_transform(chain.anchor_bone);
             let (_, world_rot, world_pos) = anchor_world.to_scale_rotation_translation();
@@ -450,7 +481,7 @@ impl BreastPhysics {
                         let substeps = ((dt * 120.0).ceil() as usize).clamp(1, 16);
                         let h = dt / (substeps as f32);
                         for _ in 0..substeps {
-                            let acc = drive + touch_drive - chain.disp * k - chain.vel * c;
+                            let acc = drive + touch_drive + grab_drive - chain.disp * k - chain.vel * c;
                             chain.vel = (chain.vel + acc * h).clamp_length_max(6.0);
                             chain.disp = (chain.disp + chain.vel * h).clamp_length_max(1.2);
                         }

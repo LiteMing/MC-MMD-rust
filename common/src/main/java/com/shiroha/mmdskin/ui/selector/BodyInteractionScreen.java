@@ -9,7 +9,6 @@ import com.shiroha.mmdskin.api.BodyContactWatch;
 import com.shiroha.mmdskin.api.BodyInteractionApi;
 import com.shiroha.mmdskin.api.BodyPullGuides;
 import com.shiroha.mmdskin.config.ConfigManager;
-import com.shiroha.mmdskin.config.ModelConfigData.ClayStroke;
 import com.shiroha.mmdskin.api.BodyInteractionApi.Point;
 import com.shiroha.mmdskin.api.BodyInteractionApi.GestureDecision;
 import com.shiroha.mmdskin.api.BodyInteractionApi.GestureStatus;
@@ -52,8 +51,11 @@ import java.util.function.Predicate;
 
 public final class BodyInteractionScreen extends CursorOnlyScreen implements ModelGrabView {
     private static final double BROWSE_RANGE = 4.0;
-    private static final float BODY_PULL_PATCH_RADIUS = 0.06f;
-    private static final float BODY_PULL_COLLISION_RADIUS = 0.025f;
+    static final float DEFAULT_TOUCH_SPHERE_RADIUS = 0.04f;
+    static final float MIN_TOUCH_SPHERE_RADIUS = 0.015f;
+    static final float MAX_TOUCH_SPHERE_RADIUS = 0.40f;
+    private static final long TOUCH_RADIUS_HINT_MS = 1200L;
+    private static float touchSphereRadius = DEFAULT_TOUCH_SPHERE_RADIUS;
     public static final KeyMapping OPEN = new KeyMapping("key.mmdskin.body_interaction",
             InputConstants.Type.MOUSE, org.lwjgl.glfw.GLFW.GLFW_MOUSE_BUTTON_MIDDLE, "key.categories.mmdskin");
     private static final HotkeyPress HOTKEY = new HotkeyPress();
@@ -114,6 +116,7 @@ public final class BodyInteractionScreen extends CursorOnlyScreen implements Mod
     private BodyContactWatch.Request watch;
     private boolean watchAllowed;
     private boolean externalHold;
+    private long touchRadiusHintUntil;
 
     public record GrabHit(int bone, int material, Vec3 point, Vec3 local) {}
 
@@ -430,11 +433,22 @@ public final class BodyInteractionScreen extends CursorOnlyScreen implements Mod
         }
 
     }
+    static float touchSphereRadius() { return touchSphereRadius; }
+
+    static float adjustTouchSphereRadius(double delta) {
+        if (!Double.isFinite(delta) || delta == 0.0) return touchSphereRadius;
+        double scaled = touchSphereRadius * Math.pow(1.15, delta);
+        touchSphereRadius = (float) Math.max(MIN_TOUCH_SPHERE_RADIUS, Math.min(MAX_TOUCH_SPHERE_RADIUS, scaled));
+        return touchSphereRadius;
+    }
+
+    static void setTouchSphereRadiusForTest(float radius) {
+        touchSphereRadius = Math.max(MIN_TOUCH_SPHERE_RADIUS, Math.min(MAX_TOUCH_SPHERE_RADIUS, radius));
+    }
+
     @Override public boolean isClayMode() { return pulling; }
     @Override public boolean grabsModel(long model) { return model == handle && start != null; }
-    @Override public float patchRadius() { return BODY_PULL_PATCH_RADIUS; }
-    @Override public float sphereRadius() { return BODY_PULL_COLLISION_RADIUS; }
-    @Override public int arrangementFlags() { return ClayStroke.COLLISION; }
+    @Override public float sphereRadius() { return touchSphereRadius; }
     public boolean canPick(long model) { return nearby.containsKey(model); }
 
     public boolean canShowMorphCenters(long model) {
@@ -573,6 +587,11 @@ public final class BodyInteractionScreen extends CursorOnlyScreen implements Mod
         return true;
     }
     @Override public boolean mouseScrolled(double x, double y, double delta) {
+        if (sliding() && !released) {
+            adjustTouchSphereRadius(delta);
+            touchRadiusHintUntil = Util.getMillis() + TOUCH_RADIUS_HINT_MS;
+            return true;
+        }
         if (!morph.scroll(delta)) camera.zoom(delta);
         return true;
     }
@@ -592,6 +611,11 @@ public final class BodyInteractionScreen extends CursorOnlyScreen implements Mod
         else gui.drawString(font, Component.translatable("key.mmdskin.body_interaction"), 10, 10, 0xffffff);
         if (contact != null && (contact.attempt() == 0 || manipulationAdmitted)) {
             gui.drawString(font, Component.literal(String.join("  ", material, bone, contact.morph()).strip()), 10, 22, 0xffffff);
+        }
+        if (sliding() || Util.getMillis() < touchRadiusHintUntil) {
+            String radiusText = Component.translatable("gui.mmdskin.clay.sphere_radius").getString()
+                    + "  " + (Math.round(touchSphereRadius * 1000f) / 10f) + " cm";
+            gui.drawString(font, radiusText, 10, 34, 0x9bdeff);
         }
         morph.draw(gui, font);
     }

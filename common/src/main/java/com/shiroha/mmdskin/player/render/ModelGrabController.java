@@ -83,13 +83,17 @@ public final class ModelGrabController {
 
     public static ClayStroke finishClay(long handle) {
         ClayDrag drag = clayDrag;
-        if (drag == null || drag.grab.handle() != handle || drag.offset.lengthSquared() < 0.0004) {
+        if (drag == null || drag.grab.handle() != handle) {
             clear();
             return null;
         }
         if (drag.bodyInteraction) {
-            NativeFunc.GetInst().ClearBodyInteractionArrangementPreview(handle, true);
+            NativeFunc.GetInst().ClearBodyInteractionGrab(handle, true);
             clayDrag = null;
+            clear();
+            return null;
+        }
+        if (drag.offset.lengthSquared() < 0.0004) {
             clear();
             return null;
         }
@@ -120,7 +124,7 @@ public final class ModelGrabController {
     }
 
     private record Grab(LivingEntity entity, BaseModelInstance model, long handle, int bone, int material,
-                        Vec3 contact, double distance) {}
+                        Vec3 contact, Vec3 modelPoint, double distance) {}
 
     static Pass begin(Camera camera, Matrix4fc view, Matrix4fc projection) {
         Minecraft mc = Minecraft.getInstance();
@@ -216,7 +220,7 @@ public final class ModelGrabController {
         }
         if (clayDrag != null) {
             if (clayDrag.bodyInteraction) {
-                NativeFunc.GetInst().ClearBodyInteractionArrangementPreview(clayDrag.grab.handle(), true);
+                NativeFunc.GetInst().ClearBodyInteractionGrab(clayDrag.grab.handle(), true);
             } else {
                 NativeFunc.GetInst().SetModelArrangementPreview(clayDrag.grab.handle(), -1, 0, 0, 0, 0,
                         0, 0, 0, 0, 0);
@@ -288,7 +292,7 @@ public final class ModelGrabController {
                 var world = worldFromModel.transformPosition(new Vector3d(hit.point().x, hit.point().y, hit.point().z));
                 double distance = ray.origin.distanceTo(new Vec3(world.x, world.y, world.z));
                 if (distance > nearest || !Double.isFinite(distance)) return;
-                candidate = new Grab(entity, model, handle, hit.bone(), hit.material(), hit.local(), distance);
+                candidate = new Grab(entity, model, handle, hit.bone(), hit.material(), hit.local(), hit.point(), distance);
                 modelFromWorld = inverse;
                 return;
             }
@@ -305,7 +309,7 @@ public final class ModelGrabController {
             int bone = NativeFunc.GetInst().RaycastModelGrab(handle, RAY_BUFFER, scene.isFirstPerson(), HIT_BUFFER);
             if (bone >= 0) {
                 candidate = new Grab(entity, model, handle, bone, (int)HIT_BUFFER[4], new Vec3(HIT_BUFFER[0], HIT_BUFFER[1], HIT_BUFFER[2]),
-                        nearest * HIT_BUFFER[3]);
+                        Vec3.ZERO, nearest * HIT_BUFFER[3]);
                 modelFromWorld = inverse;
             }
         }
@@ -422,30 +426,36 @@ public final class ModelGrabController {
                 return;
             }
             if (editor instanceof BodyInteractionScreen body) {
-                Vector3d pull = modelFromWorld.transformDirection(new Vector3d(delta.x, delta.y, delta.z));
+                Vector3d modelDelta = modelFromWorld.transformDirection(new Vector3d(delta.x, delta.y, delta.z));
+                if (!modelDelta.isFinite()) {
+                    clear();
+                    return;
+                }
+                Vector3d pull = new Vector3d(modelDelta);
                 if (clayDrag.headConstraint != null) {
-                    clayDrag.offset.set(clayDrag.headConstraint.constrainLocalOffset(clayDrag.offset, System.nanoTime()));
-                    pull = clayDrag.headConstraint.toModelDirection(clayDrag.offset);
+                    Vector3d constrained = clayDrag.headConstraint.constrainLocalOffset(clayDrag.offset, System.nanoTime());
+                    pull = clayDrag.headConstraint.toModelDirection(constrained);
                 }
                 BodyPullPose.posedFromRest(candidate.handle()).transformInverse(pull);
                 body.samplePull(new Point((float) pull.x, (float) pull.y, (float) pull.z));
                 if (body.isArmPull()) {
-                    if (clayDrag.bodyInteraction) nativeFunc.ClearBodyInteractionArrangementPreview(candidate.handle(), false);
-                    else nativeFunc.SetModelArrangementPreview(candidate.handle(), -1, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+                    nativeFunc.ClearBodyInteractionGrab(candidate.handle(), false);
                     held = candidate;
                     return;
                 }
+                Vec3 contact = clayDrag.grab.contact();
+                Vec3 hitModel = clayDrag.grab.modelPoint();
+                nativeFunc.SetBodyInteractionGrab(candidate.handle(), candidate.bone(),
+                        (float) modelDelta.x, (float) modelDelta.y, (float) modelDelta.z,
+                        (float) hitModel.x, (float) hitModel.y, (float) hitModel.z,
+                        (float) contact.x, (float) contact.y, (float) contact.z);
+                held = candidate;
+                return;
             }
             Vec3 contact = clayDrag.grab.contact();
-            if (clayDrag.bodyInteraction) {
-                nativeFunc.SetBodyInteractionArrangementPreview(candidate.handle(), candidate.bone(),
-                        (float) clayDrag.offset.x, (float) clayDrag.offset.y, (float) clayDrag.offset.z, clayDrag.flags,
-                        clayDrag.patchRadius, clayDrag.sphereRadius, (float) contact.x, (float) contact.y, (float) contact.z);
-            } else {
-                nativeFunc.SetModelArrangementPreview(candidate.handle(), candidate.bone(),
-                        (float) clayDrag.offset.x, (float) clayDrag.offset.y, (float) clayDrag.offset.z, clayDrag.flags,
-                        clayDrag.patchRadius, clayDrag.sphereRadius, (float) contact.x, (float) contact.y, (float) contact.z);
-            }
+            nativeFunc.SetModelArrangementPreview(candidate.handle(), candidate.bone(),
+                    (float) clayDrag.offset.x, (float) clayDrag.offset.y, (float) clayDrag.offset.z, clayDrag.flags,
+                    clayDrag.patchRadius, clayDrag.sphereRadius, (float) contact.x, (float) contact.y, (float) contact.z);
             held = candidate;
         }
 

@@ -42,4 +42,34 @@ class ClayHistoryPanelTest {
             panel.release();
         }
     }
+
+    @Test
+    void scrollAdjustsSphereRadiusSmoothlyEvenForFractionalTrackpadDeltas() {
+        float originalClay = ClayHistoryPanel.defaultSphereRadius();
+        float originalTouch = BodyInteractionScreen.touchSphereRadius();
+        try {
+            BodyInteractionScreen.setTouchSphereRadiusForTest(BodyInteractionScreen.MIN_TOUCH_SPHERE_RADIUS);
+            float afterTinyScroll = BodyInteractionScreen.adjustTouchSphereRadius(0.1);
+            assertTrue(afterTinyScroll > BodyInteractionScreen.MIN_TOUCH_SPHERE_RADIUS,
+                    "fractional trackpad scroll must not quantize back to min");
+            assertEquals(originalClay, ClayHistoryPanel.defaultSphereRadius(),
+                    "touch screen radius must stay independent from ClayHistoryPanel");
+
+            BodyInteractionScreen.adjustTouchSphereRadius(100.0);
+            assertEquals(BodyInteractionScreen.MAX_TOUCH_SPHERE_RADIUS, BodyInteractionScreen.touchSphereRadius());
+            BodyInteractionScreen.adjustTouchSphereRadius(-100.0);
+            assertEquals(BodyInteractionScreen.MIN_TOUCH_SPHERE_RADIUS, BodyInteractionScreen.touchSphereRadius());
+
+            float beforeClay = ClayHistoryPanel.defaultSphereRadius();
+            assertEquals(beforeClay, ClayHistoryPanel.adjustSphereRadius(Double.NaN));
+            float largerClay = ClayHistoryPanel.adjustSphereRadius(1.0);
+            assertTrue(largerClay > beforeClay || beforeClay == 0.40f);
+        } finally {
+            BodyInteractionScreen.setTouchSphereRadiusForTest(originalTouch);
+            var restore = new ClayHistoryPanel(List.of(), next -> true, () -> 0);
+            restore.layout(150, 210, 30);
+            restore.click(17 + (originalClay - 0.01f) / 0.39f * 136, 78);
+            restore.release();
+        }
+    }
 }

@@ -20,15 +20,6 @@ pub(crate) struct Arrangement {
 impl Arrangement {
     pub const STRIDE: usize = 15;
 
-    pub(crate) fn scaled_offset(mut self, scale: f32) -> Self {
-        self.offset *= scale.clamp(0.0, 1.0);
-        self
-    }
-
-    pub(crate) fn offset_length_squared(&self) -> f32 {
-        self.offset.length_squared()
-    }
-
     pub(crate) fn stretches(&self) -> bool {
         self.stretch
     }

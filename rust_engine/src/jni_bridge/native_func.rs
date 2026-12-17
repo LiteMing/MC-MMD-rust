@@ -2675,28 +2675,49 @@ pub extern "system" fn Java_com_shiroha_mmdskin_NativeFunc_ClearBodyArmTargets(
 }
 
 #[no_mangle]
-pub extern "system" fn Java_com_shiroha_mmdskin_NativeFunc_SetBodyInteractionArrangementPreview(
-    _env: JNIEnv, _class: JClass, handle: jlong, bone: jint, x: jfloat, y: jfloat, z: jfloat,
-    flags: jint, patch_radius: jfloat, sphere_radius: jfloat, hit_x: jfloat, hit_y: jfloat, hit_z: jfloat,
+pub extern "system" fn Java_com_shiroha_mmdskin_NativeFunc_SetBodyInteractionGrab(
+    _env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    bone: jint,
+    dx: jfloat,
+    dy: jfloat,
+    dz: jfloat,
+    hit_model_x: jfloat,
+    hit_model_y: jfloat,
+    hit_model_z: jfloat,
+    hit_local_x: jfloat,
+    hit_local_y: jfloat,
+    hit_local_z: jfloat,
 ) {
     let models = MODELS.read().unwrap();
     let Some(slot) = models.get(&handle) else { return };
     let mut model = slot.lock().unwrap();
-    let Some(bone) = usize::try_from(bone).ok().filter(|&bone| model.bone_manager.get_bone(bone).is_some()) else {
-        model.clear_body_interaction_arrangement_preview(false);
+    let Some(bone) = usize::try_from(bone)
+        .ok()
+        .filter(|&bone| model.bone_manager.get_bone(bone).is_some())
+    else {
+        model.clear_body_interaction_grab(false);
         return;
     };
-    let values = [x, y, z, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, patch_radius, sphere_radius, hit_x, hit_y, hit_z];
-    model.set_body_interaction_arrangement_preview(bone, &values, flags);
+    model.set_body_interaction_grab(
+        bone,
+        Vec3::new(dx, dy, dz),
+        Vec3::new(hit_model_x, hit_model_y, hit_model_z),
+        Vec3::new(hit_local_x, hit_local_y, hit_local_z),
+    );
 }
 
 #[no_mangle]
-pub extern "system" fn Java_com_shiroha_mmdskin_NativeFunc_ClearBodyInteractionArrangementPreview(
-    _env: JNIEnv, _class: JClass, handle: jlong, smooth: jboolean,
+pub extern "system" fn Java_com_shiroha_mmdskin_NativeFunc_ClearBodyInteractionGrab(
+    _env: JNIEnv,
+    _class: JClass,
+    handle: jlong,
+    smooth: jboolean,
 ) {
     let models = MODELS.read().unwrap();
     if let Some(model) = models.get(&handle) {
-        model.lock().unwrap().clear_body_interaction_arrangement_preview(smooth != 0);
+        model.lock().unwrap().clear_body_interaction_grab(smooth != 0);
     }
 }
 

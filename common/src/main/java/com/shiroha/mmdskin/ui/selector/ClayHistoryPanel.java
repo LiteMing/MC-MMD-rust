@@ -46,6 +46,12 @@ public final class ClayHistoryPanel {
 
     public static float defaultPatchRadius() { return patchRadius; }
     public static float defaultSphereRadius() { return sphereRadius; }
+    public static float adjustSphereRadius(double delta) {
+        if (!Double.isFinite(delta) || delta == 0.0) return sphereRadius;
+        double scaled = sphereRadius * Math.pow(1.15, delta);
+        sphereRadius = (float) Math.max(MIN_RADIUS, Math.min(MAX_RADIUS, scaled));
+        return sphereRadius;
+    }
     public float patchRadius() { return patchRadius; }
     public float sphereRadius() { return sphereRadius; }
 
