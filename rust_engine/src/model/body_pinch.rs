@@ -244,7 +244,7 @@ impl BodyPinchState {
         min_half_span * 2.0
     }
 
-    pub(crate) fn update(&mut self, squeeze: f32, twist_rad: f32) {
+    pub(crate) fn update(&mut self, squeeze: f32, twist_rad: f32, max_span_model: f32) {
         let Some(s) = self.session.as_mut() else { return };
         if !s.active {
             return;
@@ -254,6 +254,12 @@ impl BodyPinchState {
         }
         if twist_rad.is_finite() {
             s.target_twist = twist_rad.clamp(-MAX_TWIST_RAD, MAX_TWIST_RAD);
+        }
+        if max_span_model.is_finite() && max_span_model > 1e-4 {
+            let half = (max_span_model * 0.5).clamp(0.04, 3.0);
+            s.max_half_span = half.max(s.min_half_span);
+            s.finger_radius = (s.max_half_span * 0.34).clamp(0.03, 0.32);
+            s.influence_radius = (s.max_half_span * 2.2).clamp(0.18, 3.2);
         }
     }
 
@@ -933,7 +939,7 @@ mod tests {
         let mut pinch = BodyPinchState::default();
         let rest_rot = Quat::from_mat4(&bones.get_global_transform(2));
         pinch.begin(&bones, &rig, None, None, &[], &[], 2, Vec3::new(0.8, 0.0, 0.0), Vec3::Z, Vec3::Y, 0.5, 0.06);
-        pinch.update(0.9, 0.4);
+        pinch.update(0.9, 0.4, 0.5);
         for _ in 0..25 {
             bones.begin_update();
             bones.update_transforms(false);

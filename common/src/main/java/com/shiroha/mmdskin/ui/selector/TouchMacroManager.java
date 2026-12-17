@@ -42,7 +42,9 @@ public final class TouchMacroManager {
     private static Path storageDirOverride;
     private static String armedName;
     private static ActiveRecording recording;
-    private static final Map<UUID, ActivePlayback> PLAYBACKS = new LinkedHashMap<>();
+    private static int nextSlot = 1;
+    /** Supports multiple concurrent macros playing simultaneously on the same target entity. */
+    private static final Map<UUID, List<ActivePlayback>> PLAYBACKS = new LinkedHashMap<>();
 
     private TouchMacroManager() {}
 
@@ -105,11 +107,14 @@ public final class TouchMacroManager {
 
     public static final class PinchFrame {
         public long t;
-        public float squeeze, twist;
+        public float squeeze, twist, maxSpan;
 
         public PinchFrame() {}
         public PinchFrame(long t, float squeeze, float twist) {
-            this.t = t; this.squeeze = squeeze; this.twist = twist;
+            this(t, squeeze, twist, 0f);
+        }
+        public PinchFrame(long t, float squeeze, float twist, float maxSpan) {
+            this.t = t; this.squeeze = squeeze; this.twist = twist; this.maxSpan = maxSpan;
         }
     }
 
@@ -128,16 +133,18 @@ public final class TouchMacroManager {
         final MacroData macro;
         final UUID targetUuid;
         final boolean loop;
+        final int slot;
         long startMs;
         long boundHandle;
         int cachedBoneIndex = -1;
         final Map<String, Integer> boneCache = new HashMap<>();
         boolean pinchBegun;
 
-        ActivePlayback(MacroData macro, UUID targetUuid, boolean loop, long nowMs) {
+        ActivePlayback(MacroData macro, UUID targetUuid, boolean loop, int slot, long nowMs) {
             this.macro = macro;
             this.targetUuid = targetUuid;
             this.loop = loop;
+            this.slot = slot;
             this.startMs = nowMs;
         }
     }
@@ -315,16 +322,16 @@ public final class TouchMacroManager {
         data.pinchMinFlatSpan = minFlatSpanModel;
         recording = new ActiveRecording(data, now);
         armedName = null;
-        data.pinchFrames.add(new PinchFrame(0L, 0f, 0f));
+        data.pinchFrames.add(new PinchFrame(0L, 0f, 0f, maxSpanModel));
         recording.lastSampleMs = now;
     }
 
-    public static void recordPinchFrame(float squeeze, float twistRad) {
+    public static void recordPinchFrame(float squeeze, float twistRad, float maxSpanModel) {
         if (recording == null || recording.data.kind != Kind.PINCH || recording.data.pinchFrames.size() >= MAX_FRAMES) return;
         long now = Util.getMillis();
         if (recording.lastSampleMs != Long.MIN_VALUE && now - recording.lastSampleMs < MIN_SAMPLE_MS) return;
         long t = Math.max(0L, now - recording.startMs);
-        recording.data.pinchFrames.add(new PinchFrame(t, squeeze, twistRad));
+        recording.data.pinchFrames.add(new PinchFrame(t, squeeze, twistRad, maxSpanModel));
         recording.data.durationMs = t;
         recording.lastSampleMs = now;
     }
@@ -350,14 +357,16 @@ public final class TouchMacroManager {
         }
     }
 
-    /** Yield any running playback on an entity when the player manually interacts with it. */
+    /** Yield any running playbacks on an entity when the player manually interacts with it. */
     public static void yieldForManualInteraction(UUID entityId) {
         if (entityId == null) return;
-        ActivePlayback removed = PLAYBACKS.remove(entityId);
-        if (removed != null) releasePlayback(removed, false);
+        List<ActivePlayback> removed = PLAYBACKS.remove(entityId);
+        if (removed != null) {
+            for (ActivePlayback pb : removed) releasePlayback(pb, false);
+        }
     }
 
-    // ---- Playback control ----
+    // ---- Playback control (supports multiple concurrent macros per entity) ----
 
     public static Component play(String name, String targetSpec, boolean loop) {
         if (!isValidName(name)) {
@@ -371,13 +380,87 @@ public final class TouchMacroManager {
         if (resolved == null) {
             return Component.literal("§c找不到播放目标（请确保目标实体在附近，或显式指定 @s / crosshair / UUID / 名称）。");
         }
-        ActivePlayback old = PLAYBACKS.remove(resolved);
-        if (old != null) releasePlayback(old, false);
-        PLAYBACKS.put(resolved, new ActivePlayback(macro, resolved, loop, Util.getMillis()));
+        int concurrent = startPlaybackOn(macro, resolved, loop);
         String mode = loop ? "循环播放" : "单次播放";
         return Component.literal("§a开始" + mode + " §f[" + name + "] §7("
                 + macro.kind.name().toLowerCase(Locale.ROOT) + ", "
-                + String.format(Locale.ROOT, "%.2fs", macro.durationMs / 1000.0) + ")");
+                + String.format(Locale.ROOT, "%.2fs", macro.durationMs / 1000.0)
+                + ", 当前并发: " + concurrent + ")");
+    }
+
+    public static boolean playForApi(String name, UUID targetUuid, String targetSpec, boolean loop) {
+        if (!isValidName(name)) return false;
+        MacroData macro = load(name);
+        if (macro == null || frameCount(macro) == 0) return false;
+        UUID resolved = targetUuid != null ? targetUuid : resolveTargetUuid(macro, targetSpec);
+        if (resolved == null) return false;
+        startPlaybackOn(macro, resolved, loop);
+        return true;
+    }
+
+    private static int startPlaybackOn(MacroData macro, UUID targetUuid, boolean loop) {
+        List<ActivePlayback> list = PLAYBACKS.computeIfAbsent(targetUuid, ignored -> new ArrayList<>());
+        // Replace only if the exact same macro name is already playing on this entity;
+        // different macros run concurrently side by side.
+        var it = list.iterator();
+        while (it.hasNext()) {
+            ActivePlayback existing = it.next();
+            if (existing.macro.name.equals(macro.name)) {
+                releasePlayback(existing, false);
+                it.remove();
+            }
+        }
+        int slot = nextSlot++;
+        if (nextSlot <= 0) nextSlot = 1;
+        list.add(new ActivePlayback(macro, targetUuid, loop, slot, Util.getMillis()));
+        return list.size();
+    }
+
+    public static boolean isPlaying(String name, UUID targetUuid) {
+        if (targetUuid != null) {
+            List<ActivePlayback> list = PLAYBACKS.get(targetUuid);
+            if (list == null) return false;
+            return name == null || name.isBlank()
+                    ? !list.isEmpty()
+                    : list.stream().anyMatch(pb -> name.equals(pb.macro.name));
+        }
+        for (List<ActivePlayback> list : PLAYBACKS.values()) {
+            if (name == null || name.isBlank()) {
+                if (!list.isEmpty()) return true;
+            } else if (list.stream().anyMatch(pb -> name.equals(pb.macro.name))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    public static boolean stopSingle(String name, UUID targetUuid) {
+        if (name == null || name.isBlank()) return false;
+        boolean stopped = false;
+        var entryIt = PLAYBACKS.entrySet().iterator();
+        while (entryIt.hasNext()) {
+            var entry = entryIt.next();
+            if (targetUuid != null && !targetUuid.equals(entry.getKey())) continue;
+            var it = entry.getValue().iterator();
+            while (it.hasNext()) {
+                ActivePlayback pb = it.next();
+                if (name.equals(pb.macro.name)) {
+                    releasePlayback(pb, true);
+                    it.remove();
+                    stopped = true;
+                }
+            }
+            if (entry.getValue().isEmpty()) entryIt.remove();
+        }
+        return stopped;
+    }
+
+    public static int stopTarget(UUID targetUuid) {
+        if (targetUuid == null) return 0;
+        List<ActivePlayback> removed = PLAYBACKS.remove(targetUuid);
+        if (removed == null || removed.isEmpty()) return 0;
+        for (ActivePlayback pb : removed) releasePlayback(pb, true);
+        return removed.size();
     }
 
     public static Component stop(String targetSpec) {
@@ -385,28 +468,39 @@ public final class TouchMacroManager {
             return Component.literal("§7当前没有正在播放的触摸动作。");
         }
         if (targetSpec == null || targetSpec.isBlank() || "all".equalsIgnoreCase(targetSpec)) {
-            int count = PLAYBACKS.size();
-            stopAll();
+            int count = stopAllCount();
             return Component.literal("§e已停止全部触摸播放 (" + count + ")。");
+        }
+        // Allow stopping a specific macro by name across entities, or all macros on a target entity.
+        if (stopSingle(targetSpec, null)) {
+            return Component.literal("§e已停止触摸播放 §f[" + targetSpec + "]§e。");
         }
         UUID target = resolveTargetUuid(null, targetSpec);
         if (target != null) {
-            ActivePlayback removed = PLAYBACKS.remove(target);
-            if (removed != null) {
-                releasePlayback(removed, true);
-                return Component.literal("§e已停止目标上的触摸播放 §f[" + removed.macro.name + "]§e。");
+            int stopped = stopTarget(target);
+            if (stopped > 0) {
+                return Component.literal("§e已停止目标上的 " + stopped + " 个触摸播放。");
             }
         }
-        return Component.literal("§e指定目标上没有正在播放的触摸动作。");
+        return Component.literal("§e指定目标或名称上没有正在播放的触摸动作。");
+    }
+
+    public static int stopAllCount() {
+        int count = 0;
+        armedName = null;
+        recording = null;
+        for (List<ActivePlayback> list : List.copyOf(PLAYBACKS.values())) {
+            for (ActivePlayback pb : list) {
+                releasePlayback(pb, true);
+                count++;
+            }
+        }
+        PLAYBACKS.clear();
+        return count;
     }
 
     public static void stopAll() {
-        armedName = null;
-        recording = null;
-        for (ActivePlayback pb : List.copyOf(PLAYBACKS.values())) {
-            releasePlayback(pb, true);
-        }
-        PLAYBACKS.clear();
+        stopAllCount();
     }
 
     /** Called every world render pass in PlayerBoneRenderFrame.endWorldPass(), independent of BodyInteractionScreen. */
@@ -416,42 +510,46 @@ public final class TouchMacroManager {
         if (mc.level == null || mc.isPaused()) return;
         long now = Util.getMillis();
 
-        var it = PLAYBACKS.entrySet().iterator();
-        while (it.hasNext()) {
-            ActivePlayback pb = it.next().getValue();
-            Long handle = entityHandles.get(pb.targetUuid);
-            if (handle == null || handle == 0L) {
-                // Fallback: if the recorded entity UUID isn't currently loaded, match same model name if unambiguous.
-                handle = findByModelName(pb.macro.modelName, entityHandles, handleModels);
-            }
-            if (handle == null || handle == 0L) {
-                if (!pb.loop && now - pb.startMs > Math.max(pb.macro.durationMs, 1000L) + 2000L) {
-                    it.remove();
+        var mapIt = PLAYBACKS.entrySet().iterator();
+        while (mapIt.hasNext()) {
+            List<ActivePlayback> list = mapIt.next().getValue();
+            var it = list.iterator();
+            while (it.hasNext()) {
+                ActivePlayback pb = it.next();
+                Long handle = entityHandles.get(pb.targetUuid);
+                if (handle == null || handle == 0L) {
+                    handle = findByModelName(pb.macro.modelName, entityHandles, handleModels);
                 }
-                continue;
-            }
-            if (pb.boundHandle != handle) {
-                if (pb.boundHandle != 0L) releasePlayback(pb, false);
-                pb.boundHandle = handle;
-                pb.cachedBoneIndex = -1;
-                pb.boneCache.clear();
-                pb.pinchBegun = false;
-            }
-
-            long duration = Math.max(1L, pb.macro.durationMs);
-            long elapsed = now - pb.startMs;
-            if (elapsed > duration) {
-                if (pb.loop) {
-                    pb.startMs = now;
-                    elapsed = 0L;
-                } else {
-                    applyAtTime(pb, handle, duration);
-                    releasePlayback(pb, true);
-                    it.remove();
+                if (handle == null || handle == 0L) {
+                    if (!pb.loop && now - pb.startMs > Math.max(pb.macro.durationMs, 1000L) + 2000L) {
+                        it.remove();
+                    }
                     continue;
                 }
+                if (pb.boundHandle != handle) {
+                    if (pb.boundHandle != 0L) releasePlayback(pb, false);
+                    pb.boundHandle = handle;
+                    pb.cachedBoneIndex = -1;
+                    pb.boneCache.clear();
+                    pb.pinchBegun = false;
+                }
+
+                long duration = Math.max(1L, pb.macro.durationMs);
+                long elapsed = now - pb.startMs;
+                if (elapsed > duration) {
+                    if (pb.loop) {
+                        pb.startMs = now;
+                        elapsed = 0L;
+                    } else {
+                        applyAtTime(pb, handle, duration);
+                        releasePlayback(pb, true);
+                        it.remove();
+                        continue;
+                    }
+                }
+                applyAtTime(pb, handle, elapsed);
             }
-            applyAtTime(pb, handle, elapsed);
+            if (list.isEmpty()) mapIt.remove();
         }
     }
 
@@ -473,7 +571,7 @@ public final class TouchMacroManager {
                 int bone = resolveBoneIndex(pb, handle, pb.macro.boneName);
                 if (bone < 0) return;
                 GrabFrame f = sampleGrab(pb.macro.grabFrames, tMs);
-                nf.SetBodyInteractionGrab(handle, bone, f.dx, f.dy, f.dz,
+                nf.SetBodyInteractionGrab(handle, pb.slot, bone, f.dx, f.dy, f.dz,
                         pb.macro.hitModel[0], pb.macro.hitModel[1], pb.macro.hitModel[2],
                         pb.macro.hitLocal[0], pb.macro.hitLocal[1], pb.macro.hitLocal[2],
                         f.radius);
@@ -500,7 +598,8 @@ public final class TouchMacroManager {
                     pb.pinchBegun = true;
                 }
                 PinchFrame f = samplePinch(pb.macro.pinchFrames, tMs);
-                nf.UpdateBodyPinch(handle, f.squeeze, f.twist);
+                float maxSpan = f.maxSpan > 1e-4f ? f.maxSpan : pb.macro.pinchMaxSpan;
+                nf.UpdateBodyPinch(handle, f.squeeze, f.twist, maxSpan);
             }
         }
     }
@@ -510,7 +609,7 @@ public final class TouchMacroManager {
         if (handle == 0L) return;
         var nf = NativeFunc.GetInst();
         switch (pb.macro.kind) {
-            case GRAB -> nf.ClearBodyInteractionGrab(handle, smooth);
+            case GRAB -> nf.ClearBodyInteractionGrab(handle, pb.slot, smooth);
             case TOUCH -> nf.SetModelTouch(handle, -1, new float[3], new float[6], 0f);
             case PINCH -> nf.EndBodyPinch(handle, smooth);
         }
@@ -581,7 +680,10 @@ public final class TouchMacroManager {
         PinchFrame a = frames.get(hi - 1);
         PinchFrame b = frames.get(hi);
         float alpha = b.t <= a.t ? 1f : Mth.clamp((float) (tMs - a.t) / (float) (b.t - a.t), 0f, 1f);
-        return new PinchFrame(tMs, Mth.lerp(alpha, a.squeeze, b.squeeze), Mth.lerp(alpha, a.twist, b.twist));
+        return new PinchFrame(tMs,
+                Mth.lerp(alpha, a.squeeze, b.squeeze),
+                Mth.lerp(alpha, a.twist, b.twist),
+                Mth.lerp(alpha, a.maxSpan, b.maxSpan));
     }
 
     private static UUID resolveTargetUuid(MacroData macro, String targetSpec) {

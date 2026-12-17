@@ -28,9 +28,11 @@ import org.joml.Vector3f;
  * holding Alt + left drag pulls downward to tighten, scrolls to twist, and leaves transient red marks on skin.
  */
 final class BodyPinchGesture {
-    static final float MAX_SPAN_METERS = 0.10f;
+    static final float DEFAULT_SPAN_METERS = 0.05f;
+    static final float MAX_SPAN_METERS = 0.15f;
     static final float MIN_FLAT_SPAN_METERS = 0.005f;
     private static final float SQUEEZE_DRAG_PIXELS = 150.0f;
+    private static final float EXPAND_DRAG_PIXELS = 140.0f;
     private static final float MAX_TWIST_RAD = (float) Math.toRadians(75.0);
     private static final float ROTATE_STEP_RAD = (float) Math.toRadians(15.0);
     private static final float TWIST_STEP_RAD = (float) Math.toRadians(7.5);
@@ -56,12 +58,15 @@ final class BodyPinchGesture {
     private Hover hover;
 
     private float angleRad;
+    private float previewSpanMeters = DEFAULT_SPAN_METERS;
     private boolean active;
     private boolean pendingClick;
     private boolean awaitingPermission;
     private long permissionDeadlineMs;
     private boolean nativeStarted;
     private double pressY;
+    private double highestY;
+    private float pressStartSpanMeters = DEFAULT_SPAN_METERS;
     private long activeHandle;
     private UUID activeTargetId;
     private String activeTargetName = "";
@@ -77,7 +82,7 @@ final class BodyPinchGesture {
     private float lastReportedTwist = -1f;
     private int lastReportedTick = Integer.MIN_VALUE;
     private float activePmxPerMeter = 11.11f;
-    private float activeMaxSpanMeters = MAX_SPAN_METERS;
+    private float activeMaxSpanMeters = DEFAULT_SPAN_METERS;
     private float activeMinSpanMeters = MIN_FLAT_SPAN_METERS;
     private float squeeze;
     private float twistRad;
@@ -166,11 +171,28 @@ final class BodyPinchGesture {
                 hit.position(), new Vec3(hit.surface().modelPosition()), hit.restPosition(), worldNormal);
     }
 
+    void resetPreviewSpan() {
+        previewSpanMeters = DEFAULT_SPAN_METERS;
+    }
+
+    float previewSpanMeters() {
+        return previewSpanMeters;
+    }
+
+    static float computeExpandedSpan(float startSpan, double upPixels) {
+        if (upPixels <= 0.0) return Mth.clamp(startSpan, MIN_FLAT_SPAN_METERS, MAX_SPAN_METERS);
+        double gain = (upPixels / EXPAND_DRAG_PIXELS) * (MAX_SPAN_METERS - DEFAULT_SPAN_METERS);
+        return Mth.clamp((float) (startSpan + gain), MIN_FLAT_SPAN_METERS, MAX_SPAN_METERS);
+    }
+
     void press(double x, double y) {
         Hover existingHover = hover;
         cancel(false);
         active = true;
         pressY = y;
+        highestY = y;
+        pressStartSpanMeters = previewSpanMeters;
+        activeMaxSpanMeters = previewSpanMeters;
         squeeze = 0f;
         twistRad = 0f;
         tightSinceMs = -1L;
@@ -245,7 +267,7 @@ final class BodyPinchGesture {
             }
         }
 
-        float maxSpanModel = MAX_SPAN_METERS * pmxPerMeter;
+        float maxSpanModel = activeMaxSpanMeters * pmxPerMeter;
         float minFlatSpanModel = MIN_FLAT_SPAN_METERS * pmxPerMeter;
         float measuredMinModel = nf.BeginBodyPinch(
                 activeHandle, activeBone,
@@ -253,8 +275,7 @@ final class BodyPinchGesture {
                 (float) modelNormal.x, (float) modelNormal.y, (float) modelNormal.z,
                 (float) modelAxis.x, (float) modelAxis.y, (float) modelAxis.z,
                 maxSpanModel, minFlatSpanModel);
-        activeMaxSpanMeters = MAX_SPAN_METERS;
-        activeMinSpanMeters = Mth.clamp(measuredMinModel / pmxPerMeter, MIN_FLAT_SPAN_METERS, MAX_SPAN_METERS * 0.85f);
+        activeMinSpanMeters = Mth.clamp(measuredMinModel / pmxPerMeter, MIN_FLAT_SPAN_METERS, activeMaxSpanMeters * 0.85f);
         TouchMacroManager.recordPinchBegin(activeTargetId, activeTargetName, activeModelName, activeBoneName,
                 (float) pendingModelPos.x, (float) pendingModelPos.y, (float) pendingModelPos.z,
                 (float) modelNormal.x, (float) modelNormal.y, (float) modelNormal.z,
@@ -263,18 +284,27 @@ final class BodyPinchGesture {
         nativeStarted = true;
         pendingWorldNormal = null;
         pendingModelPos = null;
-        nf.UpdateBodyPinch(activeHandle, squeeze, twistRad);
+        nf.UpdateBodyPinch(activeHandle, squeeze, twistRad, maxSpanModel);
         publishPinchEvent("begin");
     }
 
     void drag(double y) {
         if (!active) return;
-        // Pull downward (y > pressY) = tighten fingers together along a smooth J-curve.
-        float linear = Mth.clamp((float) ((y - pressY) / SQUEEZE_DRAG_PIXELS), 0.0f, 1.0f);
-        squeeze = applyJCurve(linear);
+        if (y < highestY) {
+            // Dragging upward widens the grip up to 15 cm and remembers it while Alt stays held.
+            highestY = y;
+            activeMaxSpanMeters = computeExpandedSpan(pressStartSpanMeters, pressY - highestY);
+            previewSpanMeters = activeMaxSpanMeters;
+            squeeze = 0.0f;
+        } else {
+            // Dragging downward from the highest point tightens along a smooth J-curve.
+            float linear = Mth.clamp((float) ((y - highestY) / SQUEEZE_DRAG_PIXELS), 0.0f, 1.0f);
+            squeeze = applyJCurve(linear);
+        }
         if (activeHandle != 0 && nativeStarted) {
-            NativeFunc.GetInst().UpdateBodyPinch(activeHandle, squeeze, twistRad);
-            TouchMacroManager.recordPinchFrame(squeeze, twistRad);
+            float maxSpanModel = activeMaxSpanMeters * activePmxPerMeter;
+            NativeFunc.GetInst().UpdateBodyPinch(activeHandle, squeeze, twistRad, maxSpanModel);
+            TouchMacroManager.recordPinchFrame(squeeze, twistRad, maxSpanModel);
         }
     }
 
@@ -283,8 +313,9 @@ final class BodyPinchGesture {
         if (active) {
             twistRad = Mth.clamp(twistRad + (float) (-delta) * TWIST_STEP_RAD, -MAX_TWIST_RAD, MAX_TWIST_RAD);
             if (activeHandle != 0 && nativeStarted) {
-                NativeFunc.GetInst().UpdateBodyPinch(activeHandle, squeeze, twistRad);
-                TouchMacroManager.recordPinchFrame(squeeze, twistRad);
+                float maxSpanModel = activeMaxSpanMeters * activePmxPerMeter;
+                NativeFunc.GetInst().UpdateBodyPinch(activeHandle, squeeze, twistRad, maxSpanModel);
+                TouchMacroManager.recordPinchFrame(squeeze, twistRad, maxSpanModel);
             }
             return true;
         }
@@ -311,7 +342,7 @@ final class BodyPinchGesture {
             return;
         }
         if (!nativeStarted) return;
-        TouchMacroManager.recordPinchFrame(squeeze, twistRad);
+        TouchMacroManager.recordPinchFrame(squeeze, twistRad, activeMaxSpanMeters * activePmxPerMeter);
         publishPinchUpdateIfNeeded();
         if (squeeze >= RED_MARK_SQUEEZE_THRESHOLD) {
             if (tightSinceMs < 0) tightSinceMs = now;
@@ -495,7 +526,7 @@ final class BodyPinchGesture {
                     if (centerW.isFinite()) {
                         Vec3 u = fingerAxisWorld(pendingWorldNormal, angleRad);
                         drawPinchRings(camera.getPosition(), view, new Vec3(centerW.x, centerW.y, centerW.z),
-                                pendingWorldNormal, u, MAX_SPAN_METERS * 0.5, 0.008, 155, 222, 255, 195);
+                                pendingWorldNormal, u, previewSpanMeters * 0.5, 0.008, 155, 222, 255, 195);
                     }
                 }
             }
@@ -505,7 +536,7 @@ final class BodyPinchGesture {
         if (h == null) return;
         Vec3 u = fingerAxisWorld(h.worldNormal(), angleRad);
         drawPinchRings(camera.getPosition(), view, h.worldPos(), h.worldNormal(), u,
-                MAX_SPAN_METERS * 0.5, 0.008, 155, 222, 255, 195);
+                previewSpanMeters * 0.5, 0.008, 155, 222, 255, 195);
     }
 
     private static Vec3 rotateAroundAxis(Vec3 v, Vec3 axis, double angle) {
@@ -524,7 +555,7 @@ final class BodyPinchGesture {
             gui.drawString(font, "Pinch  " + currentSpanCm + " cm" + twistStr, 10, 34, 0xffb3c1);
         } else if (hover != null) {
             int deg = Math.floorMod(Math.round((float) Math.toDegrees(angleRad)), 360);
-            gui.drawString(font, "Pinch  " + (Math.round(MAX_SPAN_METERS * 1000f) / 10f) + " cm · " + deg + "°",
+            gui.drawString(font, "Pinch  " + (Math.round(previewSpanMeters * 1000f) / 10f) + " cm · " + deg + "°",
                     10, 34, 0x9bdeff);
         }
     }

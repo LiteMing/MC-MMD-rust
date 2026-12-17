@@ -2873,8 +2873,10 @@ impl MmdModel {
         self.body_arm_targets.clear();
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn set_body_interaction_grab(
         &mut self,
+        slot: i32,
         bone: usize,
         delta_model: Vec3,
         hit_model: Vec3,
@@ -2890,6 +2892,7 @@ impl MmdModel {
         let physics = physics_active.then_some(self.physics.as_ref()).flatten();
         let breast_physics = physics_active.then_some(self.breast_physics.as_ref()).flatten();
         self.body_grab.set_grab(
+            slot,
             &self.bone_manager,
             &self.arrangement_rig,
             physics,
@@ -2903,10 +2906,10 @@ impl MmdModel {
         );
     }
 
-    pub(crate) fn clear_body_interaction_grab(&mut self, smooth: bool) {
+    pub(crate) fn clear_body_interaction_grab(&mut self, slot: i32, smooth: bool) {
         let physics_active = self.physics_enabled && !self.body_physics_suspended;
         let physics = physics_active.then_some(self.physics.as_ref()).flatten();
-        self.body_grab.clear_grab(smooth, &self.bone_manager, physics);
+        self.body_grab.clear_grab(slot, smooth, &self.bone_manager, physics);
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -2942,8 +2945,8 @@ impl MmdModel {
         )
     }
 
-    pub(crate) fn update_body_pinch(&mut self, squeeze: f32, twist_rad: f32) {
-        self.body_pinch.update(squeeze, twist_rad);
+    pub(crate) fn update_body_pinch(&mut self, squeeze: f32, twist_rad: f32, max_span_model: f32) {
+        self.body_pinch.update(squeeze, twist_rad, max_span_model);
     }
 
     pub(crate) fn end_body_pinch(&mut self, smooth: bool) {
@@ -4017,11 +4020,11 @@ impl MmdModel {
         // Advance kinematic colliders and dynamics on the same fixed clock.
         physics.set_gliding(model_is_gliding);
         physics.set_touch_probe(self.active_model_touch());
-        let cloth_grab = self
-            .body_grab
-            .bullet_cloth_grab(&self.bone_manager)
-            .or_else(|| self.body_pinch.bullet_cloth_grab(&self.bone_manager));
-        physics.set_cloth_grab(cloth_grab);
+        let mut cloth_grabs = self.body_grab.bullet_cloth_grabs(&self.bone_manager);
+        if let Some(pinch_grab) = self.body_pinch.bullet_cloth_grab(&self.bone_manager) {
+            cloth_grabs.push(pinch_grab);
+        }
+        physics.set_cloth_grabs(cloth_grabs);
         physics.set_cloth_holds(self.body_grab.bullet_cloth_holds(&self.bone_manager));
         physics.advance_with_fps_cap(
             &self.physics_bone_transforms_buf,
@@ -5129,7 +5132,7 @@ mod tests {
         model.tick_animation_no_skinning(0.0);
 
         let rest_wrist = model.bone_manager.get_global_transform(4).w_axis.truncate();
-        model.set_body_interaction_grab(4, Vec3::new(0.0, 3.0, 0.0), rest_wrist, Vec3::ZERO, 5.5);
+        model.set_body_interaction_grab(0, 4, Vec3::new(0.0, 3.0, 0.0), rest_wrist, Vec3::ZERO, 5.5);
         for _ in 0..20 {
             model.tick_animation_no_skinning(0.02);
         }
@@ -5138,7 +5141,7 @@ mod tests {
         assert!(model.arrangements.is_empty());
         assert!(model.arrangement_preview.is_none());
 
-        model.clear_body_interaction_grab(true);
+        model.clear_body_interaction_grab(0, true);
         for _ in 0..10 {
             model.tick_animation_no_skinning(0.03);
         }

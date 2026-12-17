@@ -82,7 +82,11 @@ class ClayHistoryPanelTest {
             assertEquals(1.0f, BodyPinchGesture.applyRedMarkJCurve(1.0f), 1e-6f);
             assertTrue(BodyPinchGesture.applyRedMarkJCurve(0.20f) < 0.03f, "red mark must start very gently");
             assertTrue(BodyPinchGesture.applyRedMarkJCurve(0.85f) > 0.60f);
-            assertEquals(0.10f, BodyPinchGesture.MAX_SPAN_METERS, 1e-6f);
+            assertEquals(0.05f, BodyPinchGesture.DEFAULT_SPAN_METERS, 1e-6f);
+            assertEquals(0.15f, BodyPinchGesture.MAX_SPAN_METERS, 1e-6f);
+            assertEquals(0.05f, BodyPinchGesture.computeExpandedSpan(0.05f, 0.0), 1e-6f);
+            assertTrue(BodyPinchGesture.computeExpandedSpan(0.05f, 70.0) > 0.09f);
+            assertEquals(0.15f, BodyPinchGesture.computeExpandedSpan(0.05f, 500.0), 1e-6f);
             assertEquals(0.005f, BodyInteractionScreen.MIN_TOUCH_SPHERE_RADIUS, 1e-6f);
 
             // Skin material classifier for red pinch marks

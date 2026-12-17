@@ -2679,6 +2679,7 @@ pub extern "system" fn Java_com_shiroha_mmdskin_NativeFunc_SetBodyInteractionGra
     _env: JNIEnv,
     _class: JClass,
     handle: jlong,
+    slot: jint,
     bone: jint,
     dx: jfloat,
     dy: jfloat,
@@ -2692,16 +2693,17 @@ pub extern "system" fn Java_com_shiroha_mmdskin_NativeFunc_SetBodyInteractionGra
     cloth_radius: jfloat,
 ) {
     let models = MODELS.read().unwrap();
-    let Some(slot) = models.get(&handle) else { return };
-    let mut model = slot.lock().unwrap();
+    let Some(entry) = models.get(&handle) else { return };
+    let mut model = entry.lock().unwrap();
     let Some(bone) = usize::try_from(bone)
         .ok()
         .filter(|&bone| model.bone_manager.get_bone(bone).is_some())
     else {
-        model.clear_body_interaction_grab(false);
+        model.clear_body_interaction_grab(slot, false);
         return;
     };
     model.set_body_interaction_grab(
+        slot,
         bone,
         Vec3::new(dx, dy, dz),
         Vec3::new(hit_model_x, hit_model_y, hit_model_z),
@@ -2715,11 +2717,12 @@ pub extern "system" fn Java_com_shiroha_mmdskin_NativeFunc_ClearBodyInteractionG
     _env: JNIEnv,
     _class: JClass,
     handle: jlong,
+    slot: jint,
     smooth: jboolean,
 ) {
     let models = MODELS.read().unwrap();
     if let Some(model) = models.get(&handle) {
-        model.lock().unwrap().clear_body_interaction_grab(smooth != 0);
+        model.lock().unwrap().clear_body_interaction_grab(slot, smooth != 0);
     }
 }
 
@@ -2768,10 +2771,11 @@ pub extern "system" fn Java_com_shiroha_mmdskin_NativeFunc_UpdateBodyPinch(
     handle: jlong,
     squeeze: jfloat,
     twist_rad: jfloat,
+    max_span_model: jfloat,
 ) {
     let models = MODELS.read().unwrap();
     if let Some(model) = models.get(&handle) {
-        model.lock().unwrap().update_body_pinch(squeeze, twist_rad);
+        model.lock().unwrap().update_body_pinch(squeeze, twist_rad, max_span_model);
     }
 }
 

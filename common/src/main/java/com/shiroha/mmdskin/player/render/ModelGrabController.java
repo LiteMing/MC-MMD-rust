@@ -89,7 +89,7 @@ public final class ModelGrabController {
         }
         if (drag.bodyInteraction) {
             com.shiroha.mmdskin.ui.selector.TouchMacroManager.finishRecordingIfActive();
-            NativeFunc.GetInst().ClearBodyInteractionGrab(handle, true);
+            NativeFunc.GetInst().ClearBodyInteractionGrab(handle, 0, true);
             clayDrag = null;
             clear();
             return null;
@@ -223,7 +223,7 @@ public final class ModelGrabController {
         if (clayDrag != null) {
             if (clayDrag.bodyInteraction) {
                 com.shiroha.mmdskin.ui.selector.TouchMacroManager.finishRecordingIfActive();
-                NativeFunc.GetInst().ClearBodyInteractionGrab(clayDrag.grab.handle(), true);
+                NativeFunc.GetInst().ClearBodyInteractionGrab(clayDrag.grab.handle(), 0, true);
             } else {
                 NativeFunc.GetInst().SetModelArrangementPreview(clayDrag.grab.handle(), -1, 0, 0, 0, 0,
                         0, 0, 0, 0, 0);
@@ -450,7 +450,7 @@ public final class ModelGrabController {
                 BodyPullPose.posedFromRest(candidate.handle()).transformInverse(pull);
                 body.samplePull(new Point((float) pull.x, (float) pull.y, (float) pull.z));
                 if (body.isArmPull()) {
-                    nativeFunc.ClearBodyInteractionGrab(candidate.handle(), false);
+                    nativeFunc.ClearBodyInteractionGrab(candidate.handle(), 0, false);
                     held = candidate;
                     return;
                 }
@@ -458,7 +458,7 @@ public final class ModelGrabController {
                 Vec3 hitModel = clayDrag.grab.modelPoint();
                 double scale = modelFromWorld.transformDirection(new Vector3d(1.0, 0.0, 0.0)).length();
                 float clothRadiusModel = (float) (body.clothGrabRadius() * (Double.isFinite(scale) && scale > 1e-4 ? scale : 11.11));
-                nativeFunc.SetBodyInteractionGrab(candidate.handle(), candidate.bone(),
+                nativeFunc.SetBodyInteractionGrab(candidate.handle(), 0, candidate.bone(),
                         (float) modelDelta.x, (float) modelDelta.y, (float) modelDelta.z,
                         (float) hitModel.x, (float) hitModel.y, (float) hitModel.z,
                         (float) contact.x, (float) contact.y, (float) contact.z,

@@ -352,17 +352,17 @@ public class NativeFunc {
     public native void AddBodyArmTarget(long model, String upper, String elbow, String wrist,
                                         float x, float y, float z, float weight);
     public native void ClearBodyArmTargets(long model);
-    public native void SetBodyInteractionGrab(long model, int bone, float dx, float dy, float dz,
+    public native void SetBodyInteractionGrab(long model, int slot, int bone, float dx, float dy, float dz,
                                               float hitModelX, float hitModelY, float hitModelZ,
                                               float hitLocalX, float hitLocalY, float hitLocalZ,
                                               float clothRadius);
-    public native void ClearBodyInteractionGrab(long model, boolean smooth);
+    public native void ClearBodyInteractionGrab(long model, int slot, boolean smooth);
     public native float BeginBodyPinch(long model, int bone,
                                        float cx, float cy, float cz,
                                        float nx, float ny, float nz,
                                        float ax, float ay, float az,
                                        float maxSpanModel, float minFlatSpanModel);
-    public native void UpdateBodyPinch(long model, float squeeze, float twistRad);
+    public native void UpdateBodyPinch(long model, float squeeze, float twistRad, float maxSpanModel);
     public native void EndBodyPinch(long model, boolean smooth);
     public native boolean GetBodyPinchUniforms(long model, float[] output);
     public native void SetBodySleepPhase(long model, float frame, float armWeight);

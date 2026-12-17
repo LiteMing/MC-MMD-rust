@@ -103,7 +103,12 @@ public final class TouchMacroClientCommands {
 
     private static CompletableFuture<Suggestions> suggestTargets(SuggestionsBuilder builder, boolean includeAll) {
         String rem = builder.getRemainingLowerCase();
-        if (includeAll && "all".startsWith(rem)) builder.suggest("all");
+        if (includeAll) {
+            if ("all".startsWith(rem)) builder.suggest("all");
+            for (String name : TouchMacroManager.listNames()) {
+                if (name.toLowerCase(java.util.Locale.ROOT).startsWith(rem)) builder.suggest(name);
+            }
+        }
         if ("@s".startsWith(rem)) builder.suggest("@s");
         if ("crosshair".startsWith(rem)) builder.suggest("crosshair");
         Minecraft mc = Minecraft.getInstance();

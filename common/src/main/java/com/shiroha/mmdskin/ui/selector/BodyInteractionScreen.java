@@ -314,6 +314,9 @@ public final class BodyInteractionScreen extends CursorOnlyScreen implements Mod
                 && minecraft.player.tickCount >= decisionTimeout) cancelGesture();
         if (contact != null) allowsDeformation(contact.npc());
         morph.retryPermission();
+        if (!hasAltDown() && !pinch.active()) {
+            pinch.resetPreviewSpan();
+        }
         pinch.tick();
         if (sliding() && !released) {
             double x = (1 + cursor.x) * width * 0.5;
@@ -1028,6 +1031,7 @@ public final class BodyInteractionScreen extends CursorOnlyScreen implements Mod
     }
     private void cancelGesture() {
         pinch.cancel(false);
+        if (!hasAltDown()) pinch.resetPreviewSpan();
         cancelNonPinchGestures();
     }
 

@@ -217,7 +217,7 @@ pub struct MMDPhysics {
     cloth_terrain: Option<ClothTerrain>,
     external_capsules: HashMap<i64, ExternalCapsule>,
     touch_probe: Option<super::touch_probe::TouchProbe>,
-    cloth_grab: Option<ClothGrab>,
+    cloth_grabs: Vec<ClothGrab>,
     cloth_holds: Vec<ClothHoldTarget>,
     touch_bodies: Vec<usize>,
     /// 物理 FPS
@@ -296,7 +296,7 @@ impl MMDPhysics {
             cloth_terrain: None,
             external_capsules: HashMap::new(),
             touch_probe: None,
-            cloth_grab: None,
+            cloth_grabs: Vec::new(),
             cloth_holds: Vec::new(),
             touch_bodies: Vec::new(),
             inertia_multiplier: 1.0,
@@ -1026,8 +1026,8 @@ impl MMDPhysics {
         self.touch_probe = probe;
     }
 
-    pub(crate) fn set_cloth_grab(&mut self, grab: Option<ClothGrab>) {
-        self.cloth_grab = grab;
+    pub(crate) fn set_cloth_grabs(&mut self, grabs: Vec<ClothGrab>) {
+        self.cloth_grabs = grabs;
     }
 
     pub(crate) fn set_cloth_holds(&mut self, holds: Vec<ClothHoldTarget>) {
@@ -1146,10 +1146,10 @@ impl MMDPhysics {
             if hold.strength <= 1e-4 || !hold.target_model.is_finite() {
                 continue;
             }
-            if let Some(grab) = self.cloth_grab.as_ref() {
-                if grab.bone == hold.bone || grab.nodes.iter().any(|n| n.bone == hold.bone) {
-                    continue;
-                }
+            if self.cloth_grabs.iter().any(|grab| {
+                grab.bone == hold.bone || grab.nodes.iter().any(|n| n.bone == hold.bone)
+            }) {
+                continue;
             }
             let target_bullet = hold.target_model * flip;
             for rb in &self.rigid_bodies {
@@ -1173,7 +1173,15 @@ impl MMDPhysics {
     }
 
     fn apply_cloth_grab(&self, step: f32, config: &PhysicsConfig) {
-        let Some(grab) = self.cloth_grab.as_ref() else { return };
+        if self.cloth_grabs.is_empty() {
+            return;
+        }
+        for grab in &self.cloth_grabs {
+            self.apply_single_cloth_grab(grab, step, config);
+        }
+    }
+
+    fn apply_single_cloth_grab(&self, grab: &ClothGrab, step: f32, config: &PhysicsConfig) {
         if !grab.target_model.is_finite() || !grab.contact_local.is_finite() {
             return;
         }
@@ -1576,7 +1584,7 @@ impl MMDPhysics {
                 continue;
             };
             let bone_idx = self.rigid_bodies[index].bone_index;
-            let actively_sculpted = self.cloth_grab.as_ref().is_some_and(|grab| {
+            let actively_sculpted = self.cloth_grabs.iter().any(|grab| {
                 !grab.is_breast
                     && (grab.bone as i32 == bone_idx
                         || grab.nodes.iter().any(|n| n.bone as i32 == bone_idx))

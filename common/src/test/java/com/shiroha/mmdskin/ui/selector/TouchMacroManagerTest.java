@@ -43,13 +43,37 @@ class TouchMacroManagerTest {
             assertEquals(7.0f, midGrab.radius, 1e-5f);
 
             var pinchFrames = List.of(
-                    new TouchMacroManager.PinchFrame(0L, 0.0f, 0.0f),
-                    new TouchMacroManager.PinchFrame(400L, 1.0f, 1.0f));
+                    new TouchMacroManager.PinchFrame(0L, 0.0f, 0.0f, 0.5f),
+                    new TouchMacroManager.PinchFrame(400L, 1.0f, 1.0f, 1.5f));
             var midPinch = TouchMacroManager.samplePinch(pinchFrames, 200L);
             assertEquals(0.5f, midPinch.squeeze, 1e-5f);
             assertEquals(0.5f, midPinch.twist, 1e-5f);
+            assertEquals(1.0f, midPinch.maxSpan, 1e-5f);
+
+            // Concurrent multi-macro playback on the same entity via public TouchMacroApi
+            var data2 = new TouchMacroManager.MacroData();
+            data2.name = "fix-right-skirt";
+            data2.kind = TouchMacroManager.Kind.GRAB;
+            data2.boneName = "スカート_1";
+            data2.durationMs = 800L;
+            data2.grabFrames.add(new TouchMacroManager.GrabFrame(0L, 0f, 0f, 0f, 6.0f));
+            TouchMacroManager.save(data2);
+
+            var targetId = java.util.UUID.randomUUID();
+            assertTrue(com.shiroha.mmdskin.api.TouchMacroApi.play("整理裙摆_01", targetId, true));
+            assertTrue(com.shiroha.mmdskin.api.TouchMacroApi.play("fix-right-skirt", targetId, true));
+            assertTrue(com.shiroha.mmdskin.api.TouchMacroApi.isPlaying("整理裙摆_01", targetId));
+            assertTrue(com.shiroha.mmdskin.api.TouchMacroApi.isPlaying("fix-right-skirt", targetId));
+
+            // Stopping one macro leaves the concurrent macro on the same entity running
+            assertTrue(com.shiroha.mmdskin.api.TouchMacroApi.stop("整理裙摆_01", targetId));
+            assertFalse(com.shiroha.mmdskin.api.TouchMacroApi.isPlaying("整理裙摆_01", targetId));
+            assertTrue(com.shiroha.mmdskin.api.TouchMacroApi.isPlaying("fix-right-skirt", targetId));
+            assertEquals(1, com.shiroha.mmdskin.api.TouchMacroApi.stopTarget(targetId));
+            assertFalse(com.shiroha.mmdskin.api.TouchMacroApi.isPlaying(null, targetId));
 
             TouchMacroManager.delete("整理裙摆_01");
+            TouchMacroManager.delete("fix-right-skirt");
             assertTrue(TouchMacroManager.listNames().isEmpty());
         } finally {
             TouchMacroManager.setStorageDirForTest(null);
