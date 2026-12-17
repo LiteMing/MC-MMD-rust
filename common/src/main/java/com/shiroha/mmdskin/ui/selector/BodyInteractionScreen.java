@@ -218,7 +218,7 @@ public final class BodyInteractionScreen extends CursorOnlyScreen implements Mod
         super(Component.translatable("key.mmdskin.body_interaction"));
         this.level = mc.level;
         this.nearby.putAll(nearby);
-        this.camera = new SkinEditorCamera(focus.uuid());
+        this.camera = new SkinEditorCamera(focus.uuid(), true);
         this.interactionTarget = focus;
         localModelFade.select(focus.uuid(), mc.player.getUUID(), Util.getMillis());
     }
@@ -516,6 +516,14 @@ public final class BodyInteractionScreen extends CursorOnlyScreen implements Mod
     }
 
     public void drawWorldOverlay(net.minecraft.client.Camera camera, Matrix4f view, Map<Long, org.joml.Matrix4d> worldFromModels) {
+        UUID focusId = this.camera.subjectId();
+        for (var entry : nearby.entrySet()) {
+            if (entry.getValue().uuid().equals(focusId)) {
+                var wfm = worldFromModels.get(entry.getKey());
+                if (wfm != null) this.camera.updateTorsoCapsuleFromModel(entry.getKey(), wfm);
+                break;
+            }
+        }
         if (cursorOnly()) return;
         pinch.drawWorldOverlay(camera, view, worldFromModels);
     }
