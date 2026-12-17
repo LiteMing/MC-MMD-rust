@@ -28,17 +28,18 @@ import org.joml.Vector3f;
  * holding Alt + left drag pulls downward to tighten, scrolls to twist, and leaves transient red marks on skin.
  */
 final class BodyPinchGesture {
-    static final float MAX_SPAN_METERS = 0.05f;
+    static final float MAX_SPAN_METERS = 0.10f;
     static final float MIN_FLAT_SPAN_METERS = 0.005f;
-    private static final float SQUEEZE_DRAG_PIXELS = 130.0f;
-    private static final float MAX_TWIST_RAD = (float) Math.toRadians(30.0);
+    private static final float SQUEEZE_DRAG_PIXELS = 150.0f;
+    private static final float MAX_TWIST_RAD = (float) Math.toRadians(75.0);
     private static final float ROTATE_STEP_RAD = (float) Math.toRadians(15.0);
-    private static final float TWIST_STEP_RAD = (float) Math.toRadians(5.0);
+    private static final float TWIST_STEP_RAD = (float) Math.toRadians(7.5);
     private static final long HOVER_MOVE_MS = 35L;
     private static final long HOVER_IDLE_MS = 90L;
-    private static final float RED_MARK_SQUEEZE_THRESHOLD = 0.85f;
-    private static final long RED_MARK_HOLD_MS = 650L;
-    private static final long RED_MARK_REPEAT_MS = 700L;
+    private static final float RED_MARK_SQUEEZE_THRESHOLD = 0.80f;
+    private static final long RED_MARK_RAMP_MS = 2200L;
+    private static final long RED_MARK_STEP_MS = 150L;
+    private static final float RED_MARK_MAX_STRENGTH = 0.72f;
 
     private static final Pattern SKIN_ALLOW = Pattern.compile(
             "(?i)(肌|身体|素体|顔|頬|耳|手|指|^体$|^首$|^脚$|skin|body|face|cheek|hand|finger|\\bear\\b)");
@@ -63,6 +64,7 @@ final class BodyPinchGesture {
     private double pressY;
     private long activeHandle;
     private UUID activeTargetId;
+    private String activeTargetName = "";
     private String activeModelName = "";
     private String activeMaterial = "";
     private int activeMaterialIndex = -1;
@@ -81,13 +83,14 @@ final class BodyPinchGesture {
     private float twistRad;
     private long tightSinceMs = -1L;
     private long lastMarkAtMs = -1L;
+    private float accumulatedRedMark = 0f;
     private Vec3 pendingWorldNormal;
     private Vec3 pendingModelPos;
     private Vector3f anchorCenterLocal;
     private Vector3f anchorNormalLocal;
     private Vector3f anchorAxisLocal;
 
-    private record Hover(long handle, UUID entityId, String modelName, String material, int materialIndex,
+    private record Hover(long handle, UUID entityId, String entityName, String modelName, String material, int materialIndex,
                          int bone, String boneName, Vec3 worldPos, Vec3 modelPos, Vec3 restPos, Vec3 worldNormal) {}
 
     BodyPinchGesture(BodyInteractionScreen owner) {
@@ -106,6 +109,12 @@ final class BodyPinchGesture {
     static float applyJCurve(float linear) {
         float t = Mth.clamp(linear, 0.0f, 1.0f);
         return Mth.clamp(0.12f * t + 0.88f * (float) Math.pow(t, 2.5), 0.0f, 1.0f);
+    }
+
+    /** J-shaped red mark accumulation curve: barely perceptible early, deepening smoothly on sustained pinch. */
+    static float applyRedMarkJCurve(float progress) {
+        float p = Mth.clamp(progress, 0.0f, 1.0f);
+        return Mth.clamp(0.08f * p + 0.92f * (float) Math.pow(p, 2.8), 0.0f, 1.0f);
     }
 
     static boolean isSkinMaterial(String materialName) {
@@ -153,7 +162,7 @@ final class BodyPinchGesture {
         } else {
             worldNormal = worldNormal.normalize();
         }
-        return new Hover(handle, actor.uuid(), actor.modelName(), material, hit.material(), bone, boneName,
+        return new Hover(handle, actor.uuid(), actor.displayName(), actor.modelName(), material, hit.material(), bone, boneName,
                 hit.position(), new Vec3(hit.surface().modelPosition()), hit.restPosition(), worldNormal);
     }
 
@@ -187,6 +196,7 @@ final class BodyPinchGesture {
     private void startFromHover(Hover target) {
         activeHandle = target.handle();
         activeTargetId = target.entityId();
+        activeTargetName = target.entityName();
         activeModelName = target.modelName();
         activeMaterial = target.material();
         activeMaterialIndex = target.materialIndex();
@@ -197,6 +207,7 @@ final class BodyPinchGesture {
         pendingWorldNormal = target.worldNormal();
         pendingModelPos = target.modelPos();
         hover = null;
+        TouchMacroManager.yieldForManualInteraction(target.entityId());
         if (owner.admitPinchTarget(target.handle(), target.entityId())) {
             awaitingPermission = false;
         } else if (owner.awaitingPinchWatch(target.entityId())) {
@@ -244,6 +255,11 @@ final class BodyPinchGesture {
                 maxSpanModel, minFlatSpanModel);
         activeMaxSpanMeters = MAX_SPAN_METERS;
         activeMinSpanMeters = Mth.clamp(measuredMinModel / pmxPerMeter, MIN_FLAT_SPAN_METERS, MAX_SPAN_METERS * 0.85f);
+        TouchMacroManager.recordPinchBegin(activeTargetId, activeTargetName, activeModelName, activeBoneName,
+                (float) pendingModelPos.x, (float) pendingModelPos.y, (float) pendingModelPos.z,
+                (float) modelNormal.x, (float) modelNormal.y, (float) modelNormal.z,
+                (float) modelAxis.x, (float) modelAxis.y, (float) modelAxis.z,
+                maxSpanModel, minFlatSpanModel);
         nativeStarted = true;
         pendingWorldNormal = null;
         pendingModelPos = null;
@@ -258,6 +274,7 @@ final class BodyPinchGesture {
         squeeze = applyJCurve(linear);
         if (activeHandle != 0 && nativeStarted) {
             NativeFunc.GetInst().UpdateBodyPinch(activeHandle, squeeze, twistRad);
+            TouchMacroManager.recordPinchFrame(squeeze, twistRad);
         }
     }
 
@@ -267,6 +284,7 @@ final class BodyPinchGesture {
             twistRad = Mth.clamp(twistRad + (float) (-delta) * TWIST_STEP_RAD, -MAX_TWIST_RAD, MAX_TWIST_RAD);
             if (activeHandle != 0 && nativeStarted) {
                 NativeFunc.GetInst().UpdateBodyPinch(activeHandle, squeeze, twistRad);
+                TouchMacroManager.recordPinchFrame(squeeze, twistRad);
             }
             return true;
         }
@@ -293,20 +311,28 @@ final class BodyPinchGesture {
             return;
         }
         if (!nativeStarted) return;
+        TouchMacroManager.recordPinchFrame(squeeze, twistRad);
         publishPinchUpdateIfNeeded();
         if (squeeze >= RED_MARK_SQUEEZE_THRESHOLD) {
             if (tightSinceMs < 0) tightSinceMs = now;
-            if (now - tightSinceMs >= RED_MARK_HOLD_MS
-                    && (lastMarkAtMs < 0 || now - lastMarkAtMs >= RED_MARK_REPEAT_MS)) {
-                stampSkinRedMarks();
-                lastMarkAtMs = now;
+            if (lastMarkAtMs < 0 || now - lastMarkAtMs >= RED_MARK_STEP_MS) {
+                float progress = (float) (now - tightSinceMs) / (float) RED_MARK_RAMP_MS;
+                float targetRed = RED_MARK_MAX_STRENGTH * applyRedMarkJCurve(progress);
+                if (targetRed > accumulatedRedMark + 0.008f) {
+                    // Screen-blend inverse: c + s * (1 - c) = target => s = (target - c) / (1 - c)
+                    float stepStrength = Mth.clamp((targetRed - accumulatedRedMark) / Math.max(0.05f, 1.0f - accumulatedRedMark), 0.01f, 0.45f);
+                    stampSkinRedMarks(stepStrength);
+                    accumulatedRedMark = Math.min(1.0f, accumulatedRedMark + stepStrength * (1.0f - accumulatedRedMark));
+                    lastMarkAtMs = now;
+                }
             }
         } else {
             tightSinceMs = -1L;
+            accumulatedRedMark = 0f;
         }
     }
 
-    private void stampSkinRedMarks() {
+    private void stampSkinRedMarks(float strength) {
         if (activeTargetId == null || activeRestPos == null || !isSkinMaterial(activeMaterial)) return;
         var nf = NativeFunc.GetInst();
         if (!nf.GetBodyPinchUniforms(activeHandle, pinchUniforms)) return;
@@ -332,10 +358,10 @@ final class BodyPinchGesture {
         float offset = Math.max(halfGapModel, activePmxPerMeter * 0.0025f);
         SurfaceCanvasClient.receiveHeat(activeTargetId, activeModelName, activeMaterial,
                 rx + restAxis.x * offset, ry + restAxis.y * offset, rz + restAxis.z * offset,
-                markRadius, 0.58f);
+                markRadius, strength);
         SurfaceCanvasClient.receiveHeat(activeTargetId, activeModelName, activeMaterial,
                 rx - restAxis.x * offset, ry - restAxis.y * offset, rz - restAxis.z * offset,
-                markRadius, 0.58f);
+                markRadius, strength);
     }
 
     private void publishPinchEvent(String phase) {
@@ -368,6 +394,7 @@ final class BodyPinchGesture {
 
     void release() {
         if (!active) return;
+        TouchMacroManager.finishRecordingIfActive();
         if (eventBegun) publishPinchEvent("end");
         long handle = activeHandle;
         resetActiveState();
@@ -395,6 +422,7 @@ final class BodyPinchGesture {
         eventBegun = false;
         activeHandle = 0;
         activeTargetId = null;
+        activeTargetName = "";
         activeModelName = "";
         activeMaterial = "";
         activeMaterialIndex = -1;
@@ -414,6 +442,7 @@ final class BodyPinchGesture {
         lastReportedTick = Integer.MIN_VALUE;
         tightSinceMs = -1L;
         lastMarkAtMs = -1L;
+        accumulatedRedMark = 0f;
     }
 
     void clearHover() {

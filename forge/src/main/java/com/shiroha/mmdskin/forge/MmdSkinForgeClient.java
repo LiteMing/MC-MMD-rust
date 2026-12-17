@@ -74,11 +74,14 @@ public class MmdSkinForgeClient {
                             var message = MmdSkinClient.reloadLocalModels();
                             context.getSource().sendSuccess(() -> message, false);
                             return 1;
-                        }))));
+                        }))
+                        .then(com.shiroha.mmdskin.command.TouchMacroClientCommands.buildTouchBranch(
+                                (source, msg) -> source.sendSuccess(() -> msg, false)))));
         MmdSkinRegisterClient.Register();
         MinecraftForge.EVENT_BUS.register(new MobReplacementRenderEventHandler());
         MinecraftForge.EVENT_BUS.register(new MaidRenderEventHandler());
         MinecraftForge.EVENT_BUS.addListener((ClientPlayerNetworkEvent.LoggingOut e) -> {
+            com.shiroha.mmdskin.ui.selector.TouchMacroManager.stopAll();
             ScriptedModelStateClient.clear();
             SurfaceCanvasClient.clear();
             NpcSpeechPresentationController.clear();

@@ -51,7 +51,10 @@ final class FabricClientRuntimeHooks {
     void register(Minecraft minecraft) {
         ClientTickEvents.END_CLIENT_TICK.register(client -> onClientTick(minecraft));
         ClientPlayConnectionEvents.JOIN.register((handler, sender, client) -> client.execute(() -> onJoin(client)));
-        ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> onDisconnect());
+        ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> {
+            com.shiroha.mmdskin.ui.selector.TouchMacroManager.stopAll();
+            onDisconnect();
+        });
         HudRenderCallback.EVENT.register((graphics, tickDelta) -> PerformanceHud.render(graphics));
     }
 

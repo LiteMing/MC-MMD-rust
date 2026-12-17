@@ -41,8 +41,11 @@ public final class PlayerBoneRenderFrame {
     public static void endWorldPass() {
         WorldPass pass = PASSES.pop();
         if (pass.grab != null) pass.grab.finish();
-        if (!pass.shadow && Minecraft.getInstance().screen instanceof com.shiroha.mmdskin.ui.selector.BodyInteractionScreen body) {
-            body.drawWorldOverlay(pass.camera, pass.view, pass.worldFromModels);
+        if (!pass.shadow) {
+            com.shiroha.mmdskin.ui.selector.TouchMacroManager.tickPlayback(pass.entityHandles, pass.handleModels);
+            if (Minecraft.getInstance().screen instanceof com.shiroha.mmdskin.ui.selector.BodyInteractionScreen body) {
+                body.drawWorldOverlay(pass.camera, pass.view, pass.worldFromModels);
+            }
         }
     }
 
@@ -73,7 +76,12 @@ public final class PlayerBoneRenderFrame {
         if (!model.hasEvaluatedPlayerBonePose()) return;
         Matrix4d worldFromModel = new Matrix4d(origin.worldFromView()).mul(viewFromModel);
         if (!worldFromModel.isFinite()) return;
-        pass.worldFromModels.put(model.getModelHandle(), new Matrix4d(worldFromModel));
+        long handle = model.getModelHandle();
+        pass.worldFromModels.put(handle, new Matrix4d(worldFromModel));
+        if (handle != 0L) {
+            pass.entityHandles.put(entity.getUUID(), handle);
+            if (playerModelId != null) pass.handleModels.put(handle, playerModelId);
+        }
         if (pass.grab != null) pass.grab.consider(entity, model, worldFromModel, scene);
         if (playerModelId != null) {
             pass.draws.put(entity, new Draw(playerModelId, model,
@@ -146,6 +154,8 @@ public final class PlayerBoneRenderFrame {
         private final Camera camera;
         private final Matrix4f view;
         private final Map<Long, Matrix4d> worldFromModels = new java.util.HashMap<>();
+        private final Map<java.util.UUID, Long> entityHandles = new java.util.HashMap<>();
+        private final Map<Long, String> handleModels = new java.util.HashMap<>();
         private final Deque<RenderOrigin> origins = new ArrayDeque<>();
         private final Map<LivingEntity, Draw> draws = new IdentityHashMap<>();
 

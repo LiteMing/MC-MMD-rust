@@ -88,6 +88,7 @@ public final class ModelGrabController {
             return null;
         }
         if (drag.bodyInteraction) {
+            com.shiroha.mmdskin.ui.selector.TouchMacroManager.finishRecordingIfActive();
             NativeFunc.GetInst().ClearBodyInteractionGrab(handle, true);
             clayDrag = null;
             clear();
@@ -215,11 +216,13 @@ public final class ModelGrabController {
 
     public static void clear() {
         if (held != null) {
+            com.shiroha.mmdskin.ui.selector.TouchMacroManager.finishRecordingIfActive();
             NativeFunc.GetInst().SetModelTouch(held.handle(), -1, CONTACT_BUFFER, RAY_BUFFER, 0);
             held = null;
         }
         if (clayDrag != null) {
             if (clayDrag.bodyInteraction) {
+                com.shiroha.mmdskin.ui.selector.TouchMacroManager.finishRecordingIfActive();
                 NativeFunc.GetInst().ClearBodyInteractionGrab(clayDrag.grab.handle(), true);
             } else {
                 NativeFunc.GetInst().SetModelArrangementPreview(clayDrag.grab.handle(), -1, 0, 0, 0, 0,
@@ -378,6 +381,14 @@ public final class ModelGrabController {
             RAY_BUFFER[4] = (float) inward.y;
             RAY_BUFFER[5] = (float) inward.z;
             NativeFunc.GetInst().SetModelTouch(candidate.handle(), candidate.bone(), CONTACT_BUFFER, RAY_BUFFER, radius);
+            if (editor instanceof BodyInteractionScreen body) {
+                com.shiroha.mmdskin.ui.selector.TouchMacroManager.yieldForManualInteraction(candidate.entity().getUUID());
+                com.shiroha.mmdskin.ui.selector.TouchMacroManager.recordTouchFrame(
+                        candidate.entity(), body.selectedModelName(), candidate.handle(), candidate.bone(),
+                        CONTACT_BUFFER[0], CONTACT_BUFFER[1], CONTACT_BUFFER[2],
+                        RAY_BUFFER[0], RAY_BUFFER[1], RAY_BUFFER[2],
+                        RAY_BUFFER[3], RAY_BUFFER[4], RAY_BUFFER[5], radius);
+            }
             held = candidate;
             if (!(editor != null && editor.cursorOnly() || stage != null && stage.cursorOnly())) {
                 drawProbe(center.subtract(camera), probeRadius);
@@ -448,6 +459,13 @@ public final class ModelGrabController {
                 double scale = modelFromWorld.transformDirection(new Vector3d(1.0, 0.0, 0.0)).length();
                 float clothRadiusModel = (float) (body.clothGrabRadius() * (Double.isFinite(scale) && scale > 1e-4 ? scale : 11.11));
                 nativeFunc.SetBodyInteractionGrab(candidate.handle(), candidate.bone(),
+                        (float) modelDelta.x, (float) modelDelta.y, (float) modelDelta.z,
+                        (float) hitModel.x, (float) hitModel.y, (float) hitModel.z,
+                        (float) contact.x, (float) contact.y, (float) contact.z,
+                        clothRadiusModel);
+                com.shiroha.mmdskin.ui.selector.TouchMacroManager.yieldForManualInteraction(candidate.entity().getUUID());
+                com.shiroha.mmdskin.ui.selector.TouchMacroManager.recordGrabFrame(
+                        candidate.entity(), body.selectedModelName(), candidate.handle(), candidate.bone(),
                         (float) modelDelta.x, (float) modelDelta.y, (float) modelDelta.z,
                         (float) hitModel.x, (float) hitModel.y, (float) hitModel.z,
                         (float) contact.x, (float) contact.y, (float) contact.z,

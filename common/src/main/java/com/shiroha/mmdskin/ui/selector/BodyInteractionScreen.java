@@ -52,7 +52,7 @@ import java.util.function.Predicate;
 public final class BodyInteractionScreen extends CursorOnlyScreen implements ModelGrabView {
     private static final double BROWSE_RANGE = 4.0;
     static final float DEFAULT_TOUCH_SPHERE_RADIUS = 0.04f;
-    static final float MIN_TOUCH_SPHERE_RADIUS = 0.015f;
+    static final float MIN_TOUCH_SPHERE_RADIUS = 0.005f;
     static final float MAX_TOUCH_SPHERE_RADIUS = 0.40f;
     static final float DEFAULT_CLOTH_GRAB_RADIUS = 0.55f;
     static final float MIN_CLOTH_GRAB_RADIUS = 0.10f;
@@ -453,6 +453,10 @@ public final class BodyInteractionScreen extends CursorOnlyScreen implements Mod
         touchSphereRadius = Math.max(MIN_TOUCH_SPHERE_RADIUS, Math.min(MAX_TOUCH_SPHERE_RADIUS, radius));
     }
 
+    public String selectedModelName() {
+        return selection == null ? "" : selection.modelName();
+    }
+
     public float clothGrabRadius() { return clothGrabRadius; }
 
     static float adjustClothGrabRadius(double delta) {
@@ -723,6 +727,9 @@ public final class BodyInteractionScreen extends CursorOnlyScreen implements Mod
             String radiusText = Component.translatable("gui.mmdskin.clay.sphere_radius").getString()
                     + "  " + (Math.round(touchSphereRadius * 1000f) / 10f) + " cm";
             gui.drawString(font, radiusText, 10, 34, 0x9bdeff);
+        }
+        if (TouchMacroManager.isArmedOrRecording()) {
+            gui.drawString(font, "● REC", 10, 46, 0xff5555);
         }
         morph.draw(gui, font);
     }

@@ -24,7 +24,7 @@ class ClayHistoryPanelTest {
             assertTrue(panel.click(60, 78));
             assertTrue(panel.drag(0, -100));
             assertTrue(panel.release());
-            assertEquals(0.01f, panel.sphereRadius());
+            assertEquals(0.005f, panel.sphereRadius());
             assertEquals(0.4f, panel.patchRadius());
             assertEquals(0, panel.arrangementFlags());
             assertTrue(panel.click(120, 36));
@@ -34,11 +34,11 @@ class ClayHistoryPanelTest {
             assertTrue(panel.click(50, 36));
             assertTrue(panel.stretch());
             assertEquals(ClayStroke.COLLISION, saved.get(0).flags());
-            assertEquals(0.01f, saved.get(0).brush().sphereRadius());
+            assertEquals(0.005f, saved.get(0).brush().sphereRadius());
         } finally {
-            panel.click(17 + (patch - 0.01f) / 0.39f * 136, 58);
+            panel.click(17 + (patch - 0.005f) / 0.395f * 136, 58);
             panel.release();
-            panel.click(17 + (ball - 0.01f) / 0.39f * 136, 78);
+            panel.click(17 + (ball - 0.005f) / 0.395f * 136, 78);
             panel.release();
         }
     }
@@ -77,6 +77,14 @@ class ClayHistoryPanelTest {
             assertTrue(BodyPinchGesture.applyJCurve(0.25f) < 0.08f, "initial J-curve must stay gentle");
             assertTrue(BodyPinchGesture.applyJCurve(0.8f) > 0.55f);
 
+            // Red mark J-curve: almost invisible early, deepens smoothly later
+            assertEquals(0.0f, BodyPinchGesture.applyRedMarkJCurve(0.0f), 1e-6f);
+            assertEquals(1.0f, BodyPinchGesture.applyRedMarkJCurve(1.0f), 1e-6f);
+            assertTrue(BodyPinchGesture.applyRedMarkJCurve(0.20f) < 0.03f, "red mark must start very gently");
+            assertTrue(BodyPinchGesture.applyRedMarkJCurve(0.85f) > 0.60f);
+            assertEquals(0.10f, BodyPinchGesture.MAX_SPAN_METERS, 1e-6f);
+            assertEquals(0.005f, BodyInteractionScreen.MIN_TOUCH_SPHERE_RADIUS, 1e-6f);
+
             // Skin material classifier for red pinch marks
             assertTrue(BodyPinchGesture.isSkinMaterial("顔"));
             assertTrue(BodyPinchGesture.isSkinMaterial("肌"));
@@ -97,7 +105,7 @@ class ClayHistoryPanelTest {
             BodyInteractionScreen.setClothGrabRadiusForTest(originalCloth);
             var restore = new ClayHistoryPanel(List.of(), next -> true, () -> 0);
             restore.layout(150, 210, 30);
-            restore.click(17 + (originalClay - 0.01f) / 0.39f * 136, 78);
+            restore.click(17 + (originalClay - 0.005f) / 0.395f * 136, 78);
             restore.release();
         }
     }

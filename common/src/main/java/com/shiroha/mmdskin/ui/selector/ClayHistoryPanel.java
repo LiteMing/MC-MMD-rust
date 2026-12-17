@@ -21,7 +21,7 @@ public final class ClayHistoryPanel {
     private int first, selected, width, height, top = 10;
     public static final float DEFAULT_PATCH_RADIUS = 0.12f;
     public static final float DEFAULT_SPHERE_RADIUS = 0.095f;
-    private static final float MIN_RADIUS = 0.01f, MAX_RADIUS = 0.40f;
+    private static final float MIN_RADIUS = 0.005f, MAX_RADIUS = 0.40f;
     // Share the active brush between the stage viewport and the material editor.
     private static float patchRadius = DEFAULT_PATCH_RADIUS, sphereRadius = DEFAULT_SPHERE_RADIUS;
     private boolean stretch, collision;

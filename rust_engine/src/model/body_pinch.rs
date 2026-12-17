@@ -7,8 +7,8 @@ use crate::skeleton::BoneManager;
 use super::arrangement_rig::ArrangementRig;
 use super::{RuntimeVertex, VertexWeight};
 
-const MAX_TWIST_RAD: f32 = 30.0 * std::f32::consts::PI / 180.0;
-const FINGER_MAX_ANGLE: f32 = 25.0 * std::f32::consts::PI / 180.0;
+const MAX_TWIST_RAD: f32 = 75.0 * std::f32::consts::PI / 180.0;
+const FINGER_MAX_ANGLE: f32 = 55.0 * std::f32::consts::PI / 180.0;
 const DRAG_OMEGA: f32 = 11.5;
 const RELEASE_OMEGA: f32 = 9.0;
 const RELEASE_ZETA: f32 = 0.88;
@@ -185,8 +185,8 @@ impl BodyPinchState {
 
         let max_half_span = (max_span_model * 0.5).clamp(0.04, 2.5);
         let min_flat_half = (min_flat_span_model * 0.5).clamp(0.01, max_half_span * 0.85);
-        let finger_radius = (max_half_span * 0.42).clamp(0.03, 0.38);
-        let influence_radius = (max_half_span * 2.4).clamp(0.18, 2.6);
+        let finger_radius = (max_half_span * 0.34).clamp(0.03, 0.32);
+        let influence_radius = (max_half_span * 2.2).clamp(0.18, 2.8);
 
         let measured_min_span = measure_pinch_protrusion_span(
             bones,
@@ -337,9 +337,9 @@ impl BodyPinchState {
             return None;
         }
         let half_gap = s.max_half_span + (s.min_half_span - s.max_half_span) * strength;
-        // Restrained physical depth prevents outer skin/clothes from punching past inner layers.
-        let indent_depth = (s.max_half_span * 0.18).clamp(0.015, 0.055);
-        let bulge_height = (s.max_half_span * 0.11).clamp(0.008, 0.032);
+        // Restrained physical depth prevents outer skin/clothes from punching past inner layers even at 10 cm span.
+        let indent_depth = (s.max_half_span * 0.12).clamp(0.015, 0.055);
+        let bulge_height = (s.max_half_span * 0.08).clamp(0.008, 0.032);
         Some(PinchUniforms {
             center,
             strength,

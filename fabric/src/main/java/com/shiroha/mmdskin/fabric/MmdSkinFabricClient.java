@@ -27,7 +27,9 @@ public class MmdSkinFabricClient implements ClientModInitializer {
                         .then(ClientCommandManager.literal("reload").executes(context -> {
                             context.getSource().sendFeedback(MmdSkinClient.reloadLocalModels());
                             return 1;
-                        }))));
+                        }))
+                        .then(com.shiroha.mmdskin.command.TouchMacroClientCommands.buildTouchBranch(
+                                (source, msg) -> source.sendFeedback(msg)))));
         ResourceManagerHelper.get(PackType.CLIENT_RESOURCES).registerReloadListener(new SimpleSynchronousResourceReloadListener() {
             @Override public ResourceLocation getFabricId() { return new ResourceLocation("mmdskin", "visual_terrain"); }
             @Override public void onResourceManagerReload(ResourceManager manager) {
