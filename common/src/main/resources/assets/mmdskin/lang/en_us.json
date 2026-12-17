@@ -305,7 +305,7 @@
   "gui.mmdskin.stage.free_camera": "Free camera",
   "gui.mmdskin.stage.stage_camera": "Stage camera",
   "gui.mmdskin.stage.free_camera_hint": "Close controls to fly with movement, jump and sneak",
-  "gui.mmdskin.stage.model_interaction": "Shift + left click to touch · Ctrl + left drag to pose · Alt + left drag edits a shape key",
+  "gui.mmdskin.stage.model_interaction": "Shift + left click to touch · Ctrl + left drag to pose · Tab + left drag edits a shape key",
   "gui.mmdskin.stage.mouse_released": "Mouse released. Right-click window to recapture",
   "gui.mmdskin.stage.invite_title": "Invite Players",
   "gui.mmdskin.stage.no_players": "No nearby players",

@@ -9,9 +9,10 @@ use super::{RuntimeVertex, VertexWeight};
 
 const MAX_TWIST_RAD: f32 = 30.0 * std::f32::consts::PI / 180.0;
 const FINGER_MAX_ANGLE: f32 = 25.0 * std::f32::consts::PI / 180.0;
-const DRAG_OMEGA: f32 = 24.0;
-const RELEASE_OMEGA: f32 = 12.5;
-const RELEASE_ZETA: f32 = 0.82;
+const DRAG_OMEGA: f32 = 11.5;
+const RELEASE_OMEGA: f32 = 9.0;
+const RELEASE_ZETA: f32 = 0.88;
+const TOUCH_SKIN_OMEGA: f32 = 12.5;
 const SETTLE_EPS: f32 = 0.002;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -71,14 +72,70 @@ struct PinchSession {
     twist_vel: f32,
 }
 
+#[derive(Clone, Debug)]
+struct TouchSkinSession {
+    bone: usize,
+    contact_local: Vec3,
+    normal_local: Vec3,
+    radius: f32,
+    strength: f32,
+    vel: f32,
+}
+
 #[derive(Default)]
 pub(crate) struct BodyPinchState {
     session: Option<PinchSession>,
+    touch_skin: Option<TouchSkinSession>,
 }
 
 impl BodyPinchState {
     pub(crate) fn clear(&mut self) {
         self.session = None;
+        self.touch_skin = None;
+    }
+
+    pub(crate) fn step_touch_skin(
+        &mut self,
+        bones: &BoneManager,
+        probe: Option<crate::physics::touch_probe::TouchProbe>,
+        dt: f32,
+    ) {
+        let dt = if dt.is_finite() && dt > 0.0 { dt.min(0.08) } else { 0.0 };
+        if let Some(p) = probe {
+            if bones.get_bone(p.bone).is_some() && p.radius.is_finite() && p.radius > 1e-4 {
+                let inv = bones.get_global_transform(p.bone).inverse();
+                // Probe direction points inward along the view ray; outward surface normal is -direction.
+                let outward_local = inv.transform_vector3(-p.direction).normalize_or_zero();
+                if outward_local.length_squared() > 0.5 && p.contact.is_finite() {
+                    let s = self.touch_skin.get_or_insert(TouchSkinSession {
+                        bone: p.bone,
+                        contact_local: p.contact,
+                        normal_local: outward_local,
+                        radius: p.radius,
+                        strength: 0.0,
+                        vel: 0.0,
+                    });
+                    s.bone = p.bone;
+                    s.contact_local = p.contact;
+                    s.normal_local = outward_local;
+                    s.radius = p.radius;
+                    if dt > 0.0 {
+                        step_damped_scalar(&mut s.strength, &mut s.vel, 1.0, TOUCH_SKIN_OMEGA, 0.95, dt);
+                        s.strength = s.strength.clamp(0.0, 1.0);
+                    }
+                    return;
+                }
+            }
+        }
+        if let Some(s) = self.touch_skin.as_mut() {
+            if dt > 0.0 {
+                step_damped_scalar(&mut s.strength, &mut s.vel, 0.0, RELEASE_OMEGA, 0.90, dt);
+                s.strength = s.strength.clamp(0.0, 1.0);
+            }
+            if s.strength < SETTLE_EPS && s.vel.abs() < 0.01 {
+                self.touch_skin = None;
+            }
+        }
     }
 
     #[cfg(test)]
@@ -280,8 +337,9 @@ impl BodyPinchState {
             return None;
         }
         let half_gap = s.max_half_span + (s.min_half_span - s.max_half_span) * strength;
-        let indent_depth = (s.max_half_span * 0.42).clamp(0.03, 0.16);
-        let bulge_height = (s.max_half_span * 0.24).clamp(0.015, 0.09);
+        // Restrained physical depth prevents outer skin/clothes from punching past inner layers.
+        let indent_depth = (s.max_half_span * 0.18).clamp(0.015, 0.055);
+        let bulge_height = (s.max_half_span * 0.11).clamp(0.008, 0.032);
         Some(PinchUniforms {
             center,
             strength,
@@ -293,6 +351,46 @@ impl BodyPinchState {
             indent_depth,
             bulge_height,
             influence_radius: s.influence_radius,
+        })
+    }
+
+    pub(crate) fn active_or_touch_uniforms(&self, bones: &BoneManager) -> Option<PinchUniforms> {
+        if let Some(pinch) = self.uniforms(bones) {
+            return Some(pinch);
+        }
+        let t = self.touch_skin.as_ref()?;
+        let raw = t.strength.clamp(0.0, 1.0);
+        if raw <= 1e-4 {
+            return None;
+        }
+        // J-curve ease-in so touch indentation appears gently instead of popping.
+        let strength = (0.15 * raw + 0.85 * raw * raw).clamp(0.0, 1.0);
+        let mat = bones.get_global_transform(t.bone);
+        let center = mat.transform_point3(t.contact_local);
+        let normal = mat.transform_vector3(t.normal_local).normalize_or_zero();
+        if !center.is_finite() || normal.length_squared() < 0.5 {
+            return None;
+        }
+        let ref_vec = if normal.y.abs() < 0.9 { Vec3::Y } else { Vec3::X };
+        let axis = ref_vec.cross(normal).normalize_or_zero();
+        if axis.length_squared() < 0.5 {
+            return None;
+        }
+        let finger_radius = (t.radius * 0.85).clamp(0.08, 1.6);
+        let indent_depth = (t.radius * 0.16).clamp(0.015, 0.050);
+        let bulge_height = indent_depth * 0.30;
+        let influence_radius = (finger_radius * 2.5).clamp(0.24, 3.6);
+        Some(PinchUniforms {
+            center,
+            strength,
+            normal,
+            half_gap: 0.0, // <= 1e-4 selects smooth single-sphere soft-tissue press mode.
+            axis,
+            finger_radius,
+            twist_rad: 0.0,
+            indent_depth,
+            bulge_height,
+            influence_radius,
         })
     }
 
@@ -339,7 +437,10 @@ impl BodyPinchState {
     }
 }
 
-/// CPU skinning counterpart of the soft-tissue pinch & twist field in `compute_skinning.comp.glsl`.
+/// CPU skinning counterpart of the C² spatial-only soft-tissue pinch & touch field in `compute_skinning.comp.glsl`.
+/// Position displacement depends strictly on spatial position `pos` (never per-vertex `nor`), mathematically
+/// guaranteeing zero seam splitting across hard-edge / UV / material boundaries, while the monotone inner depth
+/// envelope preserves layer ordering so inner skin/underlayers never punch through outer surfaces.
 pub(crate) fn deform_vertex(pos: &mut Vec3, nor: &mut Vec3, u: &PinchUniforms) {
     if u.strength <= 1e-4 && u.twist_rad.abs() <= 1e-4 {
         return;
@@ -358,37 +459,77 @@ pub(crate) fn deform_vertex(pos: &mut Vec3, nor: &mut Vec3, u: &PinchUniforms) {
     let coord_v = d.dot(v_axis);
     let coord_w = d.dot(u.normal);
 
-    let depth_scale = (r_lim * 0.65).max(1e-4);
-    let depth_win = (-(coord_w / depth_scale).powi(2)).exp();
-    let n_dot = nor.dot(u.normal);
-    let n_facing = smoothstep(-0.10, 0.35, n_dot);
-
-    // Side-wall friendly gate so fingers / ear tips pinch cleanly on their +-U side faces.
-    let side_sign = if coord_u >= 0.0 { 1.0 } else { -1.0 };
-    let side_facing = smoothstep(0.0, 0.45, nor.dot(u.axis * side_sign));
-    let pinch_gate = n_facing.max(side_facing);
+    // Asymmetric monotone depth window:
+    // - Outer (cw >= 0): compact falloff.
+    // - Inner (cw < 0): wide smooth envelope with |d(indent)/dw| < 0.45 < 1 so inner layers move
+    //   slightly with the outer layer and never invert/clip through it, while far backfaces stay 0.
+    let outer_d = (r_lim * 0.45).max(0.08);
+    let inner_d = (u.indent_depth * 3.8).max(r_lim * 0.42).max(0.12);
+    let w_norm = if coord_w >= 0.0 { coord_w / outer_d } else { coord_w / inner_d };
+    let depth_win = (-(w_norm * w_norm)).exp();
+    if depth_win <= 1e-4 {
+        return;
+    }
 
     let rf = u.finger_radius.max(1e-4);
     let inv_rf2 = 1.0 / (rf * rf);
+    let r_sq = coord_u * coord_u + coord_v * coord_v;
+
+    if u.half_gap <= 1e-4 {
+        // Single-sphere soft-tissue press (Shift + left-drag touch probe).
+        let g = (-r_sq * inv_rf2).exp();
+        let r = r_sq.sqrt();
+        let ring_n = (r - rf * 1.25) / (rf * 0.55);
+        let ring = (-(ring_n * ring_n)).exp();
+        let indent = -u.indent_depth * u.strength * g * depth_win;
+        let bulge = u.bulge_height * u.strength * ring * depth_win;
+        let dh = indent + bulge;
+        *pos += u.normal * dh;
+
+        let grad_boost = 1.45;
+        let mut grad_u = grad_boost * u.indent_depth * u.strength * depth_win * 2.0 * inv_rf2 * coord_u * g;
+        let mut grad_v = grad_boost * u.indent_depth * u.strength * depth_win * 2.0 * inv_rf2 * coord_v * g;
+        if r > 1e-5 {
+            let ring_slope = -grad_boost * u.bulge_height * u.strength * depth_win * ring * 2.0 * ring_n / (rf * 0.55);
+            grad_u += ring_slope * (coord_u / r);
+            grad_v += ring_slope * (coord_v / r);
+        }
+        let grad_len = (grad_u * grad_u + grad_v * grad_v).sqrt();
+        if grad_len > 0.72 {
+            let s = 0.72 / grad_len;
+            grad_u *= s;
+            grad_v *= s;
+        }
+        let candidate = *nor - u.axis * grad_u - v_axis * grad_v;
+        if candidate.length_squared() > 1e-8 {
+            *nor = candidate.normalize();
+        }
+        return;
+    }
+
+    // Two-finger pinch & twist (Alt + left-drag).
     let du1 = coord_u - u.half_gap;
     let du2 = coord_u + u.half_gap;
     let g1 = (-(du1 * du1 + coord_v * coord_v) * inv_rf2).exp();
     let g2 = (-(du2 * du2 + coord_v * coord_v) * inv_rf2).exp();
 
-    let indent = -u.indent_depth * u.strength * (g1 + g2) * n_facing * depth_win;
+    let indent = -u.indent_depth * u.strength * (g1 + g2) * depth_win;
 
     let band_u = (u.half_gap * 1.15).max(rf);
     let band_v = rf * 1.25;
-    let between = (-(coord_u / band_u).powi(2) - (coord_v / band_v).powi(2)).exp();
-    let shift_u = -coord_u * (0.42 * u.strength) * between * pinch_gate * depth_win;
+    let bu = coord_u / band_u;
+    let bv = coord_v / band_v;
+    let between = (-(bu * bu + bv * bv)).exp();
+    let shift_u = -coord_u * (0.28 * u.strength) * between * depth_win;
 
     let mid_u = (u.half_gap * 0.55).max(rf * 0.55);
     let mid_v = rf * 0.9;
-    let center_g = (-(coord_u / mid_u).powi(2) - (coord_v / mid_v).powi(2)).exp();
+    let mu = coord_u / mid_u;
+    let mv = coord_v / mid_v;
+    let center_g = (-(mu * mu + mv * mv)).exp();
     let bulge = u.bulge_height
         * u.strength
         * center_g
-        * n_facing
         * depth_win
         * (1.0 - 0.65 * (g1 + g2).clamp(0.0, 1.0));
 
@@ -396,9 +537,8 @@ pub(crate) fn deform_vertex(pos: &mut Vec3, nor: &mut Vec3, u: &PinchUniforms) {
     let new_u = coord_u + shift_u;
     let new_v = coord_v;
 
-    let r_sq = coord_u * coord_u + coord_v * coord_v;
     let twist_sigma2 = (r_lim * r_lim * 0.36).max(1e-5);
-    let twist_w = (-r_sq / twist_sigma2).exp() * n_facing.max(side_facing * 0.7) * depth_win;
+    let twist_w = (-r_sq / twist_sigma2).exp() * depth_win;
     let ang = u.twist_rad * twist_w;
     let (sa, ca) = ang.sin_cos();
     let rot_u = new_u * ca - new_v * sa;
@@ -407,15 +547,16 @@ pub(crate) fn deform_vertex(pos: &mut Vec3, nor: &mut Vec3, u: &PinchUniforms) {
     *pos = u.center + u.axis * rot_u + v_axis * rot_v + u.normal * (coord_w + dh);
 
     // Analytic height-field gradient for crisp lighting on the two pressed fingertip dimples.
-    let grad_scale = u.indent_depth * u.strength * n_facing * depth_win * 2.0 * inv_rf2;
+    let grad_boost = 1.45;
+    let grad_scale = grad_boost * u.indent_depth * u.strength * depth_win * 2.0 * inv_rf2;
     let mut grad_u = grad_scale * (du1 * g1 + du2 * g2);
     let mut grad_v = grad_scale * coord_v * (g1 + g2);
-    let bulge_scale = u.bulge_height * u.strength * n_facing * depth_win * center_g * 2.0;
+    let bulge_scale = grad_boost * u.bulge_height * u.strength * depth_win * center_g * 2.0;
     grad_u -= bulge_scale * coord_u / (mid_u * mid_u);
     grad_v -= bulge_scale * coord_v / (mid_v * mid_v);
     let grad_len = (grad_u * grad_u + grad_v * grad_v).sqrt();
-    if grad_len > 0.85 {
-        let s = 0.85 / grad_len;
+    if grad_len > 0.72 {
+        let s = 0.72 / grad_len;
         grad_u *= s;
         grad_v *= s;
     }
@@ -647,12 +788,6 @@ fn step_damped_scalar(val: &mut f32, vel: &mut f32, target: f32, omega: f32, zet
     }
 }
 
-#[inline]
-fn smoothstep(edge0: f32, edge1: f32, x: f32) -> f32 {
-    let t = ((x - edge0) / (edge1 - edge0)).clamp(0.0, 1.0);
-    t * t * (3.0 - 2.0 * t)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -730,7 +865,7 @@ mod tests {
     }
 
     #[test]
-    fn soft_tissue_pinch_indents_fingertips_bulges_center_and_spares_backface() {
+    fn soft_tissue_pinch_is_seam_free_order_preserving_and_supports_single_sphere_touch() {
         let u = PinchUniforms {
             center: Vec3::ZERO,
             strength: 1.0,
@@ -739,24 +874,49 @@ mod tests {
             axis: Vec3::X,
             finger_radius: 0.08,
             twist_rad: 0.25,
-            indent_depth: 0.10,
-            bulge_height: 0.05,
+            indent_depth: 0.045,
+            bulge_height: 0.025,
             influence_radius: 0.60,
         };
+        // 1. Fingertip indents inward (-Z).
         let mut tip_pos = Vec3::new(0.15, 0.0, 0.0);
         let mut tip_nor = Vec3::Z;
         deform_vertex(&mut tip_pos, &mut tip_nor, &u);
-        assert!(tip_pos.z < -0.05, "fingertip contact must indent inward (-Z), got {}", tip_pos.z);
+        assert!(tip_pos.z < -0.02, "fingertip contact must indent inward (-Z), got {}", tip_pos.z);
 
+        // 2. Seam invariance: coincident vertices with divergent normals MUST get identical positions!
+        let mut seam_a_pos = Vec3::new(0.12, 0.03, 0.0);
+        let mut seam_a_nor = Vec3::Z;
+        let mut seam_b_pos = Vec3::new(0.12, 0.03, 0.0);
+        let mut seam_b_nor = Vec3::new(0.8, 0.5, 0.1).normalize();
+        deform_vertex(&mut seam_a_pos, &mut seam_a_nor, &u);
+        deform_vertex(&mut seam_b_pos, &mut seam_b_nor, &u);
+        assert!(seam_a_pos.abs_diff_eq(seam_b_pos, 1e-6), "seam vertices must never split apart");
+
+        // 3. Layer-order preservation: inner layer (z = -0.02) stays strictly behind outer layer (z = 0.0).
+        let mut inner_pos = Vec3::new(0.15, 0.0, -0.02);
+        let mut inner_nor = Vec3::Z;
+        deform_vertex(&mut inner_pos, &mut inner_nor, &u);
+        assert!(inner_pos.z < tip_pos.z - 0.005, "inner layer must never punch through outer layer: inner={}, outer={}", inner_pos.z, tip_pos.z);
+
+        // 4. Center between fingers bulges slightly outward (+Z).
         let mut mid_pos = Vec3::ZERO;
         let mut mid_nor = Vec3::Z;
         deform_vertex(&mut mid_pos, &mut mid_nor, &u);
-        assert!(mid_pos.z > 0.01, "center between fingers should bulge slightly outward (+Z), got {}", mid_pos.z);
+        assert!(mid_pos.z > 0.005, "center between fingers should bulge slightly outward (+Z), got {}", mid_pos.z);
 
-        let mut back_pos = Vec3::new(0.15, 0.0, -0.02);
+        // 5. Far opposite backface (outside influence radius) is untouched.
+        let mut back_pos = Vec3::new(0.15, 0.0, -0.80);
         let mut back_nor = Vec3::NEG_Z;
         deform_vertex(&mut back_pos, &mut back_nor, &u);
-        assert!((back_pos.z - (-0.02)).abs() < 1e-4, "opposite backface must not be indented, got {}", back_pos.z);
+        assert!((back_pos.z - (-0.80)).abs() < 1e-6);
+
+        // 6. Single-sphere Shift touch mode (half_gap = 0.0) smoothly indents center.
+        let touch_u = PinchUniforms { half_gap: 0.0, twist_rad: 0.0, ..u };
+        let mut center_p = Vec3::ZERO;
+        let mut center_n = Vec3::Z;
+        deform_vertex(&mut center_p, &mut center_n, &touch_u);
+        assert!(center_p.z < -0.03, "single-sphere touch must indent center inward, got {}", center_p.z);
     }
 
     #[test]

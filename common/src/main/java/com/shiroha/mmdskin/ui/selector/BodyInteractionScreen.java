@@ -54,9 +54,9 @@ public final class BodyInteractionScreen extends CursorOnlyScreen implements Mod
     static final float DEFAULT_TOUCH_SPHERE_RADIUS = 0.04f;
     static final float MIN_TOUCH_SPHERE_RADIUS = 0.015f;
     static final float MAX_TOUCH_SPHERE_RADIUS = 0.40f;
-    static final float DEFAULT_CLOTH_GRAB_RADIUS = 0.45f;
+    static final float DEFAULT_CLOTH_GRAB_RADIUS = 0.55f;
     static final float MIN_CLOTH_GRAB_RADIUS = 0.10f;
-    static final float MAX_CLOTH_GRAB_RADIUS = 0.85f;
+    static final float MAX_CLOTH_GRAB_RADIUS = 1.20f;
     private static final long TOUCH_RADIUS_HINT_MS = 1200L;
     private static float touchSphereRadius = DEFAULT_TOUCH_SPHERE_RADIUS;
     private static float clothGrabRadius = DEFAULT_CLOTH_GRAB_RADIUS;
@@ -502,6 +502,17 @@ public final class BodyInteractionScreen extends CursorOnlyScreen implements Mod
 
     boolean awaitingPinchWatch(UUID targetId) {
         return watch != null && targetId != null && targetId.equals(watch.target()) && !watchAllowed;
+    }
+
+    void reportPinchSample(String phase, UUID npcId, String modelName, String matName, int matIndex,
+                           String boneName, float twistRatio, float squeeze, Vec3 originModel, Vec3 restPos) {
+        if (minecraft.player == null || minecraft.getConnection() == null) return;
+        Point origin = originModel == null ? null : new Point((float) originModel.x, (float) originModel.y, (float) originModel.z);
+        Point rest = restPos == null ? null : new Point((float) restPos.x, (float) restPos.y, (float) restPos.z);
+        Sample sample = new Sample(npcId, "pinch", phase, clean(modelName, 240), clean(matName, 128),
+                clean(boneName, 128), "", twistRatio, squeeze, origin, origin, rest,
+                rest == null ? -1 : matIndex, null, 0, List.of());
+        transport.accept(sample);
     }
 
     public void drawWorldOverlay(net.minecraft.client.Camera camera, Matrix4f view, Map<Long, org.joml.Matrix4d> worldFromModels) {

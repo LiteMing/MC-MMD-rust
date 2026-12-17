@@ -18,10 +18,10 @@ const LIMB_FAST_RETURN_OMEGA: f32 = 6.0;
 const HEAD_DRAG_OMEGA: f32 = 16.0;
 const TORSO_DRAG_OMEGA: f32 = 14.0;
 const ROT_RETURN_OMEGA: f32 = 7.0;
-const DEFAULT_CLOTH_RADIUS: f32 = 5.5;
+const DEFAULT_CLOTH_RADIUS: f32 = 6.2;
 const MIN_CLOTH_RADIUS: f32 = 1.0;
-const MAX_CLOTH_RADIUS: f32 = 12.0;
-const CLOTH_BFS_MAX_HOPS: u8 = 4;
+const MAX_CLOTH_RADIUS: f32 = 14.0;
+const CLOTH_BFS_MAX_HOPS: u8 = 6;
 const CLOTH_HOLD_FADE_SECONDS: f32 = 1.5;
 const CLOTH_HOLD_CAPTURE_MIN_DELTA: f32 = 0.15;
 /// Java scales `model_transform` world positions by `MODEL_SCALE = 0.09` before passing them to Rust.
@@ -234,6 +234,11 @@ impl BodyGrabState {
             && self.head.is_none()
             && self.torso.is_none()
             && self.cloth_holds.is_empty()
+    }
+
+    pub(crate) fn has_cloth_activity(&self) -> bool {
+        matches!(self.active, Some(ActiveGrab::Cloth(ref c)) if !c.procedural_breast && !c.is_breast_body)
+            || !self.cloth_holds.is_empty()
     }
 
     /// Server `body_arm_targets` takes priority over local client arm grabs on that side.
@@ -1063,6 +1068,7 @@ fn build_cloth_bfs_nodes(
     let Some(primary_center) = physics.get_dynamic_body_center_model(primary) else {
         return Vec::new();
     };
+    let primary_anchor = find_kinematic_ancestor(bones, rig, Some(physics), primary);
     let existing_map: HashMap<usize, &ClothNodeAnchor> = existing.iter().map(|n| (n.bone, n)).collect();
     let mut visited: HashMap<usize, u8> = HashMap::new();
     let mut queue: VecDeque<(usize, u8)> = VecDeque::new();
@@ -1070,43 +1076,53 @@ fn build_cloth_bfs_nodes(
     queue.push_back((primary, 0));
 
     let mut nodes = Vec::new();
+    let mut seen_nodes = std::collections::HashSet::new();
+    let mut push_node = |curr: usize, hop: u8, center: Vec3, spatial_only: bool| {
+        if !seen_nodes.insert(curr) {
+            return;
+        }
+        let dist = center.distance(primary_center);
+        if curr != primary && dist > radius {
+            return;
+        }
+        let t = (1.0 - dist / radius.max(1e-4)).clamp(0.0, 1.0);
+        let bell = t * t * (3.0 - 2.0 * t);
+        let hop_decay = if spatial_only { 0.85 } else { 0.90_f32.powi(hop as i32) };
+        let parent_is_kinematic = usize::try_from(bones.parent_index(curr))
+            .ok()
+            .is_none_or(|p| !rig.movable(p));
+        let mut weight = if curr == primary {
+            if parent_is_kinematic { 0.82 } else { 1.0 }
+        } else {
+            let raw = bell * hop_decay;
+            if parent_is_kinematic { raw * 0.42 } else { raw }
+        };
+        weight = weight.clamp(0.0, 1.0);
+        if weight < 0.08 {
+            return;
+        }
+        let (kinematic_anchor, anchor_local) = if let Some(prev) = existing_map.get(&curr) {
+            (prev.kinematic_anchor, prev.anchor_local)
+        } else {
+            let k = find_kinematic_ancestor(bones, rig, Some(physics), curr);
+            let base_pos = center - current_delta * weight;
+            let local = match k {
+                Some(anc) => bones.get_global_transform(anc).inverse().transform_point3(base_pos),
+                None => base_pos,
+            };
+            (k, local)
+        };
+        nodes.push(ClothNodeAnchor {
+            bone: curr,
+            kinematic_anchor,
+            anchor_local,
+            weight,
+        });
+    };
+
     while let Some((curr, hop)) = queue.pop_front() {
         if let Some(center) = physics.get_dynamic_body_center_model(curr) {
-            let dist = center.distance(primary_center);
-            if curr == primary || dist <= radius {
-                let t = (1.0 - dist / radius.max(1e-4)).clamp(0.0, 1.0);
-                let bell = t * t * (3.0 - 2.0 * t);
-                let hop_decay = 0.88_f32.powi(hop as i32);
-                let parent_is_kinematic = usize::try_from(bones.parent_index(curr))
-                    .ok()
-                    .is_none_or(|p| !rig.movable(p));
-                let mut weight = if curr == primary {
-                    if parent_is_kinematic { 0.78 } else { 1.0 }
-                } else {
-                    let raw = bell * hop_decay;
-                    if parent_is_kinematic { raw * 0.35 } else { raw }
-                };
-                weight = weight.clamp(0.0, 1.0);
-                if weight >= 0.08 {
-                    let (kinematic_anchor, anchor_local) = if let Some(prev) = existing_map.get(&curr) {
-                        (prev.kinematic_anchor, prev.anchor_local)
-                    } else {
-                        let k = find_kinematic_ancestor(bones, rig, Some(physics), curr);
-                        let base_pos = center - current_delta * weight;
-                        let local = match k {
-                            Some(anc) => bones.get_global_transform(anc).inverse().transform_point3(base_pos),
-                            None => base_pos,
-                        };
-                        (k, local)
-                    };
-                    nodes.push(ClothNodeAnchor {
-                        bone: curr,
-                        kinematic_anchor,
-                        anchor_local,
-                        weight,
-                    });
-                }
-            }
+            push_node(curr, hop, center, false);
         }
 
         if hop >= CLOTH_BFS_MAX_HOPS {
@@ -1122,6 +1138,25 @@ fn build_cloth_bfs_nodes(
             if rig.movable(next) && !visited.contains_key(&next) {
                 visited.insert(next, hop + 1);
                 queue.push_back((next, hop + 1));
+            }
+        }
+    }
+
+    // Many PMX skirts author only vertical joints without horizontal seam joints between panels.
+    // Include spatially nearby dynamic cloth bodies sharing the same kinematic anchor (e.g. 下半身)
+    // so dragging a skirt sweeps adjacent panels naturally without ever pulling hair or sleeves.
+    if let Some(anchor) = primary_anchor {
+        for bone in 0..bones.bone_count() {
+            if visited.contains_key(&bone) || !rig.movable(bone) {
+                continue;
+            }
+            let Some(center) = physics.get_dynamic_body_center_model(bone) else {
+                continue;
+            };
+            if center.distance(primary_center) <= radius
+                && find_kinematic_ancestor(bones, rig, Some(physics), bone) == Some(anchor)
+            {
+                push_node(bone, 1, center, true);
             }
         }
     }

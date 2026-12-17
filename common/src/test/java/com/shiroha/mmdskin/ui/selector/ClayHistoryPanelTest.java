@@ -71,6 +71,12 @@ class ClayHistoryPanelTest {
             float largerClay = ClayHistoryPanel.adjustSphereRadius(-1.0);
             assertTrue(largerClay > beforeClay || beforeClay == 0.40f);
 
+            // J-curve ease-in: gentle initial response, accelerating smoothly to 1.0
+            assertEquals(0.0f, BodyPinchGesture.applyJCurve(0.0f), 1e-6f);
+            assertEquals(1.0f, BodyPinchGesture.applyJCurve(1.0f), 1e-6f);
+            assertTrue(BodyPinchGesture.applyJCurve(0.25f) < 0.08f, "initial J-curve must stay gentle");
+            assertTrue(BodyPinchGesture.applyJCurve(0.8f) > 0.55f);
+
             // Skin material classifier for red pinch marks
             assertTrue(BodyPinchGesture.isSkinMaterial("顔"));
             assertTrue(BodyPinchGesture.isSkinMaterial("肌"));

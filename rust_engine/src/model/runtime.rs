@@ -1250,7 +1250,7 @@ impl MmdModel {
             None
         };
 
-        let pinch_uniforms = self.body_pinch.uniforms(&self.bone_manager);
+        let pinch_uniforms = self.body_pinch.active_or_touch_uniforms(&self.bone_manager);
 
         // 将输出切片分块，每个顶点对应 3 个 f32
         let pos_raw = &mut self.update_positions_raw;
@@ -2951,7 +2951,9 @@ impl MmdModel {
     }
 
     pub(crate) fn body_pinch_uniforms(&self) -> Option<[f32; 16]> {
-        self.body_pinch.uniforms(&self.bone_manager).map(|u| u.to_array())
+        self.body_pinch
+            .active_or_touch_uniforms(&self.bone_manager)
+            .map(|u| u.to_array())
     }
 
     pub(crate) fn set_body_sleep_phase(&self, frame: f32, arm_weight: f32) {
@@ -3068,6 +3070,8 @@ impl MmdModel {
                     elapsed,
                 );
                 self.body_pinch.step_and_apply_kinematics(&mut self.bone_manager, elapsed);
+                let active_touch = self.active_model_touch();
+                self.body_pinch.step_touch_skin(&self.bone_manager, active_touch, elapsed);
             }
         }
 
@@ -4037,7 +4041,11 @@ impl MmdModel {
         }
 
         if let Some(garment) = &mut self.garment {
-            garment.apply(&mut self.bone_manager, delta_time);
+            if self.body_grab.has_cloth_activity() {
+                garment.reset();
+            } else {
+                garment.apply(&mut self.bone_manager, delta_time);
+            }
         }
         let physics_bone_indices = physics.get_dynamic_bone_indices();
         self.bone_manager

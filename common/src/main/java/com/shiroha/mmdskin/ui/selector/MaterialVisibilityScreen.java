@@ -84,6 +84,11 @@ public class MaterialVisibilityScreen extends CursorOnlyScreen implements ModelG
     public float patchRadius() { return clayPanel == null ? ClayHistoryPanel.defaultPatchRadius() : clayPanel.patchRadius(); }
     public float sphereRadius() { return clayPanel == null ? ClayHistoryPanel.defaultSphereRadius() : clayPanel.sphereRadius(); }
 
+    private boolean isTabDown() {
+        return minecraft != null && minecraft.isWindowActive()
+                && com.mojang.blaze3d.platform.InputConstants.isKeyDown(minecraft.getWindow().getWindow(), org.lwjgl.glfw.GLFW.GLFW_KEY_TAB);
+    }
+
     private boolean supportsPmxInteraction() {
         return context.model() instanceof BaseModelInstance base && base.supportsPmxInteraction();
     }
@@ -294,7 +299,8 @@ public class MaterialVisibilityScreen extends CursorOnlyScreen implements ModelG
             updateLayout();
             updateHoverState(mouseX, mouseY);
             updateScrollAnimation();
-            boolean showMorphs = !modelLoading && minecraft.isWindowActive() && (hasAltDown() || dragMorphMode)
+            boolean tabDown = isTabDown();
+            boolean showMorphs = !modelLoading && minecraft.isWindowActive() && (tabDown || dragMorphMode)
                     && supportsPmxInteraction() && cameraButton < 0 && !grabbingModel;
             if (modelLoading) {
                 morphDrag.hideGuides();
@@ -306,7 +312,7 @@ public class MaterialVisibilityScreen extends CursorOnlyScreen implements ModelG
             }
             ModelPartPicker.drawOutline(this);
             renderFallback(guiGraphics);
-            morphDrag.drawGuides(guiGraphics, font, showMorphs, context.modelHandle(), mouseX, mouseY, this::inViewport);
+            morphDrag.drawGuides(guiGraphics, font, showMorphs, context.modelHandle(), mouseX, mouseY, this::inViewport, tabDown || dragMorphMode);
             if (clayPanel != null) {
                 clayPanel.render(guiGraphics, font, mouseX, mouseY);
             } else if (morphOpen) {
@@ -370,7 +376,7 @@ public class MaterialVisibilityScreen extends CursorOnlyScreen implements ModelG
             return cursorOnly() || super.mouseClicked(mouseX, mouseY, button);
         }
         if (supportsPmxInteraction() && inViewport(mouseX, mouseY)
-                && (hasAltDown() || dragMorphMode && !hasControlDown() && !hasShiftDown())) {
+                && (isTabDown() || dragMorphMode && !hasControlDown() && !hasShiftDown())) {
             ModelGrabController.clear();
             setFocused(null);
             if (morphPanel != null) morphPanel.save();
@@ -518,6 +524,9 @@ public class MaterialVisibilityScreen extends CursorOnlyScreen implements ModelG
 
     @Override
     public boolean keyPressed(int keyCode, int scanCode, int modifiers) {
+        if (keyCode == org.lwjgl.glfw.GLFW.GLFW_KEY_TAB && !(getFocused() instanceof net.minecraft.client.gui.components.EditBox)) {
+            return true;
+        }
         if (!modelLoading && !isDragging() && !grabbingModel && !(getFocused() instanceof net.minecraft.client.gui.components.EditBox)
                 && morphDrag.historyShortcut(keyCode, modifiers, context.configModelName(), context.modelHandle(),
                 () -> { if (morphPanel != null) morphPanel.save(); },

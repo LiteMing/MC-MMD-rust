@@ -154,10 +154,13 @@ public final class BodyInteractionApi {
         }
         boolean valid() {
             boolean adjusting = "adjust".equals(gesture);
-            return (adjusting || "stroke".equals(gesture) || "pull".equals(gesture))
+            boolean pinching = "pinch".equals(gesture);
+            return (adjusting || pinching || "stroke".equals(gesture) || "pull".equals(gesture))
                     && ("begin".equals(phase) || "update".equals(phase) || "end".equals(phase) || "release".equals(phase))
                     && !model.isBlank() && (!material.isBlank() || !bone.isBlank() || !morph.isBlank())
-                    && (adjusting ? !morph.isBlank() && from == null : morph.isEmpty() && fromWeight == 0 && weight == 0)
+                    && (adjusting ? !morph.isBlank() && from == null
+                        : pinching ? morph.isEmpty()
+                        : morph.isEmpty() && fromWeight == 0 && weight == 0)
                     && (rest == null || rest.valid() && materialIndex >= 0)
                     && (attempt == 0 || attempt > 0 && manipulating())
                     && (adjusting ? morphInputs.size() <= MAX_MORPH_INPUTS : morphInputs.isEmpty())
@@ -477,7 +480,8 @@ public final class BodyInteractionApi {
                 && ("stroke".equals(a.gesture) || a.materialIndex == b.materialIndex && Objects.equals(a.rest, b.rest))
                 && a.morph.equals(b.morph)
                 && a.morphInputs.equals(b.morphInputs)
-                && Objects.equals(a.from, b.from) && a.fromWeight == b.fromWeight;
+                && Objects.equals(a.from, b.from)
+                && ("pinch".equals(a.gesture) || a.fromWeight == b.fromWeight);
     }
     public static void tick(MinecraftServer server) {
         BodyMorphTransitionApi.tick(server);

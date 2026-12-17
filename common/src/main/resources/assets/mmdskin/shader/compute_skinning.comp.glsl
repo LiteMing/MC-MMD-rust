@@ -277,7 +277,7 @@ void main() {
         }
     }
 
-    // 软组织双指捏捏与扭转形变场（GPU/CPU 与 rust_engine/src/model/body_pinch.rs 对称）
+    // 软组织双指捏捏 & Shift 单球按压形变场（纯空间坐标 C² 连续函数，杜绝接缝撕裂；保序深度窗防内层反穿）
     float pinchStrength = PinchCenterStrength.w;
     float pinchTwist = PinchParams.x;
     if (pinchStrength > 0.0001 || abs(pinchTwist) > 0.0001) {
@@ -295,78 +295,107 @@ void main() {
                 float cv = dot(rel, V);
                 float cw = dot(rel, N);
 
-                float depthScale = max(rLim * 0.65, 0.0001);
-                float cwNorm = cw / depthScale;
-                float depthWin = exp(-(cwNorm * cwNorm));
-                float nFacing = smoothstep(-0.10, 0.35, dot(skinnedNor, N));
-                float sideSign = cu >= 0.0 ? 1.0 : -1.0;
-                float sideFacing = smoothstep(0.0, 0.45, dot(skinnedNor, U * sideSign));
-                float pinchGate = max(nFacing, sideFacing);
-
-                float halfGap = PinchNormalHalfGap.w;
-                float rf = max(PinchAxisFingerRadius.w, 0.0001);
-                float invRf2 = 1.0 / (rf * rf);
-                float du1 = cu - halfGap;
-                float du2 = cu + halfGap;
-                float g1 = exp(-(du1 * du1 + cv * cv) * invRf2);
-                float g2 = exp(-(du2 * du2 + cv * cv) * invRf2);
-
                 float indentDepth = PinchParams.y;
                 float bulgeHeight = PinchParams.z;
-                float indent = -indentDepth * pinchStrength * (g1 + g2) * nFacing * depthWin;
+                float outerD = max(rLim * 0.45, 0.08);
+                float innerD = max(max(indentDepth * 3.8, rLim * 0.42), 0.12);
+                float cwNorm = cw >= 0.0 ? (cw / outerD) : (cw / innerD);
+                float depthWin = exp(-(cwNorm * cwNorm));
+                if (depthWin > 0.0001) {
+                    float halfGap = PinchNormalHalfGap.w;
+                    float rf = max(PinchAxisFingerRadius.w, 0.0001);
+                    float invRf2 = 1.0 / (rf * rf);
+                    float rSq = cu * cu + cv * cv;
 
-                float bandU = max(halfGap * 1.15, rf);
-                float bandV = rf * 1.25;
-                float bU = cu / bandU;
-                float bV = cv / bandV;
-                float between = exp(-(bU * bU + bV * bV));
-                float shiftU = -cu * (0.42 * pinchStrength) * between * pinchGate * depthWin;
+                    if (halfGap <= 0.0001) {
+                        // 单球软组织按压（Shift + 左键触摸球）
+                        float g = exp(-rSq * invRf2);
+                        float r = sqrt(rSq);
+                        float ringN = (r - rf * 1.25) / (rf * 0.55);
+                        float ring = exp(-(ringN * ringN));
+                        float dh = (-indentDepth * g + bulgeHeight * ring) * pinchStrength * depthWin;
+                        skinnedPos.xyz += N * dh;
 
-                float midU = max(halfGap * 0.55, rf * 0.55);
-                float midV = rf * 0.9;
-                float mU = cu / midU;
-                float mV = cv / midV;
-                float centerG = exp(-(mU * mU + mV * mV));
-                float bulge = bulgeHeight * pinchStrength * centerG * nFacing * depthWin
-                        * (1.0 - 0.65 * clamp(g1 + g2, 0.0, 1.0));
+                        float gradBoost = 1.45;
+                        float gradU = gradBoost * indentDepth * pinchStrength * depthWin * 2.0 * invRf2 * cu * g;
+                        float gradV = gradBoost * indentDepth * pinchStrength * depthWin * 2.0 * invRf2 * cv * g;
+                        if (r > 1e-5) {
+                            float ringSlope = -gradBoost * bulgeHeight * pinchStrength * depthWin * ring * 2.0 * ringN / (rf * 0.55);
+                            gradU += ringSlope * (cu / r);
+                            gradV += ringSlope * (cv / r);
+                        }
+                        float gradLen = sqrt(gradU * gradU + gradV * gradV);
+                        if (gradLen > 0.72) {
+                            float s = 0.72 / gradLen;
+                            gradU *= s;
+                            gradV *= s;
+                        }
+                        vec3 candNor = skinnedNor - U * gradU - V * gradV;
+                        if (dot(candNor, candNor) > 1e-8) {
+                            skinnedNor = normalize(candNor);
+                        }
+                    } else {
+                        // 双指捏捏与扭转（Alt + 左键）
+                        float du1 = cu - halfGap;
+                        float du2 = cu + halfGap;
+                        float g1 = exp(-(du1 * du1 + cv * cv) * invRf2);
+                        float g2 = exp(-(du2 * du2 + cv * cv) * invRf2);
 
-                float dh = indent + bulge;
-                float newU = cu + shiftU;
-                float newV = cv;
+                        float indent = -indentDepth * pinchStrength * (g1 + g2) * depthWin;
 
-                float rSq = cu * cu + cv * cv;
-                float twistSigma2 = max(rLim * rLim * 0.36, 0.00001);
-                float twistW = exp(-rSq / twistSigma2) * max(nFacing, sideFacing * 0.7) * depthWin;
-                float ang = pinchTwist * twistW;
-                float sa = sin(ang);
-                float ca = cos(ang);
-                float rotU = newU * ca - newV * sa;
-                float rotV = newU * sa + newV * ca;
+                        float bandU = max(halfGap * 1.15, rf);
+                        float bandV = rf * 1.25;
+                        float bU = cu / bandU;
+                        float bV = cv / bandV;
+                        float between = exp(-(bU * bU + bV * bV));
+                        float shiftU = -cu * (0.28 * pinchStrength) * between * depthWin;
 
-                skinnedPos.xyz = center + U * rotU + V * rotV + N * (cw + dh);
+                        float midU = max(halfGap * 0.55, rf * 0.55);
+                        float midV = rf * 0.9;
+                        float mU = cu / midU;
+                        float mV = cv / midV;
+                        float centerG = exp(-(mU * mU + mV * mV));
+                        float bulge = bulgeHeight * pinchStrength * centerG * depthWin
+                                * (1.0 - 0.65 * clamp(g1 + g2, 0.0, 1.0));
 
-                // 解析高度场梯度修正法线，使两指凹窝和中心鼓起在光影下具有清晰立体感
-                float gradScale = indentDepth * pinchStrength * nFacing * depthWin * 2.0 * invRf2;
-                float gradU = gradScale * (du1 * g1 + du2 * g2);
-                float gradV = gradScale * cv * (g1 + g2);
-                float bulgeScale = bulgeHeight * pinchStrength * nFacing * depthWin * centerG * 2.0;
-                gradU -= bulgeScale * cu / (midU * midU);
-                gradV -= bulgeScale * cv / (midV * midV);
-                float gradLen = sqrt(gradU * gradU + gradV * gradV);
-                if (gradLen > 0.85) {
-                    float s = 0.85 / gradLen;
-                    gradU *= s;
-                    gradV *= s;
-                }
+                        float dh = indent + bulge;
+                        float newU = cu + shiftU;
+                        float newV = cv;
 
-                float nu = dot(skinnedNor, U) - gradU;
-                float nv = dot(skinnedNor, V) - gradV;
-                float nw = dot(skinnedNor, N);
-                float rnu = nu * ca - nv * sa;
-                float rnv = nu * sa + nv * ca;
-                vec3 candNor = U * rnu + V * rnv + N * nw;
-                if (dot(candNor, candNor) > 1e-8) {
-                    skinnedNor = normalize(candNor);
+                        float twistSigma2 = max(rLim * rLim * 0.36, 0.00001);
+                        float twistW = exp(-rSq / twistSigma2) * depthWin;
+                        float ang = pinchTwist * twistW;
+                        float sa = sin(ang);
+                        float ca = cos(ang);
+                        float rotU = newU * ca - newV * sa;
+                        float rotV = newU * sa + newV * ca;
+
+                        skinnedPos.xyz = center + U * rotU + V * rotV + N * (cw + dh);
+
+                        float gradBoost = 1.45;
+                        float gradScale = gradBoost * indentDepth * pinchStrength * depthWin * 2.0 * invRf2;
+                        float gradU = gradScale * (du1 * g1 + du2 * g2);
+                        float gradV = gradScale * cv * (g1 + g2);
+                        float bulgeScale = gradBoost * bulgeHeight * pinchStrength * depthWin * centerG * 2.0;
+                        gradU -= bulgeScale * cu / (midU * midU);
+                        gradV -= bulgeScale * cv / (midV * midV);
+                        float gradLen = sqrt(gradU * gradU + gradV * gradV);
+                        if (gradLen > 0.72) {
+                            float s = 0.72 / gradLen;
+                            gradU *= s;
+                            gradV *= s;
+                        }
+
+                        float nu = dot(skinnedNor, U) - gradU;
+                        float nv = dot(skinnedNor, V) - gradV;
+                        float nw = dot(skinnedNor, N);
+                        float rnu = nu * ca - nv * sa;
+                        float rnv = nu * sa + nv * ca;
+                        vec3 candNor = U * rnu + V * rnv + N * nw;
+                        if (dot(candNor, candNor) > 1e-8) {
+                            skinnedNor = normalize(candNor);
+                        }
+                    }
                 }
             }
         }

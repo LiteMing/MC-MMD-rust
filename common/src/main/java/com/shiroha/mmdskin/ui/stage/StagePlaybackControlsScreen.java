@@ -66,12 +66,18 @@ public final class StagePlaybackControlsScreen extends CursorOnlyScreen {
                 .bounds(left + 20 + 2 * buttonWidth, top + 68, buttonWidth, 18).build());
     }
 
+    private boolean isTabDown() {
+        return minecraft != null && minecraft.isWindowActive()
+                && com.mojang.blaze3d.platform.InputConstants.isKeyDown(minecraft.getWindow().getWindow(), GLFW.GLFW_KEY_TAB);
+    }
+
     @Override
     public void render(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {
         ModelPartPicker.finishFrame(this);
-        boolean showMorphs = !cursorOnly() && minecraft.isWindowActive() && hasAltDown() && stage.hasPlaybackControls()
+        boolean tabDown = isTabDown();
+        boolean showMorphs = !cursorOnly() && minecraft.isWindowActive() && tabDown && stage.hasPlaybackControls()
                 && stage.isMouseReleased() && !isDragging() && pressPosition == null;
-        morphDrag.drawGuides(graphics, font, showMorphs, 0, mouseX, mouseY, (x, y) -> !overControls(x, y));
+        morphDrag.drawGuides(graphics, font, showMorphs, 0, mouseX, mouseY, (x, y) -> !overControls(x, y), tabDown);
         if (cursorOnly()) return;
         if (morphDrag.active()) ModelPartPicker.drawOutline(this);
         if (arrangement != null) arrangement.render(graphics, font, mouseX, mouseY);
@@ -108,7 +114,7 @@ public final class StagePlaybackControlsScreen extends CursorOnlyScreen {
         if (button == GLFW.GLFW_MOUSE_BUTTON_LEFT) {
             if (!cursorOnly() && arrangement != null && arrangement.click(mouseX, mouseY)) return true;
             boolean overControls = !cursorOnly() && mouseX >= left && mouseX < left + panelWidth && mouseY >= top;
-            if (!overControls && hasAltDown() && stage.hasPlaybackControls() && stage.isMouseReleased()
+            if (!overControls && isTabDown() && stage.hasPlaybackControls() && stage.isMouseReleased()
                     && (cursorOnly() || arrangement == null || !arrangement.contains(mouseX, mouseY))) {
                 cancelModelDrag();
                 morphDrag.press(0, null, mouseX, mouseY, null);
@@ -171,6 +177,7 @@ public final class StagePlaybackControlsScreen extends CursorOnlyScreen {
 
     @Override
     public boolean keyPressed(int keyCode, int scanCode, int modifiers) {
+        if (keyCode == GLFW.GLFW_KEY_TAB) return true;
         if (stage.isMouseReleased() && stage.hasPlaybackControls() && pressPosition == null && !isDragging()
                 && morphDrag.historyShortcut(keyCode, modifiers, null, 0, null, null)) return true;
         return super.keyPressed(keyCode, scanCode, modifiers);

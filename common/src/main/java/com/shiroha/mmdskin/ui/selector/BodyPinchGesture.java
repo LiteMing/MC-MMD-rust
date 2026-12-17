@@ -30,7 +30,7 @@ import org.joml.Vector3f;
 final class BodyPinchGesture {
     static final float MAX_SPAN_METERS = 0.05f;
     static final float MIN_FLAT_SPAN_METERS = 0.005f;
-    private static final float SQUEEZE_DRAG_PIXELS = 110.0f;
+    private static final float SQUEEZE_DRAG_PIXELS = 130.0f;
     private static final float MAX_TWIST_RAD = (float) Math.toRadians(30.0);
     private static final float ROTATE_STEP_RAD = (float) Math.toRadians(15.0);
     private static final float TWIST_STEP_RAD = (float) Math.toRadians(5.0);
@@ -65,8 +65,15 @@ final class BodyPinchGesture {
     private UUID activeTargetId;
     private String activeModelName = "";
     private String activeMaterial = "";
+    private int activeMaterialIndex = -1;
+    private String activeBoneName = "";
     private int activeBone = -1;
     private Vec3 activeRestPos;
+    private Vec3 activeOriginModel;
+    private boolean eventBegun;
+    private float lastReportedSqueeze = -1f;
+    private float lastReportedTwist = -1f;
+    private int lastReportedTick = Integer.MIN_VALUE;
     private float activePmxPerMeter = 11.11f;
     private float activeMaxSpanMeters = MAX_SPAN_METERS;
     private float activeMinSpanMeters = MIN_FLAT_SPAN_METERS;
@@ -80,8 +87,8 @@ final class BodyPinchGesture {
     private Vector3f anchorNormalLocal;
     private Vector3f anchorAxisLocal;
 
-    private record Hover(long handle, UUID entityId, String modelName, String material, int bone,
-                         Vec3 worldPos, Vec3 modelPos, Vec3 restPos, Vec3 worldNormal) {}
+    private record Hover(long handle, UUID entityId, String modelName, String material, int materialIndex,
+                         int bone, String boneName, Vec3 worldPos, Vec3 modelPos, Vec3 restPos, Vec3 worldNormal) {}
 
     BodyPinchGesture(BodyInteractionScreen owner) {
         this.owner = owner;
@@ -93,6 +100,12 @@ final class BodyPinchGesture {
 
     boolean hovering() {
         return !active && hover != null;
+    }
+
+    /** J-shaped progressive response curve: gentle initial touch that deepens smoothly as you pull down. */
+    static float applyJCurve(float linear) {
+        float t = Mth.clamp(linear, 0.0f, 1.0f);
+        return Mth.clamp(0.12f * t + 0.88f * (float) Math.pow(t, 2.5), 0.0f, 1.0f);
     }
 
     static boolean isSkinMaterial(String materialName) {
@@ -131,6 +144,8 @@ final class BodyPinchGesture {
         if (bone < 0) return null;
         String material = nf.GetMaterialName(handle, hit.material());
         if (material == null) material = "";
+        String boneName = nf.GetBoneName(handle, bone);
+        if (boneName == null) boneName = "";
         Vec3 worldNormal = hit.normal();
         if (worldNormal == null || worldNormal.lengthSqr() < 1e-6) {
             var cam = Minecraft.getInstance().gameRenderer.getMainCamera();
@@ -138,7 +153,7 @@ final class BodyPinchGesture {
         } else {
             worldNormal = worldNormal.normalize();
         }
-        return new Hover(handle, actor.uuid(), actor.modelName(), material, bone,
+        return new Hover(handle, actor.uuid(), actor.modelName(), material, hit.material(), bone, boneName,
                 hit.position(), new Vec3(hit.surface().modelPosition()), hit.restPosition(), worldNormal);
     }
 
@@ -174,8 +189,11 @@ final class BodyPinchGesture {
         activeTargetId = target.entityId();
         activeModelName = target.modelName();
         activeMaterial = target.material();
+        activeMaterialIndex = target.materialIndex();
+        activeBoneName = target.boneName();
         activeBone = target.bone();
         activeRestPos = target.restPos();
+        activeOriginModel = target.modelPos();
         pendingWorldNormal = target.worldNormal();
         pendingModelPos = target.modelPos();
         hover = null;
@@ -230,12 +248,14 @@ final class BodyPinchGesture {
         pendingWorldNormal = null;
         pendingModelPos = null;
         nf.UpdateBodyPinch(activeHandle, squeeze, twistRad);
+        publishPinchEvent("begin");
     }
 
     void drag(double y) {
         if (!active) return;
-        // Pull downward (y > pressY) = tighten fingers together.
-        squeeze = Mth.clamp((float) ((y - pressY) / SQUEEZE_DRAG_PIXELS), 0.0f, 1.0f);
+        // Pull downward (y > pressY) = tighten fingers together along a smooth J-curve.
+        float linear = Mth.clamp((float) ((y - pressY) / SQUEEZE_DRAG_PIXELS), 0.0f, 1.0f);
+        squeeze = applyJCurve(linear);
         if (activeHandle != 0 && nativeStarted) {
             NativeFunc.GetInst().UpdateBodyPinch(activeHandle, squeeze, twistRad);
         }
@@ -273,6 +293,7 @@ final class BodyPinchGesture {
             return;
         }
         if (!nativeStarted) return;
+        publishPinchUpdateIfNeeded();
         if (squeeze >= RED_MARK_SQUEEZE_THRESHOLD) {
             if (tightSinceMs < 0) tightSinceMs = now;
             if (now - tightSinceMs >= RED_MARK_HOLD_MS
@@ -317,8 +338,37 @@ final class BodyPinchGesture {
                 markRadius, 0.58f);
     }
 
+    private void publishPinchEvent(String phase) {
+        if (activeTargetId == null || activeModelName.isEmpty()) return;
+        float twistRatio = Mth.clamp(Math.abs(twistRad) / MAX_TWIST_RAD, 0.0f, 1.0f);
+        owner.reportPinchSample(phase, activeTargetId, activeModelName, activeMaterial, activeMaterialIndex,
+                activeBoneName, twistRatio, squeeze, activeOriginModel, activeRestPos);
+        if ("begin".equals(phase)) eventBegun = true;
+        if ("end".equals(phase)) eventBegun = false;
+        lastReportedSqueeze = squeeze;
+        lastReportedTwist = twistRatio;
+        var player = Minecraft.getInstance().player;
+        lastReportedTick = player == null ? Integer.MIN_VALUE : player.tickCount;
+    }
+
+    private void publishPinchUpdateIfNeeded() {
+        if (!eventBegun) {
+            publishPinchEvent("begin");
+            return;
+        }
+        var player = Minecraft.getInstance().player;
+        int tick = player == null ? 0 : player.tickCount;
+        float twistRatio = Mth.clamp(Math.abs(twistRad) / MAX_TWIST_RAD, 0.0f, 1.0f);
+        boolean changed = Math.abs(squeeze - lastReportedSqueeze) >= 0.04f
+                || Math.abs(twistRatio - lastReportedTwist) >= 0.05f;
+        if ((changed && tick != lastReportedTick) || tick - lastReportedTick >= 8) {
+            publishPinchEvent("update");
+        }
+    }
+
     void release() {
         if (!active) return;
+        if (eventBegun) publishPinchEvent("end");
         long handle = activeHandle;
         resetActiveState();
         if (handle != 0) {
@@ -328,6 +378,7 @@ final class BodyPinchGesture {
 
     void cancel(boolean smooth) {
         clearHover();
+        if (eventBegun) publishPinchEvent("end");
         long handle = activeHandle;
         resetActiveState();
         if (handle != 0) {
@@ -341,12 +392,16 @@ final class BodyPinchGesture {
         awaitingPermission = false;
         permissionDeadlineMs = 0L;
         nativeStarted = false;
+        eventBegun = false;
         activeHandle = 0;
         activeTargetId = null;
         activeModelName = "";
         activeMaterial = "";
+        activeMaterialIndex = -1;
+        activeBoneName = "";
         activeBone = -1;
         activeRestPos = null;
+        activeOriginModel = null;
         pendingWorldNormal = null;
         pendingModelPos = null;
         anchorCenterLocal = null;
@@ -354,6 +409,9 @@ final class BodyPinchGesture {
         anchorAxisLocal = null;
         squeeze = 0f;
         twistRad = 0f;
+        lastReportedSqueeze = -1f;
+        lastReportedTwist = -1f;
+        lastReportedTick = Integer.MIN_VALUE;
         tightSinceMs = -1L;
         lastMarkAtMs = -1L;
     }

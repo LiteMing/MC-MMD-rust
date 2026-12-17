@@ -305,7 +305,7 @@
   "gui.mmdskin.stage.free_camera": "自由镜头",
   "gui.mmdskin.stage.stage_camera": "舞台镜头",
   "gui.mmdskin.stage.free_camera_hint": "收起面板后，使用移动键、跳跃和潜行操控镜头",
-  "gui.mmdskin.stage.model_interaction": "Shift + 左键触碰 · Ctrl + 左键摆布 · Alt + 左键拖动形态键",
+  "gui.mmdskin.stage.model_interaction": "Shift + 左键触碰 · Ctrl + 左键摆布 · Tab + 左键拖动形态键",
   "gui.mmdskin.stage.mouse_released": "鼠标已释放 — 右键点击窗口恢复",
   "gui.mmdskin.stage.invite_title": "邀请玩家",
   "gui.mmdskin.stage.no_players": "附近无玩家",

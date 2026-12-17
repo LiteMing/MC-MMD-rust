@@ -1140,8 +1140,8 @@ impl MMDPhysics {
             return;
         }
         let flip = Vec3::new(1.0, 1.0, -1.0);
-        let damping = 14.0_f32.min(0.45 / step.max(1e-4));
-        let max_accel = 190.0_f32;
+        let damping = 16.0_f32.min(0.45 / step.max(1e-4));
+        let max_accel = 260.0_f32;
         for hold in &self.cloth_holds {
             if hold.strength <= 1e-4 || !hold.target_model.is_finite() {
                 continue;
@@ -1162,9 +1162,9 @@ impl MMDPhysics {
                 }
                 let Some(body) = &rb.bullet_body else { continue };
                 let origin = body.get_simulated_transform().w_axis.truncate();
-                let err = (target_bullet - origin).clamp_length_max(3.5);
+                let err = (target_bullet - origin).clamp_length_max(4.5);
                 let vel = body.get_linear_velocity();
-                let accel = ((err * 115.0 - vel * damping - self.local_gravity) * hold.strength)
+                let accel = ((err * 165.0 - vel * damping - self.local_gravity) * hold.strength)
                     .clamp_length_max(max_accel);
                 let force = accel * rb.mass;
                 body.apply_central_force(force.x, force.y, force.z);
@@ -1226,9 +1226,9 @@ impl MMDPhysics {
             return;
         }
 
-        // Broad multi-ring cloth sculpt: PD velocity steering bypasses high PMX linear_damping (0.7..0.99)
-        // while letting Bullet's 6DOF constraints and body capsules resolve wrinkles and collisions.
-        let max_speed = (0.45 / step.max(1e-4)).min(config.max_linear_velocity * 1.5).max(16.0);
+        // Broad multi-ring cloth sculpt: PD velocity steering + bounded position assist bypasses
+        // high PMX damping and unsticks clipped skirts while Bullet resolves 6DOF joints & capsules.
+        let max_speed = (0.65 / step.max(1e-4)).min(config.max_linear_velocity * 2.5).max(24.0);
         for node in &grab.nodes {
             if node.weight <= 1e-4 || !node.target_model.is_finite() {
                 continue;
@@ -1244,10 +1244,15 @@ impl MMDPhysics {
                 }
                 let Some(body) = &rb.bullet_body else { continue };
                 let origin = body.get_simulated_transform().w_axis.truncate();
-                let err = (target_bullet - origin).clamp_length_max(6.5);
+                let err = (target_bullet - origin).clamp_length_max(12.0);
+                // Soft position assist on core sculpted nodes pulls deeply clipped skirts free smoothly.
+                if node.weight >= 0.35 && err.length_squared() > 1e-4 {
+                    let pos_step = (err * (0.30 * node.weight)).clamp_length_max(0.35);
+                    self.world.anchor_rigid_body_position(body, origin + pos_step);
+                }
                 let cur_vel = body.get_linear_velocity();
-                let desired_vel = (err * (18.0 * node.weight)).clamp_length_max(max_speed);
-                let blend = (0.55 * node.weight).clamp(0.18, 0.72);
+                let desired_vel = (err * (28.0 * node.weight)).clamp_length_max(max_speed);
+                let blend = (0.78 * node.weight).clamp(0.28, 0.90);
                 let next_vel = cur_vel.lerp(desired_vel, blend);
                 body.set_linear_velocity(next_vel.x, next_vel.y, next_vel.z);
                 // Counter gravity proportional to sculpt weight so lifted skirts don't sag away from the cursor.
@@ -1561,7 +1566,6 @@ impl MMDPhysics {
     fn post_step_velocity_control(&mut self, config: &PhysicsConfig) {
         let max_lin = config.max_linear_velocity;
         let max_ang = config.max_angular_velocity;
-        let max_lin_sq = max_lin * max_lin;
         let max_ang_sq = max_ang * max_ang;
 
         for index in 0..self.rigid_bodies.len() {
@@ -1571,14 +1575,22 @@ impl MMDPhysics {
             let Some(body) = self.rigid_bodies[index].bullet_body.as_ref() else {
                 continue;
             };
+            let bone_idx = self.rigid_bodies[index].bone_index;
+            let actively_sculpted = self.cloth_grab.as_ref().is_some_and(|grab| {
+                !grab.is_breast
+                    && (grab.bone as i32 == bone_idx
+                        || grab.nodes.iter().any(|n| n.bone as i32 == bone_idx))
+            });
 
             let raw_linear = body.get_linear_velocity();
             let raw_angular = body.get_angular_velocity();
 
+            let eff_max_lin = if actively_sculpted { max_lin * 2.5 } else { max_lin };
+            let eff_max_lin_sq = eff_max_lin * eff_max_lin;
             let clamped_linear = {
                 let lin_sq = raw_linear.length_squared();
-                if lin_sq > max_lin_sq {
-                    raw_linear * (max_lin / lin_sq.sqrt())
+                if lin_sq > eff_max_lin_sq {
+                    raw_linear * (eff_max_lin / lin_sq.sqrt())
                 } else {
                     raw_linear
                 }
@@ -1593,7 +1605,12 @@ impl MMDPhysics {
             };
 
             let [linear_history, angular_history] = &mut self.previous_velocities[index];
-            let final_linear = linear_history.damp(clamped_linear, 0.20, 0.025);
+            let final_linear = if actively_sculpted {
+                *linear_history = VelocityHistory::default();
+                clamped_linear
+            } else {
+                linear_history.damp(clamped_linear, 0.20, 0.025)
+            };
             let final_angular = angular_history.damp(clamped_angular, 0.50, 0.055);
 
             if final_linear != raw_linear {

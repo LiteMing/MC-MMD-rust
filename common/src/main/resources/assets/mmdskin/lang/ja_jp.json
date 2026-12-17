@@ -10,7 +10,7 @@
   "gui.mmdskin.stage.pause": "一時停止",
   "gui.mmdskin.stage.resume": "再開",
   "gui.mmdskin.stage.speed": "速度 %s×",
-  "gui.mmdskin.stage.model_interaction": "Shift＋左クリックでタッチ · Ctrl＋左ドラッグで調整 · Alt＋左ドラッグでモーフを調整",
+  "gui.mmdskin.stage.model_interaction": "Shift＋左クリックでタッチ · Ctrl＋左ドラッグで調整 · Tab＋左ドラッグでモーフを調整",
   "gui.mmdskin.clay.button": "ドラッグ",
   "gui.mmdskin.clay.title": "ポーズ調整",
   "gui.mmdskin.clay.empty": "Ctrl＋左ドラッグで調整し、離すと保存します。",

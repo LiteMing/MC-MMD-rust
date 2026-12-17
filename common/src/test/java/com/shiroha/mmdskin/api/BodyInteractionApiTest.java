@@ -228,6 +228,45 @@ class BodyInteractionApiTest {
         assertFalse(new BodyContactWatch.Request(321L, null).matches(granted));
     }
 
+    @Test void pinchSamplesValidateRoundTripAndPublishSqueezeAndTwistFacts() {
+        String id = "test:pinch-facts";
+        var events = new java.util.ArrayList<java.util.Map<String, Object>>();
+        BodyInteractionApi.register(id, events::add);
+        var buf = new FriendlyByteBuf(Unpooled.buffer());
+        try {
+            Point origin = new Point(0.5f, 14.5f, 1.0f);
+            Point rest = new Point(0.5f, 14.5f, 1.0f);
+            Sample begin = new Sample(npc, "pinch", "begin", "reimu", "顔", "頭", "", 0.0f, 0.1f, origin, origin, rest, 2, null, 0, java.util.List.of());
+            Sample update = new Sample(npc, "pinch", "update", "reimu", "顔", "頭", "", 0.5f, 0.9f, origin, origin, rest, 2, null, 0, java.util.List.of());
+            Sample end = new Sample(npc, "pinch", "end", "reimu", "顔", "頭", "", 0.5f, 0.9f, origin, origin, rest, 2, null, 0, java.util.List.of());
+            assertTrue(begin.valid());
+            assertTrue(update.valid());
+            assertTrue(BodyInteractionApi.sameContact(begin, update));
+
+            update.write(buf);
+            Sample decoded = Sample.read(buf);
+            assertEquals("pinch", decoded.gesture());
+            assertEquals(0.5f, decoded.fromWeight(), 1e-6f);
+            assertEquals(0.9f, decoded.weight(), 1e-6f);
+            assertTrue(decoded.valid());
+
+            BodyInteractionApi.receiveReachable(player, null, npc, begin, 10);
+            BodyInteractionApi.receiveReachable(player, null, npc, decoded, 11);
+            BodyInteractionApi.maintain(player, 11, true);
+            BodyInteractionApi.receiveReachable(player, null, npc, end, 12);
+
+            assertEquals(java.util.List.of("begin", "update", "end"), events.stream().map(e -> e.get("phase")).toList());
+            assertEquals("pinch", events.get(1).get("gesture"));
+            assertEquals(0.5f, (Float) events.get(1).get("fromWeight"), 1e-6f);
+            assertEquals(0.9f, (Float) events.get(1).get("weight"), 1e-6f);
+            assertEquals(events.get(0).get("gestureId"), events.get(2).get("gestureId"));
+        } finally {
+            buf.release();
+            BodyInteractionApi.unregister(id);
+            BodyInteractionApi.clear();
+        }
+    }
+
     @Test void absentOrStationaryPositionDoesNotAcquireAnEndpoint() {
         var absent = pull("end", null, null);
         assertTrue(absent.valid());
