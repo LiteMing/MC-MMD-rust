@@ -106,6 +106,23 @@ vec4 mmdDecalPreset(vec3 delta, float packedStyle, vec4 tint, float jaggedness, 
         core = (1.0 - smoothstep(-0.02, 0.025, sdf)) * depthFade;
         color = mix(mmdDecalPalette[12].rgb, mmdDecalPalette[13].rgb, 1.0 - smoothstep(-0.02, 0.02, pad)) * weave;
         coverage = core;
+    } else if (style == 7) {
+        // Noise-free physiological skin pinch/twist blush:
+        // jaggedness carries blanching [0..1]: 1 while held (pale inner press + soft pink outer halo),
+        // 0 upon release (smooth centre-richest Gaussian hyperemia blush).
+        float blanch = clamp(jaggedness, 0.0, 1.0);
+        float r2 = radial * radial;
+        float outerEdge = (1.0 - smoothstep(0.72, 1.08, radial)) * depthFade;
+        float coreRed = exp(-r2 * 2.8) * outerEdge;
+        float paleCenter = exp(-r2 * 6.0) * (1.0 - smoothstep(0.45, 0.78, radial)) * depthFade;
+        // Zero at centre, peaks smoothly around r ~= 0.58 for seamless white-to-pink transition.
+        float haloRed = clamp(r2 * 4.5, 0.0, 1.15) * exp(-r2 * 2.5) * outerEdge;
+        float wPale = paleCenter * blanch * 0.62;
+        float wRed = mix(coreRed, haloRed * 0.72, blanch);
+        float sumW = wPale + wRed;
+        vec3 paleCol = vec3(1.0, 0.98, 0.96);
+        color = sumW > 1e-4 ? (paleCol * wPale + tint.rgb * wRed) / sumW : tint.rgb;
+        coverage = clamp(sumW, 0.0, 1.0);
     }
     float amount = clamp(coverage * clamp(tint.a, 0.0, 1.0), 0.0, 1.0);
     height = relief * 0.03 * coverage * (style == 5 ? 1.0 : -1.0);

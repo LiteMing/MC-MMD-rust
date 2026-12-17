@@ -39,6 +39,19 @@ public final class SurfaceCanvasClient {
     private static final Map<ModelKey, List<Decal>> PREVIEWS = new HashMap<>();
     /** Internal client-local transient decals for live pinch blanching/halo; independent from external tool previews. */
     private static final Map<ModelKey, List<Decal>> PINCH_PREVIEWS = new HashMap<>();
+    /** Persistent client-local post-release pinch/twist hyperemia marks that fade out smoothly over time. */
+    private static final Map<ModelKey, List<FadingMarks>> FADING_PINCH_MARKS = new HashMap<>();
+    private static final int MAX_FADING_PINCH_GROUPS = 8;
+    private record FadingMarks(List<Decal> marks, long createdMs, long holdMs, long fadeMs) {
+        float factor(long now) {
+            long age = Math.max(0L, now - createdMs);
+            if (age <= holdMs) return 1.0f;
+            if (age >= holdMs + fadeMs) return 0.0f;
+            float t = (float) (age - holdMs) / (float) Math.max(1L, fadeMs);
+            float inv = 1.0f - t;
+            return inv * inv;
+        }
+    }
     private static final Map<CanvasKey, PreviewSet> PREVIEW_SETS = new HashMap<>();
     /** A material's synced decals with the previews and the derived gap fills joined in, cached by identity. */
     private record PreviewSet(DecalSet base, List<Decal> preview, List<Decal> pinchPreview, List<Decal> fills, DecalSet combined) {}
@@ -174,7 +187,9 @@ public final class SurfaceCanvasClient {
         if (entity == null) return false;
         ModelKey key = new ModelKey(entity, model);
         CompoundTag snapshot = SNAPSHOTS.get(key);
+        pruneFadingMarks(key, System.currentTimeMillis());
         return snapshotFlags(key, snapshot, "*") != 0 || PREVIEWS.containsKey(key) || PINCH_PREVIEWS.containsKey(key)
+                || FADING_PINCH_MARKS.containsKey(key)
                 || CANVASES.entrySet().stream().anyMatch(entry ->
                 entry.getKey().model.equals(key) && (entry.getValue().hasWet() || entry.getValue().hasHeat()));
     }
@@ -261,25 +276,38 @@ public final class SurfaceCanvasClient {
         DecalSet base = snapshot == null || snapshotFlags(key, snapshot, name) == 0 ? DecalSet.EMPTY : FLAGS.get(key).decals(name);
         List<Decal> preview = PREVIEWS.get(key);
         List<Decal> pinchPreview = PINCH_PREVIEWS.get(key);
+        long now = System.currentTimeMillis();
+        List<Decal> fading = collectFadingMarks(key, name, now);
         List<Decal> fills = com.shiroha.mmdskin.api.SurfaceDecalGaps.fills(entity, model, name);
-        if (preview == null && pinchPreview == null && fills.isEmpty()) return base;
-        // Same list objects while nothing changed, so the GPU grid cache keeps its upload.
-        CanvasKey canvasKey = new CanvasKey(key, name);
-        PreviewSet cached = PREVIEW_SETS.get(canvasKey);
-        if (cached != null && cached.base == base && cached.preview == preview
-                && cached.pinchPreview == pinchPreview && cached.fills == fills) return cached.combined;
+        if (preview == null && pinchPreview == null && fading.isEmpty() && fills.isEmpty()) return base;
+        // Fading marks decay continuously, so bypass the static PreviewSet cache while any are active.
+        if (fading.isEmpty()) {
+            CanvasKey canvasKey = new CanvasKey(key, name);
+            PreviewSet cached = PREVIEW_SETS.get(canvasKey);
+            if (cached != null && cached.base == base && cached.preview == preview
+                    && cached.pinchPreview == pinchPreview && cached.fills == fills) return cached.combined;
+            var all = new java.util.ArrayList<Decal>(base.all());
+            if (pinchPreview != null) for (Decal decal : pinchPreview) if (matches(name, decal.material())) all.add(decal);
+            if (preview != null) for (Decal decal : preview) if (matches(name, decal.material())) all.add(decal);
+            if (!fills.isEmpty()) {
+                int at = 0;
+                while (at < all.size() && !all.get(at).fillsGaps()) at++;
+                all.addAll(at == all.size() ? 0 : at, fills);
+            }
+            DecalSet combined = all.size() == base.all().size() ? base : DecalSet.of(all);
+            PREVIEW_SETS.put(canvasKey, new PreviewSet(base, preview, pinchPreview, fills, combined));
+            return combined;
+        }
         var all = new java.util.ArrayList<Decal>(base.all());
+        all.addAll(fading);
         if (pinchPreview != null) for (Decal decal : pinchPreview) if (matches(name, decal.material())) all.add(decal);
         if (preview != null) for (Decal decal : preview) if (matches(name, decal.material())) all.add(decal);
         if (!fills.isEmpty()) {
-            // Just before the oldest gap-filling strip: over older marks, under every strip.
             int at = 0;
             while (at < all.size() && !all.get(at).fillsGaps()) at++;
             all.addAll(at == all.size() ? 0 : at, fills);
         }
-        DecalSet combined = all.size() == base.all().size() ? base : DecalSet.of(all);
-        PREVIEW_SETS.put(canvasKey, new PreviewSet(base, preview, pinchPreview, fills, combined));
-        return combined;
+        return all.size() == base.all().size() ? base : DecalSet.of(all);
     }
 
     /** Every synced decal of an entity's model in snapshot order, the same list until its snapshot changes. */
@@ -472,7 +500,56 @@ public final class SurfaceCanvasClient {
         if (pinchPreview != null) {
             for (Decal decal : pinchPreview) if (matches(material, decal.material())) return DECAL_FLAG;
         }
+        long now = System.currentTimeMillis();
+        pruneFadingMarks(key, now);
+        List<FadingMarks> fading = FADING_PINCH_MARKS.get(key);
+        if (fading != null) {
+            for (FadingMarks group : fading) {
+                if (group.factor(now) <= 0.005f) continue;
+                for (Decal decal : group.marks()) if (matches(material, decal.material())) return DECAL_FLAG;
+            }
+        }
         return 0;
+    }
+
+    private static void pruneFadingMarks(ModelKey key, long now) {
+        List<FadingMarks> list = FADING_PINCH_MARKS.get(key);
+        if (list == null) return;
+        list.removeIf(group -> group.factor(now) <= 0.005f);
+        if (list.isEmpty()) FADING_PINCH_MARKS.remove(key);
+    }
+
+    private static List<Decal> collectFadingMarks(ModelKey key, String material, long now) {
+        pruneFadingMarks(key, now);
+        List<FadingMarks> list = FADING_PINCH_MARKS.get(key);
+        if (list == null || list.isEmpty()) return List.of();
+        var out = new java.util.ArrayList<Decal>();
+        for (FadingMarks group : list) {
+            float f = group.factor(now);
+            if (f <= 0.005f) continue;
+            for (Decal d : group.marks()) {
+                if (!matches(material, d.material())) continue;
+                double op = d.opacity() * f;
+                if (op > 0.004) {
+                    out.add(new Decal(d.material(), d.style(), d.x(), d.y(), d.z(),
+                            d.rx(), d.ry(), d.rz(), d.rgb(), op, d.jagged(), d.seed(),
+                            d.normal(), null, null, 0, null, null, 0, 0));
+                }
+            }
+        }
+        return out;
+    }
+
+    /** Appends post-release hyperemia marks that hold briefly then fade out smoothly over time. */
+    public static synchronized void addFadingPinchMarks(UUID entity, String model, List<Decal> marks, long holdMs, long fadeMs) {
+        if (entity == null || model == null || marks == null || marks.isEmpty()) return;
+        ModelKey key = new ModelKey(entity, model);
+        long now = System.currentTimeMillis();
+        pruneFadingMarks(key, now);
+        List<FadingMarks> list = FADING_PINCH_MARKS.computeIfAbsent(key, ignored -> new java.util.ArrayList<>());
+        while (list.size() >= MAX_FADING_PINCH_GROUPS) list.remove(0);
+        list.add(new FadingMarks(List.copyOf(marks), now, Math.max(0L, holdMs), Math.max(100L, fadeMs)));
+        PREVIEW_SETS.keySet().removeIf(canvas -> canvas.model.equals(key));
     }
 
     /**
@@ -655,6 +732,7 @@ public final class SurfaceCanvasClient {
         FLAGS.clear();
         PREVIEWS.clear();
         PINCH_PREVIEWS.clear();
+        FADING_PINCH_MARKS.clear();
         PREVIEW_SETS.clear();
         CANVASES.clear();
         FACIAL.clear();

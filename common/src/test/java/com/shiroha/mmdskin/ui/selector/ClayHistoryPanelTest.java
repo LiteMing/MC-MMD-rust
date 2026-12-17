@@ -118,20 +118,22 @@ class ClayHistoryPanelTest {
             assertFalse(BodyPinchGesture.isSkinMaterial("スカート"));
             assertFalse(BodyPinchGesture.isSkinMaterial("髪"));
 
-            // Clean skin heat marks must activate canvas visibility and MASK flag bit 1
+            // Noise-free PINCH_BLUSH style (7): live blanching preview + persistent fading release marks
             var entityId = java.util.UUID.randomUUID();
-            var previewDecal = new com.shiroha.mmdskin.surface.Decal("顔", 2, 0, 15, 1, 0.2, 0.2, 0.2,
-                    0xfff5f0, 0.5, 0.04, 1, new float[]{0, 0, 1}, null, null, 0, null, null, 0, 0);
+            var previewDecal = new com.shiroha.mmdskin.surface.Decal("顔", com.shiroha.mmdskin.surface.Decal.PINCH_BLUSH,
+                    0, 15, 1, 0.2, 0.2, 0.2, 0xf26b76, 0.40, 1.0, 1, new float[]{0, 0, 1}, null, null, 0, null, null, 0, 0);
             com.shiroha.mmdskin.render.shader.SurfaceCanvasClient.setPinchPreview(entityId, "test_pinch_model", List.of(previewDecal));
             assertTrue(com.shiroha.mmdskin.render.shader.SurfaceCanvasClient.hasCanvas(entityId, "test_pinch_model"));
             assertEquals(4, com.shiroha.mmdskin.render.shader.SurfaceCanvasClient.flags(entityId, "test_pinch_model", "顔") & 4);
             com.shiroha.mmdskin.render.shader.SurfaceCanvasClient.setPinchPreview(entityId, "test_pinch_model", null);
 
-            com.shiroha.mmdskin.render.shader.SurfaceCanvasClient.receiveHeatSegment(
-                    entityId, "test_pinch_model", "顔", -0.1f, 15f, 1f, 0.1f, 15f, 1f, 0.25f, 0.72f, 6);
+            var releasedDecal = new com.shiroha.mmdskin.surface.Decal("顔", com.shiroha.mmdskin.surface.Decal.PINCH_BLUSH,
+                    0, 15, 1, 0.2, 0.2, 0.2, 0xf26b76, 0.40, 0.0, 1, new float[]{0, 0, 1}, null, null, 0, null, null, 0, 0);
+            com.shiroha.mmdskin.render.shader.SurfaceCanvasClient.addFadingPinchMarks(
+                    entityId, "test_pinch_model", List.of(releasedDecal), 2500L, 12500L);
             assertTrue(com.shiroha.mmdskin.render.shader.SurfaceCanvasClient.hasCanvas(entityId, "test_pinch_model"));
-            assertEquals(1, com.shiroha.mmdskin.render.shader.SurfaceCanvasClient.flags(entityId, "test_pinch_model", "顔") & 1);
-            assertTrue(com.shiroha.mmdskin.render.shader.SurfaceCanvasClient.state(entityId, "test_pinch_model", "顔").heatActive());
+            assertEquals(4, com.shiroha.mmdskin.render.shader.SurfaceCanvasClient.flags(entityId, "test_pinch_model", "顔") & 4);
+            assertEquals(1, com.shiroha.mmdskin.render.shader.SurfaceCanvasClient.decals(entityId, "test_pinch_model", "顔").all().size());
         } finally {
             BodyInteractionScreen.setTouchSphereRadiusForTest(originalTouch);
             BodyInteractionScreen.setClothGrabRadiusForTest(originalCloth);

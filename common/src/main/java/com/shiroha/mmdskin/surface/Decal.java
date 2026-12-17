@@ -27,14 +27,14 @@ public record Decal(String material, int style, double x, double y, double z,
                     double rx, double ry, double rz, int rgb, double opacity, double jagged, int seed,
                     float[] normal, float[] points, float[] pointNormals, double halfWidth,
                     String texture, float[] uv, double relief, double fillGaps) {
-    public static final int STRIP = 6, MAX_POINTS = 32;
+    public static final int STRIP = 6, PINCH_BLUSH = 7, MAX_POINTS = 32;
     /** Largest gap area a strip may ask to fill, and the value marking a derived fill. */
     public static final double MAX_FILL_GAPS = 4, GAP_FILL = -1;
     private static final float[] NONE = new float[0];
 
     public Decal {
         if (material == null || material.isBlank()) throw new IllegalArgumentException("decal material");
-        if (style < 1 || style > STRIP) throw new IllegalArgumentException("decal style " + style);
+        if (style < 1 || style > PINCH_BLUSH) throw new IllegalArgumentException("decal style " + style);
         normal = unit(normal);
         points = points == null ? NONE : points.clone();
         pointNormals = pointNormals == null ? NONE : pointNormals.clone();

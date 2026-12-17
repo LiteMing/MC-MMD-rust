@@ -41,10 +41,10 @@ final class BodyPinchGesture {
     private static final float TWIST_STEP_RAD = (float) Math.toRadians(7.5);
     private static final long HOVER_MOVE_MS = 35L;
     private static final long HOVER_IDLE_MS = 90L;
-    private static final float MARK_TRANSITION_MS = 200.0f;
-    private static final int HEAT_BRUSH_GAUSSIAN = 6;
-    private static final int HALO_RED_RGB = 0xe6525c;
-    private static final int BLANCH_PALE_RGB = 0xfff5f0;
+    private static final float MARK_TRANSITION_MS = 180.0f;
+    private static final long RELEASE_MARK_HOLD_MS = 2500L;
+    private static final long RELEASE_MARK_FADE_MS = 12500L;
+    private static final int BLUSH_RED_RGB = 0xf26b76;
 
     private static final Pattern SKIN_ALLOW = Pattern.compile(
             "(?i)(肌|身体|素体|顔|頬|耳|手|指|^体$|^首$|^脚$|skin|body|face|cheek|hand|finger|\\bear\\b)");
@@ -410,33 +410,24 @@ final class BodyPinchGesture {
         float ry = (float) activeRestPos.y;
         float rz = (float) activeRestPos.z;
         float offset = Math.max(lastMarkHalfGapModel, activePmxPerMeter * 0.0025f);
-        float outerR = Mth.clamp(activePmxPerMeter * 0.015f, 0.14f, 0.42f);
-        float innerR = outerR * 0.58f;
+        float tipR = Mth.clamp(activePmxPerMeter * 0.014f, 0.14f, 0.36f);
         float[] restN = new float[]{lastRestNormal.x, lastRestNormal.y, lastRestNormal.z};
 
-        List<Decal> decals = new ArrayList<>(5);
+        List<Decal> decals = new ArrayList<>(3);
         float ax = rx + lastRestAxis.x * offset, ay = ry + lastRestAxis.y * offset, az = rz + lastRestAxis.z * offset;
         float bx = rx - lastRestAxis.x * offset, by = ry - lastRestAxis.y * offset, bz = rz - lastRestAxis.z * offset;
-        float haloOpacity = Mth.clamp(liveMark * 0.46f, 0.0f, 0.50f);
-        float blanchOpacity = Mth.clamp(liveMark * 0.58f, 0.0f, 0.62f);
-
-        // 1. Outer red hyperemia halo around both fingertips (and centre band when twisting).
-        decals.add(new Decal(activeMaterial, 2, ax, ay, az, outerR, outerR, outerR, HALO_RED_RGB, haloOpacity, 0.06, 17,
+        // Style 7 (PINCH_BLUSH) with jaggedness=1.0: noise-free pale inner press seamlessly grading into soft pink outer halo.
+        float opacity = Mth.clamp(liveMark * 0.44f, 0.0f, 0.46f);
+        decals.add(new Decal(activeMaterial, Decal.PINCH_BLUSH, ax, ay, az, tipR, tipR, tipR, BLUSH_RED_RGB, opacity, 1.0, 17,
                 restN, null, null, 0, null, null, 0, 0));
-        decals.add(new Decal(activeMaterial, 2, bx, by, bz, outerR, outerR, outerR, HALO_RED_RGB, haloOpacity, 0.06, 31,
+        decals.add(new Decal(activeMaterial, Decal.PINCH_BLUSH, bx, by, bz, tipR, tipR, tipR, BLUSH_RED_RGB, opacity, 1.0, 31,
                 restN, null, null, 0, null, null, 0, 0));
-        if (effTwistRatio >= 0.12f) {
-            float twistHaloR = Mth.clamp(offset + outerR * 0.65f, outerR, 0.85f);
-            float twistOpacity = Mth.clamp(liveMark * effTwistRatio * 0.42f, 0.0f, 0.42f);
-            decals.add(new Decal(activeMaterial, 2, rx, ry, rz, twistHaloR, outerR * 0.95f, outerR,
-                    HALO_RED_RGB, twistOpacity, 0.08, 43, restN, null, null, 0, null, null, 0, 0));
+        if (effTwistRatio >= 0.10f) {
+            float twistSpanR = Mth.clamp(offset + tipR * 0.55f, tipR, 0.85f);
+            float twistOpacity = Mth.clamp(liveMark * effTwistRatio * 0.36f, 0.0f, 0.38f);
+            decals.add(new Decal(activeMaterial, Decal.PINCH_BLUSH, rx, ry, rz, twistSpanR, tipR * 0.9f, tipR,
+                    BLUSH_RED_RGB, twistOpacity, 0.85, 43, restN, null, null, 0, null, null, 0, 0));
         }
-        // 2. Inner pale blanching right under the pressed fingertips while left mouse is held.
-        decals.add(new Decal(activeMaterial, 2, ax, ay, az, innerR, innerR, innerR, BLANCH_PALE_RGB, blanchOpacity, 0.04, 53,
-                restN, null, null, 0, null, null, 0, 0));
-        decals.add(new Decal(activeMaterial, 2, bx, by, bz, innerR, innerR, innerR, BLANCH_PALE_RGB, blanchOpacity, 0.04, 67,
-                restN, null, null, 0, null, null, 0, 0));
-
         SurfaceCanvasClient.setPinchPreview(activeTargetId, activeModelName, decals);
     }
 
@@ -470,40 +461,38 @@ final class BodyPinchGesture {
         return true;
     }
 
-    /** On left-mouse release, immediately replace pale press blanching with rich centre-peaked Gaussian red marks. */
+    /** On left-mouse release, immediately flip pale blanching into centre-richest Gaussian red marks that fade smoothly. */
     private void commitReleaseHyperemiaMarks() {
         if (activeTargetId == null || activeModelName.isEmpty()) return;
         SurfaceCanvasClient.setPinchPreview(activeTargetId, activeModelName, null);
-        if (activeRestPos == null || !isSkinMaterial(activeMaterial) || peakMark < 0.06f) return;
+        if (activeRestPos == null || !isSkinMaterial(activeMaterial) || peakMark < 0.05f) return;
         sampleRestFrame();
 
         float rx = (float) activeRestPos.x;
         float ry = (float) activeRestPos.y;
         float rz = (float) activeRestPos.z;
         float offset = Math.max(lastMarkHalfGapModel, activePmxPerMeter * 0.0025f);
-        float tipRadius = Mth.clamp(activePmxPerMeter * 0.015f, 0.16f, 0.44f);
-        float tipStrength = Mth.clamp(peakMark * 0.96f, 0.16f, 0.94f);
+        float tipR = Mth.clamp(activePmxPerMeter * 0.015f, 0.15f, 0.38f);
+        float[] restN = new float[]{lastRestNormal.x, lastRestNormal.y, lastRestNormal.z};
 
         float ax = rx + lastRestAxis.x * offset, ay = ry + lastRestAxis.y * offset, az = rz + lastRestAxis.z * offset;
         float bx = rx - lastRestAxis.x * offset, by = ry - lastRestAxis.y * offset, bz = rz - lastRestAxis.z * offset;
-        // Two-tier Gaussian hyperemia: soft outer blush + concentrated centre core (richest at press centre).
-        float outerStrength = Mth.clamp(peakMark * 0.62f, 0.14f, 0.65f);
-        float coreStrength = Mth.clamp(peakMark * 0.98f, 0.24f, 0.98f);
-        SurfaceCanvasClient.receiveHeatSegment(activeTargetId, activeModelName, activeMaterial,
-                ax, ay, az, ax, ay, az, tipRadius * 1.25f, outerStrength, HEAT_BRUSH_GAUSSIAN);
-        SurfaceCanvasClient.receiveHeatSegment(activeTargetId, activeModelName, activeMaterial,
-                ax, ay, az, ax, ay, az, tipRadius * 0.62f, coreStrength, HEAT_BRUSH_GAUSSIAN);
-        SurfaceCanvasClient.receiveHeatSegment(activeTargetId, activeModelName, activeMaterial,
-                bx, by, bz, bx, by, bz, tipRadius * 1.25f, outerStrength, HEAT_BRUSH_GAUSSIAN);
-        SurfaceCanvasClient.receiveHeatSegment(activeTargetId, activeModelName, activeMaterial,
-                bx, by, bz, bx, by, bz, tipRadius * 0.62f, coreStrength, HEAT_BRUSH_GAUSSIAN);
-        // Twist mark along the sheared skin band between the two fingertips when twisted.
-        if (peakTwistRatio >= 0.12f) {
-            float twistRadius = tipRadius * 0.90f;
-            float twistStrength = Mth.clamp(peakTwistRatio * 0.88f, 0.18f, 0.88f);
-            SurfaceCanvasClient.receiveHeatSegment(activeTargetId, activeModelName, activeMaterial,
-                    ax, ay, az, bx, by, bz, twistRadius, twistStrength, HEAT_BRUSH_GAUSSIAN);
+
+        // Style 7 with jaggedness=0.0: pure noise-free Gaussian hyperemia, richest at the press centre, fading outward.
+        List<Decal> released = new ArrayList<>(3);
+        float tipOpacity = Mth.clamp(peakMark * 0.42f, 0.10f, 0.44f);
+        released.add(new Decal(activeMaterial, Decal.PINCH_BLUSH, ax, ay, az, tipR, tipR, tipR, BLUSH_RED_RGB, tipOpacity, 0.0, 17,
+                restN, null, null, 0, null, null, 0, 0));
+        released.add(new Decal(activeMaterial, Decal.PINCH_BLUSH, bx, by, bz, tipR, tipR, tipR, BLUSH_RED_RGB, tipOpacity, 0.0, 31,
+                restN, null, null, 0, null, null, 0, 0));
+        if (peakTwistRatio >= 0.10f) {
+            float twistSpanR = Mth.clamp(offset + tipR * 0.60f, tipR, 0.90f);
+            float twistOpacity = Mth.clamp(peakTwistRatio * 0.36f, 0.09f, 0.38f);
+            released.add(new Decal(activeMaterial, Decal.PINCH_BLUSH, rx, ry, rz, twistSpanR, tipR * 0.92f, tipR,
+                    BLUSH_RED_RGB, twistOpacity, 0.0, 43, restN, null, null, 0, null, null, 0, 0));
         }
+        SurfaceCanvasClient.addFadingPinchMarks(activeTargetId, activeModelName, released,
+                RELEASE_MARK_HOLD_MS, RELEASE_MARK_FADE_MS);
     }
 
     private void publishPinchEvent(String phase) {
