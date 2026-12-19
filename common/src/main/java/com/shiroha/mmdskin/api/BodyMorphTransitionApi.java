@@ -564,7 +564,7 @@ public final class BodyMorphTransitionApi {
                         || sleepTurning(target, arm.model)
                         || arm.fadeStart < 0 && !(arm.pose.held
                                 ? BodyInteractionApi.allowsServerHeldPose(arm.pose.actor, target.getUUID())
-                                : BodyInteractionApi.allowsServerContact(arm.pose.actor, target.getUUID()));
+                                : BodyInteractionApi.allowsServerManipulation(arm.pose.actor, target.getUUID()));
             });
         }
     }

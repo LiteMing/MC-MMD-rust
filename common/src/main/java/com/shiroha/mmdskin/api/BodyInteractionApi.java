@@ -17,6 +17,7 @@ import org.apache.logging.log4j.LogManager;
 public final class BodyInteractionApi {
     private static final Map<String, Consumer<Map<String,Object>>> listeners = new LinkedHashMap<>();
     private static final Map<String, BiPredicate<UUID, UUID>> serverGuards = new LinkedHashMap<>();
+    private static final Map<String, BiPredicate<UUID, UUID>> serverManipulationGuards = new LinkedHashMap<>();
     private static final Map<String, BiPredicate<UUID, UUID>> serverItemUseGuards = new LinkedHashMap<>();
     private static final Map<String, BiPredicate<UUID, UUID>> serverHeldPoseGuards = new LinkedHashMap<>();
     private static final Map<String, Predicate<UUID>> clientGuards = new LinkedHashMap<>();
@@ -276,6 +277,15 @@ public final class BodyInteractionApi {
 
     public static synchronized void unregisterServerContactGuard(String id) { serverGuards.remove(id); }
 
+    /** Overrides this owner's contact policy for pull and adjust samples only. */
+    public static synchronized void registerServerManipulationGuard(String id, BiPredicate<UUID, UUID> guard) {
+        serverManipulationGuards.put(Objects.requireNonNull(id), Objects.requireNonNull(guard));
+    }
+
+    public static synchronized void unregisterServerManipulationGuard(String id) {
+        serverManipulationGuards.remove(id);
+    }
+
     /**
      * Supplies this owner's policy for item-use transitions on the server thread.
      * Other owners' guards continue to apply. Owners without an item-use guard use their contact guard.
@@ -315,6 +325,14 @@ public final class BodyInteractionApi {
         List<BiPredicate<UUID, UUID>> guards;
         synchronized (BodyInteractionApi.class) { guards = List.copyOf(serverGuards.values()); }
         return allAllow(guards, guard -> guard.test(player, target));
+    }
+
+    static boolean allowsServerManipulation(UUID player, UUID target) {
+        return allowsServerAction(player, target, serverManipulationGuards);
+    }
+
+    private static boolean allowsSample(UUID player, UUID target, Sample sample) {
+        return sample.manipulating() ? allowsServerManipulation(player, target) : allowsServerContact(player, target);
     }
 
     static boolean allowsServerItemUse(UUID player, UUID target) {
@@ -383,11 +401,11 @@ public final class BodyInteractionApi {
         if ("begin".equals(sample.phase)) {
             if (previous != null && previous.target == target && previous.targetId.equals(targetId)
                     && sameContact(previous.sample, sample)) {
-                if (!allowsServerContact(id, targetId) || !previous.stillPermitted(id)) end(id);
+                if (!allowsSample(id, targetId, previous.sample) || !previous.stillPermitted(id)) end(id);
                 return;
             }
             if (!starts.computeIfAbsent(id, unused -> new BeginWindow()).take(tick)
-                    || !validManipulation(id, target, targetId, sample) || !allowsServerContact(id, targetId)) {
+                    || !validManipulation(id, target, targetId, sample) || !allowsSample(id, targetId, sample)) {
                 denyBegin(sample, sendDecision);
                 return;
             }
@@ -407,7 +425,7 @@ public final class BodyInteractionApi {
         } else {
             if (previous == null || previous.target != target || !previous.targetId.equals(targetId)
                     || !sameContact(previous.sample, sample)) return;
-            if (tick - previous.tick > 20 || !allowsServerContact(id, targetId) || !previous.stillPermitted(id)) {
+            if (tick - previous.tick > 20 || !allowsSample(id, targetId, previous.sample) || !previous.stillPermitted(id)) {
                 end(id);
                 return;
             }
@@ -506,7 +524,7 @@ public final class BodyInteractionApi {
     static void maintain(UUID id, int tick, boolean reachable) {
         var contact = active.get(id);
         if (contact == null) return;
-        if (!reachable || tick - contact.tick > 20 || !allowsServerContact(id, contact.targetId)
+        if (!reachable || tick - contact.tick > 20 || !allowsSample(id, contact.targetId, contact.sample)
                 || !contact.stillPermitted(id)) end(id);
         else {
             publish(contact.next(id, "update", contact.sample != contact.published));

@@ -146,6 +146,36 @@ class BodyInteractionApiTest {
         }
     }
 
+    @Test void manipulationGuardOverridesOnlyItsOwnersContactGuardAndRechecksOnTick() {
+        String id = "test:manipulation";
+        var phases = new java.util.ArrayList<String>();
+        BodyInteractionApi.register(id, event -> phases.add(event.get("gesture") + ":" + event.get("phase")));
+        BodyInteractionApi.registerServerContactGuard(id, (actor, target) -> false);
+        BodyInteractionApi.registerServerManipulationGuard(id, (actor, target) -> npc.equals(target));
+        try {
+            var stroke = new Sample(npc, "stroke", "begin", "Yuyuko", "Hat", "Head", "", 0, 0, hat, hat);
+            BodyInteractionApi.receiveReachable(player, null, npc, stroke, 1);
+            assertFalse(BodyInteractionApi.allowsServerItemUse(player, npc));
+            assertFalse(BodyInteractionApi.allowsServerHeldPose(player, npc));
+            BodyInteractionApi.receiveReachable(player, null, npc, pull("begin", hat, hat), 2);
+            BodyInteractionApi.maintain(player, 3, true);
+            BodyInteractionApi.registerServerContactGuard("test:other", (actor, target) -> false);
+            BodyInteractionApi.maintain(player, 4, true);
+            BodyInteractionApi.unregisterServerContactGuard("test:other");
+            var adjust = new Sample(npc, "adjust", "begin", "Yuyuko", "Hat", "Head", "Bow", 0, 1, null, null);
+            BodyInteractionApi.receiveReachable(player, null, npc, adjust, 5);
+            BodyInteractionApi.unregisterServerManipulationGuard(id);
+            BodyInteractionApi.maintain(player, 6, true);
+            assertEquals(java.util.List.of("pull:begin", "pull:update", "pull:end", "adjust:begin", "adjust:end"), phases);
+        } finally {
+            BodyInteractionApi.unregisterServerManipulationGuard(id);
+            BodyInteractionApi.unregisterServerContactGuard(id);
+            BodyInteractionApi.unregisterServerContactGuard("test:other");
+            BodyInteractionApi.unregister(id);
+            BodyInteractionApi.clear();
+        }
+    }
+
     @Test void clientGuardsCanDenyWhileAwaitingApprovalAndMustCheckTheNewTarget() {
         String id = "test:client-contact";
         var authorized = new java.util.HashSet<UUID>();

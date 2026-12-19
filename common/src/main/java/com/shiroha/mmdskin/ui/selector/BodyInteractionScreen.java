@@ -381,6 +381,7 @@ public final class BodyInteractionScreen extends CursorOnlyScreen implements Mod
 
     /** Client-thread identifier for the current contact attempt, or zero before the first gesture. */
     public long contactAttempt() { return attempt.id; }
+    public boolean isMorphManipulation() { return pulling || morph.active(); }
 
     static final class ContactAttempt {
         private static long sequence;
