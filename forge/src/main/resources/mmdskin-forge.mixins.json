@@ -12,6 +12,7 @@
   "client": [
     "ForgePlayerRendererMixin",
     "InventoryScreenMixin",
+    "GuiGraphicsMixin",
     "compat.IrisProgramResourceMixin",
     "compat.VivecraftVRArmHelperMixin",
     "CameraMixin",

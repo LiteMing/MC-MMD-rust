@@ -12,6 +12,7 @@
   "client": [
     "FabricPlayerRendererMixin",
     "InventoryScreenMixin",
+    "GuiGraphicsMixin",
     "MobReplacementLivingEntityRendererMixin",
     "compat.IrisProgramResourceMixin",
     "compat.VivecraftVRArmHelperMixin",

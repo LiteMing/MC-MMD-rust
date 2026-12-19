@@ -122,6 +122,56 @@ class EquipmentAttachmentsTest {
     }
 
     @Test
+    void inventoryUsesTheSuppliedStackAndLocalDefaultsWithAvatarOverrides() throws Exception {
+        Files.writeString(defaultsFile, """
+                {"minecraft:stick#first":{"asset":"shared"}}
+                """);
+        Files.writeString(defaultsFile.resolveSibling("defaults.local.json"), """
+                {"minecraft:stick#first":{"asset":"local"},
+                 "offhand/minecraft:stick#second":{"asset":"spare"}}
+                """);
+        Files.writeString(avatarDirectory.resolve("equipment.json"), """
+                {"mainhand/minecraft:stick#first":{"asset":"avatar"}}
+                """);
+        var stack = new ItemStack(Items.STICK);
+        var tag = stack.getOrCreateTag();
+        EquipmentIcons.selectAvatar(null);
+        EquipmentAttachments.refreshDefaults();
+        assertNull(EquipmentIcons.assetFor(ItemStack.EMPTY));
+        assertNull(EquipmentIcons.assetFor(stack));
+        tag.putString("rest_garment", "first");
+        assertEquals("local", EquipmentIcons.assetFor(stack));
+        tag.putString("rest_garment", "second");
+        assertEquals("spare", EquipmentIcons.assetFor(stack));
+        tag.putString("rest_garment", "first");
+        EquipmentIcons.selectAvatar("Avatar");
+        assertEquals("avatar", EquipmentIcons.assetFor(stack));
+        assertEquals("avatar", EquipmentAttachments.get("Avatar",
+                EquipmentAttachments.key(stack, EquipmentSlot.MAINHAND)).asset());
+        Files.delete(defaultsFile.resolveSibling("defaults.local.json"));
+        EquipmentAttachments.clearCache();
+        EquipmentIcons.selectAvatar(null);
+        assertEquals("shared", EquipmentIcons.assetFor(stack));
+    }
+
+    @Test
+    void equipmentWithoutModelOrWithBrokenOrOutdatedThumbnailFallsBack() throws Exception {
+        Path folder = Files.createDirectory(defaultsFile.getParent().resolve("example"));
+        Path pmx = folder.resolve("example.pmx");
+        Path icon = folder.resolve("example.pmx.icon.png");
+        Files.writeString(icon, "broken");
+        assertNull(EquipmentIcons.readIcon("example"));
+        Files.writeString(pmx, "PMX ");
+        assertNull(EquipmentIcons.readIcon("example"));
+        Files.delete(icon);
+        assertNull(EquipmentIcons.readIcon("example"));
+        var image = new java.awt.image.BufferedImage(16, 16, java.awt.image.BufferedImage.TYPE_INT_ARGB);
+        javax.imageio.ImageIO.write(image, "png", icon.toFile());
+        Files.setLastModifiedTime(icon, FileTime.fromMillis(0));
+        assertNull(EquipmentIcons.readIcon("example"));
+    }
+
+    @Test
     void picksUpDefaultsCreationEditingAndRemovalAfterTheCheckInterval() throws Exception {
         assertNull(EquipmentAttachments.get(null, "mainhand/example:fan"));
         Files.writeString(defaultsFile, """

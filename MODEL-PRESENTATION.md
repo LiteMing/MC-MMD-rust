@@ -61,6 +61,20 @@ Native Toon draws features over visible bangs on the same model after the transl
 
 Forge requests a shared stencil bit at the next client tick. Local transparency requests a second bit on demand. If unavailable, eyes and brows can still use the first bit. Both regular and multisampled Toon targets check for a usable stencil attachment. Both effects skip Fabric 1.20.1 (no shared bit allocator), active Iris/Oculus shader packs, targets with an active stencil test, first-person body draws, mirrored views, glowing models, shadow passes, picking and outlines.
 
+## Equipment inventory icons
+
+Bake a square PNG beside each equipment PMX with Python 3.9+, NumPy and Pillow.
+
+```sh
+python tools/bake_equipment_icon.py --size 64 --yaw 20 --pitch -10 path/to/coat.pmx
+```
+
+The result is `coat.pmx.icon.png`. Re-bake after editing the mesh, materials or textures, then run `/mmd reload`. The tool accepts multiple PMX paths and sizes 32, 64 or 128.
+
+GUI slots resolve the displayed ItemStack using the current avatar's main-hand binding, then try the off-hand binding if absent. Each lookup uses the avatar's `equipment.json` first, then `3d-skin/Equipment/defaults.json` with matching keys overridden by `defaults.local.json`. The same `#variant` suffix derived from the stack's `rest_garment` tag selects the model in hand and its icon.
+
+The GUI draws a cached PNG. The hand renderer loads the full model. The original item icon appears while loading and when the model or PNG is missing, the PNG predates the model, or decoding fails. PNGs must be square, at most 128 pixels per side and at most 128 KiB. The cache holds up to 256 entries with four pending reads at a time.
+
 ## Garment motion (PMX)
 
 Enable **Sleeve and Skirt Anti-Clipping** in the client physics settings (`garmentContactEnabled`, off by default). Saving the setting reloads models. This option requires physics and works independently of Lightweight Anti-Clipping.

@@ -22,12 +22,13 @@ import java.nio.file.attribute.BasicFileAttributes;
 import java.nio.file.attribute.FileTime;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.regex.Pattern;
 import net.minecraft.client.player.AbstractClientPlayer;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.nbt.CompoundTag;
-import net.minecraft.nbt.Tag;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.HumanoidArm;
+import net.minecraft.world.item.ItemStack;
 import org.apache.logging.log4j.LogManager;
 import org.joml.Matrix4f;
 import org.joml.Quaternionf;
@@ -40,11 +41,13 @@ public final class EquipmentAttachments {
     private static final Map<String, Map<String, Attachment>> CONFIGS = new HashMap<>();
     private static final Map<Long, Vector3f> PIVOT_CENTERS = new HashMap<>();
     private static final long DEFAULTS_CHECK_INTERVAL = 1_000_000_000L;
+    private static final Pattern VARIANT = Pattern.compile("[a-z0-9_]{1,64}");
     private static final float[] BONE_MATRIX = new float[16];
     private static final Vector3f ZERO = new Vector3f();
     private static final float RAD = (float) Math.PI / 180;
     private static Map<String, Attachment> defaults = Map.of();
     private static FileTime defaultsModified;
+    private static FileTime localModified;
     private static long defaultsCheckedAt = System.nanoTime() - DEFAULTS_CHECK_INTERVAL;
     private static Preview preview;
     private static Matrix4f previewTransform;
@@ -80,15 +83,20 @@ public final class EquipmentAttachments {
     private EquipmentAttachments() {}
 
     public static String key(AbstractClientPlayer player, EquipmentSlot slot) {
-        var stack = player.getItemBySlot(slot);
+        return key(player.getItemBySlot(slot), slot);
+    }
+
+    static String key(ItemStack stack, EquipmentSlot slot) {
         if (stack.isEmpty()) return "";
         String key = slot.getName() + "/" + BuiltInRegistries.ITEM.getKey(stack.getItem());
-        CompoundTag tag = stack.getTag();
-        if (tag != null && tag.contains("rest_garment", Tag.TAG_STRING)) {
-            String variant = tag.getString("rest_garment");
-            if (variant.matches("[a-z0-9_]{1,64}")) key += "#" + variant;
-        }
+        String variant = rawVariant(stack);
+        if (!variant.isEmpty() && VARIANT.matcher(variant).matches()) key += "#" + variant;
         return key;
+    }
+
+    static String rawVariant(ItemStack stack) {
+        CompoundTag tag = stack.getTag();
+        return tag == null ? "" : tag.getString("rest_garment");
     }
 
     public static Attachment get(String model, String key) {
@@ -111,25 +119,32 @@ public final class EquipmentAttachments {
         return binding != null ? binding : defaults.get(itemId);
     }
 
-    private static void refreshDefaults() {
+    static void refreshDefaults() {
         long now = System.nanoTime();
         if (now - defaultsCheckedAt < DEFAULTS_CHECK_INTERVAL) return;
         defaultsCheckedAt = now;
 
-        Path file = PathConstants.getEquipmentDir().toPath().resolve("defaults.json");
-        FileTime modified = null;
+        Path folder = PathConstants.getEquipmentDir().toPath();
+        Path file = folder.resolve("defaults.json");
+        Path local = folder.resolve("defaults.local.json");
+        FileTime modified = modifiedTime(file);
+        FileTime localTime = modifiedTime(local);
+        if (java.util.Objects.equals(modified, defaultsModified)
+                && java.util.Objects.equals(localTime, localModified)) return;
+        var merged = new HashMap<>(loadBindings(file));
+        merged.putAll(loadBindings(local));
+        defaults = merged;
+        defaultsModified = modified;
+        localModified = localTime;
+        EquipmentIcons.invalidateBindings();
+    }
+
+    private static FileTime modifiedTime(Path file) {
         try {
             var attributes = Files.readAttributes(file, BasicFileAttributes.class);
-            if (attributes.isRegularFile()) modified = attributes.lastModifiedTime();
+            return attributes.isRegularFile() ? attributes.lastModifiedTime() : null;
         } catch (IOException ignored) {
-            // The defaults file is optional and can disappear while being edited.
-        }
-        if (modified == null) {
-            defaultsModified = null;
-            defaults = Map.of();
-        } else if (!modified.equals(defaultsModified)) {
-            defaults = loadBindings(file);
-            defaultsModified = modified;
+            return null;
         }
     }
 
@@ -138,6 +153,8 @@ public final class EquipmentAttachments {
         PIVOT_CENTERS.clear();
         defaults = Map.of();
         defaultsModified = null;
+        localModified = null;
+        EquipmentIcons.clear();
         defaultsCheckedAt = System.nanoTime() - DEFAULTS_CHECK_INTERVAL;
     }
 
@@ -169,6 +186,7 @@ public final class EquipmentAttachments {
             }
             Files.move(pending, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
             CONFIGS.put(model, bindings);
+            EquipmentIcons.invalidateBindings();
         } finally {
             Files.deleteIfExists(pending);
         }

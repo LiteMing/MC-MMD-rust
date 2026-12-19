@@ -31,6 +31,7 @@ import com.shiroha.mmdskin.model.runtime.DefaultModelRuntimeAccessPort;
 import com.shiroha.mmdskin.model.runtime.ManagedModel;
 import com.shiroha.mmdskin.model.runtime.ModelRepository;
 import com.shiroha.mmdskin.player.render.EquipmentAttachments;
+import com.shiroha.mmdskin.player.render.EquipmentIcons;
 import com.shiroha.mmdskin.player.render.ItemRenderHelper;
 import com.shiroha.mmdskin.player.runtime.FirstPersonManager;
 import com.shiroha.mmdskin.api.MmdSkinApi;
@@ -91,6 +92,7 @@ public final class ClientRenderRuntime {
     }
 
     public static void clearToonShaders() {
+        EquipmentIcons.clear();
         GpuSkinningModelInstance.clearToonShader();
         OpenGlModelInstance.clearToonShader();
         SurfaceRain.clearShaders();
