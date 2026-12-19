@@ -217,7 +217,8 @@ public final class IrisEntityShaderPatch {
         // Iris supplies translated, preprocessed GLSL. Inspect the outputs surviving this pack profile.
         boolean packedOutput = source.contains("mmdPackedReflectance(specular_map.y)")
                 || source.contains("metalness = mmdMetalness(metalness)") || source.contains("mmdWetHighlight(highlightMult)");
-        boolean normalOutput = source.contains("mmdWetNormal(newNormal)") || source.contains("mmdWetNormal(mmdShadingNormal")
+        // Forward diffuse packs like BSL only pass mmdWetNormal(newNormal) to specular/reflections, not diffuse.
+        boolean normalOutput = source.contains("mmdWetNormal(mmdShadingNormal")
                 || source.contains("mmdWetNormalInSpace(");
         String deferredFlag = "const bool mmdDeferredPackedMaterial = " + hooks.packedDeferred() + ";\n"
                 + "const bool mmdPackReadsRmo = " + packedOutput + ";\n"
