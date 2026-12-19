@@ -113,6 +113,62 @@ class SurfaceCutoutGridShaderTest {
     }
 
     @Test
+    void unrelatedMaterialsCannotEvictARevisionOrInheritItsCutouts() {
+        SurfaceCutoutGrid.clear();
+        int program = ShaderCompiler.compileRenderProgram(VERTEX, SurfaceShaderSource.expand(FRAGMENT), "grid reuse");
+        assertNotEquals(0, program);
+        int original = glGetInteger(GL_ACTIVE_TEXTURE);
+        int sentinel = glGenTextures();
+        try {
+            glUseProgram(program);
+            var uniforms = new SurfaceCutoutUniforms(program, 12, 13);
+            int enabled = glGetUniformLocation(program, "mmdCutoutGridOn");
+            int count = glGetUniformLocation(program, "mmdCutoutCount");
+            var first = holes(3);
+            glActiveTexture(GL_TEXTURE12);
+            glBindTexture(GL_TEXTURE_2D, sentinel);
+            int texture = 0;
+            for (int pass = 0; pass < 3; pass++) {
+                uniforms.select(first, "m");
+                glActiveTexture(GL_TEXTURE4);
+                uniforms.bind("cloth");
+                assertEquals(GL_TEXTURE4, glGetInteger(GL_ACTIVE_TEXTURE));
+                assertTrue(uniforms.boundGrid());
+                glActiveTexture(GL_TEXTURE12);
+                int current = glGetInteger(GL_TEXTURE_BINDING_2D);
+                if (pass == 0) texture = current;
+                assertEquals(texture, current);
+                assertNotEquals(sentinel, texture);
+                for (int i = 0; i < 80; i++) uniforms.bind("unrelated" + i);
+                assertFalse(uniforms.boundGrid());
+                assertEquals(0, glGetUniformi(program, enabled));
+                assertEquals(0, glGetUniformi(program, count));
+                assertEquals(1, SurfaceCutoutGrid.cached());
+                uniforms.clear();
+                assertEquals(sentinel, glGetInteger(GL_TEXTURE_BINDING_2D));
+            }
+            uniforms.select(first, "another");
+            uniforms.bind("cloth");
+            assertFalse(uniforms.boundGrid());
+            uniforms.clear();
+            uniforms.select(List.copyOf(first), "m");
+            uniforms.bind("cloth");
+            assertEquals(2, SurfaceCutoutGrid.cached(), "an equal but distinct list is a new revision");
+            assertTrue(SurfaceCutoutGrid.cachedBytes() > 0);
+            uniforms.clear();
+            SurfaceCutoutGrid.clear();
+            assertFalse(glIsTexture(texture));
+            assertEquals(0, SurfaceCutoutGrid.cachedBytes());
+            assertEquals(GL_NO_ERROR, glGetError());
+        } finally {
+            glActiveTexture(original);
+            glDeleteTextures(sentinel);
+            glUseProgram(0);
+            glDeleteProgram(program);
+        }
+    }
+
+    @Test
     void gridMatchesTheUniformLoopAndDrawsPastTwentyFourHoles() {
         SurfaceCutoutGrid.clear();
         int program = ShaderCompiler.compileRenderProgram(VERTEX, SurfaceShaderSource.expand(FRAGMENT), "cutout grid test");

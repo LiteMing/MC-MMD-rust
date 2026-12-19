@@ -131,6 +131,37 @@ class SurfaceCutoutGridTest {
     }
 
     @Test
+    void slopedStrokesKeepBothEndsAndTheirFullDepthInsideTheGrid() {
+        for (float direction : new float[]{-1, 1}) {
+            var path = new SurfaceCutoutApi.PathCutout("m", "s", Set.of("cloth"),
+                    new float[]{0, 0, 0, 1, .3f * direction, .4f * direction},
+                    new float[]{0, .6f, .8f, 0, .6f, .8f}, .005f, .18f, .003f, 0);
+            var grid = SurfaceCutoutGrid.build(List.of(), List.of(path));
+            var segment = path.segment(0);
+            for (int i = 0; i <= 100; i++) {
+                float t = i / 100f;
+                for (float offset : new float[]{-.179f, 0, .179f}) {
+                    float depth = t * .5f * direction + offset;
+                    float y = .6f * depth + .8f * .007f;
+                    float z = .8f * depth - .6f * .007f;
+                    assertTrue(segment.distance(t, y, z) < segment.halfWidth() + segment.edgeWidth());
+                    assertEquals(0, grid.at(cell(grid, t, 0), cell(grid, y, 1), cell(grid, z, 2), 0));
+                }
+            }
+        }
+    }
+
+    @Test
+    void thinStrokesExpandOnlyAlongTheirNormal() {
+        var path = new SurfaceCutoutApi.PathCutout("m", "s", Set.of("cloth"),
+                new float[]{0, 0, 0, 1, 0, 0}, new float[]{0, 0, 1, 0, 0, 1}, .005f, .18f, .003f, 0);
+        var grid = SurfaceCutoutGrid.build(List.of(), List.of(path));
+        assertEquals(1, grid.ny());
+        assertTrue(grid.nz() >= 7);
+        assertEquals(0, grid.at(cell(grid, .5f, 0), 0, cell(grid, .179f, 2), 0));
+    }
+
+    @Test
     void pathSegmentsWinCrowdedCellsOverOlderRoundPatches() {
         var paths = new ArrayList<SurfaceCutoutApi.PathCutout>();
         for (int i = 0; i < 12; i++) {

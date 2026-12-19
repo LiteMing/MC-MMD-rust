@@ -2,7 +2,9 @@ package com.shiroha.mmdskin.render.shader;
 
 import com.shiroha.mmdskin.api.SurfaceCutoutApi;
 import java.util.Arrays;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.function.ObjIntConsumer;
 import org.lwjgl.system.MemoryStack;
 import net.minecraft.world.entity.Entity;
@@ -27,6 +29,7 @@ final class SurfaceCutoutUniforms {
     private int gridOn = -1, gridUnit = -1, tableUnit = -1;
     private List<SurfaceCutoutApi.Patch> patches = List.of();
     private List<SurfaceCutoutApi.PathCutout> paths = List.of();
+    private final Set<String> affected = new HashSet<>();
     private String model;
     private Entity entity;
     private final SurfaceErosionUniforms erosion;
@@ -90,15 +93,17 @@ final class SurfaceCutoutUniforms {
     boolean boundGrid() { return lastGrid; }
 
     void select(List<SurfaceCutoutApi.Patch> patches, String model) {
-        this.patches = patches;
-        this.paths = List.of();
-        this.model = model;
+        select(null, patches, model);
     }
 
     void select(Entity entity, List<SurfaceCutoutApi.Patch> patches, String model) {
         this.entity = entity;
-        select(patches, model);
-        this.paths = SurfaceCutoutApi.pathsForDraw(entity);
+        this.patches = patches;
+        this.model = model;
+        this.paths = entity == null ? List.of() : SurfaceCutoutApi.pathsForDraw(entity);
+        affected.clear();
+        for (var patch : patches) if (patch.model().equals(model)) affected.addAll(patch.materials());
+        for (var path : paths) if (path.model().equals(model)) affected.addAll(path.materials());
     }
 
     int erosionSamplerLocation() { return erosion.samplerLocation(); }
@@ -116,9 +121,20 @@ final class SurfaceCutoutUniforms {
         lastGrid = false;
         erosion.bind(entity, model, material);
         if (count < 0 && gridOn < 0) return;
+        if (!affected.contains(material)) {
+            setGrid(0);
+            setCount(0);
+            return;
+        }
         if (gridOn >= 0) {
-            if (!saved) saveBindings();
-            var grid = SurfaceCutoutGrid.bind(patches, paths, model, material, gridUnit, tableUnit);
+            int active = glGetInteger(GL_ACTIVE_TEXTURE);
+            SurfaceCutoutGrid.Grid grid;
+            try {
+                if (!saved) saveBindings();
+                grid = SurfaceCutoutGrid.bind(patches, paths, model, material, gridUnit, tableUnit);
+            } finally {
+                glActiveTexture(active);
+            }
             if (grid != null) {
                 glUniform3f(gridOrigin, grid.ox(), grid.oy(), grid.oz());
                 glUniform1f(gridInvCell, grid.invCell());
@@ -175,6 +191,7 @@ final class SurfaceCutoutUniforms {
         lastGrid = false;
         patches = List.of();
         paths = List.of();
+        affected.clear();
         model = null;
         if (saved) {
             int active = glGetInteger(GL_ACTIVE_TEXTURE);
@@ -188,12 +205,10 @@ final class SurfaceCutoutUniforms {
     }
 
     private void saveBindings() {
-        int active = glGetInteger(GL_ACTIVE_TEXTURE);
         glActiveTexture(GL_TEXTURE0 + gridUnit);
         savedGrid = glGetInteger(GL_TEXTURE_BINDING_2D);
         glActiveTexture(GL_TEXTURE0 + tableUnit);
         savedTable = glGetInteger(GL_TEXTURE_BINDING_2D);
-        glActiveTexture(active);
         saved = true;
     }
 
