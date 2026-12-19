@@ -186,10 +186,18 @@ public abstract class ToonShaderBase {
         surfaceCanvasSampler = GL46C.glGetUniformLocation(mainProgram, "mmdSurfaceCanvas");
         surfaceCanvasFlags = GL46C.glGetUniformLocation(mainProgram, "mmdSurfaceCanvasFlags");
         surfaceDecals = new SurfaceCanvasUniforms(mainProgram);
-        // Decal grid on 14 (16 for strip textures where the GPU has more than 16 fragment units).
-        surfaceDecals.setUnits(SurfaceDecalGrid.TOON_DATA_UNIT, GL46C.glGetInteger(GL46C.GL_MAX_TEXTURE_IMAGE_UNITS) > SurfaceDecalGrid.TOON_STRIP_UNIT
-                ? SurfaceDecalGrid.TOON_STRIP_UNIT : -1);
-        if (surfaceCanvasSampler >= 0) GL46C.glUniform1i(surfaceCanvasSampler, SurfaceCanvasBindings.TOON_TEXTURE_UNIT);
+        int textureUnits = GL46C.glGetInteger(GL46C.GL_MAX_TEXTURE_IMAGE_UNITS);
+        int previous = GL46C.glGetInteger(GL46C.GL_CURRENT_PROGRAM);
+        GL46C.glUseProgram(mainProgram);
+        try {
+            surfaceDecals.setUnits(SurfaceDecalGrid.TOON_DATA_UNIT,
+                    textureUnits > SurfaceDecalGrid.TOON_STRIP_UNIT ? SurfaceDecalGrid.TOON_STRIP_UNIT : -1);
+            // Even disabled sampler2D uniforms must not alias the sampler2DArray canvas.
+            GL46C.glUniform1i(surfaceCanvasSampler, SurfaceCanvasBindings.TOON_TEXTURE_UNIT);
+            pbrTextures.setUnits(7, 8, 9, 10);
+        } finally {
+            GL46C.glUseProgram(previous);
+        }
         mainCutouts = new SurfaceCutoutUniforms(mainProgram, SurfaceCutoutUniforms.GRID_UNIT, SurfaceCutoutUniforms.TABLE_UNIT);
         outlineCutouts = new SurfaceCutoutUniforms(outlineProgram, SurfaceCutoutUniforms.GRID_UNIT, SurfaceCutoutUniforms.TABLE_UNIT);
         outlineRainReferenceLocation = GL46C.glGetUniformLocation(outlineProgram, "HasRainReference");
@@ -241,7 +249,6 @@ public abstract class ToonShaderBase {
             GL46C.glUseProgram(mainProgram);
             GL46C.glUniform1i(sphereSamplerLocation, 3);
             GL46C.glUniform1i(toonSamplerLocation, 4);
-            pbrTextures.setUnits(7, 8, 9, 10);
             // Row Y of view-to-world is world up expressed in view space.
             var invView = RenderSystem.getInverseViewRotationMatrix();
             GL46C.glUniform3f(environmentUpLocation, invView.m01(), invView.m11(), invView.m21());
