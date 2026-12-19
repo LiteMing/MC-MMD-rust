@@ -9,7 +9,6 @@ import com.shiroha.mmdskin.render.scene.RenderScene;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.FloatBuffer;
-import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.AbstractClientPlayer;
 import net.minecraft.world.entity.EquipmentSlot;
 import org.joml.Quaternionf;
@@ -20,7 +19,7 @@ public final class EquipmentDisplayApi {
     private EquipmentDisplayApi() {}
 
     public static Display resolve(AbstractClientPlayer player, EquipmentSlot slot) {
-        String avatar = NearbyMmdEntities.resolveModelName(player, player == Minecraft.getInstance().player);
+        String avatar = NearbyMmdEntities.resolveModelName(player);
         var binding = EquipmentAttachments.get(avatar, EquipmentAttachments.key(player, slot));
         if (binding == null || binding.asset().isEmpty()) return null;
         var model = EquipmentAttachments.acquireAsset(binding);

@@ -50,6 +50,10 @@ public final class NearbyMmdEntities {
         return List.copyOf(targets);
     }
 
+    public static String resolveModelName(LivingEntity entity) {
+        return resolveModelName(entity, entity == Minecraft.getInstance().player);
+    }
+
     public static String resolveModelName(LivingEntity entity, boolean localPlayer) {
         if (entity instanceof Player player) {
             String modelName = PlayerModelSyncService.getPlayerModel(

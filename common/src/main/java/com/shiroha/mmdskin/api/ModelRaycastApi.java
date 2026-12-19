@@ -5,7 +5,6 @@ import com.shiroha.mmdskin.NativeFunc;
 import com.shiroha.mmdskin.entity.NearbyMmdEntities;
 import com.shiroha.mmdskin.player.render.PlayerBoneRenderFrame;
 import java.util.Optional;
-import net.minecraft.client.Minecraft;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.phys.Vec3;
 import org.joml.Matrix4d;
@@ -39,7 +38,7 @@ public final class ModelRaycastApi {
         if (!canRaycast(entity, sx, sy, sz, ex, ey, ez)) return Optional.empty();
         try {
             if (modelId == null) {
-                modelId = NearbyMmdEntities.resolveModelName(entity, entity == Minecraft.getInstance().player);
+                modelId = NearbyMmdEntities.resolveModelName(entity);
                 if (modelId == null) return Optional.empty();
             }
             var inverse = new Matrix4d();
