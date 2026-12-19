@@ -17,7 +17,6 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 class PmxSemanticSummaryExtractorTest {
-    private static final Path REAL_MODELS = Path.of("D:/.Minecraft/mchxx/.minecraft/versions/归家之梦ReSt/3d-skin/EntityPlayer").normalize();
     @TempDir Path temp;
 
     @Test void parsesSpecAccuratePmx20And21VertexAndMorphStreams() throws Exception {
@@ -70,16 +69,11 @@ class PmxSemanticSummaryExtractorTest {
     }
 
     @Test void parsesInstalledCommunityPmxFiles() throws Exception {
-        Assumptions.assumeTrue(Files.isDirectory(REAL_MODELS), "Installed community model pack is unavailable");
-        List<Path> expected = List.of(
-                REAL_MODELS.resolve("博麗霊夢 ver3.00 · 触摸与战损/model.pmx"),
-                REAL_MODELS.resolve("宝改-幽々子/宝改-幽々子.pmx"),
-                REAL_MODELS.resolve("Miku Rabbit Hole R18 v1.0 by ShiroSythr/Rabbit Hole Hatsune Miku Bunny v1.0.pmx"),
-                REAL_MODELS.resolve("Furina+R18[genshin+impact]/Furina R18 vr 1.10[Genshin Impact ].pmx"),
-                REAL_MODELS.resolve("(魔)博麗霊夢/(魔)博麗 霊夢Ver1.22.pmx"));
-        int parsed = 0;
-        for (Path model : expected) {
-            Assumptions.assumeTrue(Files.isRegularFile(model), "Expected installed model is missing: " + model);
+        String fixtures = System.getenv("MMDSKIN_TEST_PMX");
+        Assumptions.assumeTrue(fixtures != null && !fixtures.isBlank(), "Set MMDSKIN_TEST_PMX to a PMX path list");
+        for (String file : fixtures.split(java.util.regex.Pattern.quote(java.io.File.pathSeparator))) {
+            Path model = Path.of(file).toAbsolutePath();
+            assertTrue(Files.isRegularFile(model), "Expected installed model is missing: " + model);
             String json;
             try { json = PmxSemanticSummaryExtractor.extract(model, model.getParent().getFileName().toString()); }
             catch (Exception e) { throw new AssertionError("Failed community PMX: " + model, e); }
@@ -102,9 +96,7 @@ class PmxSemanticSummaryExtractorTest {
             JsonArray topBones = summary.getAsJsonArray("materials").get(0).getAsJsonObject().getAsJsonArray("topBones");
             assertTrue(topBones.size() > 0, model.toString());
             System.out.printf("PMX_SMOKE path=%s bytes=%d firstTopBones=%s%n", model, json.getBytes(StandardCharsets.UTF_8).length, topBones);
-            parsed++;
         }
-        assertEquals(expected.size(), parsed);
     }
 
     private static List<String> strings(JsonArray array) {

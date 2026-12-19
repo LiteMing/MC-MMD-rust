@@ -14,7 +14,7 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
 class PmxUnderlayAnalyzerTest {
-    private static final Path ENTITY_PLAYER_DIR = Path.of("D:/.Minecraft/mchxx/.minecraft/versions/归家之梦ReSt/3d-skin/EntityPlayer");
+    private static final String MODEL_ROOT = System.getenv("MMDSKIN_TEST_MODEL_ROOT");
 
     @Test void solidSkinBacksAnOuterCoat() {
         var mesh = cylinder(false, false, false);
@@ -43,7 +43,8 @@ class PmxUnderlayAnalyzerTest {
     }
 
     @Test void calibratesNamedMaterialsInInstalledCommunityModels() throws Exception {
-        Assumptions.assumeTrue(Files.isDirectory(ENTITY_PLAYER_DIR));
+        Assumptions.assumeTrue(MODEL_ROOT != null && !MODEL_ROOT.isBlank(),
+                "Set MMDSKIN_TEST_MODEL_ROOT to the calibration pack's EntityPlayer directory");
         assertModel("宝改-幽々子", "宝改-幽々子.pmx", Map.ofEntries(
                 Map.entry("帯1", true), Map.entry("帯2", true), Map.entry("帯フリル2", true),
                 Map.entry("スカート1", true), Map.entry("スカート2", true), Map.entry("スカート3", true),
@@ -54,17 +55,16 @@ class PmxUnderlayAnalyzerTest {
         for (String pmxName : List.of("宝改-新靈夢.pmx", "宝改ー靈夢.pmx")) {
             assertModel("宝改-靈夢", pmxName, Map.of("着物", false));
         }
-        for (var folders : List.of(List.of("博麗霊夢 ver3.00 · 触摸与战损", "博麗霊夢 ver3.00 -整合包版本"),
-                List.of("博麗霊夢r18·衣装迁移", "博麗霊夢r18-私模"))) {
-            String folder = Files.isDirectory(ENTITY_PLAYER_DIR.resolve(folders.get(0))) ? folders.get(0) : folders.get(1);
-            Path pmx = firstPmx(folder);
-            var materials = summary(pmx).getAsJsonArray("materials");
-            for (String name : List.of("外褂", "红外裙", "白内裙", "头饰")) assertMaterial(materials, name, true, pmx);
-        }
+        String folder = Files.isDirectory(Path.of(MODEL_ROOT, "博麗霊夢 ver3.00 · 触摸与战损"))
+                ? "博麗霊夢 ver3.00 · 触摸与战损" : "博麗霊夢 ver3.00 -整合包版本";
+        var garments = Map.of("外褂", true, "红外裙", true, "白内裙", true, "头饰", true);
+        assertModel(folder, "model.pmx", garments);
+        String variant = System.getenv("MMDSKIN_TEST_REIMU_VARIANT");
+        if (variant != null && !variant.isBlank()) assertModel(variant, "model.pmx", garments);
     }
 
     private static void assertModel(String folder, String file, Map<String, Boolean> expected) throws Exception {
-        Path pmx = ENTITY_PLAYER_DIR.resolve(folder).resolve(file);
+        Path pmx = Path.of(MODEL_ROOT, folder).resolve(file);
         if (!Files.isRegularFile(pmx)) pmx = firstPmx(folder);
         var materials = summary(pmx).getAsJsonArray("materials");
         for (var entry : expected.entrySet()) assertMaterial(materials, entry.getKey(), entry.getValue(), pmx);
@@ -91,7 +91,7 @@ class PmxUnderlayAnalyzerTest {
     }
 
     private static Path firstPmx(String folder) throws Exception {
-        try (var files = Files.walk(ENTITY_PLAYER_DIR.resolve(folder))) {
+        try (var files = Files.walk(Path.of(MODEL_ROOT, folder))) {
             return files.filter(path -> Files.isRegularFile(path) && path.toString().toLowerCase().endsWith(".pmx")).findFirst()
                     .orElseThrow(() -> new AssertionError("No PMX file under " + folder));
         }
