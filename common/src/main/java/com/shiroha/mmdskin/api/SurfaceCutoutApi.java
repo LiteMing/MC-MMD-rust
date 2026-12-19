@@ -331,36 +331,8 @@ public final class SurfaceCutoutApi {
     public static boolean putPathMaterials(Entity entity, String model, String key, String[] materials,
                                            float[] points, float[] normals, float halfWidth, float halfThickness,
                                            float edgeWidth, int edgeRgb) {
-        if (entity == null || !entity.level().isClientSide() || entity.isRemoved()
-                || !validName(model) || !validName(key) || materials == null || materials.length == 0 || materials.length > 64
-                || points == null || points.length < 6 || points.length > PATH_POINT_LIMIT * 3 || points.length % 3 != 0
-                || normals == null || normals.length != points.length
-                || !(halfWidth > 0 && halfWidth <= 0.5f) || !Float.isFinite(halfWidth)
-                || !(halfThickness > 0 && halfThickness <= 8) || !Float.isFinite(halfThickness)
-                || !(edgeWidth >= 0 && edgeWidth <= 0.5f) || !Float.isFinite(edgeWidth)
-                || (edgeRgb & 0xff000000) != 0) return false;
-        var names = new LinkedHashSet<String>();
-        for (String material : materials) {
-            if (!validName(material)) return false;
-            names.add(material);
-        }
-        float[] normalizedNormals = normals.clone();
-        float totalLength = 0;
-        for (int i = 0; i < points.length; i += 3) {
-            float nx = normalizedNormals[i], ny = normalizedNormals[i + 1], nz = normalizedNormals[i + 2];
-            float normalLength = (float) Math.sqrt(nx * nx + ny * ny + nz * nz);
-            if (!Float.isFinite(points[i]) || !Float.isFinite(points[i + 1]) || !Float.isFinite(points[i + 2])
-                    || !Float.isFinite(normalLength) || normalLength < 1e-4f) return false;
-            normalizedNormals[i] = nx / normalLength;
-            normalizedNormals[i + 1] = ny / normalLength;
-            normalizedNormals[i + 2] = nz / normalLength;
-            if (i >= 3) {
-                float dx = points[i] - points[i - 3], dy = points[i + 1] - points[i - 2], dz = points[i + 2] - points[i - 1];
-                totalLength += (float) Math.sqrt(dx * dx + dy * dy + dz * dz);
-            }
-        }
-        if (!(totalLength >= 0.05f) || !Float.isFinite(totalLength)) return false;
-        var path = new PathCutout(model, key, names, points, normalizedNormals, halfWidth, halfThickness, edgeWidth, edgeRgb);
+        var path = validatedPath(entity, model, key, materials, points, normals, halfWidth, halfThickness, edgeWidth, edgeRgb);
+        if (path == null) return false;
         synchronized (PATHS) {
             var next = new ArrayList<>(PATHS.getOrDefault(entity, List.of()));
             next.removeIf(existing -> existing.model().equals(model) && existing.key().equals(key));
@@ -371,8 +343,65 @@ public final class SurfaceCutoutApi {
         return true;
     }
 
+    private static PathCutout validatedPath(Entity entity, String model, String key, String[] materials,
+                                           float[] points, float[] normals, float halfWidth, float halfThickness,
+                                           float edgeWidth, int edgeRgb) {
+        if (entity == null || !entity.level().isClientSide() || entity.isRemoved()
+                || !validName(model) || !validName(key) || materials == null || materials.length == 0 || materials.length > 64
+                || points == null || points.length < 6 || points.length > PATH_POINT_LIMIT * 3 || points.length % 3 != 0
+                || normals == null || normals.length != points.length
+                || !(halfWidth > 0 && halfWidth <= 0.5f) || !Float.isFinite(halfWidth)
+                || !(halfThickness > 0 && halfThickness <= 8) || !Float.isFinite(halfThickness)
+                || !(edgeWidth >= 0 && edgeWidth <= 0.5f) || !Float.isFinite(edgeWidth)
+                || (edgeRgb & 0xff000000) != 0) return null;
+        var names = new LinkedHashSet<String>();
+        for (String material : materials) {
+            if (!validName(material)) return null;
+            names.add(material);
+        }
+        float[] normalizedNormals = normals.clone();
+        float totalLength = 0;
+        for (int i = 0; i < points.length; i += 3) {
+            float nx = normalizedNormals[i], ny = normalizedNormals[i + 1], nz = normalizedNormals[i + 2];
+            float normalLength = (float) Math.sqrt(nx * nx + ny * ny + nz * nz);
+            if (!Float.isFinite(points[i]) || !Float.isFinite(points[i + 1]) || !Float.isFinite(points[i + 2])
+                    || !Float.isFinite(normalLength) || normalLength < 1e-4f) return null;
+            normalizedNormals[i] = nx / normalLength;
+            normalizedNormals[i + 1] = ny / normalLength;
+            normalizedNormals[i + 2] = nz / normalLength;
+            if (i >= 3) {
+                float dx = points[i] - points[i - 3], dy = points[i + 1] - points[i - 2], dz = points[i + 2] - points[i - 1];
+                totalLength += (float) Math.sqrt(dx * dx + dy * dy + dz * dz);
+            }
+        }
+        if (!(totalLength >= 0.05f) || !Float.isFinite(totalLength)) return null;
+        return new PathCutout(model, key, names, points, normalizedNormals, halfWidth, halfThickness, edgeWidth, edgeRgb);
+    }
+
+    private record Preview(java.lang.ref.WeakReference<Entity> owner, List<PathCutout> base, List<PathCutout> combined, long expires) {}
+    private static volatile Preview preview;
+
+    /** Local reversible cut. Never enters persistence, island jobs or the fragment emission queue. */
+    public static boolean previewPath(Entity entity, String model, String[] materials, float[] points, float[] normals,
+                                      float width, float thickness, float edge, int rgb) {
+        var path = validatedPath(entity, model, "preview", materials, points, normals, width, thickness, edge, rgb);
+        if (path == null) return false;
+        var base = paths(entity);
+        if (base.size() >= PATH_LIMIT) return false;
+        var combined = new ArrayList<>(base);
+        combined.add(path);
+        preview = new Preview(new java.lang.ref.WeakReference<>(entity), base, List.copyOf(combined), entity.level().getGameTime() + 100);
+        return true;
+    }
+
+    public static void clearPreviewPath(Entity entity) {
+        var live = preview;
+        if (live != null && live.owner.get() == entity) preview = null;
+    }
+
     public static void clearModel(Entity entity, String model) {
         if (entity == null) return;
+        clearPreviewPath(entity);
         SurfaceCutoutIslands.clear(entity);
         synchronized (PATCHES) {
             var next = PATCHES.getOrDefault(entity, List.of()).stream().filter(p -> !p.model().equals(model)).toList();
@@ -417,7 +446,14 @@ public final class SurfaceCutoutApi {
     }
 
     /** Line cuts for rendering. The returned immutable list remains stable until a path is replaced or cleared. */
-    public static List<PathCutout> pathsForDraw(Entity entity) { return paths(entity); }
+    public static List<PathCutout> pathsForDraw(Entity entity) {
+        var base = paths(entity);
+        var live = preview;
+        if (entity == null || live == null || live.owner.get() != entity) return base;
+        if (!entity.isRemoved() && live.base == base && entity.level().getGameTime() < live.expires) return live.combined;
+        clearPreviewPath(entity);
+        return base;
+    }
 
     /** What every pass draws: the entity's patches plus those cutting away cloth they severed (declared cloths). */
     public static List<Patch> forDraw(Entity entity) {
@@ -428,7 +464,7 @@ public final class SurfaceCutoutApi {
     public static boolean hasCutouts(Entity entity, String model) {
         if (entity == null || model == null) return false;
         for (var patch : forDraw(entity)) if (patch.model().equals(model)) return true;
-        for (var path : paths(entity)) if (path.model().equals(model)) return true;
+        for (var path : pathsForDraw(entity)) if (path.model().equals(model)) return true;
         return false;
     }
 

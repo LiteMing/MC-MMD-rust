@@ -33,6 +33,25 @@ class SurfaceCutoutTest {
     }
 
     @Test
+    void livePathIsOwnerScopedReversibleAndExpiresWithoutChangingPersistentPaths() {
+        var owner = entity(true);
+        var other = entity(true);
+        String[] materials = {"cloth"};
+        float[] points = {0, 0, 0, 1, 0, 0};
+        float[] normals = {0, 0, 1, 0, 0, 1};
+        assertTrue(SurfaceCutoutApi.previewPath(owner, "m", materials, points, normals, .01f, .1f, 0, 0));
+        assertTrue(SurfaceCutoutApi.paths(owner).isEmpty());
+        SurfaceCutoutApi.clearPreviewPath(other);
+        assertTrue(SurfaceCutoutApi.hasCutouts(owner, "m"));
+        assertTrue(SurfaceCutoutApi.pathsForDraw(other).isEmpty());
+        when(owner.level().getGameTime()).thenReturn(100L);
+        assertTrue(SurfaceCutoutApi.pathsForDraw(owner).isEmpty());
+        assertTrue(SurfaceCutoutApi.previewPath(owner, "m", materials, points, normals, .01f, .1f, 0, 0));
+        SurfaceCutoutApi.clearPreviewPath(owner);
+        assertFalse(SurfaceCutoutApi.hasCutouts(owner, "m"));
+    }
+
+    @Test
     void matchesExactMaterialsAndReplacesTheSameModelAndKey() {
         var entity = entity(true);
         assertTrue(put(entity, "a", "tear", 0.5f));
