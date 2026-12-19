@@ -183,6 +183,8 @@ void main() {
 
     albedo *= 1.0 - rain.albedoDarken;
     float bodyHalfLambert = dot(normal, lightDir) * 0.5 + 0.5;
+    if (mmdPbrMaps.x != 0 && effectiveFaceWeight < 1.0)
+        bodyHalfLambert = dot(detailNormal, lightDir) * 0.5 + 0.5;
     vec3 faceKey = normalize(faceLightDir);
     float faceHalfLambert = dot(shadingNormal, faceKey) * 0.5 + 0.5;
 
@@ -219,7 +221,11 @@ void main() {
         // An authored additive sphere map supplies a reflection accent.
         finalColor = max(finalColor, additiveSphere * lightFactor);
     } else if (mmdPbrMaps.x != 0) {
-        finalColor *= 1.0 + 0.22 * (dot(detailNormal, lightDir) - dot(normal, lightDir));
+        float litMask = smoothstep(-0.05, 0.25, dot(normal, lightDir));
+        float relief = (dot(detailNormal, lightDir) - dot(normal, lightDir)) * litMask;
+        float bodyLight = clamp(1.0 + 0.50 * relief, 0.70, 1.16);
+        float faceLight = 1.0 + 0.22 * (dot(detailNormal, lightDir) - dot(normal, lightDir));
+        finalColor *= mix(bodyLight, faceLight, effectiveFaceWeight);
     }
     float specAngle = saturate(dot(detailNormal, halfDir));
     float specular = pow(specAngle, max(SpecularPower, 1.0));

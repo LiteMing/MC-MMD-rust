@@ -32,6 +32,7 @@ in vec4 mmdRainData;
 in vec2 mmdMaterialUv;
 vec3 mmdRmo = vec3(0.65, 0.0, 1.0);
 vec3 mmdDetailOffset = vec3(0.0);
+float mmdDetailRelief = 0.0;
 vec3 mmdDetailNormal, mmdPbrLight, mmdEnvironmentUp;
 
 vec3 mmdTint = vec3(1.0);
@@ -125,6 +126,12 @@ void mmdEvaluateSurface(vec3 packLight, vec3 packUp) {
 
     float bodyHalfLambert = dot(normal, sceneLightDir) * 0.5 + 0.5;
     vec3 horizontalBodyNormal = normal - packUp * dot(normal, packUp);
+    if (mmdPbrMaps.x != 0 && mmdFaceWeight < 1.0) {
+        float litMask = smoothstep(-0.05, 0.25, dot(normal, sceneLightDir));
+        mmdDetailRelief = dot(mmdDetailOffset, sceneLightDir) * litMask;
+        bodyHalfLambert = dot(mmdDetailNormal, sceneLightDir) * 0.5 + 0.5;
+        horizontalBodyNormal = mmdDetailNormal - packUp * dot(mmdDetailNormal, packUp);
+    }
     float bodyHorizStrength = length(horizontalLight) * length(horizontalBodyNormal);
     float bodyFacing = dot(horizontalLight, horizontalBodyNormal) / max(bodyHorizStrength, 0.001);
     float bodyLambert = mix(bodyHalfLambert, bodyFacing * 0.5 + 0.5,
@@ -324,8 +331,11 @@ vec4 mmdApplyMaterial(vec4 color) {
         vec3 viewDir = normalize(-mmdViewPosition);
         vec3 albedo = color.rgb * mmdDiffuse;
         base = mmdShadeMappedSurface(base, albedo, mmdDetailNormal, viewDir, mmdPbrLight, mmdEnvironmentUp, mmdRmo);
-    } else if (mmdPbrMaps.y == 0 && !mmdPackReadsNormal && mmdPbrMaps.x != 0) {
-        base *= 1.0 + 0.22 * dot(mmdDetailOffset, mmdPbrLight);
+    } else if (mmdPbrMaps.y == 0 && mmdPbrMaps.x != 0
+            && (!mmdPackReadsNormal || (mmdToonEnabled && !mmdDeferredPackedMaterial))) {
+        float bodyLight = clamp(1.0 + 0.50 * mmdDetailRelief, 0.70, 1.16);
+        float faceLight = mmdPackReadsNormal ? 1.0 : 1.0 + 0.22 * dot(mmdDetailOffset, mmdPbrLight);
+        base *= mix(bodyLight, faceLight, mmdFaceWeight);
     }
     if (mmdToonEnabled && mmdStyleMapMode == 2)
         base += mmdHairHighlight(color.rgb * mmdDiffuse, mmdDetailNormal, normalize(-mmdViewPosition),
