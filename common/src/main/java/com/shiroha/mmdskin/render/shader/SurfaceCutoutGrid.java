@@ -3,7 +3,6 @@ package com.shiroha.mmdskin.render.shader;
 import com.shiroha.mmdskin.api.SurfaceCutoutApi;
 import java.nio.FloatBuffer;
 import java.nio.IntBuffer;
-import java.nio.ShortBuffer;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Iterator;
@@ -15,22 +14,14 @@ import org.lwjgl.BufferUtils;
 import static org.lwjgl.opengl.GL33C.*;
 
 /**
- * Rest-space index grid of the cutouts on one material. Each cell names up to {@link #SLOTS} patches whose
- * edge band can reach it, so a fragment evaluates at most eight analytic holes whatever the patch count.
- * Eight, not four: a heavy burn stacks a dozen overlapping holes, server fills and island patches on one cell, and
- * the slots keep those that reach deepest anywhere in the cell. With four, a patch that alone covers another corner
- * of the cell was dropped and that cloth was drawn although every CPU check (island cleanup, fragments) had it cut.
- * Patch indices are 16-bit and the cell count has a fixed budget, so memory does not grow with the hole count.
- * The grid is a plain 2D RGBA16 (normalized) texture, column x + y * nx, rows 2z (slots 0-3) and 2z + 1 (slots
- * 4-7), so it is read through a {@code sampler2D}: shader-pack programs leave unassigned samplers on unit 0, where
- * a different sampler type would be invalid.
+ * Rest-space grid for one material. Each RGBA32F cell holds a tail offset, count and two inline
+ * indices. Crowded cells keep their highest-priority rows first, followed by all overlapping rows.
+ * Both index and patch textures use sampler2D for compatibility with shader packs.
  */
 public final class SurfaceCutoutGrid {
     static final int SLOTS = 8, NONE = 0xffff, MAX_DIM = 64, MAX_CELLS = 65536, CACHE = 256;
     static final long MAX_TEXTURE_BYTES = 64L * 1024 * 1024;
-    /** Texel rows per z slice: four slots per RGBA16 texel. */
-    static final int ROWS_PER_CELL = SLOTS / 4;
-    /** Rows of the cutout table; also bounded by GL_MAX_TEXTURE_SIZE. */
+    static final int WIDTH = 1024;
     /** Keep every legal path segment alongside the full patch budget. A path is one cut, not a patch per segment. */
     static final int MAX_ROWS = SurfaceCutoutApi.LIMIT
             + SurfaceCutoutApi.PATH_LIMIT * (SurfaceCutoutApi.PATH_POINT_LIMIT - 1);
@@ -45,19 +36,74 @@ public final class SurfaceCutoutGrid {
     /** A table row is either an existing ellipsoid patch or one segment of a persistent path cut. */
     record Row(SurfaceCutoutApi.Patch patch, SurfaceCutoutApi.CutSegment segment) {}
 
-    /** CPU result: cell indices (x fastest, then y, then z), a three-texel table row per cutout primitive. */
-    record Build(float[] origin, float cell, int nx, int ny, int nz, short[] ids, float[] table, int count,
+    record Build(float[] origin, float cell, int nx, int ny, int nz, float[] ids, float[] table, int count,
                  List<Row> rows) {
         int at(int x, int y, int z, int slot) {
-            return Short.toUnsignedInt(ids[(((z * ny) + y) * nx + x) * SLOTS + slot]);
+            int offset = 4 * ((z * ny + y) * nx + x);
+            if (slot >= ids[offset + 1]) return NONE;
+            if (ids[offset] < 0) return slot;
+            return (int) ids[slot < 2 ? offset + 2 + slot : (int) ids[offset] + slot - 2];
         }
+        int height() { return (ids.length + WIDTH * 4 - 1) / (WIDTH * 4); }
     }
 
-    /** {@code rows} lists cutout primitives in table order, so callers can attach per-row guide data. */
     record Grid(int texture, int table, float ox, float oy, float oz, float invCell, int nx, int ny, int nz,
-                List<Row> rows) {
-        long textureBytes() {
-            return (long) nx * ny * nz * SLOTS * Short.BYTES + (long) rows.size() * ROW * Float.BYTES;
+                List<Row> rows, long textureBytes) {}
+
+    private static final class Cells {
+        final int[] ids, counts;
+        final float[] scores;
+        final int[][] extra;
+        int tails;
+
+        Cells(int n) {
+            ids = new int[n*SLOTS];
+            scores = new float[ids.length];
+            counts = new int[n];
+            extra = new int[n][];
+            Arrays.fill(scores,Float.MAX_VALUE);
+        }
+
+        void insert(int cell, int row, float score) {
+            int count = counts[cell];
+            if (count < 0) return;
+            int base = cell*SLOTS, slot = SLOTS;
+            while (slot > 0 && score < scores[base+slot-1]) slot--;
+            int spill = slot == SLOTS ? row : ids[base+SLOTS-1];
+            if (slot < SLOTS) {
+                for (int i = SLOTS-1; i > slot; i--) {
+                    ids[base+i] = ids[base+i-1];
+                    scores[base+i] = scores[base+i-1];
+                }
+                ids[base+slot] = row;
+                scores[base+slot] = score;
+            }
+            if (count >= SLOTS) {
+                // Pathological overlap: use an exact linear scan for this cell instead of growing without bound.
+                if (tails >= 2_000_000) {
+                    counts[cell] = -1;
+                    return;
+                }
+                int offset = count-SLOTS;
+                if (offset == 0) extra[cell] = new int[4];
+                if (offset == extra[cell].length) extra[cell] = Arrays.copyOf(extra[cell],offset*2);
+                extra[cell][offset] = spill;
+            }
+            if (count >= 2) tails++;
+            counts[cell]++;
+        }
+
+        float[] pack(int rows) {
+            int cursor = 4*counts.length;
+            float[] data = new float[cursor+tails];
+            for (int c = 0; c < counts.length; c++) {
+                int p = c*4;
+                data[p] = counts[c] < 0 ? -1 : cursor;
+                data[p+1] = counts[c] < 0 ? rows : counts[c];
+                for (int i = 0; i < counts[c]; i++)
+                    data[i < 2 ? p+2+i : cursor++] = i < SLOTS ? ids[c*SLOTS+i] : extra[c][i-SLOTS];
+            }
+            return data;
         }
     }
 
@@ -139,10 +185,7 @@ public final class SurfaceCutoutGrid {
             cell *= 1.05f;
             nx = dim(ex, cell); ny = dim(ey, cell); nz = dim(ez, cell);
         }
-        short[] ids = new short[nx * ny * nz * SLOTS];
-        float[] scores = new float[ids.length];
-        Arrays.fill(ids, (short) NONE);
-        Arrays.fill(scores, Float.MAX_VALUE);
+        var cells = new Cells(nx * ny * nz);
         float base = (float) SurfaceCutoutApi.timeBase();
         float[] table = new float[active.size() * ROW];
         for (int i = 0; i < active.size(); i++) {
@@ -161,7 +204,7 @@ public final class SurfaceCutoutGrid {
                     if (d2 >= limitD) continue;
                     if (p.thickness() > 0 && p.planeDistance(lo[0] + (x + .5f) * cell, lo[1] + (y + .5f) * cell,
                             lo[2] + (z + .5f) * cell) > p.thickness() + cell * .8661f) continue;
-                    insert(ids, scores, ((z * ny + y) * nx + x) * SLOTS, i, d2 - p.strength());
+                    cells.insert((z * ny + y) * nx + x, i, d2 - p.strength());
                 }
                 writePatch(table, i, p, base);
             } else {
@@ -185,12 +228,12 @@ public final class SurfaceCutoutGrid {
                     // Strokes outrank round patches in crowded cells. Rank by projected distance because a cell
                     // center may lie outside a thin surface slab while fragments inside the cell still cross it.
                     float score = -1024f + (Float.isFinite(distance) ? distance : 32f);
-                    insert(ids, scores, ((z * ny + y) * nx + x) * SLOTS, i, score);
+                    cells.insert((z * ny + y) * nx + x, i, score);
                 }
                 writeSegment(table, i, s);
             }
         }
-        return new Build(lo, cell, nx, ny, nz, ids, table, active.size(), List.copyOf(active));
+        return new Build(lo, cell, nx, ny, nz, cells.pack(active.size()), table, active.size(), List.copyOf(active));
     }
 
     private static void writePatch(float[] table, int row, SurfaceCutoutApi.Patch p, float base) {
@@ -233,8 +276,7 @@ public final class SurfaceCutoutGrid {
                 maxRows = Math.min(MAX_ROWS, maxWidth);
             }
             var build = build(matching, matchingPaths, maxRows);
-            // The grid is nx * ny texels wide; a GPU below that width keeps the uniform loop.
-            if (build == null || build.nx() * build.ny() > maxWidth) return null;
+            if (build == null || WIDTH > maxWidth || build.height() > maxWidth) return null;
             var grid = upload(build, gridUnit, tableUnit);
             if (entry != null) delete(entry.grid);
             GRIDS.put(key, new Entry(grid, base));
@@ -280,10 +322,9 @@ public final class SurfaceCutoutGrid {
             textures[0] = glGenTextures();
             glBindTexture(GL_TEXTURE_2D, textures[0]);
             nearest(GL_TEXTURE_2D);
-            short[] texels = texels(build);
-            ShortBuffer ids = BufferUtils.createShortBuffer(texels.length).put(texels).flip();
-            glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16, build.nx * build.ny, build.nz * ROWS_PER_CELL, 0, GL_RGBA,
-                    GL_UNSIGNED_SHORT, ids);
+            FloatBuffer ids = BufferUtils.createFloatBuffer(WIDTH * build.height() * 4);
+            ids.put(build.ids).clear();
+            glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA32F, WIDTH, build.height(), 0, GL_RGBA, GL_FLOAT, ids);
             glActiveTexture(GL_TEXTURE0 + tableUnit);
             textures[1] = glGenTextures();
             glBindTexture(GL_TEXTURE_2D, textures[1]);
@@ -292,19 +333,8 @@ public final class SurfaceCutoutGrid {
             glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA32F, ROW / 4, build.count, 0, GL_RGBA, GL_FLOAT, rows);
         });
         return new Grid(textures[0], textures[1], build.origin[0], build.origin[1], build.origin[2], 1f / build.cell,
-                build.nx, build.ny, build.nz, build.rows);
-    }
-
-    /**
-     * The cell slots in texture order: row {@code z * ROWS_PER_CELL + k}, column {@code x + y * nx}, holding slots
-     * {@code 4k .. 4k + 3} of that cell.
-     */
-    static short[] texels(Build build) {
-        int width = build.nx * build.ny;
-        short[] out = new short[build.ids.length];
-        for (int z = 0; z < build.nz; z++) for (int k = 0; k < ROWS_PER_CELL; k++) for (int c = 0; c < width; c++)
-            System.arraycopy(build.ids, ((z * width) + c) * SLOTS + k * 4, out, (((z * ROWS_PER_CELL + k) * width) + c) * 4, 4);
-        return out;
+                build.nx, build.ny, build.nz, build.rows,
+                (long) WIDTH * build.height() * 4 * Float.BYTES + (long) build.table.length * Float.BYTES);
     }
 
     private static void withUnpackDefaults(Runnable upload) {
@@ -356,17 +386,4 @@ public final class SurfaceCutoutGrid {
     private static int clamp(int v, int n) { return Math.max(0, Math.min(n - 1, v)); }
 
     private static float closest(float c, float lo, float cell) { return Math.max(lo, Math.min(lo + cell, c)); }
-
-    /** Keep the {@link #SLOTS} lowest scores, most deeply inside first. */
-    private static void insert(short[] ids, float[] scores, int base, int patch, float score) {
-        int slot = SLOTS;
-        while (slot > 0 && score < scores[base + slot - 1]) slot--;
-        if (slot >= SLOTS) return;
-        for (int s = SLOTS - 1; s > slot; s--) {
-            ids[base + s] = ids[base + s - 1];
-            scores[base + s] = scores[base + s - 1];
-        }
-        ids[base + slot] = (short) patch;
-        scores[base + slot] = score;
-    }
 }

@@ -25,12 +25,10 @@ const float DECAL_VISIBLE = 0.05;
 /* MMD_SURFACE_CUTOUT */
 
 int mmdGridGroup(vec3 rest) {
-    uvec4 ids, more;
-    if (!mmdCutoutGridCell(rest, ids, more)) return 0;
+    ivec4 cell = mmdCutoutGridCell(rest);
     int hole = 0;
-    for (int s = 0; s < 8; s++) {
-        uint id = mmdCutoutGridSlot(ids, more, s);
-        if (id == 65535u) break;
+    for (int s = 0; s < cell.y; s++) {
+        uint id = mmdCutoutGridSlot(cell, s);
         vec4 center;
         if (mmdCutoutTableDistance(rest, id, center) >= center.w) continue;
         int group = texelFetch(patchGroupTable, ivec2(0, int(id)), 0).r;

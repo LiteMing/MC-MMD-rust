@@ -70,23 +70,18 @@ class SurfaceCutoutGridTest {
     }
 
     @Test
-    void texelsPutSlotsFourToSevenOnTheRowAboveEachSlice() {
+    void crowdedCellRetainsEveryOverlappingPatch() {
         var patches = new ArrayList<Patch>();
-        for (int i = 0; i < 10; i++) patches.add(patch("p" + i, i * .005f, 0, 0, .5f, .1f + i * .05f));
-        patches.add(patch("far", 3, 2, 1, .2f, .5f));
-        var build = SurfaceCutoutGrid.build(patches);
-        short[] texels = SurfaceCutoutGrid.texels(build);
-        assertEquals(build.ids().length, texels.length);
-        int width = build.nx() * build.ny();
-        for (int z = 0; z < build.nz(); z++) for (int y = 0; y < build.ny(); y++) for (int x = 0; x < build.nx(); x++)
-            for (int s = 0; s < SurfaceCutoutGrid.SLOTS; s++) {
-                int row = z * SurfaceCutoutGrid.ROWS_PER_CELL + s / 4, column = x + y * build.nx();
-                assertEquals(build.at(x, y, z, s), Short.toUnsignedInt(texels[(row * width + column) * 4 + s % 4]));
-            }
+        for (int i = 0; i < 300; i++) patches.add(patch("p" + i, 0, 0, 0, .04f, .5f));
+        var grid = SurfaceCutoutGrid.build(patches);
+        var rows = new java.util.BitSet();
+        for (int i = 0; i < 300; i++)
+            rows.set(grid.at(cell(grid, 0, 0), cell(grid, 0, 1), cell(grid, 0, 2), i));
+        assertEquals(300, rows.cardinality());
     }
 
     @Test
-    void hundredsOfHolesUseSixteenBitRowsWithinTheCellBudget() {
+    void hundredsOfHolesUseAtlasRowsWithinTheCellBudget() {
         var patches = new ArrayList<Patch>();
         for (int i = 0; i < 600; i++) patches.add(patch("p" + i, (i % 30) * .4f - 6, (i / 30) * .5f, (i % 7) * .3f, .2f, .5f));
         var build = SurfaceCutoutGrid.build(patches);
