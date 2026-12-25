@@ -6,6 +6,7 @@ import com.shiroha.mmdskin.stage.client.StageActorPlacement;
 
 import com.shiroha.mmdskin.model.runtime.ManagedModel;
 import com.shiroha.mmdskin.compat.BarrelRollCompat;
+import com.shiroha.mmdskin.compat.GlidePoseCompat;
 import com.shiroha.mmdskin.model.runtime.ModelRenderProperties;
 import com.shiroha.mmdskin.player.animation.AnimationStateManager;
 import com.shiroha.mmdskin.player.runtime.FirstPersonManager;
@@ -34,7 +35,7 @@ public final class PlayerRenderHelper {
     }
 
     static MutableRenderPose calculateMutableRenderPose(AbstractClientPlayer player, ManagedModel modelData,
-                                                        float tickDelta, boolean allowFlightLean) {
+                                                        float tickDelta, boolean thirdPerson) {
         MutableRenderPose params = new MutableRenderPose();
         if (modelData.entityState().playStageAnim && StageActorPlacement.origin(player) != null) {
             params.bodyYaw = StageOrigin.YAW;
@@ -49,7 +50,8 @@ public final class PlayerRenderHelper {
 
         var flightLean = modelData.entityState().flightLean;
         boolean swimmingPose = AnimationStateManager.isSwimmingPose(player);
-        boolean leanAllowed = allowFlightLean && player.isAlive() && !modelData.entityState().playStageAnim
+        boolean thirdPersonFlight = thirdPerson && !modelData.entityState().playStageAnim;
+        boolean leanAllowed = thirdPersonFlight && player.isAlive()
                 && !player.isPassenger() && !player.isSleeping() && !swimmingPose && !player.isVisuallyCrawling();
         if (!leanAllowed || player.isFallFlying()) flightLean.reset();
 
@@ -61,6 +63,12 @@ public final class PlayerRenderHelper {
             float duration = player.getFallFlyingTicks() + tickDelta;
             float blend = Mth.clamp(duration * duration / 100f, 0f, 1f);
             float pitch = player.isAutoSpinAttack() ? 0f : blend * (90f + Mth.lerp(tickDelta, player.xRotO, player.getXRot()));
+            params.bodyPitch = pitch + renderProperties.flyingPitch();
+            params.translation.set(renderProperties.flyingTranslation());
+            if (thirdPersonFlight) {
+                params.glideRotation = GlidePoseCompat.rotation(player, params.bodyYaw, renderProperties.flyingPitch());
+                if (params.glideRotation != null) return params;
+            }
             float bank = BarrelRollCompat.roll(player, tickDelta);
             if (!Float.isFinite(bank)) {
                 var look = player.getViewVector(tickDelta);
@@ -71,10 +79,8 @@ public final class PlayerRenderHelper {
             } else {
                 params.bodyYaw = Mth.rotLerp(tickDelta, player.yRotO, player.getYRot());
             }
-            params.bodyPitch = pitch + renderProperties.flyingPitch();
             params.glideRotation = new Quaternionf().rotationX(params.bodyPitch * Mth.DEG_TO_RAD)
                     .rotateY(bank * Mth.DEG_TO_RAD);
-            params.translation.set(renderProperties.flyingTranslation());
         } else if (player.isSleeping()) {
             SleepRenderPlacement.apply(player, modelData, modelData.animationLibrary().animation("sleep"),
                     tickDelta, renderProperties.modelScale(), params);
