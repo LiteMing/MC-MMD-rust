@@ -3,6 +3,7 @@ package com.shiroha.mmdskin.ui.selector;
 import com.mojang.math.Axis;
 import com.shiroha.mmdskin.NativeFunc;
 import com.shiroha.mmdskin.api.BodyPullGuides.Guide;
+import com.shiroha.mmdskin.player.sync.MorphEditClient;
 import com.shiroha.mmdskin.api.BodyPullGuides.PartMask;
 import com.shiroha.mmdskin.api.BodyPullGuides.PoseGuide;
 import com.shiroha.mmdskin.api.BodyPullGuides.Reply;
@@ -94,22 +95,10 @@ final class ClientPullGuides {
         return !inputs.isEmpty() && inputs.stream().noneMatch(target.deniedAlt::contains);
     }
 
-    List<String> morphInputs(long handle, int index) {
+    private List<String> morphInputs(long handle, int index) {
         var target = targets.get(handle);
         if (target == null) return List.of();
-        return target.morphInputs.computeIfAbsent(index, id -> resolveMorphInputs(handle, id));
-    }
-
-    private static List<String> resolveMorphInputs(long handle, int index) {
-        var nativeFunc = NativeFunc.GetInst();
-        int[] dependencies = nativeFunc.GetMorphInputDependencies(handle, index);
-        if (dependencies == null) return List.of();
-        var result = new ArrayList<String>(dependencies.length);
-        for (int dependency : dependencies) {
-            String morph = nativeFunc.GetMorphName(handle, dependency);
-            if (morph != null && !morph.isBlank() && morph.length() <= 128) result.add(morph);
-        }
-        return List.copyOf(result);
+        return target.morphInputs.computeIfAbsent(index, id -> MorphEditClient.inputs(handle, id));
     }
 
     void updatePolicies(Map<Long, ModelEntityTarget> nearby) {

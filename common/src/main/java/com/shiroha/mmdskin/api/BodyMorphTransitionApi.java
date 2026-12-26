@@ -241,7 +241,7 @@ public final class BodyMorphTransitionApi {
                 && level.getServer().isSameThread() && ModelStateApi.isValidId(model);
     }
 
-    private static boolean validMorphName(String name) {
+    static boolean validMorphName(String name) {
         return name != null && !name.isBlank() && name.length() <= 128
                 && name.chars().noneMatch(Character::isISOControl);
     }
@@ -256,22 +256,55 @@ public final class BodyMorphTransitionApi {
         complete(player, target, gesture, sample, tick, rules, rule -> true);
     }
 
-    static void complete(UUID player, LivingEntity target, UUID gesture, Sample sample, int tick, List<Rule> rules,
+    /** Compare against committed values, never the current blink, expression or drag preview. */
+    static boolean applyManual(UUID actor, LivingEntity target, UUID gesture, MorphEdit.Request request,
+                               int tick, List<Rule> rules) {
+        String model = request.model();
+        if (!canAccess(target, model) || !target.getUUID().equals(request.target()) || !request.valid()
+                || !model.equals(effectiveModel(target)) || sleepTurning(target, model)
+                || rules != BodyMorphProfiles.rules(model)) return false;
+        var current = weights(target, model);
+        var denied = BodyManipulationApi.deniedAlt(actor, request.target(), model);
+        var reserved = new java.util.HashSet<String>();
+        for (Rule rule : rules) {
+            if (!rule.inputMorph().isEmpty()) reserved.add(rule.inputMorph());
+            if (rule.change() != null) reserved.add(rule.change().morph());
+        }
+        var next = new LinkedHashMap<>(current);
+        for (var change : request.changes()) {
+            if (current.getOrDefault(change.name(), 0f) != change.before() || denied.contains(change.name())
+                    || change.inputs().stream().anyMatch(denied::contains)) return false;
+            // A reset or a group must not bypass a part, pose, threshold or item requirement.
+            if (reserved.contains(change.name()) || change.inputs().stream().anyMatch(reserved::contains)) {
+                return request.changes().size() == 1 && complete(actor, target, gesture, request.sample("release"),
+                        tick, rules, rule -> true);
+            }
+            if (change.weight() == 0) next.remove(change.name());
+            else next.put(change.name(), change.weight());
+        }
+        if (next.size() > MorphEdit.MAX_KEYS && next.size() > current.size()) return false;
+        synchronized (MORPHS) { storeWeights(target, model, next); }
+        publish(target, model);
+        return true;
+    }
+
+    static boolean complete(UUID player, LivingEntity target, UUID gesture, Sample sample, int tick, List<Rule> rules,
                          Predicate<Rule> admitted) {
         String model = sample.model();
         if (rules != BodyMorphProfiles.rules(model) || !model.equals(effectiveModel(target)) || sleepTurning(target, model)
-                || !BodyManipulationApi.allowsPreview(player, target.getUUID(), sample)) return;
+                || !BodyManipulationApi.allowsPreview(player, target.getUUID(), sample)) return false;
         Rule rule = BodyMorphProfiles.matchingRule(sample, rules, weights(target, model), getHiddenMaterials(target, model),
                 candidate -> hasRequiredPose(player, target, model, tick, candidate),
                 candidate -> admitted.test(candidate) && BodyManipulationApi.allowsRule(player, target.getUUID(), model, candidate)
                         && (candidate.pose() == null || canUseArm(player, target, candidate)),
                 false);
-        if (rule == null) return;
+        if (rule == null) return false;
         if (rule.pose() != null) {
             if (BodyInteractionApi.allowsServerHeldPose(player, target.getUUID())) {
                 updateArm(player, target, gesture, sample, tick, rule, true);
-            }
+            } else return false;
         } else commitMorph(player, target, gesture, model, sample.gesture(), sample.material(), sample.bone(), tick, rule, ItemStack.EMPTY);
+        return true;
     }
 
     static BodyInteractionApi.PullFeedback pullFeedback(UUID player, LivingEntity target, Sample sample,
@@ -633,7 +666,7 @@ public final class BodyMorphTransitionApi {
 
     private static void publish(LivingEntity entity, String model) { transport.accept(entity, snapshot(entity, model)); }
 
-    private static Snapshot snapshot(LivingEntity entity, String model) {
+    static Snapshot snapshot(LivingEntity entity, String model) {
         int tick = entity.level() instanceof ServerLevel level ? level.getServer().getTickCount() : 0;
         var arms = ARMS.getOrDefault(entity, Map.of()).values().stream().map(ArmSlot::displayed)
                 .filter(arm -> arm.model.equals(model))

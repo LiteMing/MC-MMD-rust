@@ -10,6 +10,7 @@ import com.shiroha.mmdskin.model.runtime.cache.ModelCache;
 import com.shiroha.mmdskin.model.runtime.loading.ModelLoadCoordinator;
 import com.shiroha.mmdskin.player.render.EquipmentAttachments;
 import com.shiroha.mmdskin.player.render.ModelClay;
+import com.shiroha.mmdskin.player.sync.MorphEditClient;
 import com.shiroha.mmdskin.render.backend.BaseModelInstance;
 
 import java.util.ArrayList;
@@ -255,15 +256,7 @@ public final class ModelRepository implements ModelRepositoryPort, ModelDiagnost
             if (!config.clayStrokes.isEmpty()) {
                 ModelClay.apply(modelInstance.getModelHandle(), config.clayStrokes);
             }
-            if (!config.morphWeights.isEmpty()) {
-                long handle = modelInstance.getModelHandle();
-                var catalog = com.shiroha.mmdskin.expression.ModelMorphCatalog.getOrCreate(handle);
-                for (var morph : catalog.entries()) {
-                    Float weight = config.morphWeights.get(morph.originalName());
-                    if (weight != null) com.shiroha.mmdskin.NativeFunc.GetInst()
-                            .SetModelMorphOverride(handle, morph.index(), weight);
-                }
-            }
+            MorphEditClient.attach(modelInstance.getModelHandle(), requestKey);
         }
         return managedModel;
     }

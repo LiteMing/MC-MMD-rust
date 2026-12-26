@@ -25,7 +25,15 @@ public final class BodyInteractionApi {
     private static final Map<UUID, BeginWindow> starts = new HashMap<>();
     private static final Map<UUID, EligibilityWatch> watches = new HashMap<>();
     private static ToDoubleFunction<Player> reachProvider = player -> player.isCreative() ? 6.0 : 3.0;
+    private static java.util.function.BooleanSupplier clientOnly = () -> false;
     private BodyInteractionApi() {}
+
+    /** Client hook for integrations that otherwise wait for an interaction server to open the screen. */
+    public static boolean isClientOnly() { return clientOnly.getAsBoolean(); }
+
+    public static void bindClientOnly(java.util.function.BooleanSupplier check) {
+        clientOnly = Objects.requireNonNull(check);
+    }
 
     private record EligibilityWatch(long attempt, LivingEntity target, Consumer<BodyContactWatch.Decision> send) {
         void reply(boolean allowed) {
@@ -368,6 +376,32 @@ public final class BodyInteractionApi {
     public static List<Map<String,Object>> contacts(String npcUuid) {
         return active.entrySet().stream().filter(e -> e.getValue().sample.npc.toString().equals(npcUuid))
                 .map(e -> e.getValue().describe(e.getKey(), e.getValue().sample.phase, false)).toList();
+    }
+
+    /** One release message for both editors. Only actual surface hits emit contact observations. */
+    static boolean applyMorphEdit(ServerPlayer player, LivingEntity target, MorphEdit.Request request) {
+        UUID actor = player.getUUID();
+        int tick = player.serverLevel().getServer().getTickCount();
+        if (active.containsKey(actor)) return false;
+        if (request.surface() == null) {
+            return starts.computeIfAbsent(actor, unused -> new BeginWindow()).take(tick)
+                    && allowsServerManipulation(actor, target.getUUID())
+                    && BodyMorphTransitionApi.applyManual(actor, target, UUID.randomUUID(), request, tick,
+                            BodyMorphProfiles.rules(request.model()));
+        }
+
+        var begin = request.sample("begin");
+        receiveReachable(actor, target, target.getUUID(), begin, tick);
+        var contact = active.get(actor);
+        if (contact == null || contact.sample != begin) return false;
+        // A begin listener can revoke access, change the binding, or move the target.
+        try {
+            if (!canReach(player, target) || !allowsSample(actor, target.getUUID(), begin)
+                    || active.get(actor) != contact || !contact.stillPermitted(actor)) return false;
+            return BodyMorphTransitionApi.applyManual(actor, target, contact.gestureId, request, tick, contact.rules);
+        } finally {
+            if (active.get(actor) == contact) end(actor);
+        }
     }
 
     public static void receive(ServerPlayer player, Sample sample) {

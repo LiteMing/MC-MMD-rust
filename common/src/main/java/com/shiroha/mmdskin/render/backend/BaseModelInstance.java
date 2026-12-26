@@ -11,6 +11,7 @@ import com.shiroha.mmdskin.render.pipeline.ModelMorphPreview;
 import com.shiroha.mmdskin.render.pipeline.BodyMorphTransitionClient;
 import com.shiroha.mmdskin.render.terrain.PosePhysicsRecovery;
 import com.shiroha.mmdskin.player.sync.PlayerModelSyncService;
+import com.shiroha.mmdskin.player.sync.MorphEditClient;
 import com.shiroha.mmdskin.api.BodyMorphTransitionApi;
 import com.shiroha.mmdskin.NativeFunc;
 import com.shiroha.mmdskin.render.pipeline.RenderPerformanceProfiler;
@@ -479,6 +480,7 @@ public abstract class BaseModelInstance implements ModelInstance {
     }
 
     private void syncModelMorphPreview(LivingEntity entity, boolean world, boolean stagePlaying) {
+        MorphEditClient.target(model); // Reconcile local overrides when the server or model binding changes.
         ModelMorphPreview.Frame preview = ModelMorphPreview.frame(entity);
         String modelId = playerPmxModelId == null || playerPmxModelId.isBlank() ? getModelName() : playerPmxModelId;
         var snapshot = bodyMorphSnapshot(entity, modelId);
@@ -717,6 +719,7 @@ public abstract class BaseModelInstance implements ModelInstance {
         if (firstPersonIndices > 0) GL46C.glDeleteBuffers(firstPersonIndices);
         firstPersonIndices = -1;
         if (model != 0) {
+            MorphEditClient.detach(model);
             com.shiroha.mmdskin.expression.ModelMorphCatalog.invalidate(model);
             com.shiroha.mmdskin.semantics.ModelSemanticsRuntime.unbindHandle(model);
             com.shiroha.mmdskin.render.shader.ToonRenderHelper.invalidateHeadRotationCache(model);

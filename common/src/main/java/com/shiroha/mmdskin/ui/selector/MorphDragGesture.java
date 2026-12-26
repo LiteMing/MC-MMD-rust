@@ -2,8 +2,9 @@ package com.shiroha.mmdskin.ui.selector;
 
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.shiroha.mmdskin.NativeFunc;
-import com.shiroha.mmdskin.config.ModelConfigManager;
-import com.shiroha.mmdskin.render.bootstrap.ClientRenderRuntime;
+import com.shiroha.mmdskin.api.MorphEdit;
+import com.shiroha.mmdskin.player.sync.MorphEditClient;
+import com.shiroha.mmdskin.player.sync.MorphEditClient.Target;
 import com.shiroha.mmdskin.render.shader.ModelPartPicker;
 import com.shiroha.mmdskin.render.shader.MorphCenterOverlay;
 import com.shiroha.mmdskin.render.shader.MorphCenterOverlay.Marker;
@@ -11,7 +12,7 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.function.BiConsumer;
+import java.util.Map;
 import java.util.function.BiPredicate;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
@@ -43,25 +44,23 @@ public final class MorphDragGesture {
     private double startX, startY, x, y;
     private MorphWeightWheel wheel;
     private long handle;
-    private String modelName;
+    private Target target;
+    private MorphEdit.Surface hitPart;
     private Candidate selected;
     private boolean previewStarted;
-    private float value, previousOverride;
+    private float value;
     private Component feedback;
-    private BiConsumer<String, Float> onCommit;
 
     public MorphDragGesture(Screen owner) { this.owner = owner; }
     public boolean active() { return active; }
 
-    public void press(long model, String configName, double x, double y, BiConsumer<String, Float> onCommit) {
+    public void press(long model, double x, double y) {
         cancel();
         ModelPartPicker.cancel(owner);
         active = pending = true;
-        this.onCommit = onCommit;
         startX = this.x = x;
         startY = this.y = y;
         wheel = MorphWeightWheel.at(x, y, owner.width, owner.height);
-        modelName = configName;
         ModelPartPicker.requestMorph(owner, model, x, y, this::picked);
     }
 
@@ -72,14 +71,17 @@ public final class MorphDragGesture {
         if (hit != null && hit.surface() != null) {
             var surface = hit.surface();
             handle = surface.model();
-            if (owner instanceof BodyInteractionScreen body) {
-                modelName = body.morphSurface(hit);
-            } else if (modelName == null) {
-                modelName = ClientRenderRuntime.get().modelDiagnostics().loadedModels().stream()
-                        .filter(m -> m.modelInstance().getModelHandle() == handle)
-                        .map(m -> m.modelName()).findFirst().orElse(null);
+            target = MorphEditClient.target(handle);
+            if (target == null) { cancel(); return; }
+            if (target.mode() == MorphEditClient.Mode.READ_ONLY || MorphEditClient.busy(target)) {
+                feedback = Component.translatable(LANG + (target.mode() == MorphEditClient.Mode.READ_ONLY ? "unsupported" : "pending"));
+                return;
             }
-            if (modelName != null) candidates = candidates(hit);
+            if (owner instanceof BodyInteractionScreen body) {
+                hitPart = body.morphSurface(hit);
+                if (hitPart == null) { cancel(); return; }
+            }
+            candidates = candidates(hit);
         }
         if (candidates.isEmpty() && !(owner instanceof BodyInteractionScreen)) {
             feedback = Component.translatable(LANG + "drag_empty");
@@ -91,6 +93,7 @@ public final class MorphDragGesture {
         var surface = hit.surface();
         var barycentric = surface.barycentric();
         var nativeFunc = NativeFunc.GetInst();
+        var weights = MorphEditClient.weights(MorphEditClient.target(surface.model()));
         float[] rows = nativeFunc.GetTriangleMorphDragCandidates(surface.model(), hit.firstIndex(),
                 hit.material(), barycentric.x, barycentric.y, barycentric.z);
         var result = new ArrayList<Candidate>();
@@ -99,11 +102,13 @@ public final class MorphDragGesture {
                 int index = (int) rows[i];
                 String name = nativeFunc.GetMorphName(surface.model(), index);
                 if (name != null && !name.isBlank() && name.length() <= 128) {
-                    result.add(new Candidate(index, name, rows[i + 1], rows[i + 5]));
+                    result.add(new Candidate(index, name, weights.getOrDefault(name, 0f), rows[i + 5]));
                 }
             }
         }
-        result.sort(Comparator.comparingDouble(Candidate::extent).thenComparingInt(Candidate::index));
+        // Sort once per press, before filtering/paging. Animated blinks must not move a key to page one.
+        result.sort(Comparator.comparing((Candidate option) -> option.start <= 0)
+                .thenComparingDouble(Candidate::extent).thenComparingInt(Candidate::index));
         return List.copyOf(result);
     }
 
@@ -231,26 +236,18 @@ public final class MorphDragGesture {
         hover = null;
     }
 
-    public boolean historyShortcut(int keyCode, int modifiers, String currentModel, long currentHandle,
-                                   Runnable finishPanelEdit, Runnable refreshPanel) {
+    public boolean historyShortcut(int keyCode, int modifiers, long currentHandle, Runnable finishPanelEdit) {
         if ((modifiers & org.lwjgl.glfw.GLFW.GLFW_MOD_CONTROL) == 0 || (modifiers &
                 (org.lwjgl.glfw.GLFW.GLFW_MOD_ALT | org.lwjgl.glfw.GLFW.GLFW_MOD_SHIFT)) != 0) return false;
         boolean forward = keyCode == org.lwjgl.glfw.GLFW.GLFW_KEY_Y;
         if (!forward && keyCode != org.lwjgl.glfw.GLFW.GLFW_KEY_Z) return false;
         if (active) { cancel(); return true; }
         if (finishPanelEdit != null) finishPanelEdit.run();
-        try {
-            var edit = history.replay(forward, (entry, values) -> MorphEditHistory.restore(entry, values, currentModel, currentHandle));
-            if (edit != null) {
-                if (refreshPanel != null) refreshPanel.run();
-                String name = edit.after().size() == 1 ? edit.after().keySet().iterator().next() : edit.model();
-                net.minecraft.client.Minecraft.getInstance().gui.setOverlayMessage(
-                        Component.translatable(LANG + (forward ? "redone" : "undone"), name), false);
-            }
-        } catch (java.io.IOException error) {
-            org.apache.logging.log4j.LogManager.getLogger().warn("Could not restore shape key edit", error);
-            net.minecraft.client.Minecraft.getInstance().gui.setOverlayMessage(Component.translatable(LANG + "save_failed"), false);
-        }
+        history.replay(forward, currentHandle, edit -> {
+            String name = edit.after().size() == 1 ? edit.after().keySet().iterator().next() : edit.target().model();
+            net.minecraft.client.Minecraft.getInstance().gui.setOverlayMessage(
+                    Component.translatable(LANG + (forward ? "redone" : "undone"), name), false);
+        });
         return true;
     }
 
@@ -262,7 +259,7 @@ public final class MorphDragGesture {
     }
 
     private void updateChoices(BodyInteractionScreen body) {
-        if (selected != null) return;
+        if (!choices.isEmpty()) return;
         choices = body == null ? candidates : candidates.stream().filter(option -> body.allowsAlt(handle, option.index)).toList();
         page = Math.min(page, MorphWeightWheel.pages(choices.size()) - 1);
     }
@@ -289,8 +286,10 @@ public final class MorphDragGesture {
         this.x = x;
         this.y = y;
         if (!active || pending || released || candidates.isEmpty()) return;
+        if (!MorphEditClient.current(target)) { cancel(); return; }
         BodyInteractionScreen body = owner instanceof BodyInteractionScreen screen ? screen : null;
         if (body != null && !body.knowsAltPolicy(handle)) {
+            if (previewStarted) { cancel(); return; }
             awaitingPermission = true;
             return;
         }
@@ -303,21 +302,21 @@ public final class MorphDragGesture {
             int nextSlot = wheel.choose(x - startX, y - startY, entries.size());
             int selectedSlot = MorphWeightWheel.retainSelection(currentSlot, nextSlot, entries.size());
             if (selectedSlot < 0) { awaitingPermission = false; return; }
-            select(entries.get(selectedSlot), body);
+            select(entries.get(selectedSlot));
         } else {
             if (selected == null && Math.abs(startY - y) <= 3) {
                 feedback = Component.translatable(LANG + "drag_vertical");
                 awaitingPermission = false;
                 return;
             }
-            select(choices.get(0), body);
+            select(choices.get(0));
         }
 
         float next = multiple ? wheel.weight(x - startX, y - startY) : singleWeight(selected.start, startY - y);
-        if (body != null && (!body.allowsAlt(handle, selected.index) || !body.allowsSelectedDeformation())) {
+        if (body != null && !body.allowsAlt(handle, selected.index)) { cancel(); return; }
+        if (body != null && !body.allowsSelectedDeformation()) {
+            if (previewStarted) { cancel(); return; }
             awaitingPermission = active;
-            body.clearMorphPreview();
-            previewStarted = false;
             return;
         }
         awaitingPermission = false;
@@ -325,23 +324,26 @@ public final class MorphDragGesture {
             ModelPartPicker.select(owner, handle, -1, selected.index);
         }
         value = next;
-        if (body != null) body.previewMorph(selected.index, value);
-        else NativeFunc.GetInst().SetModelMorphDragPreview(handle, selected.index, value);
+        MorphEditClient.preview(target, selected.index, value);
         previewStarted = true;
         feedback = Component.literal(selected.name + "  " + Math.round(value * 100) + "%");
     }
 
-    private void select(Candidate candidate, BodyInteractionScreen body) {
+    private void select(Candidate candidate) {
         if (candidate == selected) return;
         selected = candidate;
         value = candidate.start;
-        if (body == null) {
-            previousOverride = ModelConfigManager.getConfig(modelName).morphWeights.getOrDefault(candidate.name, 0f);
-        }
     }
 
     void retryPermission() {
-        if (awaitingPermission) move(x, y);
+        if (awaitingPermission) {
+            move(x, y);
+        } else if (previewStarted && owner instanceof BodyInteractionScreen body
+                && (!MorphEditClient.current(target) || !body.knowsAltPolicy(handle)
+                    || !body.allowsAlt(handle, selected.index) || !body.allowsSelectedDeformation())) {
+            // Permissions can change without a mouse event, even while the cursor is stationary.
+            cancel();
+        }
     }
 
     public void release(double x, double y) {
@@ -351,33 +353,10 @@ public final class MorphDragGesture {
     }
 
     private void finish() {
-        if (owner instanceof BodyInteractionScreen body) {
-            if (hasFinalChange() && !awaitingPermission && body.knowsAltPolicy(handle)
-                    && body.allowsAlt(handle, selected.index) && body.allowsSelectedDeformation()) {
-                body.commitMorph(selected.name, selected.index, selected.start, value);
-            }
-            reset();
-            return;
-        }
-        if (hasFinalChange()) {
-            if (ClientRenderRuntime.get().modelDiagnostics().loadedModels().stream()
-                    .noneMatch(m -> m.modelInstance().getModelHandle() == handle)) {
-                cancel();
-                return;
-            }
-            try {
-                ModelConfigManager.saveMorphWeight(modelName, selected.name, value);
-                NativeFunc.GetInst().SetModelMorphOverride(handle, selected.index, value);
-            } catch (java.io.IOException error) {
-                org.apache.logging.log4j.LogManager.getLogger().warn("Could not save shape key {}", selected.name, error);
-                net.minecraft.client.Minecraft.getInstance().gui.setOverlayMessage(
-                        Component.translatable(LANG + "save_failed"), false);
-                cancel();
-                return;
-            }
-            history.record(modelName, handle, java.util.Map.of(selected.name, previousOverride),
-                    java.util.Map.of(selected.name, value));
-            if (onCommit != null) onCommit.accept(selected.name, value);
+        if (hasFinalChange() && !awaitingPermission && MorphEditClient.current(target)
+                && (!(owner instanceof BodyInteractionScreen body) || body.knowsAltPolicy(handle)
+                        && body.allowsAlt(handle, selected.index) && body.allowsSelectedDeformation())) {
+            history.submit(target, Map.of(selected.name, selected.start), Map.of(selected.name, value), hitPart);
         }
         reset();
     }
@@ -393,10 +372,7 @@ public final class MorphDragGesture {
     }
 
     private void clearPreview() {
-        if (previewStarted) {
-            if (owner instanceof BodyInteractionScreen body) body.clearMorphPreview();
-            else NativeFunc.GetInst().SetModelMorphDragPreview(handle, -1, 0);
-        }
+        if (previewStarted) MorphEditClient.clearPreview(handle);
         awaitingPermission = previewStarted = false;
         selected = null;
         feedback = null;
@@ -408,17 +384,26 @@ public final class MorphDragGesture {
         candidates = choices = List.of();
         page = 0;
         active = pending = released = false;
-        onCommit = null;
+        target = null;
+        hitPart = null;
+        handle = 0;
     }
 
     public void draw(GuiGraphics graphics, Font font) {
         if (!active) return;
+        if (target != null && !MorphEditClient.current(target)) { cancel(); return; }
+        if (previewStarted && MorphEditClient.weights(target).getOrDefault(selected.name, 0f) != selected.start) {
+            cancel();
+            return;
+        }
         if (owner instanceof BodyInteractionScreen body && body.knowsAltPolicy(handle)) updateChoices(body);
         if (choices.size() > 1) {
             var entries = currentPage();
-            var names = entries.stream().map(entry -> owner instanceof BodyInteractionScreen body && !body.allowsAlt(handle, entry.index)
-                    ? "" : entry.name).toList();
-            wheel.draw(graphics, font, names, selected == null ? -1 : entries.indexOf(selected), value,
+            var committed = MorphEditClient.weights(target);
+            var sectors = entries.stream().map(entry -> new MorphWeightWheel.Sector(
+                    owner instanceof BodyInteractionScreen body && !body.allowsAlt(handle, entry.index) ? "" : entry.name,
+                    entry == selected && previewStarted ? value : committed.getOrDefault(entry.name, 0f))).toList();
+            wheel.draw(graphics, font, sectors, selected == null ? -1 : entries.indexOf(selected),
                     page, MorphWeightWheel.pages(choices.size()), x - startX, y - startY);
         } else if (feedback != null) {
             int left = Mth.clamp((int)x + 10, 2, Math.max(2, owner.width - font.width(feedback) - 6));

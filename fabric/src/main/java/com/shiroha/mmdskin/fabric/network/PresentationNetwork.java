@@ -5,6 +5,7 @@ import com.shiroha.mmdskin.api.BodyContactWatch;
 import com.shiroha.mmdskin.api.BodyInteractionApi;
 import com.shiroha.mmdskin.api.BodyManipulationApi;
 import com.shiroha.mmdskin.api.BodyPullGuides;
+import com.shiroha.mmdskin.api.MorphEdit;
 import com.shiroha.mmdskin.player.sync.PresentationAssetPacket;
 import com.shiroha.mmdskin.player.sync.PresentationAssetServer;
 import com.shiroha.mmdskin.player.sync.PresentationPacket;
@@ -20,6 +21,7 @@ import net.minecraft.server.level.ServerPlayer;
 
 public final class PresentationNetwork {
     public static final ResourceLocation BODY = new ResourceLocation(MmdSkin.MOD_ID, "body_interaction_v5");
+    public static final ResourceLocation MORPH_EDIT = new ResourceLocation(MmdSkin.MOD_ID, "morph_edit_v1");
     public static final ResourceLocation BODY_WATCH = new ResourceLocation(MmdSkin.MOD_ID, "body_contact_watch");
     public static final ResourceLocation PULL_GUIDES = new ResourceLocation(MmdSkin.MOD_ID, "body_pull_guides_v5");
     public static final ResourceLocation CONTROL = new ResourceLocation(MmdSkin.MOD_ID, "presentation");
@@ -30,6 +32,15 @@ public final class PresentationNetwork {
 
     public static void register() {
         BodyManipulationApi.bindInvalidation(PresentationNetwork::sendGuide);
+        ServerPlayNetworking.registerGlobalReceiver(MORPH_EDIT, (server, player, handler, in, response) -> {
+            var request = MorphEdit.Request.read(in);
+            server.execute(() -> {
+                if (!handler.isAcceptingMessages() || !ServerPlayNetworking.canSend(player, MORPH_EDIT)) return;
+                var out = PacketByteBufs.create();
+                MorphEdit.receive(player, request).write(out);
+                ServerPlayNetworking.send(player, MORPH_EDIT, out);
+            });
+        });
         ServerPlayNetworking.registerGlobalReceiver(PULL_GUIDES, (server, player, handler, in, response) -> {
             var request = BodyPullGuides.Request.read(in);
             server.execute(() -> {

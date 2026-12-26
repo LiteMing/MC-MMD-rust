@@ -117,7 +117,7 @@ public final class StagePlaybackControlsScreen extends CursorOnlyScreen {
             if (!overControls && isTabDown() && stage.hasPlaybackControls() && stage.isMouseReleased()
                     && (cursorOnly() || arrangement == null || !arrangement.contains(mouseX, mouseY))) {
                 cancelModelDrag();
-                morphDrag.press(0, null, mouseX, mouseY, null);
+                morphDrag.press(0, mouseX, mouseY);
                 return true;
             }
             if (!overControls && stage.hasPlaybackControls() && stage.isMouseReleased()
@@ -179,7 +179,7 @@ public final class StagePlaybackControlsScreen extends CursorOnlyScreen {
     public boolean keyPressed(int keyCode, int scanCode, int modifiers) {
         if (keyCode == GLFW.GLFW_KEY_TAB) return true;
         if (stage.isMouseReleased() && stage.hasPlaybackControls() && pressPosition == null && !isDragging()
-                && morphDrag.historyShortcut(keyCode, modifiers, null, 0, null, null)) return true;
+                && morphDrag.historyShortcut(keyCode, modifiers, 0, null)) return true;
         return super.keyPressed(keyCode, scanCode, modifiers);
     }
 

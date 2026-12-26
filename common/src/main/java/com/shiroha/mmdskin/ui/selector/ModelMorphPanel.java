@@ -1,7 +1,8 @@
 package com.shiroha.mmdskin.ui.selector;
 
 import com.shiroha.mmdskin.NativeFunc;
-import com.shiroha.mmdskin.config.ModelConfigManager;
+import com.shiroha.mmdskin.player.sync.MorphEditClient;
+import com.shiroha.mmdskin.player.sync.MorphEditClient.Target;
 import com.shiroha.mmdskin.expression.ModelMorphCatalog;
 import com.shiroha.mmdskin.expression.ModelMorphCatalog.MorphEntry;
 import com.shiroha.mmdskin.render.shader.ModelPartPicker;
@@ -29,8 +30,9 @@ final class ModelMorphPanel {
     private static final String LANG = "gui.mmdskin.model_morph.";
     private final MaterialScreenContext context;
     private final List<MorphEntry> all;
-    private final Map<String, Float> weights;
-    private final List<AbstractWidget> sliders = new ArrayList<>();
+    private Map<String, Float> weights = Map.of();
+    private Target target;
+    private final List<MorphSlider> sliders = new ArrayList<>();
     private final Consumer<AbstractWidget> add, remove;
     private final Font font;
     private final java.util.function.IntConsumer selectMorph;
@@ -39,10 +41,10 @@ final class ModelMorphPanel {
     private String partName = "", query = "";
     private int page, capacity, width, height;
     private static final int LEFT = 14, TOP = 34;
-    private Button previous, next;
+    private Button previous, next, reset;
     private final MorphEditHistory history;
-    private final Map<String, Float> originals = new HashMap<>();
-    private boolean nonDefaultOnly, refreshFilter;
+    private MorphSlider dragging;
+    private boolean nonDefaultOnly;
 
     ModelMorphPanel(MaterialScreenContext context, Font font, Consumer<AbstractWidget> add, Consumer<AbstractWidget> remove,
                     java.util.function.IntConsumer selectMorph, MorphEditHistory history) {
@@ -53,10 +55,12 @@ final class ModelMorphPanel {
         this.add = add;
         this.remove = remove;
         all = ModelMorphCatalog.getOrCreate(context.modelHandle()).entries();
-        weights = new HashMap<>(ModelConfigManager.getConfig(context.configModelName()).morphWeights);
+        target = MorphEditClient.target(context.modelHandle());
+        weights = MorphEditClient.weights(target);
     }
 
     void layout(int panelWidth, int screenHeight) {
+        cancel();
         width = panelWidth - 8;
         height = screenHeight;
         capacity = Math.max(1, (height - 145) / 22);
@@ -77,9 +81,11 @@ final class ModelMorphPanel {
         next = Button.builder(Component.literal(">"), b -> { page++; rebuildRows(); }).bounds(LEFT + 24, bottom, 21, 17).build();
         add.accept(previous);
         add.accept(next);
-        add.accept(Button.builder(Component.translatable(LANG + "reset"), b -> resetWeights())
-                .bounds(LEFT + 49, bottom, width - 49, 17).build());
+        reset = Button.builder(Component.translatable(LANG + "reset"), b -> resetWeights())
+                .bounds(LEFT + 49, bottom, width - 49, 17).build();
+        add.accept(reset);
         filter();
+        refresh();
     }
 
     boolean contains(double x, double y) {
@@ -88,6 +94,7 @@ final class ModelMorphPanel {
 
     boolean scroll(double x, double y, double delta) {
         if (!contains(x, y)) return false;
+        if (dragging != null) return true;
         page += (int) -Math.signum(delta);
         rebuildRows();
         return true;
@@ -109,14 +116,7 @@ final class ModelMorphPanel {
         return Component.translatable(LANG + (nonDefaultOnly ? "non_default_on" : "non_default"));
     }
 
-    void acceptDrag(String key, float value, boolean visible) {
-        if (value > 0) weights.put(key, value);
-        else weights.remove(key);
-        if (visible) filter();
-    }
-
     private void filter() {
-        refreshFilter = false;
         String find = query.strip().toLowerCase(Locale.ROOT);
         filtered = matching(all, partMorphs, weights, nonDefaultOnly, find);
         rebuildRows();
@@ -138,85 +138,115 @@ final class ModelMorphPanel {
         next.active = page + 1 < pages;
         for (int i = 0; i < capacity && page * capacity + i < filtered.size(); i++) {
             var morph = filtered.get(page * capacity + i);
-            var slider = new AbstractSliderButton(LEFT, TOP + 68 + i * 22, width, 20,
-                    Component.empty(), weights.getOrDefault(morph.originalName(), 0f)) {
-                { updateMessage(); }
-                @Override public void onClick(double x, double y) {
-                    selectMorph.accept(morph.index());
-                    super.onClick(x, y);
-                }
-                @Override public boolean keyPressed(int key, int scan, int modifiers) {
-                    boolean handled = super.keyPressed(key, scan, modifiers);
-                    if (handled) save();
-                    return handled;
-                }
-                @Override protected void updateMessage() {
-                    String suffix = "  " + Math.round(value * 100) + "%";
-                    setMessage(Component.literal(font.plainSubstrByWidth(morph.originalName(),
-                            getWidth() - 12 - font.width(suffix)) + suffix));
-                }
-                @Override protected void applyValue() {
-                    setWeight(morph, Math.round(value * 100) * 0.01f);
-                }
-            };
+            var slider = new MorphSlider(morph, TOP + 68 + i * 22);
             sliders.add(slider);
             add.accept(slider);
         }
     }
 
-    private void setWeight(MorphEntry morph, float weight) {
-        originals.putIfAbsent(morph.originalName(), weights.getOrDefault(morph.originalName(), 0f));
-        if (weight == 0f) weights.remove(morph.originalName());
-        else weights.put(morph.originalName(), weight);
-        if (context.model() != null && context.model().getModelHandle() == context.modelHandle()) {
-            NativeFunc.GetInst().SetModelMorphOverride(context.modelHandle(), morph.index(), weight);
+    private final class MorphSlider extends AbstractSliderButton {
+        private final MorphEntry morph;
+        private float proposed;
+
+        MorphSlider(MorphEntry morph, int y) {
+            super(LEFT, y, ModelMorphPanel.this.width, 20, Component.empty(), 0);
+            this.morph = morph;
+            sync();
         }
-        if (nonDefaultOnly && weight == 0) refreshFilter = true;
+
+        void sync() {
+            proposed = weights.getOrDefault(morph.originalName(), 0f);
+            value = proposed;
+            updateMessage();
+        }
+
+        @Override public void onClick(double x, double y) {
+            selectMorph.accept(morph.index());
+            super.onClick(x, y);
+        }
+        @Override public boolean keyPressed(int key, int scan, int modifiers) {
+            if (!active) return false;
+            boolean handled = super.keyPressed(key, scan, modifiers);
+            if (handled) save();
+            return handled;
+        }
+        @Override protected void updateMessage() {
+            String suffix = "  " + Math.round(value * 100) + "%";
+            setMessage(Component.literal(font.plainSubstrByWidth(morph.originalName(),
+                    getWidth() - 12 - font.width(suffix)) + suffix));
+        }
+        @Override protected void applyValue() {
+            if (!active || MorphEditClient.busy(target)) return;
+            dragging = this;
+            proposed = Math.round(value * 100) / 100f;
+            MorphEditClient.preview(target, morph.index(), proposed);
+        }
     }
 
     private void resetWeights() {
-        for (var morph : filtered) if (weights.containsKey(morph.originalName())) setWeight(morph, 0f);
-        save();
-        filter();
+        var originals = new HashMap<String, Float>();
+        var updates = new HashMap<String, Float>();
+        for (var morph : filtered) {
+            String key = morph.originalName();
+            if (weights.getOrDefault(key, 0f) == 0) continue;
+            originals.put(key, weights.get(key));
+            updates.put(key, 0f);
+        }
+        if (!updates.isEmpty()) history.submit(target, originals, updates, null);
+        refresh();
+    }
+
+    private void refresh() {
+        var current = MorphEditClient.target(context.modelHandle());
+        if (current != target) {
+            cancel();
+            target = current;
+            history.clear();
+        }
+        var latest = MorphEditClient.weights(target);
+        if (dragging != null && weights != latest) {
+            String key = dragging.morph.originalName();
+            if (!weights.getOrDefault(key, 0f).equals(latest.getOrDefault(key, 0f))) cancel();
+        }
+        if (dragging == null && weights != latest) {
+            var previous = weights;
+            weights = latest;
+            if (nonDefaultOnly && !previous.equals(weights)) filter();
+            else if (!previous.equals(weights)) sliders.forEach(MorphSlider::sync);
+        }
+        boolean enabled = target != null && target.mode() != MorphEditClient.Mode.READ_ONLY && !MorphEditClient.busy(target);
+        reset.active = enabled;
+        for (var slider : sliders) slider.active = enabled;
     }
 
     void draw(GuiGraphics graphics) {
-        // Keep the grabbed slider alive until the mouse releases it.
-        if (refreshFilter && org.lwjgl.glfw.GLFW.glfwGetMouseButton(
-                net.minecraft.client.Minecraft.getInstance().getWindow().getWindow(),
-                org.lwjgl.glfw.GLFW.GLFW_MOUSE_BUTTON_LEFT) == org.lwjgl.glfw.GLFW.GLFW_RELEASE) filter();
+        refresh();
         TranslucentTrayChrome.drawPanel(graphics, LEFT - 4, TOP - 4, width + 8, height - TOP - 6);
         graphics.drawString(font, Component.translatable(LANG + "title"), LEFT, TOP, TranslucentTrayChrome.TITLE_TEXT);
-        String scope = partMorphs == null ? Component.translatable(LANG + "all").getString() : partName;
+        String scope = target != null && target.mode() == MorphEditClient.Mode.READ_ONLY
+                ? Component.translatable(LANG + "unsupported").getString()
+                : MorphEditClient.busy(target) ? Component.translatable(LANG + "pending").getString()
+                : partMorphs == null ? Component.translatable(LANG + "all").getString() : partName;
         graphics.drawString(font, font.plainSubstrByWidth(scope + " · " + filtered.size(), width),
                 LEFT, TOP + 13, TranslucentTrayChrome.SUBTITLE_TEXT);
         if (filtered.isEmpty()) graphics.drawCenteredString(font, Component.translatable(LANG + "empty"),
                 LEFT + width / 2, TOP + 72, TranslucentTrayChrome.DETAIL_TEXT);
     }
 
-    void reload(boolean visible) {
-        weights.clear();
-        weights.putAll(ModelConfigManager.getConfig(context.configModelName()).morphWeights);
-        if (visible) filter();
+    void cancel() {
+        if (dragging == null) return;
+        MorphEditClient.clearPreview(context.modelHandle());
+        dragging.sync();
+        dragging = null;
     }
 
     void save() {
-        if (originals.isEmpty()) return;
-        var changes = new HashMap<String, Float>();
-        originals.forEach((key, old) -> {
-            float value = weights.getOrDefault(key, 0f);
-            if (old != value) changes.put(key, value);
-        });
-        if (!changes.isEmpty()) {
-            try {
-                ModelConfigManager.saveMorphWeights(context.configModelName(), changes);
-                history.record(context.configModelName(), context.modelHandle(), originals, weights);
-            } catch (java.io.IOException error) {
-                org.apache.logging.log4j.LogManager.getLogger().warn("Could not save shape key edits", error);
-                net.minecraft.client.Minecraft.getInstance().gui.setOverlayMessage(Component.translatable(LANG + "save_failed"), false);
-                return;
-            }
-        }
-        originals.clear();
+        if (dragging == null) return;
+        String name = dragging.morph.originalName();
+        float proposed = dragging.proposed;
+        cancel();
+        float previous = weights.getOrDefault(name, 0f);
+        if (previous != proposed) history.submit(target, Map.of(name, previous), Map.of(name, proposed), null);
+        refresh();
     }
 }

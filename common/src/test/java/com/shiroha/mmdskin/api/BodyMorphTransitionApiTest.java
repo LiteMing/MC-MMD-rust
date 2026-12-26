@@ -5,6 +5,7 @@ import com.shiroha.mmdskin.api.BodyInteractionApi.GestureDecision;
 import com.shiroha.mmdskin.api.BodyInteractionApi.GestureStatus;
 import com.shiroha.mmdskin.api.BodyInteractionApi.Point;
 import com.shiroha.mmdskin.api.BodyInteractionApi.Sample;
+import com.shiroha.mmdskin.player.sync.ServerModelRegistry;
 import com.shiroha.mmdskin.render.pipeline.BodyMorphTransitionClient;
 import io.netty.buffer.Unpooled;
 import java.util.ArrayList;
@@ -79,6 +80,213 @@ class BodyMorphTransitionApiTest {
         when(target.level()).thenReturn(level);
         when(target.getUUID()).thenReturn(uuid);
         return target;
+    }
+
+    private ServerPlayer editor() {
+        var player = mock(ServerPlayer.class);
+        var level = (ServerLevel) entity.level();
+        when(player.getUUID()).thenReturn(UUID.randomUUID());
+        when(player.isAlive()).thenReturn(true);
+        when(player.level()).thenReturn(level);
+        when(player.serverLevel()).thenReturn(level);
+        when(player.getEyePosition()).thenReturn(Vec3.ZERO);
+        when(player.hasLineOfSight(entity)).thenReturn(true);
+        when(entity.getBoundingBox()).thenReturn(new AABB(0, 0, 0, 1, 1, 1));
+        when(entity.isAlive()).thenReturn(true);
+        when(level.getEntity(id)).thenReturn(entity);
+        assertTrue(ModelStateApi.applyTypeRuleState(entity, new ModelStateApi.State(MODEL, "", true), "test"));
+        return player;
+    }
+
+    private MorphEdit.Request edit(long number, boolean surface, MorphEdit.Change... changes) {
+        return new MorphEdit.Request(number, id, MODEL, List.of(changes), surface
+                ? new MorphEdit.Surface("Hat", "Head", new Point(0, 1, 0), 7) : null);
+    }
+
+    @Test
+    void manualPanelAndWorldEditsShareOneSnapshotAndClearWithoutFreezingAnimations() {
+        var player = editor();
+        var contacts = new ArrayList<Map<String, Object>>();
+        BodyInteractionApi.register("test:edits", contacts::add);
+        var buffer = new FriendlyByteBuf(Unpooled.buffer());
+        try {
+            var world = edit(1, true, new MorphEdit.Change("Smile", 0, .65f, List.of("Corner")));
+            world.write(buffer);
+            var received = MorphEdit.Request.read(buffer);
+            assertEquals(world, received);
+            var first = MorphEdit.receive(player, received);
+            first.write(buffer);
+            assertEquals(first, MorphEdit.Reply.read(buffer));
+            assertEquals(0, buffer.readableBytes());
+            assertTrue(first.accepted());
+            assertEquals(Map.of("Smile", .65f), first.state().weights());
+            assertEquals(List.of("begin", "end"), contacts.stream().map(it -> it.get("phase")).toList());
+            assertEquals(contacts.get(0).get("gestureId"), contacts.get(1).get("gestureId"));
+            assertEquals("Hat", contacts.get(0).get("material"));
+            var slider = edit(2, false, new MorphEdit.Change("Smile", .65f, .21f, List.of("Corner")));
+            assertTrue(MorphEdit.receive(player, slider).accepted());
+            assertEquals(2, contacts.size());
+            assertEquals(Map.of("Smile", .21f), sent.get(1).weights());
+            var stale = MorphEdit.receive(player, world);
+            assertFalse(stale.accepted());
+            assertEquals(.21f, stale.state().weights().get("Smile"));
+            var clear = edit(3, false, new MorphEdit.Change("Smile", .21f, 0, List.of()));
+            assertTrue(MorphEdit.receive(player, clear).accepted());
+            assertEquals(3, sent.size());
+            assertTrue(sent.get(2).weights().isEmpty());
+            assertTrue(BodyMorphTransitionApi.snapshots(entity).isEmpty());
+            sent.forEach(BodyMorphTransitionClient::receive);
+            assertNull(BodyMorphTransitionClient.get(id, MODEL));
+        } finally {
+            buffer.release();
+            BodyInteractionApi.unregister("test:edits");
+            ModelStateApi.clearTypeRuleState(entity);
+        }
+    }
+
+    private ServerPlayer self(ServerLevel level, UUID key) {
+        var player = mock(ServerPlayer.class);
+        when(player.getUUID()).thenReturn(key);
+        when(player.isAlive()).thenReturn(true);
+        when(player.level()).thenReturn(level);
+        when(player.serverLevel()).thenReturn(level);
+        when(player.getEyePosition()).thenReturn(Vec3.ZERO);
+        when(player.getBoundingBox()).thenReturn(new AABB(0, 0, 0, 1, 2, 1));
+        when(level.getEntity(key)).thenReturn(player);
+        return player;
+    }
+
+    @Test
+    void selfEditsSurvivePlayerReplacementAndReloadButNeverLeakToAnotherOwner() {
+        var level = (ServerLevel) entity.level();
+        var owner = self(level, id);
+        var peer = self(level, UUID.randomUUID());
+        ServerModelRegistry.updateModel(id, MODEL);
+        ServerModelRegistry.updateModel(peer.getUUID(), MODEL);
+        try {
+            entity = owner;
+            var write = edit(10, false, new MorphEdit.Change("Bow", 0, .48f, List.of()));
+            assertTrue(MorphEdit.receive(owner, write).accepted());
+            assertTrue(BodyMorphTransitionApi.snapshots(peer).isEmpty());
+            assertEquals(Map.of("Bow", .48f), BodyMorphTransitionApi.snapshots(owner).get(0).weights());
+            var data = new CompoundTag();
+            BodyMorphTransitionApi.writeToTag(owner, data);
+            var loaded = self(level, id);
+            BodyMorphTransitionApi.readFromTag(loaded, data);
+            var respawned = self(level, id);
+            BodyMorphTransitionApi.copyPersistentState(loaded, respawned);
+            entity = respawned;
+            assertEquals(Map.of("Bow", .48f), BodyMorphTransitionApi.getMorphWeights(respawned, MODEL));
+            assertFalse(MorphEdit.receive(respawned, write).accepted());
+            var reset = edit(11, true, new MorphEdit.Change("Bow", .48f, 0, List.of()));
+            assertTrue(MorphEdit.receive(respawned, reset).accepted());
+            BodyMorphTransitionApi.writeToTag(respawned, data);
+            assertTrue(data.isEmpty());
+            assertEquals(2, sent.size());
+            assertTrue(sent.get(1).weights().isEmpty());
+            assertTrue(BodyMorphTransitionApi.snapshots(peer).isEmpty());
+        } finally {
+            ServerModelRegistry.onPlayerLeave(id);
+            ServerModelRegistry.onPlayerLeave(peer.getUUID());
+        }
+    }
+
+    @Test
+    void batchesAreAtomicAndRespectGuardsGroupPermissionsAndLiveBinding() {
+        var player = editor();
+        var one = new MorphEdit.Change("A", 0, .8f, List.of());
+        var two = new MorphEdit.Change("Group", 0, 1, List.of("B"));
+        var batch = edit(2, false, one, two);
+        try {
+            BodyManipulationApi.setAltAllowed("test:story", player, entity, MODEL, "B", false);
+            assertFalse(MorphEdit.receive(player, batch).accepted());
+            assertFalse(MorphEdit.receive(player, edit(3, true, two)).accepted());
+            BodyManipulationApi.setAltAllowed("test:story", player, entity, MODEL, "B", true);
+            BodyInteractionApi.registerServerManipulationGuard("test:guard", (actor, subject) -> false);
+            assertFalse(MorphEdit.receive(player, batch).accepted());
+            BodyInteractionApi.unregisterServerManipulationGuard("test:guard");
+            assertFalse(MorphEdit.receive(player, new MorphEdit.Request(3, id, "other model", List.of(one), null)).accepted());
+            when(player.getEyePosition()).thenReturn(new Vec3(20, 0, 0));
+            assertFalse(MorphEdit.receive(player, batch).accepted());
+            when(player.getEyePosition()).thenReturn(Vec3.ZERO);
+            assertTrue(sent.isEmpty());
+            assertTrue(MorphEdit.receive(player, batch).accepted());
+            assertEquals(1, sent.size());
+            assertEquals(Map.of("A", .8f, "Group", 1f), sent.get(0).weights());
+        } finally {
+            BodyInteractionApi.unregisterServerManipulationGuard("test:guard");
+            ModelStateApi.clearTypeRuleState(entity);
+        }
+    }
+
+    @Test
+    void neitherEditorCanBypassProfileTransitionsOrForgeAGroupReset() {
+        var player = editor();
+        var profiles = new BodyMorphProfiles();
+        profiles.apply(Map.of(new ResourceLocation("test:hat"), JsonParser.parseString("""
+                {"models":["test model"],"parts":{"hat":{"material":"Hat"}},"transitions":[
+                  {"id":"test:fold","gesture":"alt","part":"hat","input_morph":"Fold","threshold":0.65,
+                   "set_morph":{"name":"Fold"}},
+                  {"id":"test:remove","gesture":"ctrl","part":"hat","direction":[0,1,0],"threshold":1,
+                   "set_morph":{"name":"Hidden"}}]}
+                """)), null, null);
+        try {
+            var fold = new MorphEdit.Change("Fold", 0, .7f, List.of());
+            var force = new MorphEdit.Change("Hidden", 0, 1, List.of());
+            assertFalse(MorphEdit.receive(player, edit(1, false, force)).accepted());
+            assertFalse(MorphEdit.receive(player, edit(2, false, fold)).accepted());
+            assertFalse(MorphEdit.receive(player, edit(3, true, new MorphEdit.Change("Fold", 0, .4f, List.of()))).accepted());
+            var committed = MorphEdit.receive(player, edit(4, true, fold));
+            assertTrue(committed.accepted());
+            assertEquals(Map.of("Fold", 1f), committed.state().weights());
+            when(server.getTickCount()).thenReturn(5);
+            assertFalse(MorphEdit.receive(player, edit(5, false, new MorphEdit.Change("All", 0, 1, List.of("Hidden")))).accepted());
+            assertFalse(MorphEdit.receive(player, edit(6, false, new MorphEdit.Change("Fold", 1, 0, List.of()),
+                    new MorphEdit.Change("Smile", 0, .2f, List.of()))).accepted());
+            assertEquals(1, sent.size());
+        } finally {
+            profiles.apply(Map.of(), null, null);
+            ModelStateApi.clearTypeRuleState(entity);
+        }
+    }
+
+    @Test
+    void malformedManualRequestsAreRejectedBeforeMutation() {
+        var good = new MorphEdit.Change("A", 0, 1f, List.of());
+        assertFalse(edit(0, true, good).valid());
+        assertFalse(edit(1, false).valid());
+        assertFalse(edit(1, false, good, good).valid());
+        assertFalse(edit(1, false, new MorphEdit.Change("A", Float.NaN, 1, List.of())).valid());
+        assertFalse(edit(1, false, new MorphEdit.Change("A", 0, Float.POSITIVE_INFINITY, List.of())).valid());
+        assertFalse(edit(1, false, new MorphEdit.Change("A", 0, 1.01f, List.of())).valid());
+        assertFalse(edit(1, false, new MorphEdit.Change(" ", 0, 1, List.of())).valid());
+        assertFalse(edit(1, false, new MorphEdit.Change("A", 0, 1, List.of("x".repeat(129)))).valid());
+        assertFalse(edit(1, true, good, new MorphEdit.Change("B", 0, 1, List.of())).valid());
+        assertFalse(new MorphEdit.Request(1, id, MODEL, List.of(good),
+                new MorphEdit.Surface("m".repeat(129), "", null, -1)).valid());
+    }
+
+    @Test
+    void largeResetUsesUtf8ByteBudgetAndIsNeverAppliedPartially() {
+        var changes = new ArrayList<MorphEdit.Change>();
+        for (int i = 0; i < 600; i++) changes.add(new MorphEdit.Change("表情グループ" + i, 1, 0, List.of("眉" + i)));
+        var reset = new MorphEdit.Request(11, id, MODEL, changes, null);
+        assertTrue(reset.valid() && reset.fitsPacket());
+        var wire = new FriendlyByteBuf(Unpooled.buffer());
+        try {
+            reset.write(wire);
+            assertTrue(wire.readableBytes() < 32767);
+            assertEquals(reset, MorphEdit.Request.read(wire));
+        } finally {
+            wire.release();
+        }
+        for (int i = 0; i < 100; i++) changes.add(new MorphEdit.Change("髪".repeat(115) + i, 1, 0, List.of()));
+        var tooLarge = new MorphEdit.Request(12, id, MODEL, changes, null);
+        assertTrue(tooLarge.valid());
+        assertFalse(tooLarge.fitsPacket());
+        assertFalse(MorphEdit.receive(editor(), tooLarge).accepted());
+        assertTrue(sent.isEmpty());
+        ModelStateApi.clearTypeRuleState(entity);
     }
 
     @Test

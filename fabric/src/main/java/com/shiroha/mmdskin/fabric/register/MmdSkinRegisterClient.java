@@ -1,6 +1,8 @@
 package com.shiroha.mmdskin.fabric.register;
 
 import com.mojang.blaze3d.platform.InputConstants;
+import com.shiroha.mmdskin.api.MorphEdit;
+import com.shiroha.mmdskin.player.sync.MorphEditClient;
 import com.shiroha.mmdskin.fabric.config.ModConfigScreen;
 import com.shiroha.mmdskin.fabric.maid.MaidCompatMixinPlugin;
 import com.shiroha.mmdskin.fabric.network.MmdSkinNetworkPack;
@@ -140,6 +142,23 @@ public class MmdSkinRegisterClient {
             return true;
         });
         var bodyChannel = com.shiroha.mmdskin.fabric.network.PresentationNetwork.BODY;
+        var editChannel = com.shiroha.mmdskin.fabric.network.PresentationNetwork.MORPH_EDIT;
+        ClientPlayNetworking.registerGlobalReceiver(editChannel, (client, handler, in, response) -> {
+            var reply = MorphEdit.Reply.read(in);
+            client.execute(() -> MorphEditClient.receive(reply));
+        });
+        MorphEditClient.bind(() -> {
+            if (MCinstance.getConnection() == null) return MorphEditClient.Mode.LOCAL;
+            if (ClientPlayNetworking.canSend(editChannel)) return MorphEditClient.Mode.SERVER;
+            return ClientPlayNetworking.canSend(bodyChannel) || ClientPlayNetworking.canSend(control)
+                    ? MorphEditClient.Mode.READ_ONLY : MorphEditClient.Mode.LOCAL;
+        }, request -> {
+            if (MCinstance.getConnection() == null || !ClientPlayNetworking.canSend(editChannel)) return false;
+            var out = net.fabricmc.fabric.api.networking.v1.PacketByteBufs.create();
+            request.write(out);
+            ClientPlayNetworking.send(editChannel, out);
+            return true;
+        });
         ClientPlayNetworking.registerGlobalReceiver(bodyChannel, (client, handler, in, response) -> {
             if (in.readBoolean()) {
                 var decision = com.shiroha.mmdskin.api.BodyInteractionApi.GestureDecision.read(in);

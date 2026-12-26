@@ -7,6 +7,8 @@ import com.shiroha.mmdskin.api.BodyInteractionApi.GestureDecision;
 import com.shiroha.mmdskin.api.BodyInteractionApi.PullFeedback;
 import com.shiroha.mmdskin.api.BodyManipulationApi;
 import com.shiroha.mmdskin.api.BodyPullGuides;
+import com.shiroha.mmdskin.api.MorphEdit;
+import com.shiroha.mmdskin.player.sync.MorphEditClient;
 import com.shiroha.mmdskin.player.sync.PresentationAssetPacket;
 import com.shiroha.mmdskin.player.sync.PresentationAssetServer;
 import com.shiroha.mmdskin.player.sync.PresentationClient;
@@ -28,6 +30,7 @@ import net.minecraftforge.network.simple.SimpleChannel;
 
 public final class PresentationNetwork {
     private static final SimpleChannel BODY = channel("body_interaction_v5");
+    private static final SimpleChannel MORPH_EDIT = channel("morph_edit_v1");
     private static final SimpleChannel BODY_WATCH = channel("body_contact_watch");
     private static final SimpleChannel PULL_GUIDES = channel("body_pull_guides_v5");
     private static final SimpleChannel CONTROL = channel("presentation");
@@ -47,6 +50,23 @@ public final class PresentationNetwork {
     public static void register() {
         BodyInteractionApi.configureEntityReach(Player::getEntityReach);
         BodyManipulationApi.bindInvalidation(PresentationNetwork::sendGuide);
+        MORPH_EDIT.registerMessage(0, MorphEdit.Request.class, MorphEdit.Request::write, MorphEdit.Request::read,
+                (request, supplier) -> {
+                    var ctx = supplier.get();
+                    var sender = ctx.getSender();
+                    ctx.enqueueWork(() -> {
+                        if (sender == null || sender.connection == null || !sender.connection.connection.isConnected()
+                                || !MORPH_EDIT.isRemotePresent(sender.connection.connection)) return;
+                        MORPH_EDIT.send(PacketDistributor.PLAYER.with(() -> sender), MorphEdit.receive(sender, request));
+                    });
+                    ctx.setPacketHandled(true);
+                }, Optional.of(NetworkDirection.PLAY_TO_SERVER));
+        MORPH_EDIT.registerMessage(1, MorphEdit.Reply.class, MorphEdit.Reply::write, MorphEdit.Reply::read,
+                (reply, supplier) -> {
+                    var ctx = supplier.get();
+                    ctx.enqueueWork(() -> MorphEditClient.receive(reply));
+                    ctx.setPacketHandled(true);
+                }, Optional.of(NetworkDirection.PLAY_TO_CLIENT));
         PULL_GUIDES.registerMessage(0, BodyPullGuides.Request.class, BodyPullGuides.Request::write,
                 BodyPullGuides.Request::read, (request, supplier) -> {
                     var ctx = supplier.get();
@@ -170,6 +190,18 @@ public final class PresentationNetwork {
     }
 
     public static void bindClient() {
+        MorphEditClient.bind(() -> {
+            var connection = net.minecraft.client.Minecraft.getInstance().getConnection();
+            if (connection == null) return MorphEditClient.Mode.LOCAL;
+            if (MORPH_EDIT.isRemotePresent(connection.getConnection())) return MorphEditClient.Mode.SERVER;
+            return BODY.isRemotePresent(connection.getConnection()) || CONTROL.isRemotePresent(connection.getConnection())
+                    ? MorphEditClient.Mode.READ_ONLY : MorphEditClient.Mode.LOCAL;
+        }, request -> {
+            var connection = net.minecraft.client.Minecraft.getInstance().getConnection();
+            if (connection == null || !MORPH_EDIT.isRemotePresent(connection.getConnection())) return false;
+            MORPH_EDIT.sendToServer(request);
+            return true;
+        });
         com.shiroha.mmdskin.ui.selector.BodyInteractionScreen.bindPullGuides(request -> {
             var connection = net.minecraft.client.Minecraft.getInstance().getConnection();
             if (connection == null || !PULL_GUIDES.isRemotePresent(connection.getConnection())) return false;

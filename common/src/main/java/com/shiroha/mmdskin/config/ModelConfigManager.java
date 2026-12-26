@@ -23,6 +23,8 @@ public class ModelConfigManager {
 
     private static final ConcurrentHashMap<String, ModelConfigData> cache = new ConcurrentHashMap<>();
     private static final AtomicLong VISIBILITY_REVISION = new AtomicLong();
+    private static final AtomicLong MORPH_REVISION = new AtomicLong();
+    public static long morphRevision() { return MORPH_REVISION.get(); }
     public static long visibilityRevision() { return VISIBILITY_REVISION.get(); }
 
     private ModelConfigManager() {
@@ -55,10 +57,12 @@ public class ModelConfigManager {
         File configFile = getConfigFile(modelName);
         safeCopy.save(configFile);
         VISIBILITY_REVISION.incrementAndGet();
+        MORPH_REVISION.incrementAndGet();
     }
 
     public static void invalidate(String modelName) {
         cache.remove(modelName);
+        MORPH_REVISION.incrementAndGet();
     }
 
     public static void saveHandMounts(String modelName, ModelConfigData.HandMount right,
@@ -80,6 +84,7 @@ public class ModelConfigManager {
             else config.morphWeights.remove(key);
         });
         saveAtomic(modelName, config);
+        MORPH_REVISION.incrementAndGet();
     }
 
     public static void saveClayStrokes(String modelName, List<ModelConfigData.ClayStroke> strokes) throws IOException {
@@ -103,6 +108,7 @@ public class ModelConfigManager {
 
     public static void invalidateAll() {
         cache.clear();
+        MORPH_REVISION.incrementAndGet();
     }
 
     public static File getConfigFile(String modelName) {

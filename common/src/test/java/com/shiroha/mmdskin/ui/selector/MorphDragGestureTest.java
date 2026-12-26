@@ -1,8 +1,11 @@
 package com.shiroha.mmdskin.ui.selector;
 
 import com.shiroha.mmdskin.NativeFunc;
+import com.shiroha.mmdskin.api.MorphEdit;
+import com.shiroha.mmdskin.player.sync.MorphEditClient;
 import com.shiroha.mmdskin.render.shader.ModelPartPicker;
 import com.shiroha.mmdskin.render.shader.MorphSurface;
+import com.shiroha.mmdskin.ui.wheel.WheelGeometry;
 import com.shiroha.mmdskin.expression.ModelMorphCatalog.MorphEntry;
 import java.util.List;
 import java.util.Map;
@@ -10,7 +13,6 @@ import java.util.Set;
 import java.util.function.Consumer;
 import org.joml.Vector3f;
 import org.junit.jupiter.api.Test;
-import org.mockito.MockMakers;
 import static org.mockito.Mockito.*;
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -97,20 +99,28 @@ class MorphDragGestureTest {
         var body = mock(BodyInteractionScreen.class);
         body.width = 480;
         body.height = 270;
-        when(body.morphSurface(any())).thenReturn("model");
+        var hitPart = new MorphEdit.Surface("hat", "head", null, -1);
+        when(body.morphSurface(any())).thenReturn(hitPart);
+        var target = new MorphEditClient.Target(1, null, "model", MorphEditClient.Mode.LOCAL);
         when(body.knowsAltPolicy(1L)).thenReturn(true);
         when(body.allowsAlt(eq(1L), anyInt())).thenReturn(true);
         when(body.allowsSelectedDeformation()).thenReturn(true);
-        var nativeFunc = mock(NativeFunc.class, withSettings().mockMaker(MockMakers.SUBCLASS));
         float[] rows = new float[7 * 6];
-        for (int i = 0; i < 7; i++) {
-            rows[i * 6] = i;
-            when(nativeFunc.GetMorphName(1L, i)).thenReturn("key" + i);
-        }
-        when(nativeFunc.GetTriangleMorphDragCandidates(1L, 0, 0, 1, 0, 0)).thenReturn(rows);
+        for (int i = 0; i < 7; i++) rows[i * 6] = i;
+        var nativeFunc = new NativeFunc() {
+            @Override public String GetMorphName(long model, int index) { return "key" + index; }
+            @Override public float[] GetTriangleMorphDragCandidates(long model, int firstIndex, int material,
+                                                                      float a, float b, float c) {
+                return rows;
+            }
+        };
         var surface = new MorphSurface(1L, 0, new Vector3f(1, 0, 0), null, null);
         var hit = new ModelPartPicker.Hit(0, 0, null, surface);
-        try (var bridge = mockStatic(NativeFunc.class); var picker = mockStatic(ModelPartPicker.class)) {
+        try (var bridge = mockStatic(NativeFunc.class); var picker = mockStatic(ModelPartPicker.class);
+             var edits = mockStatic(MorphEditClient.class)) {
+            edits.when(() -> MorphEditClient.target(1)).thenReturn(target);
+            edits.when(() -> MorphEditClient.current(target)).thenReturn(true);
+            edits.when(() -> MorphEditClient.weights(target)).thenReturn(Map.of());
             bridge.when(NativeFunc::GetInst).thenReturn(nativeFunc);
             picker.when(() -> ModelPartPicker.requestMorph(eq(body), eq(1L), anyDouble(), anyDouble(), any()))
                     .thenAnswer(call -> {
@@ -118,21 +128,89 @@ class MorphDragGestureTest {
                         return null;
                     });
             var drag = new MorphDragGesture(body);
-            drag.press(1, "model", 240, 140, null);
+            drag.press(1, 240, 140);
             drag.move(240, 60);
-            verify(body).previewMorph(0, 1f);
+            edits.verify(() -> MorphEditClient.preview(target, 0, 1f));
             assertTrue(drag.scroll(-1));
-            verify(body).clearMorphPreview();
+            edits.verify(() -> MorphEditClient.clearPreview(1));
             drag.release(240, 60);
-            verify(body, never()).commitMorph(anyString(), anyInt(), anyFloat(), anyFloat());
+            edits.verify(() -> MorphEditClient.submit(any(), anyMap(), anyMap(), any(), any()), never());
 
-            drag.press(1, "model", 240, 140, null);
+            drag.press(1, 240, 140);
             drag.move(240, 60);
             assertTrue(drag.scroll(1));
             drag.move(240, 140);
             drag.release(240, 140);
-            verify(body).commitMorph("key6", 6, 0f, 1f);
+            edits.verify(() -> MorphEditClient.submit(eq(target), eq(Map.of("key6", 0f)), eq(Map.of("key6", 1f)), eq(hitPart), any()));
+
+            // A large animated value on key0 must not outrank a manual edit from the second page.
+            rows[1] = 1f;
+            edits.when(() -> MorphEditClient.weights(target)).thenReturn(Map.of("key6", .4f));
+            drag.press(1, 240, 140);
+            drag.move(240, 100);
+            edits.when(() -> MorphEditClient.weights(target)).thenReturn(Map.of("key6", .4f, "key2", .9f));
+            drag.release(240, 60);
+            edits.verify(() -> MorphEditClient.submit(eq(target), eq(Map.of("key6", .4f)), eq(Map.of("key6", 1f)), eq(hitPart), any()));
+            drag.press(1, 240, 140);
+            drag.release(240, 60);
+            edits.verify(() -> MorphEditClient.submit(eq(target), eq(Map.of("key2", .9f)), eq(Map.of("key2", 1f)), eq(hitPart), any()));
+
+            drag.press(1, 240, 140);
+            drag.move(240, 60);
+            edits.clearInvocations();
+            when(body.allowsAlt(1L, 2)).thenReturn(false);
+            drag.retryPermission(); // No further mouse movement after the server disabled this key.
+            assertFalse(drag.active());
+            edits.verify(() -> MorphEditClient.clearPreview(1));
+            edits.verify(() -> MorphEditClient.submit(any(), anyMap(), anyMap(), any(), any()), never());
         }
+    }
+
+    @Test
+    void progressFillsTheFullSectorFromTheInsideOutAtTheDragRadius() {
+        var wheel = new MorphWeightWheel(100, 100, 20, 70);
+        try (var rings = mockStatic(WheelGeometry.class)) {
+            for (int step = 0; step <= 4; step++) {
+                float radius = 20 + 12.5f * step;
+                var sector = new MorphWeightWheel.Sector("hat", wheel.weight(0, -radius));
+                wheel.drawSector(null, sector, -118.5f, 57);
+                if (step > 0) rings.verify(() -> WheelGeometry.drawRing(null, 100, 100,
+                        20, radius, -118.5f, 57, sector.fill()));
+                if (step < 4) rings.verify(() -> WheelGeometry.drawRing(null, 100, 100,
+                        radius, 70, -118.5f, 57, sector.remaining()));
+                rings.verifyNoMoreInteractions();
+                rings.clearInvocations();
+            }
+        }
+    }
+
+    @Test
+    void everySectorHasClampedProgressAndItsOwnValueAndColor() {
+        var blue = new MorphWeightWheel.Sector("A", -.3f);
+        var mid = new MorphWeightWheel.Sector("B", .524f);
+        var gold = new MorphWeightWheel.Sector("C", 2f);
+        assertEquals("0%", blue.percent());
+        assertEquals("52%", mid.percent());
+        assertEquals("100%", gold.percent());
+        assertEquals(blue.fill(), new MorphWeightWheel.Sector("bad", Float.NaN).fill());
+        assertTrue((blue.fill() & 255) > (blue.fill() >> 16 & 255));
+        assertTrue((gold.fill() >> 16 & 255) > (gold.fill() & 255));
+        assertNotEquals(mid.fill(), blue.fill());
+        assertNotEquals(gold.fill(), mid.fill());
+        assertNotEquals(blue.ink(), gold.ink());
+        for (int i = 0; i <= 100; i++) {
+            var sector = new MorphWeightWheel.Sector("key", i * .01f);
+            for (int rgb : new int[] {sector.fill(), sector.remaining()}) {
+                double light = .2126 * linear(rgb >> 16) + .7152 * linear(rgb >> 8) + .0722 * linear(rgb);
+                double contrast = sector.ink() == 0xffffffff ? 1.05 / (light + .05) : (light + .05) / .05;
+                assertTrue(contrast >= 4.5, sector.percent());
+            }
+        }
+    }
+
+    private static double linear(int channel) {
+        double v = (channel & 255) / 255d;
+        return v <= .04045 ? v / 12.92 : Math.pow((v + .055) / 1.055, 2.4);
     }
 
     @Test

@@ -14,7 +14,34 @@ record MorphWeightWheel(int x, int y, int inner, int outer) {
     private static final int MOVEMENT = 4;
     private static final float GAP = 3.0f;
     private static final int TEXT = 0xffeff8fb;
-    private static final int ACCENT = 0xff9eddf6;
+    private static final int POINTER = 0xee101e30;
+
+    record Sector(String name, float weight) {
+        Sector {
+            weight = Float.isFinite(weight) ? Mth.clamp(weight, 0, 1) : 0;
+        }
+        String percent() { return Math.round(weight * 100) + "%"; }
+        int fill() {
+            if (weight < .35f) return blend(0xff194c86, 0xff207ea5, weight / .35f);
+            if (weight < .60f) return blend(0xff207ea5, 0xff80bbac, (weight - .35f) / .25f);
+            return blend(0xff80bbac, 0xffffd25a, (weight - .60f) / .4f);
+        }
+        int progress() { return blend(0xff6ac7ff, 0xffffdd61, weight); }
+        int remaining() {
+            // Keep both sides of the moving edge legible under the same label.
+            if (weight < .35f) return blend(fill(), 0xff101e30, .65f);
+            return blend(fill(), 0xff7b8998, .70f);
+        }
+        int ink() { return weight < .35f ? 0xffffffff : 0xff000000; }
+        private static int blend(int from, int to, float t) {
+            int result = 0xff000000;
+            for (int shift = 0; shift < 24; shift += 8) {
+                int a = from >> shift & 255, b = to >> shift & 255;
+                result |= Math.round(a + t * (b - a)) << shift;
+            }
+            return result;
+        }
+    }
 
     static MorphWeightWheel at(double clickX, double clickY, int width, int height) {
         int radius = Math.max(4, Math.min(72, Math.min(width / 4, height / 2) - MARGIN));
@@ -44,6 +71,16 @@ record MorphWeightWheel(int x, int y, int inner, int outer) {
         return Mth.clamp((float)((Math.hypot(dx, dy) - inner) / (outer - inner)), 0, 1);
     }
 
+    float progressRadius(Sector sector) {
+        return inner + (outer - inner) * sector.weight();
+    }
+
+    void drawSector(GuiGraphics graphics, Sector sector, float start, float span) {
+        float radius = progressRadius(sector);
+        if (radius < outer) WheelGeometry.drawRing(graphics, x, y, radius, outer, start, span, sector.remaining());
+        if (radius > inner) WheelGeometry.drawRing(graphics, x, y, inner, radius, start, span, sector.fill());
+    }
+
     static float startAngle(int slot, int count) {
         float sweep = 360.0f / count;
         return -90.0f + (slot - .5f) * sweep;
@@ -51,46 +88,68 @@ record MorphWeightWheel(int x, int y, int inner, int outer) {
 
     static int pages(int count) { return Math.max(1, (count + PAGE_SIZE - 1) / PAGE_SIZE); }
 
-    void draw(GuiGraphics graphics, Font font, List<String> names, int selected, float weight,
+    void draw(GuiGraphics graphics, Font font, List<Sector> sectors, int selected,
               int page, int pages, double dx, double dy) {
+        if (sectors.isEmpty()) return;
         graphics.flush();
-        int count = names.size();
+        int count = sectors.size();
         float sweep = 360.0f / count;
+        float gap = count == 1 ? 0 : GAP;
+        float span = sweep - gap;
+        WheelGeometry.drawRing(graphics, x, y, 0, inner - 1, 0, 360, 0xf5121d28);
         for (int i = 0; i < count; i++) {
-            if (names.get(i).isEmpty()) continue;
-            float gap = count == 1 ? 0 : GAP;
+            Sector sector = sectors.get(i);
+            if (sector.name().isEmpty()) continue;
             float start = startAngle(i, count) + gap / 2;
-            float span = sweep - gap;
-            WheelGeometry.drawRing(graphics, x, y, inner, outer, start, span,
-                    i == selected ? 0xf02a4558 : 0xe9182633);
-            WheelGeometry.drawRing(graphics, x, y, outer - 1, outer, start, span,
-                    i == selected ? ACCENT : 0x805a788d);
-            if (i == selected && weight > 0) {
-                WheelGeometry.drawRing(graphics, x, y, inner, inner + weight * (outer - inner), start, span, 0x80619fba);
+            drawSector(graphics, sector, start, span);
+            if (i == selected) {
+                WheelGeometry.drawRing(graphics, x, y, outer + 1, outer + 3, start, span, 0xffffffff);
+                WheelGeometry.drawRing(graphics, x, y, Math.max(0, inner - 2), inner, start, span, 0xffffffff);
             }
         }
-        WheelGeometry.drawRing(graphics, x, y, 0, inner - 1, 0, 360, 0xee121d28);
-        float labelRadius = inner + (outer - inner) * .52f;
-        int textWidth = Math.max(8, (int) Math.min(96, labelRadius * 2 * Math.sin(Math.PI / Math.max(2, count)) * .90));
+        float scale = Mth.clamp(outer / 68f, .55f, 1f);
+        float labelRadius = (inner + outer) * .5f - 2;
         for (int i = 0; i < count; i++) {
-            if (names.get(i).isEmpty()) continue;
+            Sector sector = sectors.get(i);
+            if (sector.name().isEmpty()) continue;
             double angle = Math.toRadians(startAngle(i, count) + sweep / 2);
-            int left = Math.round(x + labelRadius * (float) Math.cos(angle));
-            int top = Math.round(y + labelRadius * (float) Math.sin(angle)) - font.lineHeight / 2;
-            graphics.drawCenteredString(font, fit(font, names.get(i), textWidth), left, top, TEXT);
+            float cx = x + labelRadius * (float) Math.cos(angle);
+            float cy = y + labelRadius * (float) Math.sin(angle);
+            int maxWidth = (int) (Math.min(outer * .50f, labelRadius * 1.65f
+                    * Math.sin(Math.PI / Math.max(2, count))) / scale);
+            graphics.pose().pushPose();
+            graphics.pose().translate(Math.round(cx), Math.round(cy), 0);
+            graphics.pose().scale(scale, scale, 1);
+            String label = fit(font, sector.name(), maxWidth);
+            String percent = sector.percent();
+            graphics.drawString(font, label, -font.width(label) / 2, -font.lineHeight, sector.ink(), false);
+            graphics.drawString(font, percent, -font.width(percent) / 2, 1, sector.ink(), false);
+            graphics.pose().popPose();
         }
-        if (selected >= 0) {
-            graphics.drawCenteredString(font, Math.round(weight * 100) + "%", x, y - font.lineHeight / 2, TEXT);
-            drawPlate(graphics, font, names.get(selected), y - outer - 12);
+        boolean focused = selected >= 0 && !sectors.get(selected).name().isEmpty();
+        if (focused) {
+            var sector = sectors.get(selected);
+            graphics.pose().pushPose();
+            graphics.pose().translate(x, y, 0);
+            graphics.pose().scale(scale, scale, 1);
+            graphics.drawCenteredString(font, sector.percent(), 0, -font.lineHeight / 2, sector.progress());
+            graphics.pose().popPose();
+            drawPlate(graphics, font, sector.name(), y - outer - 12);
         }
-        if (selected < 0 || pages > 1) {
+        if (!focused || pages > 1) {
             int labelY = y + outer + 3;
             String text = pages > 1
                     ? Component.translatable("gui.mmdskin.model_morph.wheel_page", page + 1, pages).getString()
                     : Component.translatable("gui.mmdskin.model_morph.wheel_radius").getString();
             drawPlate(graphics, font, text, labelY);
         }
-        drawCursor(graphics, dx, dy);
+        if (focused && Math.hypot(dx, dy) >= inner) {
+            // Show direction on the rim without covering the name or percentage at mid travel.
+            float direction = (float) Math.toDegrees(Math.atan2(dy, dx));
+            graphics.flush();
+            WheelGeometry.drawRing(graphics, x, y, outer - 4, outer + 3, direction - 2.5f, 5, POINTER);
+            WheelGeometry.drawRing(graphics, x, y, outer - 3, outer + 2, direction - 1.25f, 2.5f, 0xffffffff);
+        } else if (!focused) drawCursor(graphics, dx, dy);
     }
 
     private void drawCursor(GuiGraphics graphics, double dx, double dy) {

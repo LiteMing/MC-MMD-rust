@@ -200,6 +200,7 @@ public class MaterialVisibilityScreen extends CursorOnlyScreen implements ModelG
         super.tick();
         if (!minecraft.isWindowActive()) {
             morphDrag.cancel();
+            if (morphPanel != null) morphPanel.cancel();
             if (grabbingModel) {
                 releasePending = grabbingModel = arranging = false;
                 ModelGrabController.clear();
@@ -218,6 +219,7 @@ public class MaterialVisibilityScreen extends CursorOnlyScreen implements ModelG
         modelLoading = current == null || current.modelHandle() == 0;
         if (modelLoading || current.modelHandle() != context.modelHandle() || current.model() != context.model()) {
             morphDrag.cancel();
+            if (morphPanel != null) morphPanel.cancel();
             if (grabbingModel) {
                 releasePending = grabbingModel = arranging = false;
                 ModelGrabController.clear();
@@ -228,8 +230,7 @@ public class MaterialVisibilityScreen extends CursorOnlyScreen implements ModelG
         boolean reopenMorphs = sameAsset && morphOpen;
         if (!sameAsset) clayPanel = null;
         int previousMorph = selectedMorph;
-        if (morphPanel != null) morphPanel.save();
-        if (!sameAsset) morphDrag.history.clear();
+        morphDrag.history.clear();
         closeMorphPanel();
         ModelPartPicker.cancel(this);
         morphPanel = null;
@@ -381,9 +382,7 @@ public class MaterialVisibilityScreen extends CursorOnlyScreen implements ModelG
             setFocused(null);
             if (morphPanel != null) morphPanel.save();
             restoreSelection = true;
-            morphDrag.press(context.modelHandle(), context.configModelName(), mouseX, mouseY, (key, value) -> {
-                if (morphPanel != null) morphPanel.acceptDrag(key, value, morphOpen);
-            });
+            morphDrag.press(context.modelHandle(), mouseX, mouseY);
             return true;
         }
         if ((cursorOnly() || hasControlDown() || hasShiftDown()) && supportsPmxInteraction() && inViewport(mouseX, mouseY)) {
@@ -528,9 +527,8 @@ public class MaterialVisibilityScreen extends CursorOnlyScreen implements ModelG
             return true;
         }
         if (!modelLoading && !isDragging() && !grabbingModel && !(getFocused() instanceof net.minecraft.client.gui.components.EditBox)
-                && morphDrag.historyShortcut(keyCode, modifiers, context.configModelName(), context.modelHandle(),
-                () -> { if (morphPanel != null) morphPanel.save(); },
-                () -> { if (morphPanel != null) morphPanel.reload(morphOpen); })) return true;
+                && morphDrag.historyShortcut(keyCode, modifiers, context.modelHandle(),
+                () -> { if (morphPanel != null) morphPanel.save(); })) return true;
         if (keyCode == 256) {
             this.onClose();
             return true;

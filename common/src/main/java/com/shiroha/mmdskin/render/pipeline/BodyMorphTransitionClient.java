@@ -1,6 +1,7 @@
 package com.shiroha.mmdskin.render.pipeline;
 
 import com.shiroha.mmdskin.api.BodyMorphTransitionApi.Snapshot;
+import com.shiroha.mmdskin.player.sync.MorphEditClient;
 import com.shiroha.mmdskin.api.SleepPoseTimeline;
 import java.util.HashMap;
 import java.util.Map;
@@ -51,11 +52,13 @@ public final class BodyMorphTransitionClient {
     public static Sleep sleep(UUID entity) { return SLEEP.get(entity); }
 
     public static void clear(UUID entity) {
+        MorphEditClient.clear(entity);
         SNAPSHOTS.remove(entity);
         SLEEP.remove(entity);
     }
 
     public static void clear() {
+        MorphEditClient.clear(null);
         SNAPSHOTS.clear();
         SLEEP.clear();
     }

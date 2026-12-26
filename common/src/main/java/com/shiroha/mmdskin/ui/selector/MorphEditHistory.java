@@ -1,25 +1,28 @@
 package com.shiroha.mmdskin.ui.selector;
 
-import com.shiroha.mmdskin.NativeFunc;
-import com.shiroha.mmdskin.config.ModelConfigManager;
-import com.shiroha.mmdskin.expression.ModelMorphCatalog;
-import com.shiroha.mmdskin.render.bootstrap.ClientRenderRuntime;
-import java.io.IOException;
+import com.shiroha.mmdskin.api.MorphEdit;
+import com.shiroha.mmdskin.player.sync.MorphEditClient;
+import com.shiroha.mmdskin.player.sync.MorphEditClient.Target;
 import java.util.ArrayDeque;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.function.Consumer;
 
-/** Committed shape-key overrides in this editing session, including grouped slider resets. */
+/** The editor only moves the undo cursor after the authority has confirmed the change. */
 public final class MorphEditHistory {
-    record Edit(String model, long handle, Map<String, Float> before, Map<String, Float> after) {}
-    @FunctionalInterface
-    interface Writer {
-        void apply(Edit edit, Map<String, Float> weights) throws IOException;
+    record Edit(Target target, Map<String, Float> before, Map<String, Float> after) {}
+    private final ArrayDeque<Edit> undo = new ArrayDeque<>(), redo = new ArrayDeque<>();
+    private int generation;
+
+    void submit(Target target, Map<String, Float> original, Map<String, Float> updates, MorphEdit.Surface hit) {
+        int expected = generation;
+        var before = Map.copyOf(original);
+        MorphEditClient.submit(target, before, updates, hit, values -> {
+            if (generation == expected) record(target, before, values);
+        });
     }
 
-    private final ArrayDeque<Edit> undo = new ArrayDeque<>(), redo = new ArrayDeque<>();
-
-    void record(String model, long handle, Map<String, Float> original, Map<String, Float> values) {
+    void record(Target target, Map<String, Float> original, Map<String, Float> values) {
         var before = new HashMap<String, Float>();
         var after = new HashMap<String, Float>();
         for (String key : original.keySet()) {
@@ -27,36 +30,30 @@ public final class MorphEditHistory {
             if (a != b) { before.put(key, a); after.put(key, b); }
         }
         if (before.isEmpty()) return;
-        undo.push(new Edit(model, handle, Map.copyOf(before), Map.copyOf(after)));
+        undo.push(new Edit(target, Map.copyOf(before), Map.copyOf(after)));
         if (undo.size() > 64) undo.removeLast();
         redo.clear();
     }
 
-    void clear() { undo.clear(); redo.clear(); }
+    void clear() { generation++; undo.clear(); redo.clear(); }
 
-    Edit replay(boolean forward, Writer writer) throws IOException {
+    void replay(boolean forward, long currentHandle, Consumer<Edit> done) {
         var source = forward ? redo : undo;
         var edit = source.peek();
-        if (edit != null) {
-            writer.apply(edit, forward ? edit.after : edit.before);
+        if (edit == null || currentHandle != 0 && currentHandle != edit.target.handle()) return;
+        var previous = forward ? edit.before : edit.after;
+        var desired = forward ? edit.after : edit.before;
+        // A script or another editor changed one of these keys. Do not overwrite it or silently undo the next edit.
+        if (MorphEditClient.stale(edit.target, previous)) {
+            source.pop();
+            return;
+        }
+        MorphEditClient.submit(edit.target, previous, desired, null, values -> {
+            if (source.peek() != edit) return;
+            if (desired.entrySet().stream().anyMatch(e -> !values.getOrDefault(e.getKey(), 0f).equals(e.getValue()))) return;
             source.pop();
             (forward ? undo : redo).push(edit);
-        }
-        return edit;
-    }
-
-    static void restore(Edit edit, Map<String, Float> weights, String currentModel, long currentHandle) throws IOException {
-        ModelConfigManager.saveMorphWeights(edit.model, weights);
-        long handle = edit.model.equals(currentModel) ? currentHandle : edit.handle;
-        var models = ClientRenderRuntime.get().modelDiagnostics().loadedModels();
-        boolean targetLoaded = models.stream().anyMatch(m -> m.modelInstance().getModelHandle() == handle);
-        for (var model : models) {
-            long live = model.modelInstance().getModelHandle();
-            if (live == 0 || (targetLoaded ? live != handle : !edit.model.equals(model.modelName()))) continue;
-            for (var entry : ModelMorphCatalog.getOrCreate(live).entries()) {
-                Float weight = weights.get(entry.originalName());
-                if (weight != null) NativeFunc.GetInst().SetModelMorphOverride(live, entry.index(), weight);
-            }
-        }
+            done.accept(edit);
+        });
     }
 }
