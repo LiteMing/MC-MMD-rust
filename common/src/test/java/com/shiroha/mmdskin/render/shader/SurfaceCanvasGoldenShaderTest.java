@@ -132,6 +132,40 @@ class SurfaceCanvasGoldenShaderTest {
     }
 
     @Test
+    void gelHighlightFollowsTheEyeOnlyOnTheCoatedHalf() {
+        String source = SurfaceShaderSource.expand(HEAD + """
+                /* MMD_SURFACE_NOISE */
+                /* MMD_SURFACE_CANVAS */
+                uniform int uFace;
+                void main() {
+                    mmdSampleGel(uv, rest);
+                    vec3 eye = normalize(vec3(uFace == 0 ? 0.32 : -0.6, -0.43, 0.84));
+                    vec3 coat = mmdGelClearcoat(vec3(0,0,1), eye, vec3(0,0,1));
+                    color = vec4(coat, 1.0);
+                }
+                """);
+        int program = ShaderCompiler.compileRenderProgram(VERTEX, source, "gel reflection");
+        assertNotEquals(0, program);
+        int texture = canvas();
+        try {
+            // One layer per group. Replace layer 3 by a single solid strip with an uncoated half.
+            ByteBuffer gel = BufferUtils.createByteBuffer(CANVAS * CANVAS * 4);
+            for (int i = 0; i < CANVAS * CANVAS; i++) gel.putInt(i % CANVAS < CANVAS / 2 ? -1 : 0);
+            glTexSubImage3D(GL_TEXTURE_2D_ARRAY, 0, 0, 0, 3, CANVAS, CANVAS, 1, GL_RGBA, GL_UNSIGNED_BYTE, gel.flip());
+            int[] a = draw(program, texture, 32 | 16, 0), b = draw(program, texture, 32 | 16, 1);
+            int[] plain = draw(program, texture, 8 | 16, 0);
+            int left = (SIZE / 2 * SIZE + SIZE / 4) * 3, right = left + SIZE / 2 * 3;
+            assertTrue(a[left] > b[left] + 60);
+            assertEquals(0, a[right]);
+            assertEquals(0, b[right]);
+            assertEquals(0, plain[left]);
+        } finally {
+            glDeleteTextures(texture);
+            glDeleteProgram(program);
+        }
+    }
+
+    @Test
     void presetLooksMatchThe0950ShaderPixelForPixel() throws IOException {
         String old = HEAD + golden("surface_noise_0.9.50.glsl") + "\n" + golden("surface_canvas_0.9.50.glsl") + "\n" + MAIN;
         String now = SurfaceShaderSource.expand(HEAD + "/* MMD_SURFACE_NOISE */\n/* MMD_SURFACE_CANVAS */\n" + MAIN);

@@ -1,5 +1,6 @@
 package com.shiroha.mmdskin.render.shader;
 
+import com.shiroha.mmdskin.api.SurfaceCanvasApi;
 import com.shiroha.mmdskin.surface.SurfaceChannels;
 import com.shiroha.mmdskin.render.material.ModelMaterial;
 import com.shiroha.mmdskin.render.material.SubMeshSpan;
@@ -21,8 +22,8 @@ public final class SurfaceCanvasStamper {
     private static final java.util.Map<Integer, Integer> SIZES = new java.util.concurrent.ConcurrentHashMap<>();
     /** Canvases whose material keeps one layer per group because no UV region is shared by both body halves. */
     private static final java.util.Set<Integer> SINGLE = java.util.concurrent.ConcurrentHashMap.newKeySet();
-    /** Layer groups: mask RGBA (dirt, blood, heat, soot), paint, wet film. Decals are drawn by the material shaders. */
-    public static final int MASK = 0, PAINT = 1, WET = 2, GROUPS = 3;
+    /** The last group is optional so ordinary fluid and paint keep their previous memory footprint. */
+    public static final int MASK = 0, PAINT = 1, WET = 2, GEL = 3, GROUPS = 4;
     public static void registerSize(int texture, int size) { registerLayout(texture, size, true); }
     /** Records a canvas texture's edge and whether each group holds a layer per body half (rest x below / above 0). */
     public static void registerLayout(int texture, int size, boolean split) {
@@ -115,8 +116,12 @@ public final class SurfaceCanvasStamper {
             }
             return;
         }
-        int group = op == 5 ? WET : SurfaceChannels.groupOf(channel) == SurfaceChannels.Group.PAINT ? PAINT : MASK;
+        int group = op == 5 ? filmGroup(stroke) : SurfaceChannels.groupOf(channel) == SurfaceChannels.Group.PAINT ? PAINT : MASK;
         runPass(tex, material, mats, spans, rest, uv, indices, indexType, indexSize, stroke, bands, group, op, channel, 0);
+    }
+
+    static int filmGroup(CompoundTag stroke) {
+        return stroke.getInt("b") == SurfaceCanvasApi.BRUSH_GEL ? GEL : WET;
     }
 
     private static void runPass(int tex, String material, ModelMaterial[] mats, List<SubMeshSpan> spans,
@@ -124,7 +129,7 @@ public final class SurfaceCanvasStamper {
             int group, int stampOperation, int channel, int decal) {
         boolean[] write = SurfaceChannels.components(channel);
         boolean maskR = write[0], maskG = write[1], maskB = write[2], maskA = write[3];
-        TextureAtlasSprite sprite = stampOperation == 5 ? liquidSprite.apply(stroke.getString("fluid")) : null;
+        TextureAtlasSprite sprite = group == WET ? liquidSprite.apply(stroke.getString("fluid")) : null;
         withState(() -> {
             if (!ensureObjects()) return; GL33C.glBindFramebuffer(GL33C.GL_FRAMEBUFFER, framebuffer);
             GL33C.glViewport(0,0,size(tex),size(tex)); GL33C.glDisable(GL33C.GL_SCISSOR_TEST);
@@ -195,7 +200,25 @@ public final class SurfaceCanvasStamper {
         });
     }
 
+    /** Keep the previous transient liquid when the canvas grows to include the gel group. */
+    static void copyWet(int source, int target) {
+        withState(() -> {
+            if (!ensureObjects()) return;
+            GL33C.glBindFramebuffer(GL33C.GL_READ_FRAMEBUFFER, framebuffer);
+            GL33C.glBindTexture(GL33C.GL_TEXTURE_2D_ARRAY, target);
+            for (int side = 0; side < sides(source); side++) {
+                int layer = layer(source, WET, side);
+                GL33C.glFramebufferTextureLayer(GL33C.GL_READ_FRAMEBUFFER, GL33C.GL_COLOR_ATTACHMENT0, source, 0, layer);
+                GL33C.glCopyTexSubImage3D(GL33C.GL_TEXTURE_2D_ARRAY, 0, 0, 0, layer, 0, 0, size(source), size(source));
+            }
+        });
+    }
+
     public static void decayWet(int texture, float remaining) {
+        decayFilm(texture, WET, remaining);
+    }
+
+    static void decayFilm(int texture, int group, float remaining) {
         withState(() -> {
             if (!ensureObjects()) return;
             ensureDecayProgram();
@@ -213,7 +236,7 @@ public final class SurfaceCanvasStamper {
             GL33C.glBlendFunc(GL33C.GL_ZERO, GL33C.GL_SRC_COLOR);
             GL33C.glEnable(GL33C.GL_BLEND);
             for (int side = 0; side < sides(texture); side++) {
-                GL33C.glFramebufferTextureLayer(GL33C.GL_FRAMEBUFFER, GL33C.GL_COLOR_ATTACHMENT0, texture, 0, layer(texture, WET, side));
+                GL33C.glFramebufferTextureLayer(GL33C.GL_FRAMEBUFFER, GL33C.GL_COLOR_ATTACHMENT0, texture, 0, layer(texture, group, side));
                 GL33C.glDrawArrays(GL33C.GL_TRIANGLES, 0, 3);
             }
         });

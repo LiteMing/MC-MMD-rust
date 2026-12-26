@@ -1,7 +1,7 @@
 uniform sampler2DArray mmdSurfaceCanvas;
 // 1 mask group, 2 paint group, 4 decals (from the uniforms below, no layers), 8 wet film group,
 // 16 single layout: each group is one layer. Without 16 each group holds a layer per body half (rest x < 0 / >= 0),
-// for materials whose mirrored halves share UVs. Groups: 0 mask RGBA, 1 paint, 2 wet film.
+// for materials whose mirrored halves share UVs. 32 gel. Groups: 0 mask RGBA, 1 paint, 2 wet film, 3 gel.
 uniform int mmdSurfaceCanvasFlags;
 // Decals of this material (wounds, pads, strips), evaluated per fragment in rest space (no canvas layers).
 // Grid path: a rest-space index grid in mmdDecalData (RGBA32F, read with texelFetch) names, per cell, up to
@@ -29,6 +29,8 @@ uniform vec4 mmdDecalPalette[15];
 
 // Relief of the decals at this fragment in rest units (raised positive), set by mmdDecals; see mmdDecalNormalOffset.
 float mmdDecalRelief = 0.0;
+float mmdGelCoverage = 0.0;
+vec3 mmdGelTint = vec3(1.0);
 
 float mmdCanvasLayer(int group, float side) {
     return (mmdSurfaceCanvasFlags & 16) != 0 ? float(group) : float(group * 2) + side;
@@ -245,8 +247,15 @@ vec4 mmdDecals(vec3 rest, float restPerPixel) {
 vec3 mmdDecalNormalOffset(vec3 viewNormal, vec3 viewPos, vec3 rest) {
     vec3 dpx = dFdx(viewPos), dpy = dFdy(viewPos);
     float scale = length(dpx) / max(length(dFdx(rest)), 1e-6);
+    // A thin, rounded film. Keep the original slope outside the stroke, even across a fragment quad.
     float h = mmdDecalRelief * scale;
     float hx = dFdx(h), hy = dFdy(h);
+    if ((mmdSurfaceCanvasFlags & 32) != 0) {
+        float height = 0.014 * mmdGelCoverage * scale;
+        float edge = smoothstep(0.0, 0.12, mmdGelCoverage);
+        hx += dFdx(height) * edge;
+        hy += dFdy(height) * edge;
+    }
     vec3 r1 = cross(dpy, viewNormal), r2 = cross(viewNormal, dpx);
     float det = dot(dpx, r1);
     if (abs(det) < 1e-12 || (hx == 0.0 && hy == 0.0)) return vec3(0.0);
@@ -262,6 +271,30 @@ vec2 mmdSmoothCanvasUv(vec2 uv) {
     vec2 t = uv * texSize + 0.5;
     vec2 f = fract(t);
     return (floor(t) + f * f * (3.0 - 2.0 * f) - 0.5) / texSize;
+}
+
+// Read before the pack asks for smoothness, even if its diffuse lookup happens later.
+void mmdSampleGel(vec2 uv, vec3 rest) {
+    if ((mmdSurfaceCanvasFlags & 32) == 0) return;
+    float side = rest.x >= 0.0 ? 1.0 : 0.0;
+    vec4 gel = texture(mmdSurfaceCanvas, vec3(uv, mmdCanvasLayer(3, side)));
+    // Repeated decay on an RGBA8 canvas can round very small values back to themselves.
+    mmdGelCoverage = gel.a * smoothstep(0.035, 0.12, gel.a);
+    mmdGelTint = clamp(gel.rgb / max(gel.a, 0.035), 0.0, 1.0);
+}
+
+// A broad, soft reflection and a smaller cel highlight slide across the raised film with the view.
+vec3 mmdGelClearcoat(vec3 normal, vec3 viewDir, vec3 lightDir) {
+    if (mmdGelCoverage <= 0.0) return vec3(0.0);
+    vec3 reflection = reflect(-viewDir, normal);
+    float facing = clamp(dot(normal, viewDir), 0.0, 1.0);
+    float rim = pow(1.0 - facing, 2.5);
+    float light = smoothstep(-0.38, 0.48, dot(normal, lightDir));
+    float broad = smoothstep(0.25, 0.98, dot(reflection, lightDir));
+    vec3 panel = reflection - vec3(-0.32, 0.43, 0.84);
+    float spot = 1.0 - smoothstep(0.10, 0.24, dot(panel * vec3(1.0, 3.5, 1.0), panel));
+    float shine = 0.055 + 0.17 * rim + 0.23 * broad * light + 0.50 * spot * (0.55 + 0.45 * light);
+    return mix(vec3(1.0), mmdGelTint, 0.18) * (shine * mmdGelCoverage);
 }
 
 vec3 mmdSurfaceCanvasColor(vec3 albedo, vec2 uv, vec3 rest, int faceShading) {
@@ -327,6 +360,10 @@ vec3 mmdSurfaceCanvasColor(vec3 albedo, vec2 uv, vec3 rest, int faceShading) {
             float gloss = pow(mmdSurfaceNoise(rest * vec3(28.0, 6.0, 28.0)), 4.0);
             albedo = mix(albedo, mix(albedo * 0.7, liquid, 0.34) + gloss * 0.24, film.a);
         }
+    }
+    if (mmdGelCoverage > 0.0) {
+        // Retain the colour and detail under the clear coat, including any wound decal.
+        albedo = mix(albedo, albedo * 0.84 + mmdGelTint * 0.10, mmdGelCoverage);
     }
     return albedo;
 }

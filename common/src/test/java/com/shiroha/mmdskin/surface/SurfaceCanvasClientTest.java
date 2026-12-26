@@ -1,6 +1,7 @@
 package com.shiroha.mmdskin.surface;
 
 import static org.junit.jupiter.api.Assertions.*;
+import com.shiroha.mmdskin.api.SurfaceCanvasApi;
 import com.shiroha.mmdskin.render.material.ModelMaterial;
 import com.shiroha.mmdskin.render.shader.SurfaceCanvasClient;
 import com.shiroha.mmdskin.render.shader.SurfaceCanvasStamper;
@@ -186,6 +187,26 @@ class SurfaceCanvasClientTest {
     @Test void statsCountNoTexturesBeforeAnyDraw() {
         SurfaceCanvasClient.receiveStroke(entity, "m", stroke("coat"));
         assertEquals(new SurfaceCanvasClient.CanvasStats(0, 0), SurfaceCanvasClient.stats());
+    }
+
+    @Test void gelIsTransientAndOnlyAddsLayersOnTheStampedMaterial() {
+        CompoundTag film = stroke("skin");
+        film.putInt("op", 5);
+        film.putInt("c", SurfaceCanvasApi.CHANNEL_PAINT);
+        film.putInt("b", SurfaceCanvasApi.BRUSH_GEL);
+        SurfaceCanvasClient.receiveStroke(entity, "m", film);
+        assertTrue(SurfaceCanvasClient.hasCanvas(entity, "m"));
+        assertEquals(32, SurfaceCanvasClient.flags(entity, "m", "skin"));
+        assertEquals(0, SurfaceCanvasClient.flags(entity, "m", "coat"));
+        assertEquals(0, SurfaceCanvasClient.flags(entity, "other", "skin"));
+        assertEquals(8, SurfaceCanvasClient.layersFor(32));
+        assertEquals(4, SurfaceCanvasClient.layersFor(32 | 8, false));
+        assertEquals(0, SurfaceCanvasClient.state(entity, "m", "skin").queuedStrokes(), "not saved paint");
+        film.putInt("b", 5);
+        SurfaceCanvasClient.receiveStroke(entity, "m", film);
+        assertEquals(32 | 8, SurfaceCanvasClient.flags(entity, "m", "skin"));
+        SurfaceCanvasClient.receiveFullSync(entity, "m", new CompoundTag());
+        assertFalse(SurfaceCanvasClient.hasCanvas(entity, "m"));
     }
 
     private static CompoundTag stroke(String material) {

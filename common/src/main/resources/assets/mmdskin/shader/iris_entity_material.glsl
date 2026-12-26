@@ -123,6 +123,7 @@ void mmdEvaluateSurface(vec3 packLight, vec3 packUp) {
     mmdDetailNormal = mmdMappedNormal(mmdBaseNormal, mmdViewPosition, mmdMaterialUv, skinRamp ? 1.0 : 1.22);
     mmdDetailOffset = mmdDetailNormal - normal;
     mmdPbrLight = sceneLightDir;
+    if (HasRainReference) mmdSampleGel(mmdMaterialUv, mmdRainData.xyz);
     mmdEnvironmentUp = packUp;
     vec3 horizontalLight = packLight - packUp * dot(packLight, packUp);
 
@@ -226,6 +227,9 @@ float mmdWetSmoothness(float original) {
     float target = mmdDeferredPackedMaterial ? 0.90 : 0.84;
     float filmWeight = mmdDeferredPackedMaterial ? 0.30 : 0.15;
     float amount = clamp(filmWeight * mmdWetFilm + 0.65 * mmdWetDetail, 0.0, 1.0);
+    if (mmdGelCoverage > 0.0) {
+        base = mix(base, max(base, 0.92), mmdGelCoverage);
+    }
     return clamp(mix(base, max(base, target), amount), 0.0, 1.0);
 }
 
@@ -233,7 +237,7 @@ float mmdWetHighlight(float original) {
     if (!mmdMaterialEnabled) return original;
     if (mmdOutlineWidth > 0.0) return 0.0;
     float materialHighlight = mmdPbrMaps.y != 0 ? mix(0.04, 1.0, mmdRmo.y) : original;
-    return max(materialHighlight, 0.20 * mmdWetDetail);
+    return max(materialHighlight, max(0.20 * mmdWetDetail, 0.32 * mmdGelCoverage));
 }
 
 float mmdMetalness(float original) {
@@ -355,6 +359,8 @@ vec4 mmdApplyMaterial(vec4 color) {
         // Forward paths add direct rain clearcoat here; deferred G-buffer paths (e.g. Photon) drive
         // wet specular via normal + smoothness so highlights are not shadow-modulated in albedo.
         vec3 clearcoat = max(mmdClearcoat, vec3(0.0));
+        if (mmdGelCoverage > 0.0) clearcoat += mmdGelClearcoat(normalize(mmdDetailNormal + mmdDecalSlope),
+                normalize(-mmdViewPosition), mmdPbrLight);
         shaded = clamp(base + clearcoat * (1.0 - 0.55 * base), 0.0, 1.0);
     }
     color.rgb = clamp(mix(shaded, vec3(0.96, 0.98, 1.0), clamp(mmdSnowMask, 0.0, 1.0)), 0.0, 1.0);

@@ -25,12 +25,11 @@ public final class SurfaceCanvasClient {
     /**
      * Shader flag bits: 1 mask layers, 2 paint layers, 4 decals (wounds, bandages; drawn by the material shaders
      * from uniforms, no layers), 8 wet film, 16 single layout (each group is one layer; without it a group holds a
-     * layer per body half, the layout of every canvas before 0.9.50).
+     * layer per body half, the layout of every canvas before 0.9.50), 32 transient gel.
      */
-    private static final int DECAL_FLAG = 4, WET_FLAG = 8, SINGLE_FLAG = 16;
+    private static final int DECAL_FLAG = 4, WET_FLAG = 8, SINGLE_FLAG = 16, GEL_FLAG = 32;
     /** Without spare texture units the shaders fall back to this many preset decals per material, the newest. */
     public static final int DECAL_LIMIT = 24;
-    private static final int WET_LIFETIME = 80;
     private static final Map<ModelKey, CompoundTag> SNAPSHOTS = new HashMap<>();
     private static final Map<CanvasKey, Canvas> CANVASES = new HashMap<>();
     /** Per-material flags of each snapshot, rebuilt once after the snapshot changes instead of per draw. */
@@ -105,8 +104,9 @@ public final class SurfaceCanvasClient {
             String material = strokeTag.getString("m");
             if (material.isEmpty() || "*".equals(material)) return;
             Canvas canvas = CANVASES.computeIfAbsent(new CanvasKey(new ModelKey(entity, model), material), ignored -> new Canvas());
-            if (canvas.wetPending.size() == 128) canvas.wetPending.remove(0);
-            canvas.wetPending.add(strokeTag.copy());
+            Film film = canvas.film(SurfaceCanvasStamper.filmGroup(strokeTag));
+            if (film.pending.size() == 128) film.pending.remove(0);
+            film.pending.add(strokeTag.copy());
             return;
         }
         ModelKey modelKey = new ModelKey(entity, model);
@@ -191,7 +191,7 @@ public final class SurfaceCanvasClient {
         return snapshotFlags(key, snapshot, "*") != 0 || PREVIEWS.containsKey(key) || PINCH_PREVIEWS.containsKey(key)
                 || FADING_PINCH_MARKS.containsKey(key)
                 || CANVASES.entrySet().stream().anyMatch(entry ->
-                entry.getKey().model.equals(key) && (entry.getValue().hasWet() || entry.getValue().hasHeat()));
+                entry.getKey().model.equals(key) && (entry.getValue().filmFlags() != 0 || entry.getValue().hasHeat()));
     }
 
     /** Headless state view used by client cache regression tests. */
@@ -217,10 +217,11 @@ public final class SurfaceCanvasClient {
         return canvas.texture;
     }
 
-    /** Layer groups a canvas needs: none for decals alone, the mask group for mask content alone, else all three. */
+    /** Allocate the fourth group only when this material actually has a gel stroke. */
     public static int groupsFor(int flags) {
-        int content = flags & ~DECAL_FLAG;
-        return content == 0 ? 0 : (content & ~1) == 0 ? 1 : SurfaceCanvasStamper.GROUPS;
+        int content = flags & ~(DECAL_FLAG | SINGLE_FLAG);
+        if ((content & GEL_FLAG) != 0) return SurfaceCanvasStamper.GEL + 1;
+        return content == 0 ? 0 : (content & ~1) == 0 ? 1 : SurfaceCanvasStamper.WET + 1;
     }
     public static int layersFor(int flags, boolean split) { return SurfaceCanvasStamper.layers(groupsFor(flags), split); }
     public static int layersFor(int flags) { return layersFor(flags, true); }
@@ -488,7 +489,7 @@ public final class SurfaceCanvasClient {
         Canvas canvas = CANVASES.get(key);
         return snapshotFlags(key.model, snapshot, key.material)
                 | (canvas != null && canvas.hasHeat() ? 1 : 0)
-                | (canvas != null && canvas.hasWet() ? WET_FLAG : 0) | previewFlag(key.model, key.material);
+                | (canvas == null ? 0 : canvas.filmFlags()) | previewFlag(key.model, key.material);
     }
 
     private static int previewFlag(ModelKey key, String material) {
@@ -639,9 +640,7 @@ public final class SurfaceCanvasClient {
             if (matFlags == 0) {
                 // Release textures whose content was cleared or never shows here (facial features under body dirt).
                 Canvas idle = CANVASES.get(key);
-                if (idle != null && idle.texture != 0) {
-                    queueDelete(idle.texture); idle.texture = 0; idle.layers = 0; idle.groups = 0; idle.size = 0; idle.flags = 0; idle.dirty = true;
-                }
+                if (idle != null && idle.texture != 0) idle.releaseTexture();
                 continue;
             }
             Canvas canvas = CANVASES.computeIfAbsent(key, ignored -> new Canvas());
@@ -651,9 +650,9 @@ public final class SurfaceCanvasClient {
         for (var entry : CANVASES.entrySet()) {
             CanvasKey key = entry.getKey(); Canvas canvas = entry.getValue();
             if (!key.model.equals(modelKey) || "*".equals(key.material) || canvas.texture == 0 || canvas.flags == 0) continue;
-            boolean full = canvas.groups >= SurfaceCanvasStamper.GROUPS;
+            boolean full = canvas.groups > SurfaceCanvasStamper.PAINT;
             if (canvas.dirty) {
-                // The wet film is transient and not in the snapshot: keep it across a rebuild.
+                // Transient films are outside the snapshot: keep them across a rebuild.
                 SurfaceCanvasStamper.clearGroup(canvas.texture, SurfaceCanvasStamper.MASK);
                 if (full) SurfaceCanvasStamper.clearGroup(canvas.texture, SurfaceCanvasStamper.PAINT);
                 if (snapshot != null) {
@@ -685,42 +684,34 @@ public final class SurfaceCanvasClient {
                 }
                 canvas.heatPending.clear();
             }
+            boolean hadTransient = canvas.heatActive || !canvas.films.isEmpty();
             if (canvas.heatActive && (canvas.heatTick == Long.MIN_VALUE || gameTick - canvas.heatTick >= 2)) {
                 SurfaceCanvasStamper.decayHeat(canvas.texture);
                 canvas.heatTick = gameTick;
                 canvas.heat = new Heat(canvas.heat.x, canvas.heat.y, canvas.heat.z, canvas.heat.radius,
                         canvas.heat.strength - (2.0f / 255.0f));
-                if (canvas.heat.strength <= 0) {
-                    canvas.heatActive = false;
-                    // Reclaim GPU texture immediately when heat was the only content on a clean material,
-                    // because hasCanvas() will return false on the next frame and skip flush().
-                    if ((flags(key, snapshot) & ~DECAL_FLAG) == 0 && canvas.texture != 0) {
-                        queueDelete(canvas.texture);
-                        canvas.texture = 0; canvas.layers = 0; canvas.groups = 0; canvas.size = 0; canvas.flags = 0; canvas.dirty = true;
-                        drainDeletes();
-                        continue;
-                    }
-                }
+                if (canvas.heat.strength <= 0) canvas.heatActive = false;
             }
-            if (full && canvas.wet && gameTick - canvas.wetTick >= 2) {
-                if (gameTick - canvas.wetAt >= WET_LIFETIME) {
-                    SurfaceCanvasStamper.clearGroup(canvas.texture, SurfaceCanvasStamper.WET);
-                    canvas.wet = false;
-                } else SurfaceCanvasStamper.decayWet(canvas.texture, (float) Math.pow(.91, (gameTick - canvas.wetTick) / 2.0));
-                canvas.wetTick = gameTick;
-            }
-            if (full && !canvas.wetPending.isEmpty()) {
-                for (CompoundTag stroke : canvas.wetPending) {
+            for (int i = canvas.films.size() - 1; i >= 0; i--) {
+                Film film = canvas.films.get(i);
+                if (film.group >= canvas.groups) continue;
+                film.fade(canvas.texture, gameTick);
+                for (CompoundTag stroke : film.pending) {
                     long age = stroke.contains("tick") ? Math.max(0, gameTick - stroke.getLong("tick")) : 0;
-                    if (age >= WET_LIFETIME) continue;
-                    stroke.putFloat("strength", (float) (stroke.getFloat("strength") * Math.pow(.91, age / 2.0)));
+                    if (age >= film.lifetime) continue;
+                    stroke.putFloat("strength", stroke.getFloat("strength") * film.remaining(age));
                     SurfaceCanvasStamper.stamp(canvas.texture, key.material, materials, subMeshes,
                             restPosVbo, uv0Vbo, indexVbo, indexType, indexElementSize, stroke, false);
-                    if (!canvas.wet) canvas.wetTick = gameTick;
-                    canvas.wetAt = Math.max(canvas.wetAt, gameTick - age);
-                    canvas.wet = true;
+                    if (!film.active()) film.lastFade = gameTick;
+                    film.lastStamp = Math.max(film.lastStamp, gameTick - age);
                 }
-                canvas.wetPending.clear();
+                film.pending.clear();
+                if (!film.active()) canvas.films.remove(i);
+            }
+            // hasCanvas() will skip the next flush when the last temporary layer expires.
+            if (hadTransient && !canvas.hasHeat() && canvas.films.isEmpty() && (flags(key, snapshot) & ~DECAL_FLAG) == 0) {
+                canvas.releaseTexture();
+                drainDeletes();
             }
         }
     }
@@ -853,14 +844,17 @@ public final class SurfaceCanvasClient {
      * of layout (split or single) reallocates too; the next flush rebuilds the content from the snapshot.
      */
     private static void ensureTexture(Canvas canvas, int size, boolean split) {
-        int groups = Math.max(canvas.groups, groupsFor(canvas.flags | (canvas.hasWet() ? WET_FLAG : 0)));
+        int groups = Math.max(canvas.groups, groupsFor(canvas.flags | canvas.filmFlags()));
         if (groups == 0) return;
-        int edge = Math.max(canvas.size, canvas.hasWet() ? SIZE : size);
+        int edge = Math.max(canvas.size, canvas.films.isEmpty() ? size : SIZE);
         if (canvas.texture != 0 && canvas.groups >= groups && canvas.size >= edge && canvas.split == split) return;
-        queueDelete(canvas.texture);
+        int previous = canvas.texture;
         int layers = SurfaceCanvasStamper.layers(groups, split);
         canvas.texture = allocate(edge, edge, layers);
         SurfaceCanvasStamper.registerLayout(canvas.texture, edge, split);
+        if (previous != 0 && canvas.split == split && canvas.size == edge && canvas.groups > SurfaceCanvasStamper.WET
+                && (canvas.filmFlags() & WET_FLAG) != 0) SurfaceCanvasStamper.copyWet(previous, canvas.texture);
+        queueDelete(previous);
         canvas.layers = layers;
         canvas.groups = groups;
         canvas.split = split;
@@ -895,14 +889,54 @@ public final class SurfaceCanvasClient {
     private record ModelKey(UUID entity, String model) {}
     private record CanvasKey(ModelKey model, String material) {}
     private record Heat(float x, float y, float z, float radius, float strength) {}
+    private static final class Film {
+        final int group, lifetime, interval;
+        final double decay;
+        final java.util.ArrayList<CompoundTag> pending = new java.util.ArrayList<>();
+        long lastStamp = Long.MIN_VALUE, lastFade;
+
+        Film(int group) {
+            this.group = group;
+            boolean gel = group == SurfaceCanvasStamper.GEL;
+            lifetime = gel ? 600 : 80;
+            interval = gel ? 10 : 2;
+            decay = gel ? .94 : .91;
+        }
+        boolean active() { return lastStamp != Long.MIN_VALUE; }
+        float remaining(long ticks) { return (float) Math.pow(decay, (double) ticks / interval); }
+        void fade(int texture, long now) {
+            if (!active()) return;
+            if (now - lastStamp >= lifetime) {
+                SurfaceCanvasStamper.clearGroup(texture, group);
+                lastStamp = Long.MIN_VALUE;
+            } else if (now - lastFade >= interval) {
+                SurfaceCanvasStamper.decayFilm(texture, group, remaining(now - lastFade));
+                lastFade = now;
+            }
+        }
+    }
+
     private static final class Canvas {
         int texture, layers, groups, size, flags, clearMask; boolean dirty = true, decalsDirty, heatActive, split = true; long heatTick;
         Heat heat; final java.util.ArrayList<CompoundTag> pending = new java.util.ArrayList<>();
         final java.util.ArrayList<CompoundTag> heatPending = new java.util.ArrayList<>();
-        boolean wet;
-        long wetAt, wetTick;
-        final java.util.ArrayList<CompoundTag> wetPending = new java.util.ArrayList<>();
-        boolean hasWet() { return wet || !wetPending.isEmpty(); }
+        final java.util.ArrayList<Film> films = new java.util.ArrayList<>();
+        Film film(int group) {
+            for (Film film : films) if (film.group == group) return film;
+            Film film = new Film(group);
+            films.add(film);
+            return film;
+        }
+        int filmFlags() {
+            int flags = 0;
+            for (int i = 0; i < films.size(); i++) flags |= films.get(i).group == SurfaceCanvasStamper.GEL ? GEL_FLAG : WET_FLAG;
+            return flags;
+        }
         boolean hasHeat() { return heatActive || !heatPending.isEmpty(); }
+        void releaseTexture() {
+            queueDelete(texture);
+            texture = layers = groups = size = flags = 0;
+            dirty = true;
+        }
     }
 }

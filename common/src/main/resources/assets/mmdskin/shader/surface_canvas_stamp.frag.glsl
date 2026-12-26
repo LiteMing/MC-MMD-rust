@@ -53,6 +53,8 @@ void main() {
         if (strokeBrush == 3) coverage = 1.0 - smoothstep(radius * 0.94, radius, d);
         if (strokeBrush == 4) coverage = (1.0 - smoothstep(radius * 0.25, radius, d)) * mix(0.75, 1.0, noise);
         if (strokeBrush == 5) coverage *= mix(0.56, 1.0, noise);
+        // Gel forms a smooth meniscus; leave fluid noise and atlas grain to liquid brushes.
+        if (uOperation == 5 && strokeBrush == 7) coverage = 1.0 - smoothstep(0.30, 1.0, d / radius);
         if (strokeBrush == 6) {
             // Natural reactive-hyperemia skin mark: richest at centre, smooth Gaussian feather to zero.
             float u = d / radius;

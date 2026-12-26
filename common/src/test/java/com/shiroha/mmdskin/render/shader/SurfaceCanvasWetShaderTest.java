@@ -1,8 +1,10 @@
 package com.shiroha.mmdskin.render.shader;
 
+import com.shiroha.mmdskin.api.SurfaceCanvasApi;
 import com.shiroha.mmdskin.render.material.ModelMaterial;
 import com.shiroha.mmdskin.render.material.SubMeshSpan;
 import java.util.List;
+import java.util.UUID;
 import net.minecraft.nbt.CompoundTag;
 import org.junit.jupiter.api.Test;
 import org.lwjgl.opengl.GL;
@@ -68,9 +70,11 @@ class SurfaceCanvasWetShaderTest {
             SurfaceCanvasStamper.decayWet(texture, .5f);
             assertEquals(pigment, alpha(texture, 3));
             assertEquals(wet / 2f, alpha(texture, 5), 1);
+            checkGelLifetime(stroke, rest, uv, indices, spans, materials);
             assertEquals(GL_NO_ERROR, glGetError());
         } finally {
             if (window != 0) {
+                SurfaceCanvasClient.clear();
                 SurfaceCanvasStamper.dispose();
                 GL.setCapabilities(null);
                 glfwDestroyWindow(window);
@@ -79,13 +83,56 @@ class SurfaceCanvasWetShaderTest {
         }
     }
 
+    private static void checkGelLifetime(CompoundTag stroke, int rest, int uv, int indices,
+                                         List<SubMeshSpan> spans, ModelMaterial[] materials) {
+        UUID id = UUID.randomUUID();
+        java.util.function.LongConsumer draw = tick -> SurfaceCanvasClient.flush(id, "m", rest, uv, indices,
+                GL_UNSIGNED_INT, 4, spans, materials, tick);
+        stroke.putString("m", "coat");
+        stroke.putFloat("strength", .56f);
+        stroke.putLong("tick", 100);
+        SurfaceCanvasClient.receiveStroke(id, "m", stroke);
+        draw.accept(100);
+        int initial = SurfaceCanvasClient.texture(id, "m", "coat");
+        assertFalse(SurfaceCanvasStamper.split(initial));
+        int water = alpha(initial, 2);
+        assertTrue(water > 0);
+        stroke.putInt("b", SurfaceCanvasApi.BRUSH_GEL);
+        stroke.putFloat("strength", .82f);
+        SurfaceCanvasClient.receiveStroke(id, "m", stroke);
+        draw.accept(100);
+        int expanded = SurfaceCanvasClient.texture(id, "m", "coat");
+        assertEquals(water, alpha(expanded, 2), "growing the canvas retained water");
+        assertEquals(0, alpha(expanded, 1), "no pigment");
+        int gel = alpha(expanded, 3);
+        assertEquals(.82 * 255, gel, 1);
+        assertEquals(0, alpha(expanded, 3, 341, 113), "no gel beyond the brush radius");
+        draw.accept(110);
+        assertEquals(.94 * gel, alpha(expanded, 3), 1);
+        assertEquals(Math.pow(.91, 5) * water, alpha(expanded, 2), 1);
+        draw.accept(180);
+        assertEquals(0, alpha(expanded, 2));
+        assertTrue(alpha(expanded, 3) > 0);
+        assertEquals(32, SurfaceCanvasClient.flags(id, "m", "coat"));
+        draw.accept(700);
+        assertFalse(SurfaceCanvasClient.hasCanvas(id, "m"));
+        assertEquals(0, SurfaceCanvasClient.stats().bytes(), "reclaim a film-only texture without a further draw");
+        SurfaceCanvasClient.receiveStroke(id, "m", stroke);
+        draw.accept(701);
+        assertFalse(SurfaceCanvasClient.hasCanvas(id, "m"), "expired strokes cannot reappear after a delayed draw");
+    }
+
     private static int alpha(int texture, int layer) {
+        return alpha(texture, layer, 153, 153);
+    }
+
+    private static int alpha(int texture, int layer, int x, int y) {
         int fbo = glGenFramebuffers();
         glBindFramebuffer(GL_READ_FRAMEBUFFER, fbo);
         glFramebufferTextureLayer(GL_READ_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, texture, 0, layer);
         try (var memory = MemoryStack.stackPush()) {
             var rgba = memory.malloc(4);
-            glReadPixels(153, 153, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
+            glReadPixels(x, y, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
             return Byte.toUnsignedInt(rgba.get(3));
         } finally {
             glDeleteFramebuffers(fbo);

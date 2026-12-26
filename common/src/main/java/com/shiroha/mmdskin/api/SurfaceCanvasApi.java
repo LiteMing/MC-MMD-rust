@@ -23,6 +23,8 @@ public final class SurfaceCanvasApi {
     public static final int CHANNEL_DIRT=1, CHANNEL_BLOOD=2, CHANNEL_HEAT=4, CHANNEL_SOOT=8, CHANNEL_PAINT=16;
     public static final int BRUSH_SOFT=0, BRUSH_SPLATTER=1, BRUSH_DRIP=2, BRUSH_PEN=3, BRUSH_SPONGE=4;
     private static final int BRUSH_LIQUID=5;
+    /** Reserved for transient gel strokes (operation 5). */
+    public static final int BRUSH_GEL = 7;
     public static final int DECAL_CUT=1, DECAL_BRUISE=2, DECAL_BURN=3, DECAL_PUNCTURE=4, DECAL_BANDAGE=5, DECAL_STRIP=Decal.STRIP;
     private static BiConsumer<LivingEntity, Update> transport = (entity, update) -> {};
 
@@ -76,18 +78,37 @@ public final class SurfaceCanvasApi {
     /** Writes the temporary film separately from the dry pigment. Only pigment is saved. */
     public static StrokeResult stampFluid(LivingEntity entity, String model, String material, String fluid,
             double ax, double ay, double az, double bx, double by, double bz, double radius, int rgb, double residue, int seed) {
-        if (!valid(entity, model, material) || "*".equals(material) || !Double.isFinite(radius) || radius <= 0
-                || !Double.isFinite(ax) || !Double.isFinite(ay) || !Double.isFinite(az)
-                || !Double.isFinite(bx) || !Double.isFinite(by) || !Double.isFinite(bz)
+        if (!validFilm(entity, model, material, ax, ay, az, bx, by, bz, radius)
                 || fluid == null || ResourceLocation.tryParse(fluid) == null) return empty();
         StrokeResult result = residue > 0 ? stampPaint(entity, model, material, BRUSH_LIQUID,
                 ax, ay, az, bx, by, bz, Math.min(.45, radius), Math.min(.16, residue), rgb, seed) : empty();
-        CompoundTag wet = stroke(material, 16, BRUSH_LIQUID, ax, ay, az, bx, by, bz, Math.min(radius, 1), .56, rgb, seed);
+        sendFilm(entity, model, fluid, stroke(material, CHANNEL_PAINT, BRUSH_LIQUID,
+                ax, ay, az, bx, by, bz, Math.min(radius, 1), .56, rgb, seed));
+        return result;
+    }
+
+    /** A translucent, glossy coat on a single material. Returns true when sent. Never saves pigment or water. */
+    public static boolean stampGel(LivingEntity entity, String model, String material,
+            double ax, double ay, double az, double bx, double by, double bz, double radius, int rgb, int seed) {
+        if (!validFilm(entity, model, material, ax, ay, az, bx, by, bz, radius)) return false;
+        // Older clients already understand operation 5 and can show a plain film instead.
+        sendFilm(entity, model, "minecraft:water", stroke(material, CHANNEL_PAINT, BRUSH_GEL,
+                ax, ay, az, bx, by, bz, Math.min(radius, 1), .82, rgb, seed));
+        return true;
+    }
+
+    private static boolean validFilm(LivingEntity entity, String model, String material,
+            double ax, double ay, double az, double bx, double by, double bz, double radius) {
+        return valid(entity, model, material) && !"*".equals(material) && Double.isFinite(radius) && radius > 0
+                && Double.isFinite(ax) && Double.isFinite(ay) && Double.isFinite(az)
+                && Double.isFinite(bx) && Double.isFinite(by) && Double.isFinite(bz);
+    }
+
+    private static void sendFilm(LivingEntity entity, String model, String fluid, CompoundTag wet) {
         wet.putInt("op", 5);
         wet.putString("fluid", fluid);
         wet.putLong("tick", entity.level().getGameTime());
-        transport.accept(entity, new Update(Update.STROKE, model, material, wet, 0, 0, 0, 0, 0));
-        return result;
+        transport.accept(entity, new Update(Update.STROKE, model, wet.getString("m"), wet, 0, 0, 0, 0, 0));
     }
 
     /** Server-safe pigment color for a liquid whose sprite is resolved on the client. */

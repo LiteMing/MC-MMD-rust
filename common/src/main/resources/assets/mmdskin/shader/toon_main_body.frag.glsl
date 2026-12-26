@@ -162,6 +162,7 @@ void main() {
         if (mmdSurfaceCutout(rainAnchor, texColor.rgb)) discard;
     }
     vec3 albedo = texColor.rgb * (PmxMaterial ? MaterialDiffuse : vec3(1.0));
+    mmdSampleGel(texCoord0, rainAnchor);
     albedo = mmdSurfaceCanvasColor(albedo, texCoord0, rainAnchor, FaceShading);
     // Raised strips and sunken wounds tilt the shading normals (no-op where no decal has relief).
     vec3 decalOffset = mmdDecalNormalOffset(normal, viewPos, rainAnchor);
@@ -260,6 +261,8 @@ void main() {
     finalColor = max(finalColor, emission.rgb * emission.a);
     finalColor = finalColor * (1.0 - rain.dropLip)
             + rainClearcoat(rain, normal, viewDir, halfDir, fresnel, faceWeight, viewRainUp, LightIntensity);
+    if (mmdGelCoverage > 0.0) finalColor += mmdGelClearcoat(detailNormal, viewDir, lightDir)
+            * lightFactor * (1.0 - 0.55 * clamp(finalColor, 0.0, 1.0));
     finalColor = mix(finalColor, vec3(0.96, 0.98, 1.0), rain.snowMask * mix(0.56, 0.85, lightFactor));
 
     float cameraCoverage = cameraFadeCoverage(length(viewPos));
