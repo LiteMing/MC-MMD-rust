@@ -14,6 +14,7 @@ public final class NeckFaceBlendDetector {
     private static final int SUBMESH_STRIDE = 20;
     private static final float FACE_LOWER_BAND = 0.55f;
     private static final float FACE_NEIGHBOR_DISTANCE_SQUARED = 0.45f * 0.45f;
+    private static final float SHARED_EDGE_DISTANCE_SQUARED = 0.001f * 0.001f;
     private static final float FACE_RANGE_HEIGHT = 0.42f;
     private static final float MIN_BAND_HEIGHT = 0.22f;
     private static final float MAX_BAND_HEIGHT = 0.58f;
@@ -222,12 +223,16 @@ public final class NeckFaceBlendDetector {
 
             float[] colorMatch = null;
             if (neckSeamVertices != null && neckSeamVertices[index] != null && !neckSeamVertices[index].isEmpty()) {
-                float[] neckEdgeRgb = sampleMaterialAverageRgb(materials[index], neckSeamVertices[index], uvs, sampler);
+                SeamColors shared = sampleSharedEdge(materials, lowerFaceVertices, lowerFaceMaterials,
+                        materials[index], neckSeamVertices[index], positions, uvs, sampler);
+                float[] targetRgb = shared != null ? shared.face() : faceEdgeRgb;
+                float[] neckEdgeRgb = shared != null ? shared.neck()
+                        : sampleMaterialAverageRgb(materials[index], neckSeamVertices[index], uvs, sampler);
                 if (neckEdgeRgb != null) {
-                    if (!isColorCompatibleForNeckBlend(faceEdgeRgb, neckEdgeRgb)) {
+                    if (!isColorCompatibleForNeckBlend(targetRgb, neckEdgeRgb)) {
                         continue;
                     }
-                    colorMatch = computeColorMatch(faceEdgeRgb, neckEdgeRgb);
+                    colorMatch = computeColorMatch(targetRgb, neckEdgeRgb);
                 }
             }
 
@@ -301,6 +306,56 @@ public final class NeckFaceBlendDetector {
         return label.contains("肌") || label.contains("体") || label.contains("首")
                   || label.contains("skin") || label.contains("body") || label.contains("neck")
                   || name.equalsIgnoreCase("Joint-Face");
+    }
+
+    private record SeamColors(float[] face, float[] neck) {}
+
+    // The lower face band can include dense, brightly painted lips and the inside of the mouth.
+    // Prefer corresponding UV samples on either side of the split. Retain the loose-band fallback
+    // for models with overlapping parts, different edge tessellation, or too few usable samples.
+    private static SeamColors sampleSharedEdge(ModelMaterial[] materials, List<Integer> faceVertices,
+                                               List<Integer> faceMaterials, ModelMaterial neck,
+                                               List<Integer> neckVertices, ByteBuffer positions,
+                                               ByteBuffer uvs, TextureSampler sampler) {
+        if (neckVertices.size() < 3) return null;
+        float[] face = new float[3], body = new float[3];
+        float[] faceRgba = new float[4], bodyRgba = new float[4];
+        var paired = new java.util.BitSet(faceVertices.size());
+        int count = 0;
+        for (int v : neckVertices) {
+            float x = component(positions, v, 0);
+            float y = component(positions, v, 1);
+            float z = component(positions, v, 2);
+            int best = -1;
+            float bestDistance = SHARED_EDGE_DISTANCE_SQUARED;
+            for (int j = 0; j < faceVertices.size(); j++) {
+                int f = faceVertices.get(j);
+                float dx = x - component(positions, f, 0);
+                float dy = y - component(positions, f, 1);
+                float dz = z - component(positions, f, 2);
+                float distance = dx * dx + dy * dy + dz * dz;
+                if (distance < bestDistance) {
+                    best = j;
+                    bestDistance = distance;
+                }
+            }
+            if (best < 0 || paired.get(best)) continue;
+            ModelMaterial skin = material(materials, faceMaterials.get(best));
+            if (skin == null || !sampleVertexRgb(skin, faceVertices.get(best), uvs, sampler, faceRgba)
+                    || !sampleVertexRgb(neck, v, uvs, sampler, bodyRgba)) continue;
+            paired.set(best);
+            for (int c = 0; c < 3; c++) {
+                face[c] += faceRgba[c];
+                body[c] += bodyRgba[c];
+            }
+            count++;
+        }
+        if (count < 3) return null;
+        for (int c = 0; c < 3; c++) {
+            face[c] /= count;
+            body[c] /= count;
+        }
+        return new SeamColors(face, body);
     }
 
     private static float[] sampleAverageRgb(ModelMaterial[] materials, List<Integer> vertices,

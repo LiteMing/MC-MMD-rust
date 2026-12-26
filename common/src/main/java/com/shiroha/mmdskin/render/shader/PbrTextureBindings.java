@@ -7,6 +7,8 @@ import static org.lwjgl.opengl.GL46C.*;
 final class PbrTextureBindings {
     final int normalSampler, packedSampler, emissionSampler, styleSampler;
     private final int styleMode;
+    private final int skinBody, skinFace;
+    private boolean skinActive;
     private final int flags, suppressPackNormal, emissionMode;
     private final int[] units = {-1, -1, -1, -1}, previousTextures = new int[4], previousSamplers = new int[4];
     private final int[] bound = {-1, -1, -1, -1};
@@ -18,6 +20,8 @@ final class PbrTextureBindings {
         emissionMode = glGetUniformLocation(program, "mmdEmissionMode");
         styleSampler = glGetUniformLocation(program, "mmdStyleMap");
         styleMode = glGetUniformLocation(program, "mmdStyleMapMode");
+        skinBody = glGetUniformLocation(program, "mmdSkinBody");
+        skinFace = glGetUniformLocation(program, "mmdSkinFace");
         flags = glGetUniformLocation(program, "mmdPbrMaps");
         suppressPackNormal = glGetUniformLocation(program, "mmdSuppressPackNormal");
     }
@@ -34,6 +38,19 @@ final class PbrTextureBindings {
     }
 
     void bind(ModelMaterial material) {
+        // Upload before the texture cache shortcut, including the first ordinary draw after skin.
+        var ramp = material.skinRamp();
+        if (ramp != null) {
+            var body = ramp.body();
+            var face = ramp.face();
+            glUniform4f(skinBody, body.red(), body.green(), body.blue(), body.step());
+            glUniform4f(skinFace, face.red(), face.green(), face.blue(), face.step());
+            skinActive = true;
+        } else if (skinActive) {
+            glUniform4f(skinBody, 0f, 0f, 0f, 0f);
+            glUniform4f(skinFace, 0f, 0f, 0f, 0f);
+            skinActive = false;
+        }
         boolean normal = units[0] >= 0 && material.pbrNormal != 0;
         boolean packed = units[1] >= 0 && material.pbrPacked != 0;
         boolean mapped = units[2] >= 0 && material.emissionTexture != 0 && !material.emissionDisabled;

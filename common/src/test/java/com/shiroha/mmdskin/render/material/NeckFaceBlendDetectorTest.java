@@ -254,4 +254,58 @@ class NeckFaceBlendDetectorTest {
         assertEquals(1.0e9f, misnamedCollar.faceBlendLowerY(), 1e-3f);
         assertEquals(1.0f, misnamedCollar.faceColorMatchR(), 1e-5f);
     }
+
+    @Test
+    void samplesPairedSkinVerticesInsteadOfDenseTintedMouthGeometry() {
+        ModelMaterial neck = skinWithTintedMouth(false, false);
+        assertTrue(neck.hasFaceEllipsoid());
+        assertEquals(1.0f, neck.faceColorMatchR(), 1e-5f);
+        assertEquals(0.82f / 0.80f, neck.faceColorMatchG(), 1e-5f);
+        assertEquals(0.77f / 0.75f, neck.faceColorMatchB(), 1e-5f);
+    }
+
+    @Test
+    void keepsLegacyColorFallbackForTooFewSharedSamples() {
+        ModelMaterial neck = skinWithTintedMouth(true, false);
+        assertTrue(neck.hasFaceEllipsoid());
+        assertEquals(0.71f / 0.80f, neck.faceColorMatchG(), 1e-5f);
+        assertEquals(0.66f / 0.75f, neck.faceColorMatchB(), 1e-5f);
+    }
+
+    @Test
+    void stillRejectsDarkCollarAtCoincidentVertices() {
+        ModelMaterial neck = skinWithTintedMouth(false, true);
+        assertFalse(neck.hasFaceEllipsoid());
+        assertEquals(1.0f, neck.faceColorMatchG(), 1e-5f);
+    }
+
+    private static ModelMaterial skinWithTintedMouth(boolean sparse, boolean collar) {
+        ModelMaterial face = new ModelMaterial(), neck = new ModelMaterial();
+        face.name = "face_00";
+        neck.name = "body";
+        face.tex = 1;
+        neck.tex = 2;
+        ByteBuffer positions = ByteBuffer.allocate(9 * 12).order(ByteOrder.LITTLE_ENDIAN);
+        ByteBuffer uvs = ByteBuffer.allocate(9 * 8).order(ByteOrder.LITTLE_ENDIAN);
+        ByteBuffer indices = ByteBuffer.allocate(9 * 4).order(ByteOrder.LITTLE_ENDIAN);
+        for (int i = 0; i < 9; i++) {
+            boolean mouth = i >= 3 && i < 6;
+            float y = mouth ? 17.32f : i == 8 && sparse ? 16.9f : i >= 6 ? 17.00001f : 17.0f;
+            positions.putFloat((i % 3 - 1) * 0.2f).putFloat(y).putFloat(i % 3 == 1 ? 0.2f : 0.0f);
+            uvs.putFloat(mouth ? 0.1f : 0.8f).putFloat(0.5f);
+            indices.putInt(i);
+        }
+        ByteBuffer meshes = ByteBuffer.allocate(40).order(ByteOrder.LITTLE_ENDIAN);
+        meshes.putInt(0).putInt(0).putInt(6).putFloat(1.0f).putInt(1);
+        meshes.putInt(1).putInt(6).putInt(3).putFloat(1.0f).putInt(1);
+        NeckFaceBlendDetector.apply(new ModelMaterial[]{face, neck}, meshes.flip(), 2,
+                positions.flip(), indices.flip(), 4, 9, 0.42f, uvs.flip(), (mat, u, v, out) -> {
+                    out[0] = 1.0f;
+                    out[1] = mat == face ? (u < 0.5f ? 0.60f : 0.82f) : collar ? 0.12f : 0.80f;
+                    out[2] = mat == face ? (u < 0.5f ? 0.55f : 0.77f) : collar ? 0.10f : 0.75f;
+                    out[3] = 1.0f;
+                    return true;
+                });
+        return neck;
+    }
 }

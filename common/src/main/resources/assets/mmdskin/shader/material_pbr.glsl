@@ -56,7 +56,7 @@ vec3 mmdReadRmo(vec2 uv) {
     return packedValue;
 }
 
-vec3 mmdMappedNormal(vec3 n, vec3 viewPos, vec2 uv) {
+vec3 mmdMappedNormal(vec3 n, vec3 viewPos, vec2 uv, float gain) {
     if (mmdPbrMaps.x == 0) return n;
     vec3 dx = dFdx(viewPos), dy = dFdy(viewPos);
     vec2 ux = dFdx(uv), uy = dFdy(uv);
@@ -70,7 +70,7 @@ vec3 mmdMappedNormal(vec3 n, vec3 viewPos, vec2 uv) {
     b *= sign(dot(b, (dy * ux.x - dx * uy.x) * sign(det)));
     vec2 xy = texture(mmdNormalMap, uv).rg * 2.0 - 1.0;
     xy.y *= float(mmdPbrMaps.x);
-    return normalize(1.22 * (t * xy.x + b * xy.y) + n * sqrt(max(0.001, 1.0 - dot(xy, xy))));
+    return normalize(gain * (t * xy.x + b * xy.y) + n * sqrt(max(0.001, 1.0 - dot(xy, xy))));
 }
 
 // Broad hemisphere reflections keep material differences visible in diffuse lighting.

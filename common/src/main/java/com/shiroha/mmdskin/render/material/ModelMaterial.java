@@ -1,5 +1,6 @@
 package com.shiroha.mmdskin.render.material;
 
+import com.shiroha.mmdskin.asset.catalog.ModelSidecar;
 import com.shiroha.mmdskin.bridge.runtime.NativeRenderBackendPort;
 import com.shiroha.mmdskin.texture.runtime.TextureRepository;
 import java.util.List;
@@ -45,6 +46,14 @@ public class ModelMaterial {
 
     public boolean isFaceShadowOverlay() { return faceShadowOverlay; }
     private Boolean explicitFace;
+    private ModelSidecar.SkinRamp skinRamp;
+
+    public ModelSidecar.SkinRamp skinRamp() {
+        // An authored Toon, SDF, hair or packed material keeps its original lighting.
+        return skinRamp != null && pmx != null && !emissive && faceShading() != 2
+                && toonTexture == 0 && pbrPacked == 0 && faceSdfTexture == 0 && hairAnisoTexture == 0
+                ? skinRamp : null;
+    }
     private float faceBlendLowerY = 1.0e9f;
     private float faceBlendUpperY = 1.0e9f;
     private float faceColorMatchR = 1.0f;
@@ -72,6 +81,7 @@ public class ModelMaterial {
         faceEllipsoidInvRadiusX = faceEllipsoidInvRadiusY = faceEllipsoidInvRadiusZ = 0.0f;
         cachedIsAlphaHair = null;
         explicitFace = flags.face();
+        skinRamp = flags.skinRamp();
         if (explicitFace != null) faceShading = explicitFace ? 1 : 0;
         if (Boolean.TRUE.equals(flags.pupil()) && !Boolean.FALSE.equals(explicitFace)) faceShading = 2;
         pupilParallax = flags.pupil() != null ? flags.pupil() && tex != 0 : authoredPupilParallax;

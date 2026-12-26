@@ -127,7 +127,8 @@ void main() {
         }
     }
     vec3 baseNormal = normal;
-    detailNormal = mmdMappedNormal(baseNormal, viewPos, texCoord0);
+    bool skinRamp = mmdSkinBody.w > 0.0 && FaceShading != 2 && mmdPbrMaps.y == 0;
+    detailNormal = mmdMappedNormal(baseNormal, viewPos, texCoord0, skinRamp ? 1.0 : 1.22);
 
     // Chart derivatives are evaluated before either alpha pass discards fragments.
     RainSurfaceState rain = evaluateRainSurface(normal, viewPos, rainAnchor, viewRainUp,
@@ -145,6 +146,11 @@ void main() {
             diffuseUV -= shift * 0.002 * smoothstep(0.15, 0.6, dot(normal, viewDir));
         }
     }
+
+    // Estimate pixel footprint before alpha discard. Apply decal relief later, as usual.
+    vec2 skinWidth = vec2(0.0);
+    if (skinRamp) skinWidth = mmdSkinWidths(dot(detailNormal, lightDir) * 0.5 + 0.5,
+                                           dot(shadingNormal, lightDir) * 0.5 + 0.5);
 
     vec4 texColor = HasDiffuse ? texture(Sampler0, diffuseUV) : vec4(1.0);
     float alpha = texColor.a * saturate(MaterialAlpha);
@@ -213,6 +219,12 @@ void main() {
     vec3 ambient = PmxMaterial && FaceShading != 2
             ? clamp(MaterialAmbient, 0.0, 1.0) * 0.11 * (1.0 - faceWeight) : vec3(0.0);
     vec3 litDiffuse = albedo * mix(tone, vec3(1.0), ambient);
+    if (skinRamp) {
+        float ignoredBand;
+        float skinFaceH = dot(shadingNormal, lightDir) * 0.5 + 0.5;
+        vec3 multiplier = mmdSkinResponse(bodyHalfLambert, skinFaceH, faceWeight, skinWidth, ignoredBand);
+        litDiffuse = mmdSkinColor(albedo, multiplier);
+    }
     vec3 finalColor = (litDiffuse + additiveSphere) * lightFactor;
 
     if (mmdPbrMaps.y != 0) {
@@ -220,7 +232,7 @@ void main() {
                 EnvironmentUp, rmo) * lightFactor;
         // An authored additive sphere map supplies a reflection accent.
         finalColor = max(finalColor, additiveSphere * lightFactor);
-    } else if (mmdPbrMaps.x != 0) {
+    } else if (!skinRamp && mmdPbrMaps.x != 0) {
         float litMask = smoothstep(-0.05, 0.25, dot(normal, lightDir));
         float relief = (dot(detailNormal, lightDir) - dot(normal, lightDir)) * litMask;
         float bodyLight = clamp(1.0 + 0.50 * relief, 0.70, 1.16);
@@ -234,7 +246,7 @@ void main() {
     float specMask = smoothstep(0.36, 0.72, bodyHalfLambert);
     if (mmdStyleMapMode == 2) {
         finalColor += mmdHairHighlight(albedo, detailNormal, viewDir, lightDir, viewPos, texCoord0) * lightFactor;
-    } else if (PmxMaterial && FaceShading != 2 && mmdPbrMaps.y == 0) {
+    } else if (!skinRamp && PmxMaterial && FaceShading != 2 && mmdPbrMaps.y == 0) {
         finalColor += MaterialSpecular.rgb * pow(specAngle, max(MaterialSpecular.a, 1.0))
                 * specMask * lightFactor * (1.0 - faceWeight);
     } else if (!PmxMaterial && mmdPbrMaps.y == 0) {
@@ -242,7 +254,7 @@ void main() {
     }
 
     float rim = pow(fresnel, max(RimPower, 1.0));
-    float rimWeight = FaceShading == 2 || mmdPbrMaps.y != 0 ? 0.0 : 1.0 - faceWeight;
+    float rimWeight = skinRamp || FaceShading == 2 || mmdPbrMaps.y != 0 ? 0.0 : 1.0 - faceWeight;
     finalColor += albedo * rim * RimIntensity * lightFactor * 0.22 * rimWeight;
 
     finalColor = max(finalColor, emission.rgb * emission.a);

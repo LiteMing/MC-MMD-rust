@@ -48,8 +48,15 @@ public record ModelSidecar(Scale scale, Map<String, Socket> sockets, Map<String,
         }
     }
     public record OverHair(float opacity) {}
+    /** Optional two-tone skin response. RGB multipliers are linear, step is half-Lambert. */
+    public record SkinBand(float red, float green, float blue, float step) {}
+    public record SkinRamp(SkinBand body, SkinBand face) {}
     public record Material(Boolean face, Boolean pupil, Boolean alphaHair, Boolean noRain, Boolean emissive, Pbr pbr,
-                           boolean frontHair, OverHair overHair, float faceTransparency) {
+                           boolean frontHair, OverHair overHair, float faceTransparency, SkinRamp skinRamp) {
+        public Material(Boolean face, Boolean pupil, Boolean alphaHair, Boolean noRain, Boolean emissive, Pbr pbr,
+                        boolean frontHair, OverHair overHair, float faceTransparency) {
+            this(face, pupil, alphaHair, noRain, emissive, pbr, frontHair, overHair, faceTransparency, null);
+        }
         public Material(Boolean face, Boolean pupil, Boolean alphaHair, Boolean noRain, Boolean emissive, Pbr pbr,
                         boolean frontHair, OverHair overHair) {
             this(face, pupil, alphaHair, noRain, emissive, pbr, frontHair, overHair, 0);
@@ -127,7 +134,8 @@ public record ModelSidecar(Scale scale, Map<String, Socket> sockets, Map<String,
                     bool(flags, "alphaHair"), bool(flags, "noRain"), bool(flags, "emissive"),
                     parsePbr(object(flags, "pbr")), frontHair,
                     !frontHair && opacity > 0 ? new OverHair(opacity) : null,
-                    frontHair ? number(flags.get("faceTransparency"), 0, 0, 1) : 0));
+                    frontHair ? number(flags.get("faceTransparency"), 0, 0, 1) : 0,
+                    parseSkinRamp(object(flags, "skinRamp"))));
         }
         Map<String, Pbr> texturePbr = new HashMap<>();
         for (var entry : object(root, "texturePbr").entrySet()) {
@@ -171,6 +179,25 @@ public record ModelSidecar(Scale scale, Map<String, Socket> sockets, Map<String,
             roots.add(value);
         }
         return List.copyOf(roots);
+    }
+
+    private static SkinRamp parseSkinRamp(JsonObject fields) {
+        if (fields.size() == 0) return null;
+        SkinBand body = skinBand(fields.get("body"));
+        SkinBand face = skinBand(fields.get("face"));
+        return body == null || face == null ? null : new SkinRamp(body, face);
+    }
+
+    private static SkinBand skinBand(JsonElement item) {
+        if (!(item instanceof com.google.gson.JsonArray a) || a.size() != 4) return null;
+        float[] values = new float[4];
+        for (int i = 0; i < values.length; i++) {
+            float v = number(a.get(i), -1f, -1f, 2f);
+            if (v < 0f || v > 1f) return null;
+            values[i] = v;
+        }
+        if (values[3] <= 0f || values[3] >= 1f) return null;
+        return new SkinBand(values[0], values[1], values[2], values[3]);
     }
 
     private static Pbr parsePbr(JsonObject p) {

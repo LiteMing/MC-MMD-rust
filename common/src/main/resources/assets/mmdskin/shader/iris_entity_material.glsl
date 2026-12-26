@@ -47,6 +47,7 @@ float mmdFaceWeight = 0.0;
 vec3 mmdResolvedShadingNormal = vec3(0.0, 0.0, 1.0);
 vec3 mmdDecalSlope = vec3(0.0);
 float mmdCelFactor = 1.0;
+vec3 mmdSkinMultiplier = vec3(1.0);
 
 /* MMD_RAIN_SURFACE */
 /* MMD_RAIN_CLEARCOAT */
@@ -118,7 +119,8 @@ void mmdEvaluateSurface(vec3 packLight, vec3 packUp) {
     // Drive both body and face from the same scene light direction so lighting stays cohesive.
     vec3 sceneLightDir = dot(packLight, packLight) > 0.001 ? normalize(packLight) : lightDir;
     mmdRmo = mmdReadRmo(mmdMaterialUv);
-    mmdDetailNormal = mmdMappedNormal(mmdBaseNormal, mmdViewPosition, mmdMaterialUv);
+    bool skinRamp = mmdToonEnabled && mmdSkinBody.w > 0.0 && mmdFaceShading != 2 && mmdPbrMaps.y == 0;
+    mmdDetailNormal = mmdMappedNormal(mmdBaseNormal, mmdViewPosition, mmdMaterialUv, skinRamp ? 1.0 : 1.22);
     mmdDetailOffset = mmdDetailNormal - normal;
     mmdPbrLight = sceneLightDir;
     mmdEnvironmentUp = packUp;
@@ -165,6 +167,12 @@ void mmdEvaluateSurface(vec3 packLight, vec3 packUp) {
     vec3 featureTone = mix(mix(vec3(1.0), warmSkinShadow, faceShadowDepth * 0.65), vec3(1.0), faceRamp);
     vec3 tone = !mmdToonEnabled ? vec3(1.0)
             : (mmdFaceShading == 2 ? featureTone : mix(bodyTone, faceTone, faceWeight));
+
+    if (skinRamp) {
+        mmdSkinMultiplier = mmdSkinResponse(bodyHalfLambert, faceHalfLambert, faceWeight,
+                mmdSkinWidths(bodyHalfLambert, faceHalfLambert), mmdCelFactor);
+        tone = vec3(1.0);
+    }
 
     RainSurfaceState rain = evaluateRainSurface(normal, mmdViewPosition, mmdRainData.xyz, mmdRainUp,
             mmdRainData.w, mmdFaceShading, faceWeight);
@@ -327,11 +335,13 @@ vec4 mmdApplyMaterial(vec4 color) {
         return color;
     }
     vec3 base = clamp(color.rgb * mmdTint, 0.0, 1.0);
+    bool skinRamp = mmdToonEnabled && mmdSkinBody.w > 0.0 && mmdFaceShading != 2 && mmdPbrMaps.y == 0;
+    if (skinRamp) base = mmdSkinColor(base, mmdSkinMultiplier);
     if (!mmdPackReadsRmo && !mmdDeferredPackedMaterial && mmdPbrMaps.y != 0) {
         vec3 viewDir = normalize(-mmdViewPosition);
         vec3 albedo = color.rgb * mmdDiffuse;
         base = mmdShadeMappedSurface(base, albedo, mmdDetailNormal, viewDir, mmdPbrLight, mmdEnvironmentUp, mmdRmo);
-    } else if (mmdPbrMaps.y == 0 && mmdPbrMaps.x != 0
+    } else if (!skinRamp && mmdPbrMaps.y == 0 && mmdPbrMaps.x != 0
             && (!mmdPackReadsNormal || (mmdToonEnabled && !mmdDeferredPackedMaterial))) {
         float bodyLight = clamp(1.0 + 0.50 * mmdDetailRelief, 0.70, 1.16);
         float faceLight = mmdPackReadsNormal ? 1.0 : 1.0 + 0.22 * dot(mmdDetailOffset, mmdPbrLight);
