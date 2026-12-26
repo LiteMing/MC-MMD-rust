@@ -7,6 +7,9 @@ import com.shiroha.mmdskin.render.shader.ModelPartPicker;
 import com.shiroha.mmdskin.render.shader.MorphSurface;
 import com.shiroha.mmdskin.ui.wheel.WheelGeometry;
 import com.shiroha.mmdskin.expression.ModelMorphCatalog.MorphEntry;
+import com.mojang.blaze3d.vertex.PoseStack;
+import net.minecraft.client.gui.Font;
+import net.minecraft.client.gui.GuiGraphics;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -163,6 +166,31 @@ class MorphDragGestureTest {
             assertFalse(drag.active());
             edits.verify(() -> MorphEditClient.clearPreview(1));
             edits.verify(() -> MorphEditClient.submit(any(), anyMap(), anyMap(), any(), any()), never());
+        }
+    }
+
+    @Test
+    void selectedSectorKeepsTheCrosshairAtTheDragPointWithoutAnyRimArcs() {
+        var wheel = new MorphWeightWheel(100, 100, 20, 70);
+        var font = mock(Font.class);
+        var graphics = mock(GuiGraphics.class);
+        when(graphics.pose()).thenReturn(new PoseStack());
+        try (var rings = mockStatic(WheelGeometry.class)) {
+            for (int distance : new int[] {0, 20, 45, 70, 120}) {
+                var top = new MorphWeightWheel.Sector("hat", wheel.weight(0, -distance));
+                var bottom = new MorphWeightWheel.Sector("ribbon", 0);
+                wheel.draw(graphics, font, List.of(top, bottom), 0, 0, 1, 0, -distance);
+                int y = 100 - Math.min(70, distance);
+                verify(graphics).fill(97, y, 104, y + 1, 0xffffffff);
+                verify(graphics).fill(100, y - 3, 101, y + 4, 0xffffffff);
+                clearInvocations(graphics);
+                rings.verify(() -> WheelGeometry.drawRing(eq(graphics), eq(100f), eq(100f), eq(0f),
+                        eq(19f), eq(0f), eq(360f), anyInt()));
+                rings.verify(() -> WheelGeometry.drawRing(eq(graphics), eq(100f), eq(100f), anyFloat(),
+                        anyFloat(), anyFloat(), eq(177f), anyInt()), times(distance == 45 ? 3 : 2));
+                rings.verifyNoMoreInteractions();
+                rings.clearInvocations();
+            }
         }
     }
 

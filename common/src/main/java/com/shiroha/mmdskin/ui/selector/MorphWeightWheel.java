@@ -14,7 +14,6 @@ record MorphWeightWheel(int x, int y, int inner, int outer) {
     private static final int MOVEMENT = 4;
     private static final float GAP = 3.0f;
     private static final int TEXT = 0xffeff8fb;
-    private static final int POINTER = 0xee101e30;
 
     record Sector(String name, float weight) {
         Sector {
@@ -102,10 +101,6 @@ record MorphWeightWheel(int x, int y, int inner, int outer) {
             if (sector.name().isEmpty()) continue;
             float start = startAngle(i, count) + gap / 2;
             drawSector(graphics, sector, start, span);
-            if (i == selected) {
-                WheelGeometry.drawRing(graphics, x, y, outer + 1, outer + 3, start, span, 0xffffffff);
-                WheelGeometry.drawRing(graphics, x, y, Math.max(0, inner - 2), inner, start, span, 0xffffffff);
-            }
         }
         float scale = Mth.clamp(outer / 68f, .55f, 1f);
         float labelRadius = (inner + outer) * .5f - 2;
@@ -143,13 +138,7 @@ record MorphWeightWheel(int x, int y, int inner, int outer) {
                     : Component.translatable("gui.mmdskin.model_morph.wheel_radius").getString();
             drawPlate(graphics, font, text, labelY);
         }
-        if (focused && Math.hypot(dx, dy) >= inner) {
-            // Show direction on the rim without covering the name or percentage at mid travel.
-            float direction = (float) Math.toDegrees(Math.atan2(dy, dx));
-            graphics.flush();
-            WheelGeometry.drawRing(graphics, x, y, outer - 4, outer + 3, direction - 2.5f, 5, POINTER);
-            WheelGeometry.drawRing(graphics, x, y, outer - 3, outer + 2, direction - 1.25f, 2.5f, 0xffffffff);
-        } else if (!focused) drawCursor(graphics, dx, dy);
+        drawCursor(graphics, dx, dy);
     }
 
     private void drawCursor(GuiGraphics graphics, double dx, double dy) {
