@@ -219,6 +219,71 @@ class BodyPreviewServerTest {
         assertNull(seen.get(3).frame());
     }
 
+    @Test void interruptInsideGuardCannotOpenOrRepublishAPreview() {
+        BodyInteractionApi.registerServerManipulationGuard("test", (player, npc) -> {
+            BodyInteractionApi.interrupt(player, npc);
+            return true;
+        });
+        BodyPreviewServer.receive(actor, morph(1, "A"));
+        assertTrue(seen.isEmpty());
+    }
+
+    @Test void interruptDuringPendingUpdateSendsOnlyTheEnd() {
+        BodyPreviewServer.receive(actor, morph(1, "A"));
+        BodyPreviewServer.receive(actor, new Request(1, 1, null, new Weight(.8f)));
+        BodyInteractionApi.registerServerManipulationGuard("test", (player, npc) -> {
+            BodyInteractionApi.interrupt(player, npc);
+            return true;
+        });
+        advance(2);
+        assertEquals(List.of("preview", "end"), order);
+        assertEquals(seen, owner);
+    }
+
+    @Test void replacementPlayerMustOpenItsOwnWatchAndOldPlayerCannotCommit() {
+        var replacement = player();
+        UUID id = actor.getUUID();
+        when(replacement.getUUID()).thenReturn(id);
+        when(players.getPlayer(id)).thenReturn(replacement);
+        var start = morph(1, "A");
+        var edit = new MorphEdit.Request(1, subject, MODEL, List.of(start.start().key()), HIT);
+        assertFalse(MorphEdit.receive(actor, edit).accepted());
+        BodyPreviewServer.receive(replacement, start);
+        assertTrue(seen.isEmpty());
+        watch(replacement);
+        BodyInteractionApi.watch(actor, new BodyContactWatch.Request(1, null), ignored -> {});
+        BodyPreviewServer.receive(replacement, morph(2, "A"));
+        assertEquals(1, seen.size());
+        assertTrue(MorphEdit.receive(replacement, edit).accepted());
+    }
+
+    @Test void interruptedPhysicalReleaseCannotPublishAnotherContactEnd() {
+        var phases = new ArrayList<String>();
+        BodyInteractionApi.register("test:interrupt", event -> phases.add(event.get("phase").toString()));
+        try {
+            contact(actor, "pull", "begin");
+            BodyPreviewServer.receive(actor, physical(1, GRAB));
+            BodyInteractionApi.registerServerManipulationGuard("test", (player, npc) -> {
+                BodyInteractionApi.interrupt(player, npc);
+                return true;
+            });
+            contact(actor, "pull", "release");
+            assertEquals(List.of("begin", "end"), phases);
+            assertEquals(List.of("preview", "end"), order);
+        } finally {
+            BodyInteractionApi.unregister("test:interrupt");
+        }
+    }
+
+    @Test void trackingReplayIgnoresDisconnectedActorBeforeNextTick() {
+        BodyPreviewServer.receive(actor, morph(1, "A"));
+        when(players.getPlayer(actor.getUUID())).thenReturn(null);
+        BodyPreviewServer.tracking(viewer, target, true);
+        assertEquals(1, seen.size());
+        advance(1);
+        assertEquals(List.of("preview", "end"), order);
+    }
+
     @Test void reservedKeysAndDependenciesCannotPreviewProfileTransitions() {
         var profiles = new BodyMorphProfiles();
         profiles.apply(Map.of(new ResourceLocation("test:hat"), JsonParser.parseString("""

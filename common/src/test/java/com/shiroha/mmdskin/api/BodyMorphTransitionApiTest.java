@@ -58,6 +58,7 @@ class BodyMorphTransitionApiTest {
     void bindTransport() {
         server = mock(MinecraftServer.class);
         when(server.isSameThread()).thenReturn(true);
+        when(server.getPlayerList()).thenReturn(mock(PlayerList.class));
         entity = entity(id);
         BodyMorphTransitionApi.bindTransport((target, snapshot) -> {
             assertSame(entity, target);
@@ -94,6 +95,7 @@ class BodyMorphTransitionApiTest {
         when(entity.getBoundingBox()).thenReturn(new AABB(0, 0, 0, 1, 1, 1));
         when(entity.isAlive()).thenReturn(true);
         when(level.getEntity(id)).thenReturn(entity);
+        when(server.getPlayerList().getPlayer(player.getUUID())).thenReturn(player);
         assertTrue(ModelStateApi.applyTypeRuleState(entity, new ModelStateApi.State(MODEL, "", true), "test"));
         return player;
     }
@@ -153,6 +155,7 @@ class BodyMorphTransitionApiTest {
         when(player.getEyePosition()).thenReturn(Vec3.ZERO);
         when(player.getBoundingBox()).thenReturn(new AABB(0, 0, 0, 1, 2, 1));
         when(level.getEntity(key)).thenReturn(player);
+        when(server.getPlayerList().getPlayer(key)).thenReturn(player);
         return player;
     }
 

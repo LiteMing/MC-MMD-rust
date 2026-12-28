@@ -109,7 +109,7 @@ public final class MorphEdit {
 
     /** Server thread. Never trust a supplied model, previous weight, or entity outside reach. */
     public static Reply receive(ServerPlayer player, Request request) {
-        if (player == null || !request.valid() || !request.fitsPacket()
+        if (!BodyInteractionApi.currentPlayer(player) || !request.valid() || !request.fitsPacket()
                 || !(player.serverLevel().getEntity(request.target()) instanceof LivingEntity target)
                 || !BodyInteractionApi.canReach(player, target)
                 || !request.model().equals(BodyMorphTransitionApi.effectiveModel(target))) {

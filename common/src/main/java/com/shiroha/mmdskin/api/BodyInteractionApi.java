@@ -35,7 +35,8 @@ public final class BodyInteractionApi {
         clientOnly = Objects.requireNonNull(check);
     }
 
-    private record EligibilityWatch(long attempt, LivingEntity target, Consumer<BodyContactWatch.Decision> send) {
+    private record EligibilityWatch(ServerPlayer player, long attempt, LivingEntity target,
+                                    Consumer<BodyContactWatch.Decision> send) {
         void reply(boolean allowed) {
             send.accept(new BodyContactWatch.Decision(attempt, target.getUUID(), allowed));
         }
@@ -50,13 +51,17 @@ public final class BodyInteractionApi {
         return Double.isFinite(reach) && reach > 0.0 ? reach : 0.0;
     }
 
+    static boolean currentPlayer(ServerPlayer player) {
+        return player != null && player.serverLevel().getServer().getPlayerList().getPlayer(player.getUUID()) == player;
+    }
+
     public static void watch(ServerPlayer player, BodyContactWatch.Request request,
                              Consumer<BodyContactWatch.Decision> send) {
-        if (player == null || request.attempt() <= 0) return;
+        if (!currentPlayer(player) || request.attempt() <= 0) return;
         UUID id = player.getUUID();
         if (request.target() == null) {
             var watch = watches.get(id);
-            if (watch != null && watch.attempt == request.attempt()) {
+            if (watch != null && watch.player == player && watch.attempt == request.attempt()) {
                 watches.remove(id);
                 interrupt(id, watch.target.getUUID());
             }
@@ -68,7 +73,12 @@ public final class BodyInteractionApi {
             send.accept(new BodyContactWatch.Decision(request.attempt(), request.target(), false));
             return;
         }
-        var watch = new EligibilityWatch(request.attempt(), target, send);
+        var previous = watches.get(id);
+        if (previous != null && (previous.player != player || previous.target != target)) {
+            watches.remove(id);
+            interrupt(id, previous.target.getUUID());
+        }
+        var watch = new EligibilityWatch(player, request.attempt(), target, send);
         watches.put(id, watch);
         watch.reply(true);
     }
@@ -415,7 +425,7 @@ public final class BodyInteractionApi {
 
     public static void receive(ServerPlayer player, Sample sample, Consumer<PullFeedback> sendFeedback,
                                Consumer<GestureDecision> sendDecision) {
-        if (player == null || !sample.valid() || sample.manipulating() && sample.attempt <= 0) return;
+        if (!currentPlayer(player) || !sample.valid() || sample.manipulating() && sample.attempt <= 0) return;
         UUID id = player.getUUID();
         int tick = player.serverLevel().getServer().getTickCount();
         if (!(player.serverLevel().getEntity(sample.npc) instanceof LivingEntity target) || !canReach(player, target)) {
@@ -434,13 +444,15 @@ public final class BodyInteractionApi {
                                  Consumer<PullFeedback> sendFeedback, Consumer<GestureDecision> sendDecision) {
         Active previous = active.get(id);
         if ("begin".equals(sample.phase)) {
+            var watch = watches.get(id);
             if (previous != null && previous.target == target && previous.targetId.equals(targetId)
                     && sameContact(previous.sample, sample)) {
                 if (!allowsSample(id, targetId, previous.sample) || !previous.stillPermitted(id)) end(id);
                 return;
             }
             if (!starts.computeIfAbsent(id, unused -> new BeginWindow()).take(tick)
-                    || !validManipulation(id, target, targetId, sample) || !allowsSample(id, targetId, sample)) {
+                    || !validManipulation(id, target, targetId, sample) || !allowsSample(id, targetId, sample)
+                    || watches.get(id) != watch) {
                 denyBegin(sample, sendDecision);
                 return;
             }
@@ -464,6 +476,7 @@ public final class BodyInteractionApi {
                 end(id);
                 return;
             }
+            if (active.get(id) != previous) return; // The guard may have interrupted this gesture.
             if ("end".equals(sample.phase) || "release".equals(sample.phase)) {
                 active.remove(id);
                 BodyPreviewServer.endContact(id, previous.gestureId);
@@ -497,9 +510,9 @@ public final class BodyInteractionApi {
                 && BodyManipulationApi.allowsPreview(actor, targetId, sample));
     }
 
-    static boolean watching(UUID actor, LivingEntity target) {
-        var watch = watches.get(actor);
-        return watch != null && watch.target == target;
+    static boolean watching(ServerPlayer player, LivingEntity target) {
+        var watch = watches.get(player.getUUID());
+        return watch != null && watch.player == player && watch.target == target;
     }
 
     static UUID activeGesture(UUID actor) {
@@ -525,7 +538,8 @@ public final class BodyInteractionApi {
             case "stroke" -> frame instanceof BodyPreview.Stroke;
             default -> false;
         };
-        return matches && allowsSample(actor, contact.targetId, sample) && contact.stillPermitted(actor)
+        return matches && allowsSample(actor, contact.targetId, sample) && active.get(actor) == contact
+                && contact.stillPermitted(actor)
                 ? contact.gestureId : null;
     }
 
@@ -575,9 +589,10 @@ public final class BodyInteractionApi {
             var watch = watches.get(id);
             if (watch == null) continue;
             var player = server.getPlayerList().getPlayer(id);
-            if (player == null || !canReach(player, watch.target)) {
+            if (player != watch.player || !canReach(player, watch.target)) {
                 watches.remove(id);
-                if (player != null) watch.reply(false);
+                if (player == watch.player) watch.reply(false);
+                else interrupt(id, watch.target.getUUID());
             }
         }
         for (UUID id : List.copyOf(active.keySet())) {
@@ -595,7 +610,7 @@ public final class BodyInteractionApi {
         if (contact == null) return;
         if (!reachable || tick - contact.tick > 20 || !allowsSample(id, contact.targetId, contact.sample)
                 || !contact.stillPermitted(id)) end(id);
-        else {
+        else if (active.get(id) == contact) {
             publish(contact.next(id, "update", contact.sample != contact.published));
             if (active.get(id) == contact) contact.updateFeedback(id, tick);
         }

@@ -64,11 +64,23 @@ public final class BodyPreviewServer {
         }
 
         boolean permitted(int tick) {
-            UUID actor = player.getUUID();
-            if (tick - received > 20 || player.serverLevel() != level || level.getEntity(start.entityId()) != target
-                    || !BodyInteractionApi.watching(actor, target) || !BodyInteractionApi.canReach(player, target)
-                    || !start.model().equals(BodyMorphTransitionApi.effectiveModel(target))
-                    || BodyMorphTransitionApi.sleepTurning(target, start.model())) return false;
+            // Script guards can interrupt, move the target or change its model before returning.
+            return tick - received <= 20 && liveTarget() && authorized(player.getUUID()) && liveTarget();
+        }
+
+        boolean stillActive(int tick) {
+            return permitted(tick) && active.get(player.getUUID()) == this;
+        }
+
+        private boolean liveTarget() {
+            return BodyInteractionApi.currentPlayer(player) && player.serverLevel() == level
+                    && level.getEntity(start.entityId()) == target && BodyInteractionApi.watching(player, target)
+                    && BodyInteractionApi.canReach(player, target)
+                    && start.model().equals(BodyMorphTransitionApi.effectiveModel(target))
+                    && !BodyMorphTransitionApi.sleepTurning(target, start.model());
+        }
+
+        private boolean authorized(UUID actor) {
             var key = start.key();
             if (key == null) {
                 return contact != null && contact.equals(BodyInteractionApi.previewContact(actor, target, start.model(), frame));
@@ -111,10 +123,9 @@ public final class BodyPreviewServer {
     }
 
     public static void receive(ServerPlayer player, Request request) {
-        if (player == null || !request.valid()) return;
+        if (!BodyInteractionApi.currentPlayer(player) || !request.valid()) return;
         var server = player.serverLevel().getServer();
         UUID actor = player.getUUID();
-        if (server.getPlayerList().getPlayer(actor) != player) return;
         if (request.frame() instanceof BodyPreview.Stroke stroke && !BodyInteractionApi.matchesStroke(actor, stroke)) return;
         int now = server.getTickCount();
         var current = active.get(actor);
@@ -154,7 +165,7 @@ public final class BodyPreviewServer {
     static void tick(MinecraftServer server) {
         int now = server.getTickCount();
         for (var session : List.copyOf(active.values())) {
-            if (server.getPlayerList().getPlayer(session.player.getUUID()) != session.player || !session.permitted(now)) {
+            if (!session.stillActive(now)) {
                 close(session);
             } else if (session.pending && now - session.published >= 2) {
                 session.published = now;
@@ -167,7 +178,8 @@ public final class BodyPreviewServer {
     public static void tracking(ServerPlayer observer, LivingEntity target, boolean start) {
         for (var session : List.copyOf(active.values())) {
             if (session.target != target || observer == session.player || observer == target) continue;
-            if (start && !session.permitted(observer.serverLevel().getServer().getTickCount())) continue;
+            if (start && (observer.level() != target.level()
+                    || !session.stillActive(observer.serverLevel().getServer().getTickCount()))) continue;
             send.accept(observer, session.update(start ? session.frame : null, false));
         }
     }
