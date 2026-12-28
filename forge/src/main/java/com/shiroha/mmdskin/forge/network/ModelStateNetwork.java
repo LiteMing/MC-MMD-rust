@@ -16,6 +16,7 @@ import com.shiroha.mmdskin.entity.EntityTypeModelRuleService;
 import com.shiroha.mmdskin.compat.cchat.NpcSpeechPresentationController;
 import com.shiroha.mmdskin.model.runtime.ScriptedModelStateClient;
 import com.shiroha.mmdskin.player.sync.EntityModelBindingRequestService;
+import com.shiroha.mmdskin.player.sync.ModelStateSnapshot;
 import com.shiroha.mmdskin.render.pipeline.EyeTrackingHelper;
 import java.util.Optional;
 import java.util.UUID;
@@ -49,8 +50,12 @@ public final class ModelStateNetwork {
         MmdSkinCommandSuggestions.register();
         channel = NetworkRegistry.newSimpleChannel(new ResourceLocation(MmdSkin.MOD_ID, "model_state"), () -> VERSION,
                 NetworkRegistry.acceptMissingOr(VERSION), NetworkRegistry.acceptMissingOr(VERSION));
-        channel.registerMessage(0, Snapshot.class, Snapshot::encode, Snapshot::decode, Snapshot::handle,
-                Optional.of(NetworkDirection.PLAY_TO_CLIENT));
+        channel.registerMessage(0, ModelStateSnapshot.class, ModelStateSnapshot::encode, ModelStateSnapshot::decode,
+                (snapshot, supplier) -> {
+                    var context = supplier.get();
+                    context.enqueueWork(() -> ScriptedModelStateClient.receive(snapshot));
+                    context.setPacketHandled(true);
+                }, Optional.of(NetworkDirection.PLAY_TO_CLIENT));
         channel.registerMessage(1, DigitalHumanPacket.class, DigitalHumanPacket::encode, DigitalHumanPacket::decode,
                 DigitalHumanPacket::handle, Optional.of(NetworkDirection.PLAY_TO_CLIENT));
         channel.registerMessage(2, EntityModelBindingRequest.class,
@@ -95,7 +100,7 @@ public final class ModelStateNetwork {
         if (event.getEntity() instanceof ServerPlayer player && event.getTarget() instanceof LivingEntity target) {
             EntityTypeModelRuleService.reconcile(target);
             State state = ModelStateApi.getState(target);
-            if (state != null) send(player, new Snapshot(target.getUUID(), state));
+            if (state != null) send(player, new ModelStateSnapshot(target.getUUID(), state));
             for (DigitalHumanAction action : DigitalHumanApi.snapshotForNewObserver(target)) {
                 sendDigitalHuman(player, action);
             }
@@ -113,7 +118,7 @@ public final class ModelStateNetwork {
         if (observers != null) observers.remove(event.getEntity());
         if (event.getEntity() instanceof ServerPlayer player && event.getTarget() instanceof LivingEntity target
                 && ModelStateApi.getState(target) != null) {
-            send(player, new Snapshot(target.getUUID(), null));
+            send(player, new ModelStateSnapshot(target.getUUID(), null));
         }
     }
 
@@ -157,7 +162,7 @@ public final class ModelStateNetwork {
         syncBodyMorphs(player, player);
         State state = ModelStateApi.getState(player);
         if (state != null) {
-            send(player, new Snapshot(player.getUUID(), state));
+            send(player, new ModelStateSnapshot(player.getUUID(), state));
         }
         for (DigitalHumanAction action : DigitalHumanApi.snapshotForNewObserver(player)) {
             sendDigitalHuman(player, action);
@@ -214,7 +219,7 @@ public final class ModelStateNetwork {
 
     private static void broadcast(LivingEntity entity, State state) {
         if (!(entity.level() instanceof ServerLevel level)) return;
-        var snapshot = new Snapshot(entity.getUUID(), state);
+        var snapshot = new ModelStateSnapshot(entity.getUUID(), state);
         for (ServerPlayer observer : level.getChunkSource().chunkMap.getPlayers(entity.chunkPosition(), false)) {
             if (observer != entity) send(observer, snapshot);
         }
@@ -222,7 +227,7 @@ public final class ModelStateNetwork {
         BodyMorphTransitionApi.syncSleepBinding(entity);
     }
 
-    private static void send(ServerPlayer player, Snapshot snapshot) {
+    private static void send(ServerPlayer player, ModelStateSnapshot snapshot) {
         if (player.connection != null && channel.isRemotePresent(player.connection.connection)) {
             channel.send(PacketDistributor.PLAYER.with(() -> player), snapshot);
         }
@@ -239,12 +244,9 @@ public final class ModelStateNetwork {
     }
 
     private static void applyEntityModelBindingRequest(ServerPlayer sender, EntityModelBindingRequest request) {
-        if (sender == null || !sender.hasPermissions(2)
-                || (!request.resetToDefault() && !ModelStateApi.isValidId(request.modelName()))) return;
-        var target = sender.serverLevel().getEntity(request.entityId());
-        if (!(target instanceof LivingEntity living) || !request.entityUuid().equals(living.getUUID())) return;
-        if (request.resetToDefault()) ModelStateApi.resetToDefault(living);
-        else ModelStateApi.setState(living, request.modelName(), "", true);
+        EntityModelBindingRequestService.apply(sender, request.entityId(), request.entityUuid(), request.modelName(),
+                request.resetToDefault(),
+                selection -> send(sender, new ModelStateSnapshot(sender.getUUID(), null, selection)));
     }
 
     private static void broadcastDigitalHuman(LivingEntity entity, DigitalHumanAction action) {
@@ -278,31 +280,6 @@ public final class ModelStateNetwork {
         void handle(Supplier<NetworkEvent.Context> context) {
             var ctx = context.get();
             ctx.enqueueWork(() -> DigitalHumanClientController.receiveAction(action));
-            ctx.setPacketHandled(true);
-        }
-    }
-
-    private record Snapshot(UUID entity, State state) {
-        void encode(FriendlyByteBuf out) {
-            out.writeUUID(entity);
-            out.writeBoolean(state != null);
-            if (state != null) {
-                out.writeUtf(state.modelId(), ModelStateApi.MAX_ID_LENGTH);
-                out.writeUtf(state.animationId(), ModelStateApi.MAX_ID_LENGTH);
-                out.writeBoolean(state.loop());
-            }
-        }
-
-        static Snapshot decode(FriendlyByteBuf in) {
-            UUID entity = in.readUUID();
-            State state = in.readBoolean() ? new State(in.readUtf(ModelStateApi.MAX_ID_LENGTH),
-                    in.readUtf(ModelStateApi.MAX_ID_LENGTH), in.readBoolean()) : null;
-            return new Snapshot(entity, state);
-        }
-
-        void handle(Supplier<NetworkEvent.Context> context) {
-            var ctx = context.get();
-            ctx.enqueueWork(() -> ScriptedModelStateClient.receive(entity, state));
             ctx.setPacketHandled(true);
         }
     }

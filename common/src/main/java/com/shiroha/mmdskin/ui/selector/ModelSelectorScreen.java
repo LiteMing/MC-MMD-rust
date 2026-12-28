@@ -74,6 +74,7 @@ public class ModelSelectorScreen extends Screen {
 
     @Override
     public void tick() {
+        if (selectedTarget != null && selectedTarget.localPlayer()) currentModel = SERVICE.getCurrentModel();
         if (++entityRefreshTicks >= 20) {
             entityRefreshTicks = 0;
             reloadEntityTargets();
@@ -297,7 +298,7 @@ public class ModelSelectorScreen extends Screen {
                 Math.max(0, modelCards.size() - 1),
                 shorten(selectedName, 8)).getString();
         guiGraphics.drawString(this.font, stats, layout.header.x, layout.header.y + 10, TranslucentTrayChrome.SUBTITLE_TEXT, false);
-        if (selectedTarget != null && !selectedTarget.localPlayer() && !SERVICE.canBindEntityModels()) {
+        if (selectedTarget != null && !SERVICE.canBindEntityModels()) {
             guiGraphics.drawString(this.font,
                     Component.translatable("message.mmdskin.model_selector.permission_required"),
                     layout.header.x, layout.header.y + 20, TranslucentTrayChrome.MUTED_TEXT, false);
@@ -420,7 +421,7 @@ public class ModelSelectorScreen extends Screen {
 
     private void selectModel(String modelName) {
         if (selectedTarget == null) return;
-        if (!selectedTarget.localPlayer() && !SERVICE.canBindEntityModels()) {
+        if (!SERVICE.canBindEntityModels()) {
             Minecraft.getInstance().gui.setOverlayMessage(
                     Component.translatable("message.mmdskin.model_selector.permission_required"), false);
             return;
@@ -430,6 +431,7 @@ public class ModelSelectorScreen extends Screen {
                     Component.translatable("message.mmdskin.model_selector.bind_failed"), false);
             return;
         }
+        if (selectedTarget.localPlayer()) return;
         currentModel = modelName;
         selectedTarget = new ModelEntityTarget(selectedTarget.entityId(), selectedTarget.uuid(),
                 selectedTarget.displayName(), modelName.equals(UIConstants.DEFAULT_MODEL_NAME) ? null : modelName,

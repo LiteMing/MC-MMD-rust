@@ -6,6 +6,7 @@ import com.shiroha.mmdskin.config.PathConstants;
 import com.shiroha.mmdskin.entity.ModelEntityTarget;
 import com.shiroha.mmdskin.entity.NearbyMmdEntities;
 import com.shiroha.mmdskin.player.sync.EntityModelBindingRequestService;
+import com.shiroha.mmdskin.player.sync.PlayerModelSyncService;
 import com.shiroha.mmdskin.ui.config.ModelSelectorConfig;
 import com.shiroha.mmdskin.ui.selector.port.ModelSelectionGateway;
 
@@ -64,7 +65,15 @@ public class DefaultModelSelectionGateway implements ModelSelectionGateway {
 
     @Override
     public String getSelectedModel() {
-        return ModelSelectorConfig.getInstance().getSelectedModel();
+        var player = Minecraft.getInstance().player;
+        return player == null ? ModelSelectorConfig.getInstance().getSelectedModel()
+                : PlayerModelSyncService.getPlayerModel(player.getUUID(), player.getName().getString(), true);
+    }
+
+    @Override
+    public boolean requestLocalSelection(String modelName) {
+        var player = Minecraft.getInstance().player;
+        return player != null && EntityModelBindingRequestService.request(player.getId(), player.getUUID(), modelName);
     }
 
     @Override

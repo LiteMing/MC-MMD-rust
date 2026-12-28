@@ -117,6 +117,10 @@ public class ModelSelectorConfig {
         if (playerName == null || playerName.isEmpty()) {
             return UIConstants.DEFAULT_MODEL_NAME;
         }
+        var player = net.minecraft.client.Minecraft.getInstance().player;
+        if (player != null && player.getName().getString().equals(playerName) && !player.hasPermissions(2)) {
+            return UIConstants.DEFAULT_MODEL_NAME;
+        }
         return data.playerModels.getOrDefault(playerName, UIConstants.DEFAULT_MODEL_NAME);
     }
 
@@ -138,7 +142,7 @@ public class ModelSelectorConfig {
         }
 
         data.playerModels.put(playerName, modelName);
-        save();
+        saveInternal(true);
 
         net.minecraft.client.Minecraft mc = net.minecraft.client.Minecraft.getInstance();
         if (mc.player != null && mc.player.getName().getString().equals(playerName)) {

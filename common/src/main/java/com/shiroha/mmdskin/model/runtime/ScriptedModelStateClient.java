@@ -2,7 +2,9 @@ package com.shiroha.mmdskin.model.runtime;
 
 import com.shiroha.mmdskin.api.ModelStateApi.State;
 import com.shiroha.mmdskin.asset.catalog.ModelCatalogEntry;
+import com.shiroha.mmdskin.player.sync.ModelStateSnapshot;
 import com.shiroha.mmdskin.stage.client.camera.MMDCameraController;
+import com.shiroha.mmdskin.ui.selector.ModelSelectorServices;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Map;
@@ -21,6 +23,15 @@ public final class ScriptedModelStateClient {
     private static final Logger LOGGER = LogManager.getLogger();
 
     private ScriptedModelStateClient() {}
+
+    public static void receive(ModelStateSnapshot snapshot) {
+        receive(snapshot.entity(), snapshot.state());
+        if (snapshot.selection() == null) return;
+        var player = Minecraft.getInstance().player;
+        if (player != null && player.getUUID().equals(snapshot.entity())) {
+            ModelSelectorServices.modelSelection().confirmSelection(snapshot.selection());
+        }
+    }
 
     public static void receive(UUID entity, State state) {
         if (entity == null) return;

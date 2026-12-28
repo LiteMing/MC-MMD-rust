@@ -41,10 +41,9 @@ public class ModelSelectionApplicationService {
     }
 
     public boolean selectModelForTarget(ModelEntityTarget target, String modelName) {
-        if (target == null || modelName == null) return false;
+        if (target == null || modelName == null || !canBindEntityModels()) return false;
         if (target.localPlayer()) {
-            selectModel(modelName);
-            return true;
+            return gateway.requestLocalSelection(modelName);
         }
         return gateway.requestEntityModelBinding(target, modelName);
     }
@@ -53,7 +52,7 @@ public class ModelSelectionApplicationService {
         gateway.refreshModelCatalog();
     }
 
-    public void selectModel(String modelName) {
+    public void confirmSelection(String modelName) {
         gateway.setSelectedModel(modelName);
         runtimeGateway.afterLocalModelSelection(modelName);
     }
@@ -64,14 +63,10 @@ public class ModelSelectionApplicationService {
             return new QuickSwitchResult(QuickSwitchStatus.UNBOUND, null);
         }
 
-        String currentModel = gateway.getSelectedModel();
-        if (modelName.equals(currentModel)) {
-            selectModel(UIConstants.DEFAULT_MODEL_NAME);
-            return new QuickSwitchResult(QuickSwitchStatus.RESET_TO_DEFAULT, UIConstants.DEFAULT_MODEL_NAME);
-        }
-
-        selectModel(modelName);
-        return new QuickSwitchResult(QuickSwitchStatus.SWITCHED, modelName);
+        if (!canBindEntityModels()) return new QuickSwitchResult(QuickSwitchStatus.DENIED, null);
+        String choice = modelName.equals(gateway.getSelectedModel()) ? UIConstants.DEFAULT_MODEL_NAME : modelName;
+        if (!gateway.requestLocalSelection(choice)) return new QuickSwitchResult(QuickSwitchStatus.FAILED, null);
+        return new QuickSwitchResult(QuickSwitchStatus.REQUESTED, choice);
     }
 
     public record ModelCard(String modelId, String displayName, boolean configurable) {
@@ -82,7 +77,8 @@ public class ModelSelectionApplicationService {
 
     public enum QuickSwitchStatus {
         UNBOUND,
-        RESET_TO_DEFAULT,
-        SWITCHED
+        DENIED,
+        FAILED,
+        REQUESTED
     }
 }

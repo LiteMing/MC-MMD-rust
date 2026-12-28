@@ -143,7 +143,7 @@ public class MmdSkinNetworkPack {
                 || !RELAY_BUDGET.allow(playerUUID, opCode, sender.getServer().getTickCount())) return;
 
         if (opCode == NetworkOpCode.MODEL_SELECT) {
-            ServerModelRegistry.updateModel(playerUUID, animId);
+            if (!ServerModelRegistry.acceptLegacySelection(sender, animId)) return;
         }
 
         if (opCode == NetworkOpCode.REQUEST_ALL_MODELS) {

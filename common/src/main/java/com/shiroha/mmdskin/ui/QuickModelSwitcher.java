@@ -22,10 +22,10 @@ public final class QuickModelSwitcher {
         switch (result.status()) {
             case UNBOUND -> mc.gui.getChat().addMessage(
                     Component.translatable("message.mmdskin.quick_model.unbound", slot + 1));
-            case RESET_TO_DEFAULT -> mc.gui.getChat().addMessage(
-                    Component.translatable("message.mmdskin.quick_model.reset"));
-            case SWITCHED -> mc.gui.getChat().addMessage(
-                    Component.translatable("message.mmdskin.quick_model.switched", result.targetModelName()));
+            case DENIED -> mc.gui.getChat().addMessage(
+                    Component.translatable("message.mmdskin.model_selector.permission_required"));
+            case FAILED -> mc.gui.getChat().addMessage(
+                    Component.translatable("message.mmdskin.model_selector.bind_failed"));
         }
     }
 }

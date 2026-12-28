@@ -16,6 +16,7 @@ import com.shiroha.mmdskin.entity.EntityTypeModelRuleService;
 import com.shiroha.mmdskin.compat.cchat.NpcSpeechPresentationController;
 import com.shiroha.mmdskin.model.runtime.ScriptedModelStateClient;
 import com.shiroha.mmdskin.player.sync.EntityModelBindingRequestService;
+import com.shiroha.mmdskin.player.sync.ModelStateSnapshot;
 import com.shiroha.mmdskin.render.pipeline.EyeTrackingHelper;
 import java.util.UUID;
 import net.fabricmc.api.EnvType;
@@ -106,13 +107,8 @@ public final class ModelStateNetwork {
         });
         EntityModelBindingRequestService.setSender(ModelStateNetwork::sendEntityModelBindingRequest);
         ClientPlayNetworking.registerGlobalReceiver(CHANNEL, (client, handler, buf, responseSender) -> {
-            UUID entityId = buf.readUUID();
-            State state = buf.readBoolean()
-                    ? new State(buf.readUtf(ModelStateApi.MAX_ID_LENGTH),
-                            buf.readUtf(ModelStateApi.MAX_ID_LENGTH),
-                            buf.readBoolean())
-                    : null;
-            client.execute(() -> ScriptedModelStateClient.receive(entityId, state));
+            var snapshot = ModelStateSnapshot.decode(buf);
+            client.execute(() -> ScriptedModelStateClient.receive(snapshot));
         });
 
         ClientPlayNetworking.registerGlobalReceiver(DIGITAL_HUMAN_CHANNEL, (client, handler, buf, responseSender) -> {
@@ -171,12 +167,8 @@ public final class ModelStateNetwork {
 
     private static void applyEntityModelBindingRequest(ServerPlayer sender, int entityId, UUID entityUuid,
                                                         String modelName, boolean resetToDefault) {
-        if (sender == null || !sender.hasPermissions(2)
-                || (!resetToDefault && !ModelStateApi.isValidId(modelName))) return;
-        var target = sender.serverLevel().getEntity(entityId);
-        if (!(target instanceof LivingEntity living) || !entityUuid.equals(living.getUUID())) return;
-        if (resetToDefault) ModelStateApi.resetToDefault(living);
-        else ModelStateApi.setState(living, modelName, "", true);
+        EntityModelBindingRequestService.apply(sender, entityId, entityUuid, modelName, resetToDefault,
+                selection -> send(sender, new ModelStateSnapshot(sender.getUUID(), null, selection)));
     }
 
     private static void syncSelf(ServerPlayer player) {
@@ -223,17 +215,13 @@ public final class ModelStateNetwork {
     }
 
     private static void send(ServerPlayer player, UUID entityId, State state) {
-        if (!ServerPlayNetworking.canSend(player, CHANNEL)) {
-            return;
-        }
+        send(player, new ModelStateSnapshot(entityId, state));
+    }
+
+    private static void send(ServerPlayer player, ModelStateSnapshot snapshot) {
+        if (!ServerPlayNetworking.canSend(player, CHANNEL)) return;
         FriendlyByteBuf out = PacketByteBufs.create();
-        out.writeUUID(entityId);
-        out.writeBoolean(state != null);
-        if (state != null) {
-            out.writeUtf(state.modelId(), ModelStateApi.MAX_ID_LENGTH);
-            out.writeUtf(state.animationId(), ModelStateApi.MAX_ID_LENGTH);
-            out.writeBoolean(state.loop());
-        }
+        snapshot.encode(out);
         ServerPlayNetworking.send(player, CHANNEL, out);
     }
 

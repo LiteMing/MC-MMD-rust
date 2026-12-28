@@ -82,7 +82,7 @@ public class MmdSkinRegisterCommon {
                 }
                 Collection<ServerPlayer> recipients;
                 if (opCode == NetworkOpCode.MODEL_SELECT) {
-                    ServerModelRegistry.updateModel(realUUID, text);
+                    if (!ServerModelRegistry.acceptLegacySelection(player, text)) return;
                     recipients = PlayerLookup.all(server);
                 } else if (NetworkOpCode.isEntityStringPayload(opCode)) {
                     Entity target = player.level().getEntity(targetId);

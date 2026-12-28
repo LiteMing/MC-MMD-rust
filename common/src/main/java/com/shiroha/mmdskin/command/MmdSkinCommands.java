@@ -49,7 +49,7 @@ public final class MmdSkinCommands {
                                 .suggests(MmdSkinCommandSuggestions.ENTITY_TARGETS)
                                 .then(Commands.argument("model", StringArgumentType.string())
                                         .suggests(MmdSkinCommandSuggestions.MODEL_IDS)
-                                        .executes(ctx -> setEntityModel(ctx, "", true))
+                                        .executes(ctx -> setEntityModel(ctx, "", true, false))
                                         .then(Commands.argument("animation", StringArgumentType.string())
                                                 .suggests(MmdSkinCommandSuggestions.ANIMATION_IDS)
                                                 .executes(ctx -> setEntityModel(ctx, StringArgumentType.getString(ctx, "animation"), true))
@@ -148,6 +148,11 @@ public final class MmdSkinCommands {
 
     private static int setEntityModel(CommandContext<CommandSourceStack> ctx, String animation, boolean loop)
             throws CommandSyntaxException {
+        return setEntityModel(ctx, animation, loop, true);
+    }
+
+    private static int setEntityModel(CommandContext<CommandSourceStack> ctx, String animation, boolean loop, boolean forced)
+            throws CommandSyntaxException {
         String model = StringArgumentType.getString(ctx, "model");
         if (!ModelStateApi.isValidId(model)) {
             ctx.getSource().sendFailure(Component.translatableWithFallback(
@@ -163,7 +168,9 @@ public final class MmdSkinCommands {
         }
         int updated = 0;
         for (Entity entity : EntityArgument.getEntities(ctx, "targets")) {
-            if (entity instanceof LivingEntity living && ModelStateApi.setState(living, model, animation, loop)) {
+            if (entity instanceof LivingEntity living && (forced
+                    ? ModelStateApi.setState(living, model, animation, loop)
+                    : ModelStateApi.assignModel(living, model))) {
                 updated++;
             }
         }
@@ -358,7 +365,7 @@ public final class MmdSkinCommands {
                 ctx.getSource().sendSuccess(() -> Component.translatableWithFallback(
                         "message.mmdskin.command.state.entry",
                         "%s: model=\"%s\", animation=%s, source=%s",
-                        label, info.state().modelId(), animSummary, sourceLabel), false);
+                        label, info.state().modelId(), animSummary, info.forced() ? "entity (forced)" : sourceLabel), false);
             }
         }
         if (reported == 0) {

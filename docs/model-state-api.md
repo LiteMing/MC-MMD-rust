@@ -4,7 +4,14 @@ Forge 1.20.1 的服务端事件可以通过 `com.shiroha.mmdskin.api.ModelStateA
 
 `setState(entity, modelId, animationId, loop)` 接受模型目录名和不含扩展名的动作 ID。动画 ID 可留空以继续使用默认动作。`loop=false` 播放至最后一帧并保持。相同状态重复提交不会重播。`getState(entity)` 返回当前脚本状态，`clearState(entity)` 恢复原有选模和动作。
 
-请在逻辑服务端线程调用。返回值表示请求是否被服务端接受。状态随实体在内存中保存，观察该实体的客户端按本地资源播放。各客户端需要使用相同的 `3d-skin/EntityPlayer/<modelId>` 目录名和动作 ID。实体卸载后重新创建、玩家重新登录及服务端重启后，脚本可按游戏规则重新提交状态。
+请在逻辑服务端线程调用。实体绑定随 NBT 保存，玩家重生时继承。各客户端需要相同的模型目录名和动作 ID。
+
+## 玩家自选与剧情绑定
+
+- F8 和快捷槽切换本人模型需要权限等级 2。服务端确认后才保存个人偏好，选回原版也走相同流程。登录和周期外观声明会保留现有实体绑定。
+- 选择器代选、无动画的 `/mmdskin set model <目标> <模型>` 和 `assignModel(entity, modelId)` 属于普通绑定。有权限的玩家主动自选时解除该绑定。
+- 对玩家使用 `setState`、`/mmdskin state set` 或带动画的 `/mmdskin set model` 会强制绑定。选择器和快捷槽受此限制。剧情结束时用 `clearState` 或 `/mmdskin state clear <目标>` 解除。脚本可用 `isForced(entity)` 查询。
+- 旧档缺少 `forced` 标记时，带动画的玩家绑定按强制处理，其余按普通处理。旧的无动画剧情需由脚本重新调用 `setState` 标记。新档显式保存标记，单独增删动画保留原归属。
 
 ## KubeJS
 

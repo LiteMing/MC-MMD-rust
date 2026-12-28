@@ -63,7 +63,12 @@ public final class ServerModelRegistry {
         PRESENTATION_CLIENTS.add(id);
         var previous = STATES.getOrDefault(id, PlayerPresentationState.EMPTY);
         var incoming = packet.state();
-        if (!PresentationAssetServer.relayEnabled() && !incoming.relayHash().isEmpty()) {
+        if (!owner.hasPermissions(2)) {
+            // Keep actions, but discard all client-selected model and relay identities.
+            incoming = new PlayerPresentationState("", "", "", incoming.activeCustomAnim(),
+                    incoming.animStartServerTick(), incoming.animLoop(), incoming.activeMorph(),
+                    incoming.combatStance(), incoming.height(), incoming.animationHash(), incoming.fallback(), "");
+        } else if (!PresentationAssetServer.relayEnabled() && !incoming.relayHash().isEmpty()) {
             incoming = new PlayerPresentationState(incoming.modelName(), incoming.contentHash(), incoming.sidecarHash(),
                     incoming.activeCustomAnim(), incoming.animStartServerTick(), incoming.animLoop(), incoming.activeMorph(),
                     incoming.combatStance(), incoming.height(), incoming.animationHash(), incoming.fallback(), "");
@@ -91,6 +96,13 @@ public final class ServerModelRegistry {
             var observer = server.getPlayerList().getPlayer(id);
             if (observer != null && observer.level() == owner.level()) send.accept(observer, packet);
         }
+    }
+
+    /** Legacy MODEL_SELECT is also sent during login. It must never clear a binding. */
+    public static boolean acceptLegacySelection(ServerPlayer sender, String modelName) {
+        if (!sender.hasPermissions(2)) return false;
+        updateModel(sender.getUUID(), modelName);
+        return true;
     }
 
     public static void updateModel(UUID id, String modelName) {

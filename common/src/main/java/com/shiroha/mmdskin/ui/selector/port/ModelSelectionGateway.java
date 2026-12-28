@@ -10,6 +10,8 @@ public interface ModelSelectionGateway {
 
     String getSelectedModel();
 
+    boolean requestLocalSelection(String modelName);
+
     void setSelectedModel(String modelName);
 
     String getQuickSlotModel(int slot);

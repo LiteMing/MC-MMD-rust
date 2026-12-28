@@ -30,7 +30,11 @@ public final class ModelStateApi {
         }
     }
 
-    public record BindingInfo(State state, Source source, String ruleRevision) {
+    public record BindingInfo(State state, Source source, String ruleRevision, boolean forced) {
+        public BindingInfo(State state, Source source, String ruleRevision) {
+            this(state, source, ruleRevision, false);
+        }
+
         public BindingInfo {
             Objects.requireNonNull(state, "state");
             Objects.requireNonNull(source, "source");
@@ -46,13 +50,27 @@ public final class ModelStateApi {
 
     /** Sets an explicit per-entity model and optional VMD/FBX animation ID (persisted to entity NBT). */
     public static boolean setState(LivingEntity entity, String modelId, String animationId, boolean loop) {
+        return bind(entity, modelId, animationId, loop, entity instanceof ServerPlayer);
+    }
+
+    /** Ordinary selector / admin assignment. Scripted player bindings take precedence. */
+    public static boolean assignModel(LivingEntity entity, String modelId) {
+        return !isForced(entity) && bind(entity, modelId, "", true, false);
+    }
+
+    public static boolean isForced(LivingEntity entity) {
+        BindingInfo info = getBindingInfo(entity);
+        return info != null && info.forced();
+    }
+
+    private static boolean bind(LivingEntity entity, String modelId, String animationId, boolean loop, boolean forced) {
         var sender = transport;
         if (sender == null || !isSupportedTarget(entity) || !validId(modelId)
                 || (animationId != null && !animationId.isEmpty() && !validId(animationId))) {
             return false;
         }
         var state = new State(modelId, animationId == null ? "" : animationId, loop);
-        var next = new BindingInfo(state, Source.ENTITY, "");
+        var next = new BindingInfo(state, Source.ENTITY, "", forced);
         State previousState;
         synchronized (STATES) {
             BindingInfo prev = STATES.put(entity, next);
@@ -74,7 +92,7 @@ public final class ModelStateApi {
         if (current == null) {
             return false;
         }
-        return setState(entity, current.modelId(), animationId, loop);
+        return bind(entity, current.modelId(), animationId, loop, isForced(entity));
     }
 
     /** Clears only the scripted animation while keeping the currently bound model. */
@@ -89,7 +107,7 @@ public final class ModelStateApi {
         if (current.animationId().isEmpty()) {
             return true;
         }
-        return setState(entity, current.modelId(), "", true);
+        return bind(entity, current.modelId(), "", true, isForced(entity));
     }
 
     /** Clears any active model binding (explicit or type-rule). If cleared from a type rule, suppresses that rule revision until changed. */
@@ -212,7 +230,7 @@ public final class ModelStateApi {
             suppressed = SUPPRESSED_TYPE_REVISIONS.get(from);
         }
         if (info != null && info.source() == Source.ENTITY) {
-            setState(to, info.state().modelId(), info.state().animationId(), info.state().loop());
+            bind(to, info.state().modelId(), info.state().animationId(), info.state().loop(), info.forced());
         } else if (suppressed != null && !suppressed.isEmpty()) {
             synchronized (STATES) {
                 SUPPRESSED_TYPE_REVISIONS.put(to, suppressed);
@@ -233,7 +251,9 @@ public final class ModelStateApi {
             suppressed = SUPPRESSED_TYPE_REVISIONS.get(living);
         }
         if (info != null && info.source() == Source.ENTITY) {
-            root.put(NBT_KEY, encodeState(info.state()));
+            CompoundTag saved = encodeState(info.state());
+            if (living instanceof ServerPlayer) saved.putBoolean("forced", info.forced());
+            root.put(NBT_KEY, saved);
             root.remove(NBT_SUPPRESSED_TYPE_REV_KEY);
         } else {
             root.remove(NBT_KEY);
@@ -263,7 +283,11 @@ public final class ModelStateApi {
             BindingInfo prev = STATES.get(living);
             previousState = prev == null ? null : prev.state();
             if (loaded != null) {
-                STATES.put(living, new BindingInfo(loaded, Source.ENTITY, ""));
+                // Legacy selectors never assigned an animation. Protect animated legacy scenes.
+                CompoundTag saved = root.getCompound(NBT_KEY);
+                boolean forced = living instanceof ServerPlayer && (saved.contains("forced", Tag.TAG_BYTE)
+                        ? saved.getBoolean("forced") : !loaded.animationId().isEmpty());
+                STATES.put(living, new BindingInfo(loaded, Source.ENTITY, "", forced));
                 SUPPRESSED_TYPE_REVISIONS.remove(living);
             } else {
                 if (prev != null && prev.source() == Source.ENTITY) {

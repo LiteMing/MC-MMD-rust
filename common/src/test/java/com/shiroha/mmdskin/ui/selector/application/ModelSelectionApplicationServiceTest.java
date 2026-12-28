@@ -11,6 +11,7 @@ import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class ModelSelectionApplicationServiceTest {
@@ -43,7 +44,10 @@ class ModelSelectionApplicationServiceTest {
 
         ModelSelectionApplicationService.QuickSwitchResult result = service.switchToSlot(0);
 
-        assertEquals(ModelSelectionApplicationService.QuickSwitchStatus.RESET_TO_DEFAULT, result.status());
+        assertEquals(ModelSelectionApplicationService.QuickSwitchStatus.REQUESTED, result.status());
+        assertEquals("alice", gateway.selectedModel);
+        assertEquals(UIConstants.DEFAULT_MODEL_NAME, gateway.requestedModel);
+        service.confirmSelection(gateway.requestedModel);
         assertEquals(UIConstants.DEFAULT_MODEL_NAME, gateway.selectedModel);
         assertEquals(UIConstants.DEFAULT_MODEL_NAME, runtimeGateway.lastAppliedModel);
     }
@@ -73,12 +77,40 @@ class ModelSelectionApplicationServiceTest {
         assertEquals("alice", gateway.lastBoundModel);
     }
 
+    @Test
+    void selfAndQuickSlotWaitForAuthorityAndRejectMissingPermission() {
+        FakeSelectionGateway gateway = new FakeSelectionGateway();
+        gateway.quickSlots[0] = "bob";
+        var runtime = new FakeRuntimeGateway();
+        var service = new ModelSelectionApplicationService(gateway, runtime);
+        var self = new ModelEntityTarget(1, UUID.randomUUID(), "self", null, true, true, 0);
+        gateway.allowed = false;
+        assertFalse(service.selectModelForTarget(self, "alice"));
+        assertEquals(ModelSelectionApplicationService.QuickSwitchStatus.DENIED, service.switchToSlot(0).status());
+        assertNull(gateway.requestedModel);
+        gateway.allowed = true;
+        assertTrue(service.selectModelForTarget(self, "alice"));
+        assertEquals("alice", gateway.requestedModel);
+        assertEquals(UIConstants.DEFAULT_MODEL_NAME, gateway.selectedModel);
+        assertNull(runtime.lastAppliedModel);
+        service.confirmSelection("alice");
+        assertEquals("alice", runtime.lastAppliedModel);
+    }
+
     private static final class FakeSelectionGateway implements ModelSelectionGateway {
         private List<ModelOption> availableModels = List.of();
         private final String[] quickSlots = new String[4];
         private String selectedModel = UIConstants.DEFAULT_MODEL_NAME;
         private ModelEntityTarget lastBoundTarget;
         private String lastBoundModel;
+        private boolean allowed = true;
+        private String requestedModel;
+
+        @Override
+        public boolean requestLocalSelection(String modelName) {
+            requestedModel = modelName;
+            return true;
+        }
 
         @Override
         public List<ModelOption> loadAvailableModels() {
@@ -111,7 +143,7 @@ class ModelSelectionApplicationServiceTest {
 
         @Override
         public boolean canBindEntityModels() {
-            return true;
+            return allowed;
         }
 
         @Override
