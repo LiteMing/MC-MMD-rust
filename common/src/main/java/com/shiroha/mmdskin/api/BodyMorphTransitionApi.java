@@ -256,6 +256,23 @@ public final class BodyMorphTransitionApi {
         complete(player, target, gesture, sample, tick, rules, rule -> true);
     }
 
+    static Set<String> reservedMorphs(List<Rule> rules) {
+        var reserved = new java.util.HashSet<String>();
+        for (Rule rule : rules) {
+            if (!rule.inputMorph().isEmpty()) reserved.add(rule.inputMorph());
+            if (rule.change() != null) reserved.add(rule.change().morph());
+        }
+        return reserved;
+    }
+
+    static boolean previewingArm(LivingEntity target, UUID actor, String grip) {
+        for (var slot : ARMS.getOrDefault(target, Map.of()).values()) {
+            var arm = slot.preview;
+            if (arm != null && arm.pose.actor().equals(actor) && arm.pose.grip().equals(grip)) return true;
+        }
+        return false;
+    }
+
     /** Compare against committed values, never the current blink, expression or drag preview. */
     static boolean applyManual(UUID actor, LivingEntity target, UUID gesture, MorphEdit.Request request,
                                int tick, List<Rule> rules) {
@@ -265,11 +282,7 @@ public final class BodyMorphTransitionApi {
                 || rules != BodyMorphProfiles.rules(model)) return false;
         var current = weights(target, model);
         var denied = BodyManipulationApi.deniedAlt(actor, request.target(), model);
-        var reserved = new java.util.HashSet<String>();
-        for (Rule rule : rules) {
-            if (!rule.inputMorph().isEmpty()) reserved.add(rule.inputMorph());
-            if (rule.change() != null) reserved.add(rule.change().morph());
-        }
+        var reserved = reservedMorphs(rules);
         var next = new LinkedHashMap<>(current);
         for (var change : request.changes()) {
             if (current.getOrDefault(change.name(), 0f) != change.before() || denied.contains(change.name())
@@ -664,7 +677,11 @@ public final class BodyMorphTransitionApi {
         if (sleepStart(entity) >= 0) publish(entity, effectiveModel(entity));
     }
 
-    private static void publish(LivingEntity entity, String model) { transport.accept(entity, snapshot(entity, model)); }
+    private static void publish(LivingEntity entity, String model) {
+        var state = snapshot(entity, model);
+        transport.accept(entity, state);
+        BodyPreviewServer.reconcile(entity, model, state.weights());
+    }
 
     static Snapshot snapshot(LivingEntity entity, String model) {
         int tick = entity.level() instanceof ServerLevel level ? level.getServer().getTickCount() : 0;

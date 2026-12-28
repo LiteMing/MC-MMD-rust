@@ -122,7 +122,10 @@ public final class MorphEditClient {
         live.refresh();
     }
 
-    public static void detach(long handle) { LIVE.remove(handle); }
+    public static void detach(long handle) {
+        BodyPreviewClient.detach(handle);
+        LIVE.remove(handle);
+    }
 
     public static Target target(long handle) {
         var live = LIVE.get(handle);
@@ -259,6 +262,7 @@ public final class MorphEditClient {
     }
 
     public static void clear(UUID entity) {
+        BodyPreviewClient.clear(entity);
         for (var live : LIVE.values()) if (entity == null || entity.equals(live.subject)) {
             live.pending = null;
             live.target = null;

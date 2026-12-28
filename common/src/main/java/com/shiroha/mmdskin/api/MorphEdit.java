@@ -74,9 +74,11 @@ public final class MorphEdit {
         }
 
         /** Upper bound for valid requests. A reset must fit in one atomic transaction. */
-        public boolean fitsPacket() {
+        public boolean fitsPacket() { return fitsPacket(0); }
+
+        boolean fitsPacket(int extraBytes) {
             // VarLong, UUID, model, change count and optional surface flag. All UTF lengths fit two bytes.
-            int bytes = 10 + 16 + 2 + ByteBufUtil.utf8Bytes(model) + 2 + 1;
+            int bytes = extraBytes + 10 + 16 + 2 + ByteBufUtil.utf8Bytes(model) + 2 + 1;
             if (surface != null) bytes += 4 + ByteBufUtil.utf8Bytes(surface.material())
                     + ByteBufUtil.utf8Bytes(surface.bone()) + 1 + 12 + 5;
             for (Change change : changes) {
@@ -113,7 +115,9 @@ public final class MorphEdit {
                 || !request.model().equals(BodyMorphTransitionApi.effectiveModel(target))) {
             return new Reply(request.id(), false, null);
         }
-        boolean accepted = BodyInteractionApi.applyMorphEdit(player, target, request);
+        boolean accepted = BodyPreviewServer.canEdit(player, target, request)
+                && BodyInteractionApi.applyMorphEdit(player, target, request);
+        BodyPreviewServer.finishEdit(player, request);
         return new Reply(request.id(), accepted, BodyMorphTransitionApi.snapshot(target, request.model()));
     }
 }

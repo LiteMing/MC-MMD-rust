@@ -375,6 +375,7 @@ public final class PresentationClient {
 
     public static void tick() {
         MorphEditClient.tick();
+        BodyPreviewClient.tick();
         var mc = Minecraft.getInstance();
         if (mc.player == null || mc.level == null || signal == null || asset == null) return;
         if (!enabled) return;

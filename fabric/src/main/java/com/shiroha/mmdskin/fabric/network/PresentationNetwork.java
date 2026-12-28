@@ -1,5 +1,7 @@
 package com.shiroha.mmdskin.fabric.network;
 
+import com.shiroha.mmdskin.api.BodyPreview;
+import com.shiroha.mmdskin.api.BodyPreviewServer;
 import com.shiroha.mmdskin.MmdSkin;
 import com.shiroha.mmdskin.api.BodyContactWatch;
 import com.shiroha.mmdskin.api.BodyInteractionApi;
@@ -21,6 +23,7 @@ import net.minecraft.server.level.ServerPlayer;
 
 public final class PresentationNetwork {
     public static final ResourceLocation BODY = new ResourceLocation(MmdSkin.MOD_ID, "body_interaction_v5");
+    public static final ResourceLocation PREVIEW = new ResourceLocation(MmdSkin.MOD_ID, "body_preview_v1");
     public static final ResourceLocation MORPH_EDIT = new ResourceLocation(MmdSkin.MOD_ID, "morph_edit_v1");
     public static final ResourceLocation BODY_WATCH = new ResourceLocation(MmdSkin.MOD_ID, "body_contact_watch");
     public static final ResourceLocation PULL_GUIDES = new ResourceLocation(MmdSkin.MOD_ID, "body_pull_guides_v5");
@@ -32,6 +35,21 @@ public final class PresentationNetwork {
 
     public static void register() {
         BodyManipulationApi.bindInvalidation(PresentationNetwork::sendGuide);
+        BodyPreviewServer.bind(net.fabricmc.fabric.api.networking.v1.PlayerLookup::tracking, (player, update) -> {
+            if (player.connection == null || !player.connection.isAcceptingMessages()
+                    || !ServerPlayNetworking.canSend(player, PREVIEW)) return;
+            var out = PacketByteBufs.create();
+            update.write(out);
+            ServerPlayNetworking.send(player, PREVIEW, out);
+        });
+        ServerPlayNetworking.registerGlobalReceiver(PREVIEW, (server, player, handler, in, response) -> {
+            var request = BodyPreview.Request.read(in);
+            server.execute(() -> {
+                if (handler.isAcceptingMessages() && ServerPlayNetworking.canSend(player, PREVIEW)) {
+                    BodyPreviewServer.receive(player, request);
+                }
+            });
+        });
         ServerPlayNetworking.registerGlobalReceiver(MORPH_EDIT, (server, player, handler, in, response) -> {
             var request = MorphEdit.Request.read(in);
             server.execute(() -> {

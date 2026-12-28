@@ -1,5 +1,7 @@
 package com.shiroha.mmdskin.ui.selector;
 
+import com.shiroha.mmdskin.api.BodyPreview;
+import com.shiroha.mmdskin.player.sync.BodyPreviewClient;
 import com.shiroha.mmdskin.player.sync.PlayerModelSyncService;
 import com.shiroha.mmdskin.player.sync.MorphEditClient;
 import com.shiroha.mmdskin.api.MorphEdit;
@@ -455,6 +457,12 @@ public final class BodyInteractionScreen extends CursorOnlyScreen implements Mod
 
     static void setTouchSphereRadiusForTest(float radius) {
         touchSphereRadius = Math.max(MIN_TOUCH_SPHERE_RADIUS, Math.min(MAX_TOUCH_SPHERE_RADIUS, radius));
+    }
+
+    ModelEntityTarget selectedActor() { return selection; }
+
+    public void previewPhysical(BodyPreview.Frame frame) {
+        BodyPreviewClient.physical(handle, selection, frame);
     }
 
     public String selectedModelName() {
@@ -962,6 +970,7 @@ public final class BodyInteractionScreen extends CursorOnlyScreen implements Mod
     }
 
     private void clearContact() {
+        if (contact != null) BodyPreviewClient.end();
         clearPullOutline();
         contact = null;
         manipulationAdmitted = awaitingRelease = false;
@@ -995,6 +1004,14 @@ public final class BodyInteractionScreen extends CursorOnlyScreen implements Mod
         ModelGrabController.clear();
         lostGrab();
     }
+
+    public void cancelRemoteGesture(boolean conflict) {
+        cancelGesture();
+        if (conflict) {
+            minecraft.gui.setOverlayMessage(Component.translatable("gui.mmdskin.body_interaction.preview_busy"), false);
+        }
+    }
+
     private void cancelGesture() {
         pinch.cancel(false);
         if (!hasAltDown()) pinch.resetPreviewSpan();

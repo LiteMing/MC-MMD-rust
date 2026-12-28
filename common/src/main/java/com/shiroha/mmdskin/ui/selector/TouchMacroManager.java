@@ -1,5 +1,6 @@
 package com.shiroha.mmdskin.ui.selector;
 
+import com.shiroha.mmdskin.player.sync.BodyPreviewClient;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import com.shiroha.mmdskin.NativeFunc;
@@ -410,10 +411,16 @@ public final class TouchMacroManager {
                 it.remove();
             }
         }
+        BodyPreviewClient.yieldPhysical(targetUuid);
+        list.add(new ActivePlayback(macro, targetUuid, loop, allocateGrabSlot(), Util.getMillis()));
+        return list.size();
+    }
+
+    /** Slot zero is reserved for the local mouse. Macro and remote grabs share the other slots. */
+    public static int allocateGrabSlot() {
         int slot = nextSlot++;
         if (nextSlot <= 0) nextSlot = 1;
-        list.add(new ActivePlayback(macro, targetUuid, loop, slot, Util.getMillis()));
-        return list.size();
+        return slot;
     }
 
     public static boolean isPlaying(String name, UUID targetUuid) {
@@ -622,18 +629,19 @@ public final class TouchMacroManager {
         if (boneName.equals(pb.macro.boneName) && pb.cachedBoneIndex >= 0) return pb.cachedBoneIndex;
         Integer cached = pb.boneCache.get(boneName);
         if (cached != null) return cached;
-        var nf = NativeFunc.GetInst();
-        int count = nf.GetBoneCount(handle);
-        int found = -1;
-        for (int i = 0; i < count; i++) {
-            if (boneName.equals(nf.GetBoneName(handle, i))) {
-                found = i;
-                break;
-            }
-        }
+        int found = findBone(handle, boneName);
         pb.boneCache.put(boneName, found);
         if (boneName.equals(pb.macro.boneName)) pb.cachedBoneIndex = found;
         return found;
+    }
+
+    public static int findBone(long handle, String boneName) {
+        var nf = NativeFunc.GetInst();
+        int count = nf.GetBoneCount(handle);
+        for (int i = 0; i < count; i++) {
+            if (boneName.equals(nf.GetBoneName(handle, i))) return i;
+        }
+        return -1;
     }
 
     static GrabFrame sampleGrab(List<GrabFrame> frames, long tMs) {

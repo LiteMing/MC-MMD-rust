@@ -1,5 +1,6 @@
 package com.shiroha.mmdskin.fabric.network;
 
+import com.shiroha.mmdskin.api.BodyPreviewServer;
 import com.shiroha.mmdskin.MmdSkin;
 import com.shiroha.mmdskin.api.DigitalHumanApi;
 import com.shiroha.mmdskin.api.ModelStateApi;
@@ -78,12 +79,14 @@ public final class ModelStateNetwork {
                     sendDigitalHuman(player, action);
                 }
                 syncBodyMorphs(player, living);
+                BodyPreviewServer.tracking(player, living, true);
                 for (String model : SurfaceCanvasApi.models(living)) sendSurfaceCanvas(player, living, new SurfaceCanvasApi.Update(
                         SurfaceCanvasApi.Update.FULL_SYNC, model, "*", SurfaceCanvasApi.snapshot(living, model), 0,0,0,0,0));
             }
         });
 
         EntityTrackingEvents.STOP_TRACKING.register((tracked, player) -> {
+            if (tracked instanceof LivingEntity living) BodyPreviewServer.tracking(player, living, false);
             if (tracked instanceof LivingEntity living && ModelStateApi.getState(living) != null) {
                 send(player, living.getUUID(), null);
             }

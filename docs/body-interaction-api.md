@@ -12,9 +12,13 @@ Press middle mouse to interact with a reachable PMX model. Middle-drag pans, rig
 
 - 无 MmdSkin 服务端时，本人按原模型配置保存，其他本地实体按模型和 UUID 分开保存。客户端脚本可用 `BodyInteractionApi.isClientOnly()` 判断连接是否需要互动握手。仅在本地替换且无服务端绑定的生物也使用本地配置。
 - 双端支持 `morph_edit_v1` 时，客户端按目标 UUID、服务端模型名和原值请求修改，服务端检查目标、可达性、操作守卫、组合依赖和部位规则。由服务端持久化并通过 `body_morphs_v6` 广播。初次握手会停用本地覆盖，不上传本地旧值。已有互动协议但缺少编辑协议的服务器只读。
+- 双端支持 `body_preview_v1` 时，中键界面的普通 Tab 形态键、Ctrl 拉扯、Alt 捏拧和 Shift 滑动会向目标玩家与正在追踪目标的客户端同步。操作者立即看到本地反馈。服务端持续检查目标实例、生效模型、距离、视线和脚本授权，物理预览还须匹配已接纳的接触手势。表面几何由发起端采样。穿脱等规则键仍由原有松手逻辑结算。
+- 同一形态键由先通过校验的人占用，不同键可同时调整。拉扯使用独立槽位，同一模型的捏拧和滑动各限一人。更新每两 tick 合并一次，静止每八 tick 续期，超过二十 tick 未收到更新时释放。预览只影响画面，松手后按正式快照显示。缺少预览通道时沿用原有松手同步。
 - 服务端拒绝、五秒内未确认、切换模型或断线时，本地不保存待确认的编辑。批量重置整批校验，超长时可先按名称或部位筛选。穿脱、姿态与物品规则仍按服务器配置执行。面板不会合成一次表面接触。
 
 The interaction screen, skin editor and stage share committed weights. Client-only sessions persist them locally. For synchronized subjects the server validates and saves the change, then broadcasts the authoritative snapshot. Both ends need the editing channel. Older interaction servers are read-only.
+
+With the optional body_preview_v1 channel, the target player and tracking clients also see live shape-key, grab, pinch and stroke previews. The server checks reach, model and permissions throughout each gesture. Only the normal release path commits changes.
 
 ## 服务端事件 / Server events
 

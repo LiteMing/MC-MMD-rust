@@ -82,6 +82,7 @@ public final class BodyInteractionApi {
         }
         var contact = active.get(player);
         if (contact != null && contact.targetId.equals(target)) end(player);
+        BodyPreviewServer.stop(player, target);
         BodyMorphTransitionApi.releaseArm(player, target);
     }
 
@@ -465,6 +466,7 @@ public final class BodyInteractionApi {
             }
             if ("end".equals(sample.phase) || "release".equals(sample.phase)) {
                 active.remove(id);
+                BodyPreviewServer.endContact(id, previous.gestureId);
                 previous.clearFeedback();
                 if (target != null) {
                     if ("release".equals(sample.phase))
@@ -493,6 +495,38 @@ public final class BodyInteractionApi {
         return !sample.manipulating() || ((target == null || sample.model.equals(BodyMorphTransitionApi.effectiveModel(target))
                 && !BodyMorphTransitionApi.sleepTurning(target, sample.model))
                 && BodyManipulationApi.allowsPreview(actor, targetId, sample));
+    }
+
+    static boolean watching(UUID actor, LivingEntity target) {
+        var watch = watches.get(actor);
+        return watch != null && watch.target == target;
+    }
+
+    static UUID activeGesture(UUID actor) {
+        var current = active.get(actor);
+        return current == null ? null : current.gestureId;
+    }
+
+    // Check each incoming stroke against the last contact sample. The finger can move to a new
+    // bone between preview packets, so an already accepted frame need not match on a later tick.
+    static boolean matchesStroke(UUID actor, BodyPreview.Stroke stroke) {
+        var contact = active.get(actor);
+        return contact != null && "stroke".equals(contact.sample.gesture) && contact.sample.bone.equals(stroke.bone());
+    }
+
+    static UUID previewContact(UUID actor, LivingEntity target, String model, BodyPreview.Frame frame) {
+        var contact = active.get(actor);
+        if (contact == null || contact.target != target || !contact.sample.model.equals(model)) return null;
+        Sample sample = contact.sample;
+        boolean matches = switch (sample.gesture) {
+            case "pull" -> frame instanceof BodyPreview.Grab grab && sample.bone.equals(grab.bone())
+                    && !BodyMorphTransitionApi.previewingArm(target, actor, sample.bone);
+            case "pinch" -> frame instanceof BodyPreview.Pinch pinch && sample.bone.equals(pinch.bone());
+            case "stroke" -> frame instanceof BodyPreview.Stroke;
+            default -> false;
+        };
+        return matches && allowsSample(actor, contact.targetId, sample) && contact.stillPermitted(actor)
+                ? contact.gestureId : null;
     }
 
     static void cancelManipulations(LivingEntity target) {
@@ -552,6 +586,7 @@ public final class BodyInteractionApi {
             var player = server.getPlayerList().getPlayer(id);
             maintain(id, server.getTickCount(), player != null && canReach(player, contact.target));
         }
+        BodyPreviewServer.tick(server);
         starts.entrySet().removeIf(e -> server.getTickCount() - e.getValue().tick > 20);
     }
 
@@ -567,6 +602,7 @@ public final class BodyInteractionApi {
     }
     public static void clear() {
         for (UUID id : List.copyOf(active.keySet())) end(id);
+        BodyPreviewServer.clear();
         starts.clear();
         watches.clear();
         BodyManipulationApi.clear();
@@ -575,6 +611,7 @@ public final class BodyInteractionApi {
     private static void end(UUID id) {
         Active old = active.remove(id);
         if (old != null) {
+            BodyPreviewServer.endContact(id, old.gestureId);
             old.clearFeedback();
             old.decide(GestureStatus.CANCELLED);
             if (old.target != null) BodyMorphTransitionApi.endPreview(id, old.target, old.gestureId);

@@ -1,5 +1,7 @@
 package com.shiroha.mmdskin.fabric.register;
 
+import com.shiroha.mmdskin.api.BodyPreview;
+import com.shiroha.mmdskin.player.sync.BodyPreviewClient;
 import com.mojang.blaze3d.platform.InputConstants;
 import com.shiroha.mmdskin.api.MorphEdit;
 import com.shiroha.mmdskin.player.sync.MorphEditClient;
@@ -142,6 +144,18 @@ public class MmdSkinRegisterClient {
             return true;
         });
         var bodyChannel = com.shiroha.mmdskin.fabric.network.PresentationNetwork.BODY;
+        var previewChannel = com.shiroha.mmdskin.fabric.network.PresentationNetwork.PREVIEW;
+        ClientPlayNetworking.registerGlobalReceiver(previewChannel, (client, handler, in, response) -> {
+            var update = BodyPreview.Update.read(in);
+            client.execute(() -> BodyPreviewClient.receive(update));
+        });
+        BodyPreviewClient.bind(request -> {
+            if (MCinstance.getConnection() == null || !ClientPlayNetworking.canSend(previewChannel)) return false;
+            var out = net.fabricmc.fabric.api.networking.v1.PacketByteBufs.create();
+            request.write(out);
+            ClientPlayNetworking.send(previewChannel, out);
+            return true;
+        });
         var editChannel = com.shiroha.mmdskin.fabric.network.PresentationNetwork.MORPH_EDIT;
         ClientPlayNetworking.registerGlobalReceiver(editChannel, (client, handler, in, response) -> {
             var reply = MorphEdit.Reply.read(in);

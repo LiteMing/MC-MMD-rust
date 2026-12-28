@@ -1,5 +1,6 @@
 package com.shiroha.mmdskin.render.backend;
 
+import com.shiroha.mmdskin.player.sync.BodyPreviewClient;
 import com.shiroha.mmdskin.bridge.runtime.NativeRenderBackendPort;
 import com.shiroha.mmdskin.bridge.runtime.NativeBoneNames;
 import com.shiroha.mmdskin.bridge.runtime.NativeRuntimeBridgeHolder;
@@ -91,6 +92,7 @@ public abstract class BaseModelInstance implements ModelInstance {
     private String playerPmxModelId;
     private boolean interactivePmx;
     private boolean playerBonePoseNeedsUpdate;
+    private java.util.Map<String, Float> appliedRemoteWeights = java.util.Map.of();
     private ModelMorphPreview.Frame appliedMorphPreview = ModelMorphPreview.EMPTY;
     private boolean bodyPhysicsSuspended;
     private final PosePhysicsRecovery physicsRecovery = new PosePhysicsRecovery();
@@ -483,7 +485,10 @@ public abstract class BaseModelInstance implements ModelInstance {
         MorphEditClient.target(model); // Reconcile local overrides when the server or model binding changes.
         ModelMorphPreview.Frame preview = ModelMorphPreview.frame(entity);
         String modelId = playerPmxModelId == null || playerPmxModelId.isBlank() ? getModelName() : playerPmxModelId;
-        var snapshot = bodyMorphSnapshot(entity, modelId);
+        if (entity instanceof net.minecraft.world.entity.player.Player) {
+            modelId = PlayerModelSyncService.bodyModel(entity.getUUID(), modelId);
+        }
+        var snapshot = modelId == null ? null : BodyMorphTransitionClient.get(entity.getUUID(), modelId);
         var nextHiddenMaterials = snapshot == null ? java.util.Set.<String>of() : snapshot.hiddenMaterials();
         if (appliedBodyMorphs == null || !appliedServerHiddenMaterials.equals(nextHiddenMaterials)) {
             var materials = sidecarMaterials();
@@ -514,14 +519,16 @@ public abstract class BaseModelInstance implements ModelInstance {
             bodyPhysicsSuspended = suspended;
             NativeFunc.GetInst().SetBodyPhysicsSuspended(model, suspended);
         }
-        if (appliedMorphPreview == preview && appliedBodyMorphs == snapshot) return;
         var weights = snapshot == null ? java.util.Map.<String, Float>of() : snapshot.weights();
-        if (weights.isEmpty()) {
+        var remoteWeights = BodyPreviewClient.render(entity, model, modelId, weights);
+        if (appliedMorphPreview == preview && appliedBodyMorphs == snapshot && appliedRemoteWeights.equals(remoteWeights)) return;
+        if (weights.isEmpty() && remoteWeights.isEmpty()) {
             backendPort().setModelMorphPreview(model, preview.names(), preview.weights());
         } else {
             var resolved = new java.util.LinkedHashMap<String, Float>();
             for (int i = 0; i < preview.names().length; i++) resolved.put(preview.names()[i], preview.weights()[i]);
             resolved.putAll(weights);
+            resolved.putAll(remoteWeights);
             var names = resolved.keySet().toArray(String[]::new);
             var values = new float[names.length];
             for (int i = 0; i < names.length; i++) values[i] = resolved.get(names[i]);
@@ -537,15 +544,11 @@ public abstract class BaseModelInstance implements ModelInstance {
                         arm.offset().x(), arm.offset().y(), arm.offset().z(), arm.weight());
             }
         }
+        appliedRemoteWeights = remoteWeights;
         appliedMorphPreview = preview;
         appliedBodyMorphs = snapshot;
     }
 
-    private static BodyMorphTransitionApi.Snapshot bodyMorphSnapshot(LivingEntity entity, String localKey) {
-        String modelId = entity instanceof net.minecraft.world.entity.player.Player
-                ? PlayerModelSyncService.bodyModel(entity.getUUID(), localKey) : localKey;
-        return modelId == null ? null : BodyMorphTransitionClient.get(entity.getUUID(), modelId);
-    }
 
     public final boolean bodyPhysicsSuspended() { return bodyPhysicsSuspended; }
 

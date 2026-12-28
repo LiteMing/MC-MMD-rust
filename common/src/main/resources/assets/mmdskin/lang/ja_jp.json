@@ -53,6 +53,7 @@
   "gui.mmdskin.model_morph.save_failed": "モーフを保存できませんでした",
   "gui.mmdskin.model_morph.pending": "サーバーの確認待ち",
   "gui.mmdskin.model_morph.too_large": "一度に変更するモーフが多すぎます。絞り込んでからリセットしてください",
+  "gui.mmdskin.body_interaction.preview_busy": "他のプレイヤーがこの部分を調整中です。しばらくしてからお試しください。",
   "gui.mmdskin.model_morph.rejected": "サーバーが編集を拒否したため、元の値に戻しました",
   "gui.mmdskin.model_morph.timeout": "応答がないためプレビューを解除しました",
   "gui.mmdskin.model_morph.stale": "モーフの状態が変わりました。もう一度調整してください",

@@ -1,5 +1,8 @@
 package com.shiroha.mmdskin.ui.selector;
 
+import com.shiroha.mmdskin.api.BodyPreview;
+import com.shiroha.mmdskin.api.BodyInteractionApi.Point;
+import com.shiroha.mmdskin.player.sync.BodyPreviewClient;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.shiroha.mmdskin.api.PinchOverlayClientApi;
 import com.shiroha.mmdskin.NativeFunc;
@@ -301,6 +304,7 @@ final class BodyPinchGesture {
 
         float maxSpanModel = activeMaxSpanMeters * pmxPerMeter;
         float minFlatSpanModel = MIN_FLAT_SPAN_METERS * pmxPerMeter;
+        BodyPreviewClient.yieldPhysical(activeTargetId);
         float measuredMinModel = nf.BeginBodyPinch(
                 activeHandle, activeBone,
                 (float) pendingModelPos.x, (float) pendingModelPos.y, (float) pendingModelPos.z,
@@ -317,6 +321,7 @@ final class BodyPinchGesture {
         nativeStarted = true;
         pendingWorldNormal = null;
         pendingModelPos = null;
+        previewPinch();
         nf.UpdateBodyPinch(activeHandle, squeeze, effectiveTwistRad(), maxSpanModel);
         publishPinchEvent("begin");
     }
@@ -385,7 +390,16 @@ final class BodyPinchGesture {
         if (!nativeStarted) return;
         TouchMacroManager.recordPinchFrame(squeeze, effectiveTwistRad(), activeMaxSpanMeters * activePmxPerMeter);
         publishPinchUpdateIfNeeded();
+        previewPinch();
         updateLiveSkinMarkPreview(now);
+    }
+
+    private void previewPinch() {
+        if (anchorCenterLocal != null && anchorNormalLocal != null && anchorAxisLocal != null) {
+            owner.previewPhysical(new BodyPreview.Pinch(activeBoneName, point(anchorCenterLocal), point(anchorNormalLocal),
+                    point(anchorAxisLocal), MIN_FLAT_SPAN_METERS * activePmxPerMeter, activeMaxSpanMeters * activePmxPerMeter,
+                    squeeze, effectiveTwistRad()));
+        }
     }
 
     private void updateLiveSkinMarkPreview(long now) {
@@ -555,7 +569,10 @@ final class BodyPinchGesture {
         }
     }
 
+    private static Point point(Vector3f v) { return new Point(v.x, v.y, v.z); }
+
     private void resetActiveState() {
+        if (nativeStarted) BodyPreviewClient.end();
         active = false;
         pendingClick = false;
         awaitingPermission = false;

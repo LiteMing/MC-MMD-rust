@@ -1,5 +1,6 @@
 package com.shiroha.mmdskin.ui.selector;
 
+import com.shiroha.mmdskin.player.sync.BodyPreviewClient;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.shiroha.mmdskin.NativeFunc;
 import com.shiroha.mmdskin.api.MorphEdit;
@@ -325,6 +326,8 @@ public final class MorphDragGesture {
         }
         value = next;
         MorphEditClient.preview(target, selected.index, value);
+        if (body != null) BodyPreviewClient.morph(target, body.selectedActor(), hitPart,
+                selected.index, selected.name, selected.start, value);
         previewStarted = true;
         feedback = Component.literal(selected.name + "  " + Math.round(value * 100) + "%");
     }
@@ -372,7 +375,10 @@ public final class MorphDragGesture {
     }
 
     private void clearPreview() {
-        if (previewStarted) MorphEditClient.clearPreview(handle);
+        if (previewStarted) {
+            if (owner instanceof BodyInteractionScreen) BodyPreviewClient.end();
+            MorphEditClient.clearPreview(handle);
+        }
         awaitingPermission = previewStarted = false;
         selected = null;
         feedback = null;

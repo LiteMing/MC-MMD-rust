@@ -1,5 +1,7 @@
 package com.shiroha.mmdskin.player.render;
 
+import com.shiroha.mmdskin.api.BodyPreview;
+import com.shiroha.mmdskin.player.sync.BodyPreviewClient;
 import com.mojang.blaze3d.platform.InputConstants;
 import com.shiroha.mmdskin.NativeFunc;
 import com.shiroha.mmdskin.api.BodyInteractionApi.Point;
@@ -380,6 +382,14 @@ public final class ModelGrabController {
             RAY_BUFFER[3] = (float) inward.x;
             RAY_BUFFER[4] = (float) inward.y;
             RAY_BUFFER[5] = (float) inward.z;
+            if (editor instanceof BodyInteractionScreen body) {
+                if (held == null || held.handle() != candidate.handle()) BodyPreviewClient.yieldPhysical(candidate.entity().getUUID());
+                String bone = NativeFunc.GetInst().GetBoneName(candidate.handle(), candidate.bone());
+                body.previewPhysical(new BodyPreview.Stroke(bone,
+                        new Point(CONTACT_BUFFER[0], CONTACT_BUFFER[1], CONTACT_BUFFER[2]),
+                        new Point(RAY_BUFFER[0], RAY_BUFFER[1], RAY_BUFFER[2]),
+                        new Point(RAY_BUFFER[3], RAY_BUFFER[4], RAY_BUFFER[5]), radius));
+            }
             NativeFunc.GetInst().SetModelTouch(candidate.handle(), candidate.bone(), CONTACT_BUFFER, RAY_BUFFER, radius);
             if (editor instanceof BodyInteractionScreen body) {
                 com.shiroha.mmdskin.ui.selector.TouchMacroManager.yieldForManualInteraction(candidate.entity().getUUID());
@@ -450,6 +460,7 @@ public final class ModelGrabController {
                 BodyPullPose.posedFromRest(candidate.handle()).transformInverse(pull);
                 body.samplePull(new Point((float) pull.x, (float) pull.y, (float) pull.z));
                 if (body.isArmPull()) {
+                    BodyPreviewClient.end();
                     nativeFunc.ClearBodyInteractionGrab(candidate.handle(), 0, false);
                     held = candidate;
                     return;
@@ -458,6 +469,10 @@ public final class ModelGrabController {
                 Vec3 hitModel = clayDrag.grab.modelPoint();
                 double scale = modelFromWorld.transformDirection(new Vector3d(1.0, 0.0, 0.0)).length();
                 float clothRadiusModel = (float) (body.clothGrabRadius() * (Double.isFinite(scale) && scale > 1e-4 ? scale : 11.11));
+                body.previewPhysical(new BodyPreview.Grab(clayDrag.bone,
+                        new Point((float) modelDelta.x, (float) modelDelta.y, (float) modelDelta.z),
+                        new Point((float) hitModel.x, (float) hitModel.y, (float) hitModel.z),
+                        new Point((float) contact.x, (float) contact.y, (float) contact.z), clothRadiusModel));
                 nativeFunc.SetBodyInteractionGrab(candidate.handle(), 0, candidate.bone(),
                         (float) modelDelta.x, (float) modelDelta.y, (float) modelDelta.z,
                         (float) hitModel.x, (float) hitModel.y, (float) hitModel.z,

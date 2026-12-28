@@ -1,5 +1,6 @@
 package com.shiroha.mmdskin.forge.network;
 
+import com.shiroha.mmdskin.api.BodyPreviewServer;
 import com.shiroha.mmdskin.MmdSkin;
 import com.shiroha.mmdskin.api.DigitalHumanApi;
 import com.shiroha.mmdskin.api.ModelStateApi;
@@ -107,6 +108,7 @@ public final class ModelStateNetwork {
             if (player.connection != null && bodyMorphs.isRemotePresent(player.connection.connection)) {
                 BODY_OBSERVERS.computeIfAbsent(target, entity -> new java.util.HashSet<>()).add(player);
                 syncBodyMorphs(player, target);
+                BodyPreviewServer.tracking(player, target, true);
             }
             for (String model : SurfaceCanvasApi.models(target)) sendSurfaceCanvas(player,target,
                     new SurfaceCanvasApi.Update(SurfaceCanvasApi.Update.FULL_SYNC,model,"*",SurfaceCanvasApi.snapshot(target,model),0,0,0,0,0));
@@ -114,6 +116,9 @@ public final class ModelStateNetwork {
     }
 
     private static void stopTracking(PlayerEvent.StopTracking event) {
+        if (event.getEntity() instanceof ServerPlayer player && event.getTarget() instanceof LivingEntity target) {
+            BodyPreviewServer.tracking(player, target, false);
+        }
         var observers = BODY_OBSERVERS.get(event.getTarget());
         if (observers != null) observers.remove(event.getEntity());
         if (event.getEntity() instanceof ServerPlayer player && event.getTarget() instanceof LivingEntity target
@@ -175,8 +180,12 @@ public final class ModelStateNetwork {
         for (var snapshot : BodyMorphTransitionApi.snapshots(target)) sendBodyMorphs(player, snapshot);
     }
 
+    static java.util.Set<ServerPlayer> bodyObservers(LivingEntity entity) {
+        return BODY_OBSERVERS.getOrDefault(entity, java.util.Set.of());
+    }
+
     private static void broadcastBodyMorphs(LivingEntity entity, BodyMorphTransitionApi.Snapshot snapshot) {
-        for (var player : BODY_OBSERVERS.getOrDefault(entity, java.util.Set.of())) sendBodyMorphs(player, snapshot);
+        for (var player : bodyObservers(entity)) sendBodyMorphs(player, snapshot);
         if (entity instanceof ServerPlayer player) sendBodyMorphs(player, snapshot);
     }
 
